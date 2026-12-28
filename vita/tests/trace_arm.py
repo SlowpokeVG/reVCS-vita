@@ -96,9 +96,10 @@ def check(elf):
     call('8drawCostEjjb', 16, 25, 1)
     m.put(sym['gStops'], '4QI', 100, 200, 300, 400, 1)
     present(1)
-    for center in (1, 1, 0):  # Held touch counts just once.
-        call('5touchEb', center)
-
+    call('3tapEv')  # Compact to graph, never a mark.
+    assert call('10hudVisibleEv')
+    call('4markEv')
+    call('7hudCostEj', 83)
     call('9testEventENS0_9TestEventEjj', BEGIN, 900, 30000)
     # Replay clears gStops for its periodic text log between two presents.
     # A trace frame must include both the old tail and the new head.
@@ -117,7 +118,7 @@ def check(elf):
     call('4tickEv')
     present(3)
     call('9testEventENS0_9TestEventEjj', END, 1500, 50000)
-    call('5touchEb', 1)
+    call('4markEv')
     assert len(data) == header_size  # The game thread only queued records.
 
     # Schedule the actual writer twice. Advance virtual time at its sleep,
@@ -150,11 +151,14 @@ def check(elf):
     hook('mallinfo', 1, lambda dst: m.put(dst + 28, 'I', 1024 * 8152) or dst)
     hook('sceKernelDelayThread', 1, delay)
     m.call('trace worker', 0, 0)
-    # The next overlay must agree with the captured clock and touch marks.
-    # AAPCS leaves r3 unused to align the 64-bit time on the stack.
-    label = args + 256
-    n = call('7overlayEPcjjy', label, 64, 50, 0, now & 0xffffffff, now >> 32)
-    assert 0 < n < 64 and cpu.mem_read(label, n).strip() == b'FPS 50 F 4 T 2.0 M 2 WAIT'
+    # Graph -> CPU -> GPU -> Memory -> Hot -> World -> hidden.
+    for _ in range(6):
+        call('3tapEv')
+    assert not call('10hudVisibleEv')
+    call('3tapEv')
+    assert call('10hudVisibleEv')
+    batch = call('7overlayEy', now & 0xffffffff, now >> 32)
+    assert 10 < m.read(batch + 512 * (4*16 + 6*2)) < 100
     call('4stopEv')
     call('4stopEv')
     assert closed == [22, 22, 9] and iteration == 2
@@ -164,6 +168,8 @@ def check(elf):
         path.write_bytes(data)
         run = Capture(path)
     assert run.header['version'] == version and run.header['commit']
+    assert len(run.header['functions'].split('|')) == len(run.phases) == 79
+    assert run.header['functions'].split('|')[run.phases.index('Scripts')] == 'CTheScripts::Process'
     options = dict(field.split(':') for field in run.header['options'].split())
     assert options['drawTimers'] == options['traceFlex'] == '1' and options['syncDisc'] == '0'
     assert (options['place'], options['heading'], options['preset'], options['trigger']) == (
@@ -179,9 +185,9 @@ def check(elf):
     assert list(run.times[COUNTERS]) == [20000, 40000]
     assert [{k: v for k, v in zip(run.metrics, row) if v} for row in run.counters] == [
         dict(drawTimers=1, traceFlex=1, directSetupUs=16, directIssueUs=25),
-        dict(drawTimers=1, glSetupUs=35, glIssueUs=77)]
+        dict(drawTimers=1, glSetupUs=35, glIssueUs=77, hudUs=83, hudPage=2)]
     assert run.system == [(1060000, 1000000, 4200, 1700, 1800, 2200, 1000, 2000, 3000, 0, 0, 0, 8152)]
-    print('ARM trace to desktop reader: 3 presents, 2 ticks, touch and test marks, stages, metrics, overlay and CPU snapshot OK')
+    print('ARM trace to desktop reader: 3 presents, 2 ticks, button and test marks, stages, metrics, overlay and CPU snapshot OK')
 
 
 if __name__ == '__main__':

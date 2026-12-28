@@ -1,5 +1,6 @@
 // Ped.cpp. Follows Vice City, adapted to the LCS code; state of every function: notes/progress.md
 #include "ped.h"
+#include "../skel/phase.h"
 #include "../core/fps_experiments.h"
 #include "pedfight.h"
 #include "animation.h"
@@ -519,6 +520,7 @@ CPed::DeleteRslObject()
 void
 CPed::BuildPedLists()
 {
+	REVCS_PHASE(PedLists);
 	float distSq = nThreatReactionRangeMultiplier * 30.0f;
 	float range = nThreatReactionRangeMultiplier * 20.0f;
 	distSq *= distSq;
@@ -914,6 +916,7 @@ CPed::RestorePreviousState()
 uint32
 CPed::ScanForThreats()
 {
+	REVCS_PHASE(Threats);
 	uint32 fearFlags = m_fearFlags;
 	float closestPedDist = 60.0f;
 	CVector2D explosionPos = GetPosition();
@@ -4845,6 +4848,7 @@ CPed::ReplaceWeaponWhenExitingVehicle()
 void
 CPed::PreRender()
 {
+	REVCS_PHASE(PedPrep);
 	if(bUnk48_52 || this == FindPlayerPed() && bUnk48_51)
 		return;
 	CShadows::StoreShadowForPed(this,
@@ -4996,6 +5000,7 @@ CPed::PreRender()
 void
 CPed::Render()
 {
+	REVCS_PHASE(PedDraw);
 	if(InVehicle() && m_pMyVehicle && GetPedState() != PED_EXIT_CAR && GetPedState() != PED_DRAG_FROM_CAR && m_pMyVehicle->m_vehType != VEHICLE_TYPE_BIKE && m_pMyVehicle->m_vehType != VEHICLE_TYPE_QUAD && !IsPlayer()){
 		if(!bRenderPedInCar)
 			return;

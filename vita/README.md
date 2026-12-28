@@ -1,4 +1,4 @@
-# reVCS on the PS Vita (0.11-trace)
+# reVCS on the PS Vita (0.12-trace)
 
 Vita port of [Polarrrris/reVCS](https://github.com/Polarrrris/reVCS), based on the
 American PS2 release SLUS-21590. The Vita changes are applied directly to this
@@ -19,12 +19,17 @@ Original author credits and licensing notices remain in the [root README](../REA
 | `VERSION`, `APP_VERSION` | Release version and Vita package upgrade version |
 | `trace_report.py` | Offline analysis and comparisons of trace runs |
 
-## Diagnostic build 0.11-trace
+## Diagnostic build 0.12-trace
 
 [Optimization notes](OPTIMIZATION.md) cover the changes adapted from the PSP
 port, the timing model, reproducible tests and console comparison procedure.
 See [TRACE.md](TRACE.md) for the launcher, experimental paths, log folders and
 report. Saved menu choices take precedence over env.txt for the core options.
+Tap the center to cycle seven HUD pages. Tap the lower center to hide or
+restore the current page. SELECT + R adds a trace mark and saves an outdoor
+position for Tests → Start At → Last Mark. The reporter separates the
+diagnostic HUD from sampled game phases. Frame times include its real cost.
+
 From Core press L for Tests. Pick a named starting point, camera heading and
 an optional preset. Rain and Explosion default to the PSP Little Haiti view.
 Tests bypass save autoload and mark the next 20 game seconds after the chosen

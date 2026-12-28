@@ -134,16 +134,13 @@ static void checkFPS()
 
 	std::uint32_t pixels[fps::width * fps::height];
 	fps::makeAtlas(pixels);
-	fps::Vertex quad[4];
-	for(int i = 0; fps::characters[i]; ++i){
-		fps::quad(quad, fps::characters[i], i, 960, 544);
-		assert(quad[0].x < quad[3].x && quad[0].y > quad[3].y);
-		assert(quad[0].u * fps::width == i * fps::cellWidth);
+	for(auto &g : vcs::vita::font5x7::kFont){
 		bool ink = false;
 		for(int y = 0; y < fps::cellHeight; ++y)
 			for(int x = 0; x < fps::cellWidth; ++x)
-				ink |= pixels[y * fps::width + i * fps::cellWidth + x] == 0xffffffff;
-		assert(ink == (fps::characters[i] != ' '));
+				ink |= pixels[(fps::row(g.character, fps::Mint) + y) * fps::width +
+				              fps::column(g.character) + x] == fps::palette[fps::Mint];
+		assert(ink);
 	}
 	puts("FPS: 60 Hz, wrap, pause and glyphs OK");
 }

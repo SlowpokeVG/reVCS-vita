@@ -1,5 +1,6 @@
 // PlayerPed.cpp. Follows Vice City, adapted to the LCS code; state of every function: notes/progress.md
 #include "netped.h"
+#include "../skel/phase.h"
 #include "ped.h"
 #include "pedfight.h"
 #include "animation.h"
@@ -312,6 +313,7 @@ CPlayerPed::unk_230348()
 void
 CPlayerPed::ProcessControl()
 {
+	REVCS_PHASE(PlayerCtrl);
 	m_pFight->m_targets.Process();
 	if (bUnk48_51)
 		return;

@@ -1,5 +1,6 @@
 // cWorldStream: reads the sectors of the level resource around the camera and draws them
 #include "lights.h"
+#include "../skel/phase.h"
 #include "worldstream.h"
 #include "texturematrix.h"
 #include "world.h"
@@ -496,6 +497,7 @@ void SetTextureScale(float u, float v)
 
 void cWorldStream::Update()
 {
+	REVCS_PHASE(SectorUpdate);
 	FinishedList();
 	Validate();
 	if(m_level == nil)

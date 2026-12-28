@@ -98,6 +98,7 @@ RslAnimBlendElementGroupUpdateAnimations(RslElementGroup *group, float timeDelta
 		if(offscreen)
 			RslAnimBlendNodeUpdateKeyframes(nodes, &updateData, numNodes);
 		if(IsElementGroupSkinned(group)){
+			REVCS_PHASE(SkinBlend);
 #ifdef REVCS_TRACE
 			if(revcs::trace::enabled(revcs::trace::AnimCache))
 				WalkSkinned(data, &updateData);
@@ -108,6 +109,7 @@ RslAnimBlendElementGroupUpdateAnimations(RslElementGroup *group, float timeDelta
 			data->ForAllNodes(NodeUpdateCallBackNonSkinned, &updateData);
 		data->nodes->flag &= ~AnimBlendNodeData::OFFSCREEN;
 	}else{
+		REVCS_PHASE(Offscreen);
 #ifdef REVCS_TRACE
 		if(revcs::trace::enabled(revcs::trace::AnimCache)){
 			// No cursor advancement for skipped bones. Some rigs have more than one root.

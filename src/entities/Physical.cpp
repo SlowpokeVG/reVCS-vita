@@ -1,4 +1,5 @@
 #include "netmessages.h"
+#include "../skel/phase.h"
 #include "../core/fps_experiments.h"
 #include "effects.h"
 #include "particle.h"
@@ -590,6 +591,7 @@ finish:
 
 bool CPhysical::CheckCollision()
 {
+	REVCS_PHASE(CheckCol);
 	bCollisionProcessed = false;
 	CWorld::AdvanceCurrentScanCode();
 	for(CEntryInfoNode *node = m_entryInfoList.first; node; node = node->next)

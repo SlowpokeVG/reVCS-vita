@@ -206,3 +206,26 @@ index 332d7f4..1aa07c8 100644
  #ifdef __cplusplus
  }
  #endif
+diff --git a/source/utils/mem_utils.c b/source/utils/mem_utils.c
+--- a/source/utils/mem_utils.c
++++ b/source/utils/mem_utils.c
+@@ -650,7 +650,7 @@ size_t vgl_mem_get_free_space(vglMemType type) {
+ 		return tm_free[type];
+ 	}
+ #else
+-	} else if (mempool_size[type]) {
++	} else if (mempool_size[type] && mempool_mspace[type]) {
+ 		SceClibMspaceStats stats;
+ 		sceClibMspaceMallocStats(mempool_mspace[type], &stats);
+ 		return stats.capacity - stats.current_in_use;
+@@ -668,5 +668,10 @@ size_t vgl_mem_get_total_space(vglMemType type) {
+ 		}
+ 		return size;
+ 	} else {
++#if !defined(HAVE_CUSTOM_HEAP) && !defined(PHYCONT_ON_DEMAND)
++		// mempool_size is the requested size even after allocation failure.
++		if (type < VGL_MEM_EXTERNAL && !mempool_mspace[type])
++			return 0;
++#endif
+ 		return mempool_size[type];
+ 	}

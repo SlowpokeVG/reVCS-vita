@@ -1068,7 +1068,7 @@ IsOutside(const sEdges &e, const float *centre, const float *half)
 static void
 GetBoxes()	// once for all pictures of the tick
 {
-	REVCS_PHASE(CityJoin);
+	REVCS_PHASE(CityBoxes);
 	const bool pages = CityNumPages() != 0;
 	for(uint32 i = 0; i < gNew->city.size(); i++){
 		sCityDraw &d = gNew->city[i];
@@ -1250,6 +1250,7 @@ JoinCity()
 	}
 	if(num == 0)
 		return;
+	REVCS_PHASE_SET(CityIndices);
 	static std::vector<uint16> indices;
 	indices.resize(num);
 	for(uint32 i = 0; i < gItems.size(); i++){
@@ -1301,6 +1302,18 @@ Replay(float a)
 	if(!gJoined.empty())
 		GetPageMatrices();
 	for(uint32 i = 0; i < gCommands.size(); i++){
+#ifdef REVCS_TRACE
+		// Publish one phase per run of similar draws. Replay's outer scope
+		// restores the caller, and nested GPU submissions restore this run.
+		if(i == 0 || gCommands[i - 1].kind != gCommands[i].kind){
+			switch(gCommands[i].kind){
+			case DRAW_MESH:   REVCS_PHASE_SET(MeshReplay); break;
+			case DRAW_WORLD:  REVCS_PHASE_SET(WorldReplay); break;
+			case DRAW_SCREEN: REVCS_PHASE_SET(ScreenReplay); break;
+			default:          REVCS_PHASE_SET(ReplayDraw); break;
+			}
+		}
+#endif
 		const uint32 n = gCommands[i].index;
 		switch(gCommands[i].kind){
 		case DRAW_JOINED: {
@@ -1462,7 +1475,7 @@ ReplayTick()
 		JoinCity();
 	}
 	{
-		REVCS_PHASE(Streaming);
+		REVCS_PHASE(SectorPrep);
 		PrepareNextSector();
 	}
 	gCityMark[1] = ThreadTime();

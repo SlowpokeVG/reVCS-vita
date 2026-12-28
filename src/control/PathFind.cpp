@@ -1,4 +1,5 @@
 #include "types.h"
+#include "../skel/phase.h"
 #include "vector.h"
 #include "world.h"
 #include "vehicle.h"
@@ -81,6 +82,7 @@ void CCarPathLink::GetDirection(int8 *dirX, int8 *dirY)
 // New in VCS: the search itself is in PathSearch.cpp. The way goes from the start to the target; the first node (the start) is left out
 void CPathFind::DoPathSearch(uint8 type, CVector start, int32 startNodeId, CVector target, CPathNode **nodes, int16 *pNumNodes, int16 maxNumNodes, CVehicle *vehicle, float *pDist, float distLimit, int32 targetNodeId, bool includeDisabled)
 {
+	REVCS_PHASE(Routes);
 	int32 targetNode;
 	if(targetNodeId < 0)
 		targetNode = FindNodeClosestToCoors(target, type, distLimit, includeDisabled);

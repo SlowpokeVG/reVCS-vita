@@ -30,8 +30,13 @@ inline constexpr Place places[] = {
 	{"apron", "AIRPORT APRON", -1737.20f, -412.27f, 14.13f},
 	{"havana2", "HAVANA SOUTH", -941.26f, -859.74f, -100.0f},
 	{"docks2", "DOCKS SOUTH", -984.18f, -1260.01f, 11.32f},
-	{"bridge", "STARFISH BRIDGE", -96.91f, -447.05f, 19.21f}
+	{"bridge", "STARFISH BRIDGE", -96.91f, -447.05f, 19.21f},
+	{"mark", "LAST MARK", 0, 0, 0}
 };
+constexpr unsigned LastMark = sizeof(places) / sizeof(places[0]) - 1;
+// Only the launcher updates this copy. Marks made during a run are for
+// the next launch and never change the destination of a running test.
+inline Place lastMark = places[LastMark];
 
 struct Preset {
 	const char *key, *label, *hint;
@@ -75,8 +80,10 @@ inline constexpr Direction directions[] = {
 struct TestSetup {
 	unsigned char preset = 0, place = 0, heading = 0, trigger = 0;
 	bool active() const { return place || preset; }
+	bool marked() const { return place == LastMark && !presets[preset].fixedPlace; }
 	const Place &destination() const
 	{
+		if(marked()) return lastMark;
 		const unsigned fixed = presets[preset].fixedPlace;
 		return places[fixed ? fixed : (!place && preset ? unsigned(Haiti) : unsigned(place))];
 	}
@@ -93,6 +100,9 @@ enum TestEvent : unsigned {
 };
 void testEvent(TestEvent event, unsigned frame, unsigned gameMs);
 void configureTest(const TestSetup &setup);
-void testTouch();
+bool testTouch();
+void savePoint(); // input thread (game): request capture on the next simulation update
+void queuePoint(float x, float y, float z, int heading);
+void flushPoint(); // trace worker
 const char *testStatus();
 }

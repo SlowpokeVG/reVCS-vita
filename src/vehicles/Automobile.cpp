@@ -1,5 +1,6 @@
 // Automobile.cpp: CAutomobile. Functions in address order (0x122170 ... 0x13C9F0)
 #include "vehicle.h"
+#include "../skel/phase.h"
 #include "waterwake.h"
 #include "netped.h"
 #include "ped.h"
@@ -2900,6 +2901,7 @@ CAutomobile::ProcessControl()
 void
 CAutomobile::PreRender()
 {
+	REVCS_PHASE(AutoPrep);
 	if(CEntity::GetModelIndex() == MI_FIRETRUCK)
 		FireTruckControl();
 	CVehicle::PreRender();
@@ -4477,6 +4479,7 @@ CAutomobile::AddWheelDirtAndWater(CColPoint &colpoint, uint32 belowEffectSpeed)
 void
 CAutomobile::Render()
 {
+	REVCS_PHASE(AutoDraw);
 	CVehicleModelInfo *mi = (CVehicleModelInfo*)CModelInfo::GetModelInfo(CEntity::GetModelIndex());
 
 	m_nSetPieceExtendedRangeTime = CTimer::GetTimeInMilliseconds() + 3000;

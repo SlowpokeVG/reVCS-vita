@@ -4,6 +4,7 @@
 #include "font5x7.hpp"
 #include "paths.h"
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -26,7 +27,7 @@ constexpr Row core[] = {
 	{&Options::direct, "direct", "VCS_GL_DIRECT", "DIRECT GL", "TURN OFF TO TEST THE STANDARD GL DRAW PATH"},
 	{&Options::timing, "timing", "VCS_FPS_FIX", "FPS FIX", "KEEP GAME TIME IN SYNC WHEN FRAME RATE CHANGES"},
 	{&Options::city, "city", "VCS_TRACE_CITY", "CITY BATCHING", "GROUP CITY MESHES TO REDUCE DRAW CALLS"},
-	{&Options::overlay, "overlay", "VCS_FPS", "OVERLAY", "SHOW FPS, FRAME NUMBER, TIME AND TOUCH MARKS"},
+	{&Options::overlay, "overlay", "VCS_FPS", "OVERLAY", "START WITH HUD / CENTER NEXT / LOWER CENTER HIDE"},
 	{&Options::scriptArgs, "scriptArgs", nullptr, "SCRIPT ARGUMENTS", "READ SIMPLE SCRIPT VARIABLES DIRECTLY. TEST MISSIONS"},
 	{&Options::sample, "sample", "VCS_TRACE_SAMPLE", "CPU SAMPLING", "SAMPLE GAME PHASES TO LOCATE CPU HOT SPOTS"},
 };
@@ -69,6 +70,39 @@ constexpr Section sections[] = {
 constexpr unsigned testsPage = sizeof(sections) / sizeof(sections[0]);
 constexpr unsigned sectionsCount = testsPage + 1;
 constexpr char path[] = REVCS_ROOT "/launch.txt";
+constexpr char pointPath[] = REVCS_ROOT "/last-mark.bin";
+
+struct Point {
+	unsigned version;
+	float x, y, z;
+	int heading;
+	bool valid() const
+	{
+		// Same XY limits as CWorld::IsInWorld. Exclude script Z sentinels,
+		// infinities and NaNs before the coordinates reach streaming.
+		return version == 1 && x > -2400 && x < 1600 && y > -2000 && y < 2000 &&
+		       z > -100 && z < 1000 && heading >= 0 && heading < 360;
+	}
+};
+static_assert(sizeof(Point) == 20);
+
+// Single game producer, single worker consumer. They exchange their own
+// slot with a third one. Rapid marks replace the pending point without
+// waiting for a write or modifying the worker's copy.
+Point points[3];
+constexpr unsigned dirtyPoint = 4;
+std::atomic<unsigned> sharedSlot{0};
+
+void loadPoint()
+{
+	lastMark = places[LastMark];
+	FILE *f = fopen(pointPath, "rb");
+	if(!f) return;
+	Point p;
+	if(fread(&p, sizeof(p), 1, f) == 1 && fgetc(f) == EOF && !ferror(f) && p.valid())
+		lastMark = {lastMark.key, lastMark.label, p.x, p.y, p.z, p.heading};
+	fclose(f);
+}
 
 template<class T, unsigned N>
 void readChoice(unsigned char &index, const T (&items)[N], const char *value)
@@ -92,6 +126,7 @@ void changeTest(TestSetup &t, unsigned row, bool left)
 		// A weather preset with no explicit place starts at Little Haiti.
 		if(t.preset && !t.place) t.place = Haiti;
 		cycle(t.place, places, t.preset ? 1 : 0);
+		if(t.place == LastMark && lastMark.heading < 0) cycle(t.place, places, t.preset ? 1 : 0);
 		break;
 	case HeadingRow: if(t.active()) cycle(t.heading, directions); break;
 	case TriggerRow: if(t.active()) cycle(t.trigger, triggers); break;
@@ -117,6 +152,7 @@ void toggle(Options &options, const Row &row)
 
 void load(Options &options)
 {
+	loadPoint();
 	// An existing choice takes precedence for that row only. Missing or
 	// malformed rows retain the env.txt value or the caller's default.
 	for(auto &row : core) if(row.variable)
@@ -139,6 +175,7 @@ void load(Options &options)
 			if(!strcmp(line, row.key)) options.*row.field = (*value == '1');
 	}
 	fclose(f);
+	if(options.test.place == LastMark && lastMark.heading < 0) options.test = {};
 	normalize(options);
 }
 
@@ -186,8 +223,11 @@ struct Canvas {
 		const auto &preset = presets[t.preset];
 		const auto &place = t.destination();
 		const bool active = t.active();
-		const char *direction = t.degrees() == 135 ? "PSP / 135 DEG" :
-		                        t.degrees() == 0 ? "PSP / 0 DEG" : "PSP / KEEP";
+		char direction[24] = "PSP / KEEP";
+		if(t.degrees() >= 0)
+			snprintf(direction, sizeof(direction), "%s / %d DEG", t.marked() ? "MARK" : "PSP", t.degrees());
+		char coords[64];
+		if(t.marked()) snprintf(coords, sizeof(coords), "X %.2f  Y %.2f  Z %.2f / NEW GAME", place.x, place.y, place.z);
 		const char *inactive = "SELECT A PLACE OR PRESET FIRST";
 		auto row = [&](unsigned i, const char *name, const char *value, const char *hint, bool editable){
 			const int y = 110 + i * 73;
@@ -203,9 +243,11 @@ struct Canvas {
 		row(PresetRow, "PRESET", preset.label, preset.hint, true);
 		row(PlaceRow, "START AT", place.label, preset.fixedPlace ?
 		    "FIXED BY EXPLOSION COORDINATES / CHANGE PRESET TO UNLOCK" :
+		    t.marked() ? coords :
 		    active ? "NEW GAME / SKIP INTRO / KEEP SAVE FILES" : "NORMAL START / LOAD MOST RECENT SAVE IF AVAILABLE",
 		    !preset.fixedPlace);
 		row(HeadingRow, "HEADING", !active ? "-" : t.heading ? directions[t.heading].label : direction,
+		    t.marked() ? "SAVED HEADING OR A FIXED TURN IN STEPS OF 45 DEGREES" :
 		    active ? "PSP DEFAULT OR A FIXED TURN IN STEPS OF 45 DEGREES" : inactive, active);
 		row(TriggerRow, "START TEST", active ? triggers[t.trigger].label : "-",
 		    active ? triggers[t.trigger].hint : inactive, active);
@@ -264,7 +306,7 @@ struct Canvas {
 			snprintf(status, sizeof(status), "%s / %s / %s / %s", t.destination().label, angle,
 			         t.preset ? presets[t.preset].label : "NO EFFECTS", triggers[t.trigger].label);
 			text(44, 447, status, mint);
-		}else text(44, 447, "TAP CENTER IN GAME TO MARK / OPEN TESTS FOR TELEPORT AND PRESETS", dim);
+		}else text(44, 447, "TAP CENTER TO CYCLE HUD / SELECT+R SAVES AN OUTDOOR MARK FOR TESTS", dim);
 		rect(44, 476, 872, 2, highlight);
 		text(44, 503, "UP/DOWN", amber);
 		text(140, 503, "MOVE", white);
@@ -374,6 +416,28 @@ bool show(Options &options)
 }
 
 } // namespace
+
+void queuePoint(float x, float y, float z, int heading)
+{
+	static unsigned slot = 1;
+	const Point p{1, x, y, z, heading};
+	if(!p.valid()) return;
+	points[slot] = p;
+	slot = sharedSlot.exchange(slot | dirtyPoint) & ~dirtyPoint;
+}
+
+void flushPoint()
+{
+	static unsigned slot = 2;
+	if(!(sharedSlot.load() & dirtyPoint)) return;
+	slot = sharedSlot.exchange(slot) & ~dirtyPoint;
+	FILE *f = fopen(pointPath, "wb");
+	if(f){
+		const bool ok = fwrite(&points[slot], sizeof(Point), 1, f) == 1;
+		if(fclose(f) == 0 && ok) return;
+	}
+	fprintf(stderr, "trace: could not save %s\n", pointPath);
+}
 
 int describeOptions(char *out, unsigned capacity, const Options &options)
 {

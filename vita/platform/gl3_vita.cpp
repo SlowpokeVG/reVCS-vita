@@ -297,10 +297,12 @@ rasterLock(Raster *raster, int32 level, int32 mode)
 	return raster->pixels;
 }
 
+static Raster *gFPSAtlas;
+
 void
 rasterUnlock(Raster *raster, int32 level)
 {
-	REVCS_PHASE(Texture);
+	revcs::trace::Scope phase(raster == gFPSAtlas ? revcs::trace::TraceHUD : revcs::trace::Texture);
 	Gl3Raster *n = GETGL3RASTEREXT(raster);
 	if(raster->privateFlags & Raster::LOCKWRITE && level == 0 && n->texid && raster->pixels){	// the smaller levels: made by vitaGL out of this one
 		BindForChange(n->texid);
@@ -514,14 +516,17 @@ SetPointers(const AttribDesc *a, int32 num, const uint8 *base, uint32 wanted)
 }
 
 static bool
-Ready()	// everything but the vertices
+Ready(bool countDraw = true)	// everything but the vertices
 {
 	if(currentShader == nil) return false;
 	ApplyStates();
 	ApplyTexture(0);
 	if(currentShader->vk->second) ApplyTexture(1);
 	FlushTo(currentShader, gVita.targetNow == 0 ? 1.0f : -1.0f);	// the first line of a texture is at v = 0, that of the screen at the top
-	gVita.draws++;
+	if(countDraw){
+		gVita.draws++;
+		gVita.screenDraws += gVita.targetNow == 0;
+	}
 	return true;
 }
 
@@ -618,36 +623,38 @@ drawInstIndexedBy(InstanceDataHeader *header, InstanceDataHeader *indices, uint3
 	DrawMesh(header, indices->ibo, GL_TRIANGLES, first * 2, num);
 }
 
-void
-im2DRenderIndexedPrimitiveCustom(PrimitiveType type, AttribDesc *attribs, int32 numAttribs, void *vertices, int32 numVertices, void *indices, int32 numIndices)
+static void
+DrawImmediate(Shader *shader, PrimitiveType type, AttribDesc *attribs, int32 numAttribs,
+              void *vertices, void *indices, int32 numIndices, bool gameDraw)
 {
 	static const GLenum modes[] = { GL_TRIANGLES, GL_LINES, GL_LINE_STRIP, GL_TRIANGLES, GL_TRIANGLE_STRIP, GL_TRIANGLE_FAN };	// PRIMTYPE...
-	if(im2dOverrideShader == nil || numIndices <= 0) return;
-	REVCS_PHASE(Submit);
-	im2dOverrideShader->use();
-	if(!Ready()) return;
+	shader->use();
+	if(!Ready(gameDraw)) return;
 	glBindBuffer(GL_ARRAY_BUFFER, 0);
 	glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
 	SetPointers(attribs, numAttribs, (const uint8*)vertices, currentShader->vk->attributes);
 	gInput = nil;
 	glDrawElements(type <= PRIMTYPETRIFAN ? modes[type] : GL_TRIANGLES, numIndices, GL_UNSIGNED_SHORT, indices);
-	gVita.indices += numIndices;
+	if(gameDraw) gVita.indices += numIndices;
+}
+
+void
+im2DRenderIndexedPrimitiveCustom(PrimitiveType type, AttribDesc *attribs, int32 numAttribs, void *vertices, int32 numVertices, void *indices, int32 numIndices)
+{
+	if(im2dOverrideShader == nil || numIndices <= 0) return;
+	REVCS_PHASE(Submit);
+	DrawImmediate(im2dOverrideShader, type, attribs, numAttribs, vertices, indices, numIndices, true);
 }
 
 // Called immediately after DrawCopy on the screen. Reuse its shader, u_copy
 // and depth/blend state, and go through the same raster and attribute caches.
-static Raster *gFPSAtlas;
-
 void
 VitaDrawFPS(Shader *copyShader)
 {
 	namespace fps = revcs::fps;
-	static const bool enabled = []{
-		const char *setting = getenv("VCS_FPS");
-		return !setting || strcmp(setting, "0") != 0;
-	}();
-	if(!enabled) return;
-
+	if(!revcs::trace::hudVisible()) return;
+	REVCS_PHASE(TraceHUD);
+	const auto now = sceKernelGetProcessTimeWide();
 	if(!gFPSAtlas){
 		gFPSAtlas = Raster::create(fps::width, fps::height, 32, Raster::TEXTURE | Raster::C8888);
 		if(!gFPSAtlas) return;
@@ -661,29 +668,18 @@ VitaDrawFPS(Shader *copyShader)
 		gFPSAtlas->unlock(0);
 	}
 
-	static fps::Counter counter;
-	char text[72];
-	const auto now = sceKernelGetProcessTimeWide();
-	const int length = revcs::trace::overlay(text, sizeof(text), counter.present(now), now);
-	if(length <= 0 || length >= (int)sizeof(text)) return;
-	fps::Vertex vertices[4 * sizeof(text)];
-	uint16 indices[6 * sizeof(text)];
-	for(int i = 0; i < length; ++i){
-		fps::quad(vertices + 4*i, text[i], i, SCREEN_WIDTH, SCREEN_HEIGHT);
-		static const uint16 order[] = {0, 1, 2, 2, 1, 3};
-		for(int j = 0; j < 6; ++j) indices[6*i+j] = 4*i + order[j];
-	}
-
+	auto &batch = revcs::trace::overlay(now);
+	// The diagnostic pass must not change the game's submit samples or
+	// draw/element statistics. Use the final blit's already active shader.
 	void *source = GetRenderStatePtr(TEXTURERASTER);
 	const uint32 filter = GetRenderState(TEXTUREFILTER);
 	SetRenderStatePtr(TEXTURERASTER, gFPSAtlas);
 	SetRenderState(TEXTUREFILTER, Texture::NEAREST);
 	AttribDesc a = {0, ATTRIBTYPE_FLOAT, 0, 4, sizeof(fps::Vertex), 0};
-	im2dOverrideShader = copyShader;
-	im2DRenderIndexedPrimitiveCustom(PRIMTYPETRILIST, &a, 1, vertices, 4 * length, indices, 6 * length);
-	im2dOverrideShader = nil;
+	DrawImmediate(copyShader, PRIMTYPETRILIST, &a, 1, batch.vertices, batch.indices, 6*batch.count, false);
 	SetRenderStatePtr(TEXTURERASTER, source);
 	SetRenderState(TEXTUREFILTER, filter);
+	revcs::trace::hudCost(sceKernelGetProcessTimeWide() - now);
 }
 
 static GLuint

@@ -82,7 +82,7 @@ static void Materialize(RslTAnimTree *tree)
 	if(!s->pending) return;
 	s->pending = false;
 	if(!s->matches(tree)) return;
-	REVCS_PHASE(Animation);
+	REVCS_PHASE(Bones);
 	const Pose &pose = poses[s - slots];
 	const RslMatrix *stack[MAX_NODES], *parent = &pose.root;
 	int depth = 0;
@@ -190,7 +190,7 @@ RslTAnimIDGetIndex(RslTAnimTree *tree, int32 id)
 int32
 RslTAnimTreeUpdateMatrices(RslTAnimTree *tree)
 {
-	REVCS_PHASE(Animation);
+	REVCS_PHASE(Matrices);
 	RslMatrix *stack[32];
 	RslMatrix **sp = &stack[1];
 	RslMatrix root, m;

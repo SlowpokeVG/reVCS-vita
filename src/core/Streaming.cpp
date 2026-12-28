@@ -1,5 +1,6 @@
 // CStreaming
 #include "stl.h"
+#include "../skel/phase.h"
 #include "streaming.h"
 #include "vcsmodels.h"
 #include "world.h"
@@ -464,6 +465,7 @@ void CStreamingData::LoadBigBuildingsWhenNeeded()
 
 void CStreamingData::UpdateZoneModels()
 {
+	REVCS_PHASE(ZoneModels);
 	// wait a few frames after the world stream was busy
 	if(!cWorldStream::Instance()->IsStreamingComplete())
 		gTimeToStreamZoneModels = 3;
@@ -481,6 +483,7 @@ void CStreamingData::UpdateZoneModels()
 
 void CStreamingData::UpdateCollision()
 {
+	REVCS_PHASE(ColStream);
 	if(CCutsceneMgr::GetProcessing())
 		return;
 
@@ -493,6 +496,7 @@ void CStreamingData::UpdateCollision()
 
 bool CStreamingData::ProcessRequests(bool wait, bool priority)
 {
+	REVCS_PHASE(Requests);
 	int32 ids[64];
 	int32 flags[64];
 	int32 result;
@@ -554,6 +558,7 @@ bool CStreamingData::ProcessRequests(bool wait, bool priority)
 
 bool CStreamingData::ConvertBuffer(int32 id, uint8 *buf)
 {
+	REVCS_PHASE(Convert);
 	CStreamingInfo *info = GetInfo(id);
 	int32 size = info->GetCdSize() * CDSTREAM_SECTOR_SIZE;
 	bool success;
@@ -980,6 +985,7 @@ void CStreamingData::LoadSceneCollision(const CVector &pos)
 
 void CStreamingData::LoadScene(const CVector &pos)
 {
+	REVCS_PHASE(SceneLoad);
 	eLevelName level = gpTheZones->GetLevelFromPosition(&pos);
 	if(level == LEVEL_GENERIC)
 		level = CGame::currLevel;

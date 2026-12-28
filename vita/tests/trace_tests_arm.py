@@ -25,6 +25,8 @@ def check(elf):
     game_ms = sym['_ZN6CTimer22m_snTimeInMillisecondsE']
     area = sym['_ZN5CGame8currAreaE']
     log, events, positions, blasts, hours = [], [], [], [], []
+    marks, absolute_z = [], []
+    ped = player
     fade = 0
     loaded = True
 
@@ -64,10 +66,17 @@ def check(elf):
         assert cause == extra == 0 and m.read(car + 0x267, 'B') & 0x40
         blasts.append((car, m.read(game_ms)))
 
+    def teleport(script, character, name, absolute):
+        assert character == player and not script
+        absolute_z.append(absolute)
+        log.append(floats(3))
+
     hook('Game_printf', 0, lambda: 0)
     hook('puts', 0, lambda: 0)
     hook('sceClibMemset', 3, lambda d, v, n: cpu.mem_write(d, bytes([v & 255])*n) or d)
-    hook('_Z13FindPlayerPedv', 0, lambda: player)
+    hook('_Z13FindPlayerPedv', 0, lambda: ped)
+    hook('_Z16FindPlayerEntityv', 0, lambda: ped)
+    hook('_ZN5revcs5trace10queuePointEfffi', 1, lambda h: marks.append((*floats(3), h)))
     hook('_ZN4CPed9InVehicleEv', 0, lambda: 0)
     hook('_ZN7CCamera19GetScreenFadeStatusEv', 0, lambda: fade)
     hook('_ZN7CCamera4FadeEfs', 2, camera_fade)
@@ -76,7 +85,7 @@ def check(elf):
     hook('_ZN10CStreaming18LoadSceneCollisionERK7CVector', 1, lambda p: log.append('scene'))
     hook('_ZN9CColStore13LoadCollisionERK7CVector10eLevelName', 1, lambda p: log.append('collision'))
     hook('_ZN6CWorld19FindGroundZForCoordEff', 0, ground)
-    hook('_Z18SetCharCoordinatesP14CRunningScriptP4CPedfffPKcb', 0, lambda: log.append(floats(3)))
+    hook('_Z18SetCharCoordinatesP14CRunningScriptP4CPedfffPKcb', 4, teleport)
     hook('_ZN10CPlaceable10SetHeadingEf', 0, lambda: log.append(round(math.degrees(floats(1)[0]))))
     hook('_ZN7CCamera48SetCameraDirectlyBehindForFollowPed_CamOnAStringEv', 0, lambda: log.append('behind'))
     hook('_ZN7CCamera18RestoreWithJumpCutEv', 0, lambda: log.append('jump'))
@@ -114,6 +123,40 @@ def check(elf):
     start()
     advance(901, 30000)
     assert not log and not events and not status() and not call('9testIntroEv')
+    assert not call('9testTouchEv')
+    # Input requests a capture, never dereferences the player itself. Ignore
+    # a missing player, interiors, scripted sequences, fades and restarts.
+    pad = sym['Pads']
+    ped = 0
+    call('9savePointEv')
+    advance(901, 30000)
+    ped = player
+    m.put(area, 'I', 2)
+    call('9savePointEv')
+    advance(902, 30030)
+    m.put(area, 'I', 0)
+    m.put(pad + 0x96, 'H', 0x20)
+    call('9savePointEv')
+    advance(903, 30060)
+    m.put(pad + 0x96, 'H', 0)
+    fade = 2
+    call('9savePointEv')
+    advance(904, 30090)
+    fade = 0
+    call('9savePointEv')
+    call('10cancelTestEv')
+    advance(905, 30120)
+    m.put(player + 0x14, 'ff', 1., 0.)  # forward vector, -90 degrees
+    m.put(player + 0x34, 'fff', -720.25, 22.5, 14.75)
+    call('9savePointEv')
+    assert not marks
+    advance(906, 30150)
+    advance(907, 30180)
+    assert marks == [(-720.25, 22.5, 14.75, 270)]
+    m.put(sym['_ZN5revcs5trace8lastMarkE'] + 8, 'fffi', *marks[0])
+    start(place=18)
+    arrive()
+    assert log[-5:-3] == [marks[0][:3], 270] and absolute_z.pop() == 1
     start(1)
     # Ignore area 0 at startup, and a short window during a cutscene.
     for i in range(40):
@@ -121,7 +164,6 @@ def check(elf):
     assert not log
     # The scripted truck ride can be in area 0 with no active cutscene.
     # Keep the pulse on a rising edge and never advance during this segment.
-    pad = sym['Pads']
     m.put(pad + 0x96, 'H', 0x20)
     for ms in (1000, 1149, 1150, 1999, 2000):
         m.put(pad + 0x2a, 'H', 0)
@@ -140,6 +182,7 @@ def check(elf):
                    135, 'behind', 'jump', 'in'], log
     advance(899, 29967)
     assert m.read(weather, 'h') == -1 and status() == b'WAIT'
+    assert not call('9testTouchEv')
     advance(900, 30000)
     assert m.read(weather, 'h') == 2 and status() == b'TEST'
     advance(901, 49999)
@@ -150,7 +193,7 @@ def check(elf):
     # All PSP menu points and five additional outdoor test points.
     for i in range(1, 18):
         start(place=i, heading=7, trigger=4)
-        call('9testTouchEv')  # before arrival
+        assert not call('9testTouchEv')  # before arrival
         arrive()
         assert log[-4] == 270 and status() == b'READY'
         assert ('ground' in log) == (i in (8, 9, 10, 13, 15))
@@ -158,7 +201,7 @@ def check(elf):
             assert log[-5] == (-1038.13, -288.0, 9.5)
         advance(901, 30000)
         assert len(events) == 1
-        call('9testTouchEv')
+        assert call('9testTouchEv') and not call('9testTouchEv')
         advance(902, 30100)
         assert events[-1] == (2, 902, 30100)
         call('10cancelTestEv')
@@ -208,7 +251,8 @@ def check(elf):
             call('10cancelTestEv')
         advance(1080, 36000)
         assert status() == b'STOP' and not blasts and events[-1][0] == 7
-    print('ARM presets: intro, 17 destinations, headings, frame 900, delays, touch, weather, cars and cancellation OK')
+    assert not any(absolute_z)
+    print('ARM presets: intro, 17 destinations, last mark, headings, frame 900, delays, touch, weather, cars and cancellation OK')
 
 
 if __name__ == '__main__':

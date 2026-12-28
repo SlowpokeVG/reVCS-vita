@@ -8,9 +8,9 @@ here = Path(__file__).resolve().parent
 root = here.parents[1]
 src = root / 'src'
 with tempfile.TemporaryDirectory() as tmp:
-    for target in ('trace_menu', 'trace_sprites', 'trace_city'):
+    for target in ('trace_menu', 'trace_hud', 'trace_sprites', 'trace_city'):
         exe = Path(tmp) / target
-        flags = ['g++', '-std=gnu++17', '-O2', '-DREVCS_TRACE', '-Ivita/platform', '-iquote', src / 'rw']
+        flags = ['g++', '-std=gnu++17', '-O2', '-DREVCS_TRACE', '-Ivita/platform', '-iquote', src / 'skel', '-iquote', src / 'rw']
         if target == 'trace_city':
             flags.extend([
                 '-fpermissive', '-ffunction-sections', '-fdata-sections', '-Wl,--gc-sections',

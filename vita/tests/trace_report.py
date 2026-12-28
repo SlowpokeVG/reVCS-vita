@@ -64,6 +64,23 @@ with tempfile.TemporaryDirectory() as tmp:
                  'peak heap KiB 50000', 'unknown #42', 'lazyBones 6  drawTimers 97', 'glIssue 2.50', 'mark 2 at 0.130 s'):
         assert line in text, text
 
+    # HUD counters are not experiment hits or mesh timers. Keep wall time
+    # raw, normalize only the phase ranking, including the all-HUD case.
+    hud = folder / 'hud.bin'
+    hud.write_bytes(capture(25000).replace(
+        b'ReplayDraw\n', b'ReplayDraw,TraceHUD\n').replace(
+        b'glIssueUs\n', b'glIssueUs,hudUs,hudPage\n').replace(
+        struct.pack('<IQIII', 5, 22000, 2, 55, 1500),
+        struct.pack('<IQ5I', 5, 22000, 2, 55, 1500, 87, 2)).replace(
+        struct.pack('<IQIII', 5, 200000, 4, 42, 1000),
+        struct.pack('<IQ5I', 5, 200000, 4, 42, 1000, 121, 2)).replace(
+        struct.pack('<IQI', 2, 130000, 42), struct.pack('<IQI', 2, 130000, 3)))
+    out = invoke(hud)
+    assert 'TraceHUD graph: 2 draws, CPU wall us/draw avg 104.0  peak 121' in out
+    assert 'excluded from ranking: 1 samples (20.00% of all)' in out
+    assert '50.00%        2  ReplayDraw' in out and 'hudPage' not in out, out
+    assert 'excluded from ranking: 1 samples (100.00% of all)' in invoke(hud, '--from', '0.12')
+
     text = invoke(a, '--between', '1', '2', '--compare', b, '--frames')
     for line in ('FPS 40.00   TPS 20.00', 'FPS 50.00   TPS 25.00',
                  'FPS +10.00  TPS +5.00', 'lazyBones 2  drawTimers 55', 'glIssue 1.50', 'p95 -5.00', '66.67%', '500.00 Hz, longest gap 2.00 ms', 'ReplayDraw', 'all presents'):
@@ -72,7 +89,7 @@ with tempfile.TemporaryDirectory() as tmp:
     text = invoke(a, '--from', '0.05', '--to', '0.1', '--window', '0.025')
     assert text.count('presents 1, timed 1') == 2 and 'TPS 0.00' in text and 'TPS 40.00' in text
     assert 'FPS n/a   TPS n/a' in invoke(a, '--to', '0.001')
-    assert 'missing touch mark' in invoke(a, '--between', '1', '9', ok=False)
+    assert 'missing manual mark' in invoke(a, '--between', '1', '9', ok=False)
     assert '--window must' in invoke(a, '--window', '0', ok=False)
     assert 'empty or reversed' in invoke(a, '--from', '2', '--to', '1', ok=False)
 
@@ -97,4 +114,4 @@ with tempfile.TemporaryDirectory() as tmp:
     b.write_bytes(b'REVCS_TRACE 2\n')
     assert 'version 1' in invoke(b, ok=False)
 
-print('Trace report: frame/tick rates, gaps, phase shares, CPU counters, touch marks, test windows, A/B and truncated files OK')
+print('Trace report: frame/tick rates, gaps, phase shares, CPU counters, manual marks, test windows, A/B and truncated files OK')

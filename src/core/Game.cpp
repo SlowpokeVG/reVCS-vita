@@ -505,8 +505,10 @@ CGame::Process()
 	CPad::DoCheats();
 	if(!gbClockStopped)
 		CClock::Update();
-	if(!gbGameRestarted)
+	if(!gbGameRestarted){
+		REVCS_PHASE(Weather);
 		CWeather::Update();
+	}
 	REVCS_PHASE_SET(Scripts);
 	CTheScripts::Process();
 #ifdef REVCS_TRACE
@@ -525,8 +527,9 @@ CGame::Process()
 		CGlass::Update();
 	}
 	CEventList::Update();
-	REVCS_PHASE_SET(Effects);
+	REVCS_PHASE_SET(ParticleSim);
 	CParticle::Update();
+	REVCS_PHASE_SET(Effects);
 	gFireManager.Update();
 	if(!gbGameRestarted){
 		REVCS_PHASE(Population);
@@ -567,7 +570,7 @@ CGame::Process()
 		CShadows::UpdatePermanentShadows();
 		gPhoneInfo.Update();
 	}
-	REVCS_PHASE_SET(Population);
+	REVCS_PHASE_SET(Traffic);
 	CCarCtrl::GenerateRandomCars();
 	CRoadBlocks::GenerateRoadBlocks();
 	CCarCtrl::RemoveDistantCars();

@@ -1,7 +1,7 @@
 # reVCS-vita TRACE
 
 This branch builds a separate diagnostic app, `REVCS0002`. Use
-[the capture guide](vita/TRACE.md) for the startup menu, touch marks,
+[the capture guide](vita/TRACE.md) for the startup menu, HUD pages, SELECT + R marks,
 test routes and the PC report. The regular port stays on [main](https://github.com/SlowpokeVG/reVCS-vita/tree/main).
 
 Experimental PlayStation Vita port of [Polarrrris/reVCS](https://github.com/Polarrrris/reVCS),

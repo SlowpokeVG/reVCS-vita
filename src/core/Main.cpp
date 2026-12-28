@@ -874,8 +874,10 @@ bool GameCoreTick()
 			if(DisplayListHasRoom())
 				RenderEffects();
 			RenderDebugShit();
-			if(DisplayListHasRoom())
+			if(DisplayListHasRoom()){
+				REVCS_PHASE(MotionBlur);
 				TheCamera.RenderMotionBlur();
+			}
 			REVCS_PHASE_SET(Hud);
 			Render2dStuff();
 		}else{
@@ -976,20 +978,25 @@ void RenderDebugShit() {}
 void RenderEffects()
 {
 	REVCS_TIME(Effects);
+	REVCS_PHASE(Effects);
 	if(!DisplayListHasRoom())
 		return;
 	CGlass::Render();
 	if(!DisplayListHasRoom())
 		return;
+	REVCS_PHASE_SET(StaticShad);
 	CShadows::RenderStaticShadows();
 	if(!DisplayListHasRoom())
 		return;
+	REVCS_PHASE_SET(Effects);
 	unk_2C9700();
 	if(!DisplayListHasRoom())
 		return;
+	REVCS_PHASE_SET(StoredShad);
 	CShadows::RenderStoredShadows();
 	if(!DisplayListHasRoom())
 		return;
+	REVCS_PHASE_SET(Effects);
 	CSkidmarks::Render();
 	if(!DisplayListHasRoom())
 		return;
@@ -997,15 +1004,18 @@ void RenderEffects()
 	if(!DisplayListHasRoom())
 		return;
 	DefinedState();
+	REVCS_PHASE_SET(VehDraw);
 	CRenderer::RenderVehicles();
 	if(!DisplayListHasRoom())
 		return;
 	if(!DisplayListHasRoom())
 		return;
+	REVCS_PHASE_SET(City);
 	cWorldStream::Instance()->Render(2);
 	CMattRenderer::Instance()->ResetRenderStates();
 	if(!DisplayListHasRoom())
 		return;
+	REVCS_PHASE_SET(AlphaDraw);
 	CRenderer::RenderAlphaEntities();
 	DefinedState();
 	PS2AlphaFunc(7, 240, 255, true);
@@ -1016,7 +1026,9 @@ void RenderEffects()
 	DefinedState();
 	if(!DisplayListHasRoom())
 		return;
+	REVCS_PHASE_SET(Rain);
 	CWeather::RenderRainStreaks();
+	REVCS_PHASE_SET(Effects);
 	CCoronas::RenderSunReflection();
 	gbLighting = false;
 	if(!DisplayListHasRoom())
@@ -1031,18 +1043,23 @@ void RenderEffects()
 	CRopes::Render();
 	if(!DisplayListHasRoom())
 		return;
+	REVCS_PHASE_SET(Coronas);
 	CCoronas::Render();
 	if(!DisplayListHasRoom())
 		return;
+	REVCS_PHASE_SET(ParticleDraw);
 	CParticle::Render();
 	if(!DisplayListHasRoom())
 		return;
+	REVCS_PHASE_SET(Effects);
 	CWeaponEffects::RenderAll();
 	if(!DisplayListHasRoom())
 		return;
+	REVCS_PHASE_SET(Fog);
 	CPointLights::RenderFogEffect();
 	if(!DisplayListHasRoom())
 		return;
+	REVCS_PHASE_SET(Effects);
 	CMovingThings::Render();
 	if(!DisplayListHasRoom())
 		return;

@@ -100,7 +100,7 @@ class Capture:
     def describe(self, label):
         print(f'{label}  {self.path}')
         for key, value in self.header.items():
-            if key not in ('phases', 'metrics'):
+            if key not in ('phases', 'metrics', 'functions'):
                 print(f'  {key}  {value}')
         drops = self.system[-1].drops if self.system else 'n/a'
         gaps = sum((b.picture - a.picture - 1) & NA for a, b in zip(self.frames, self.frames[1:]))
@@ -124,7 +124,7 @@ class Capture:
             marks = {m.number: m.us for m in self.marks}
             for n in args.between:
                 if n not in marks:
-                    raise ValueError(f'{self.path}: missing touch mark {n}')
+                    raise ValueError(f'{self.path}: missing manual mark {n}')
             start, stop = (marks[n] for n in args.between)
         end = max((t[-1] + 1 for t in self.times.values() if t), default=0)
         if start >= end or (stop is not None and stop <= start):
@@ -217,13 +217,24 @@ def report(run, label, start, stop, verbose):
         for row in run.counters[a:b]:
             for name, n in zip(run.metrics, row):
                 totals[name] += n
-        counts = [f'{k} {v}' for k, v in totals.items() if not k.endswith('Us')
+        counts = [f'{k} {v}' for k, v in totals.items() if k != 'hudPage' and not k.endswith('Us')
                   and (v or k + ':1' in enabled)]
         if counts:
             print('  experiment hits   ' + '  '.join(counts))
         if totals.get('drawTimers'):
             print('  mesh submission totals (ms)   ' + '  '.join(
-                f'{k[:-2]} {v/1000:.2f}' for k, v in totals.items() if k.endswith('Us')))
+                f'{k[:-2]} {v/1000:.2f}' for k, v in totals.items() if k != 'hudUs' and k.endswith('Us')))
+        if 'hudPage' in totals and 'hudUs' in totals:
+            page, cost = run.metrics.index('hudPage'), run.metrics.index('hudUs')
+            pages = ('hidden', 'compact', 'graph', 'cpu', 'gpu', 'memory', 'hot', 'world')
+            groups = {}
+            for row in run.counters[a:b]:
+                if row[page]:
+                    groups.setdefault(row[page], []).append(row[cost])
+            for key, costs in sorted(groups.items()):
+                name = pages[key] if key < len(pages) else str(key)
+                print(f'  TraceHUD {name}: {len(costs)} draws, CPU wall us/draw '
+                      f'avg {sum(costs)/len(costs):.1f}  peak {max(costs)}')
     i, j = run.bounds(SAMPLE, start, stop)
     if i < j:
         times = run.times[SAMPLE]
@@ -231,9 +242,16 @@ def report(run, label, start, stop, verbose):
         gap = max((times[k] - times[k-1] for k in range(i+1, j)), default=0)
         print(f'  sampled main-thread wall time including waits ({j-i} samples, '
               f'{value(rate)} Hz, longest gap {gap/1000:.2f} ms)')
-        for phase, count in Counter(run.samples[i:j]).most_common():
+        counts = Counter(run.samples[i:j])
+        overhead = counts.pop(run.phases.index('TraceHUD'), 0) if 'TraceHUD' in run.phases else 0
+        if overhead:
+            print(f'    TraceHUD excluded from ranking: {overhead} samples ({100*overhead/(j-i):.2f}% of all)')
+        functions = run.header.get('functions', '').split('|')
+        for phase, count in counts.most_common():
             name = run.phases[phase] if phase < len(run.phases) else f'unknown #{phase}'
-            print(f'    {100*count/(j-i):6.2f}%  {count:7d}  {name}')
+            if phase < len(functions) and functions[phase] and functions[phase] != name:
+                name += '  /  ' + functions[phase]
+            print(f'    {100*count/(j-i-overhead):6.2f}%  {count:7d}  {name}')
     return stats
 
 
@@ -251,7 +269,7 @@ def main():
     parser.add_argument('--from', dest='start', type=seconds, metavar='S', help='include times from S seconds')
     parser.add_argument('--to', dest='stop', type=seconds, metavar='S', help='exclude times at or after S seconds')
     parser.add_argument('--between', nargs=2, type=int, metavar=('M', 'N'),
-                        help='use touch marks [M,N) in each capture instead of --from/--to')
+                        help='use manual marks [M,N) in each capture instead of --from/--to')
     parser.add_argument('--test', action='store_true', help='select the automatic test interval in each run')
     parser.add_argument('--window', type=seconds, metavar='S', help='report every S seconds')
     parser.add_argument('--frames', action='store_true', help='print every present instead of the slowest five')

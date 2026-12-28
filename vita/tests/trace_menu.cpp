@@ -65,7 +65,7 @@ static int sceCtrlPeekBufferPositive(int, SceCtrlData *pad, int)
 	return 1;
 }
 
-#define REVCS_VITA_VERSION "0.11-trace"
+#define REVCS_VITA_VERSION "0.12-trace"
 #include "../platform/trace_menu.cpp"
 
 int main()
@@ -177,12 +177,46 @@ int main()
 	launchMenu(current);
 	assert(!current.test.active() && !current.test.trigger && !current.test.heading);
 	TestSetup t;
-	for(auto &p : places){
+	for(unsigned i = 0; i < LastMark; ++i){
+		const auto &p = places[i];
 		assert(&t.destination() == &p && t.degrees() == p.heading);
 		assert(strlen(p.label) <= 22);
 		changeTest(t, PlaceRow, false);
 	}
 	assert(!t.active());
+	// Without a valid point LEFT skips LAST MARK. The worker coalesces
+	// rapid presses and doesn't change a destination mid-game.
+	changeTest(t, PlaceRow, true);
+	assert(t.place == LastMark - 1);
+	queuePoint(1, 2, 3, 4);
+	queuePoint(-710.25f, 26.5f, 11.75f, 297);
+	assert(!fs::exists(pointPath));
+	flushPoint();
+	assert(fs::file_size(pointPath) == 20 && lastMark.heading == -1);
+	input = {0, L, down, left, SCE_CTRL_START};
+	launchMenu(current);
+	assert(current.test.marked() && current.test.degrees() == 297);
+	assert(current.test.destination().x == -710.25f && lastMark.y == 26.5f && lastMark.z == 11.75f);
+	queuePoint(10, 20, 30, 12);
+	flushPoint();
+	assert(current.test.degrees() == 297);
+	input = {0, SCE_CTRL_START};
+	Options again;
+	launchMenu(again);
+	assert(again.test.marked() && again.test.degrees() == 12 && again.test.destination().x == 10);
+	changeTest(again.test, HeadingRow, false);
+	assert(again.test.degrees() == 0);
+	again.test.preset = 2;
+	assert(!again.test.marked() && &again.test.destination() == &places[Haiti]);
+	fs::resize_file(pointPath, 8);
+	input = {0, SCE_CTRL_START};
+	launchMenu(current);
+	assert(!current.test.active() && lastMark.heading == -1);
+	assert(!(Point{1, 1600, 2, 3, 90}.valid()));
+	assert(!(Point{1, 1, 2, -100, 90}.valid()));
+	assert(!(Point{1, 1, 2, 3, 360}.valid()));
+	assert(!(Point{1, 1, __builtin_nanf(""), 3, 90}.valid()));
+	t = {};
 	for(auto &preset : presets){
 		assert(&presets[t.preset] == &preset);
 		assert(strlen(preset.hint) <= 68 && strlen(preset.label) <= 22);

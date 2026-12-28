@@ -1,4 +1,5 @@
 #include "collision.h"
+#include "../skel/phase.h"
 // the VU0 part of CCollision: lines and spheres against triangles run as VU0 micro programs, started while the CPU unpacks the next triangle
 #include "surface.h"
 #include "vu0.h"
@@ -388,6 +389,7 @@ enum { MAX_COLLISION_POINTS = 32 };
 
 int32 CCollision::ProcessColModels(const CMatrix &matrixA, CColModel &modelA, const CMatrix &matrixB, CColModel &modelB, CColPoint *spherepoints, CColPoint *linepoints, float *linedists)
 {
+	REVCS_PHASE(ColModels);
 	CMatrix &matAB = *(CMatrix*)SPR(0x2020);
 	VuTriangle vutri;
 	int32 i, j, k;

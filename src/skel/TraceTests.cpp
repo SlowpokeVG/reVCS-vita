@@ -3,6 +3,7 @@
 #ifdef REVCS_TRACE
 #include "skel.h"
 #include "commands.h"
+#include "phase.h"
 #include "trace_game.h"
 #include "trace_tests.h"
 
@@ -16,7 +17,7 @@ struct Run {
 	TestSetup setup;
 	Step step = Step::Off;
 	unsigned freeFrames = 0, startMs = 0, fuseMs = 0;
-	bool sawIntro = false, tapped = false;
+	bool sawIntro = false, tapped = false, capture = false;
 	int cars[3] = {-1, -1, -1}; // generation-checked pool handles, never pointers across WAIT
 	unsigned nextCar = 0;
 };
@@ -35,7 +36,8 @@ void teleport(CPlayerPed *player)
 	CStreaming::LoadSceneCollision(CVector(p.x, p.y, p.z));
 	CTimer::Update();
 	CColStore::LoadCollision(CVector(p.x, p.y, p.z));
-	SetCharCoordinates(nil, player, p.x, p.y, GetGroundZ(p.x, p.y, p.z), "TRACE", false);
+	// A mark already contains the entity's centre, not a ground height.
+	SetCharCoordinates(nil, player, p.x, p.y, GetGroundZ(p.x, p.y, p.z), "TRACE", run.setup.marked());
 	const int heading = run.setup.degrees();
 	if(heading >= 0){
 		const float angle = DEGTORAD(float(heading));
@@ -115,8 +117,25 @@ bool scriptedIntro()
 bool freePlay(CPlayerPed *player)
 {
 	auto *cs = CCutsceneMgr::Instance();
-	return CGame::currArea == AREA_MAIN_MAP && !cs->IsRunning() && !cs->IsCutsceneProcessing() &&
-	       !scriptedIntro() && player && !player->DyingOrDead();
+	return CGame::currArea == AREA_MAIN_MAP && player && cs && !cs->IsRunning() && !cs->IsCutsceneProcessing() &&
+	       !scriptedIntro() && !player->DyingOrDead();
+}
+
+void capturePoint(unsigned frame)
+{
+	REVCS_PHASE(TraceHUD);
+	if(frame < 30 || !freePlay(FindPlayerPed()) || TheCamera.GetScreenFadeStatus() != FADE_0){
+		printf("trace: frame %u marker only, no outdoor player position\n", frame);
+		return;
+	}
+	// Use the vehicle's transform if seated, just as SET_CHAR_COORDINATES does.
+	CEntity *entity = FindPlayerEntity();
+	const CVector &at = entity->GetPosition();
+	const float angle = RADTODEG(entity->GetHeading());
+	if(!(angle >= -181.0f && angle <= 181.0f)) return;
+	const int heading = int(angle + 360.5f) % 360;
+	printf("trace: frame %u mark %.3f %.3f %.3f heading %d\n", frame, at.x, at.y, at.z, heading);
+	queuePoint(at.x, at.y, at.z, heading);
 }
 } // namespace
 
@@ -142,6 +161,7 @@ void skipIntro()
 
 void cancelTest()
 {
+	run.capture = false;
 	if(run.step == Step::Off || run.step == Step::Done || run.step == Step::Cancelled) return;
 	for(int handle : run.cars)
 		if(handle >= 0) CTheScripts::CleanUpThisVehicle(testCar(handle));
@@ -149,9 +169,18 @@ void cancelTest()
 	event(CancelTest);
 }
 
-void testTouch()
+void savePoint()
 {
-	if(run.step == Step::Waiting) run.tapped = true;
+	// Input is also polled during loads and interpolated pictures. Only
+	// inspect the player on the game thread after the scripts have run.
+	run.capture = true;
+}
+
+bool testTouch()
+{
+	if(run.step != Step::Waiting || triggers[run.setup.trigger].delayMs != 0 || run.tapped) return false;
+	run.tapped = true;
+	return true;
 }
 
 const char *testStatus()
@@ -159,7 +188,7 @@ const char *testStatus()
 	switch(run.step){
 	case Step::Intro:
 	case Step::Fade: return " WAIT";
-	case Step::Waiting: return triggers[run.setup.trigger].delayMs == 0 ? " READY" : " WAIT";
+	case Step::Waiting: return triggers[run.setup.trigger].delayMs == 0 && !run.tapped ? " READY" : " WAIT";
 	case Step::Measuring: return " TEST";
 	case Step::Done: return " DONE";
 	case Step::Cancelled: return " STOP";
@@ -170,6 +199,10 @@ const char *testStatus()
 void processTest()
 {
 	const unsigned frame = CTimer::GetFrameCounter();
+	if(run.capture){
+		run.capture = false;
+		capturePoint(frame);
+	}
 	const unsigned now = CTimer::GetTimeInMilliseconds();
 	const auto &preset = presets[run.setup.preset];
 	switch(run.step){

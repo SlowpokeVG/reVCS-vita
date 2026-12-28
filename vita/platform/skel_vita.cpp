@@ -26,6 +26,7 @@
 #include "paths.h"
 #include "trace_menu.h"
 #include "trace_vita.h"
+#include "hud_input.h"
 #ifndef REVCS_VITA_VERSION
 #define REVCS_VITA_VERSION "?"
 #endif
@@ -108,8 +109,9 @@ WindowInit()
 }
 
 static void
-ReadPad()
+ReadPad(unsigned vblank)
 {
+	static revcs::trace::HudInput hud;
 	static const struct { unsigned int vita; unsigned short pad; } buttons[] = {
 		{ SCE_CTRL_LTRIGGER, SKELPAD_L1 }, { SCE_CTRL_RTRIGGER, SKELPAD_R1 }, { SCE_CTRL_TRIANGLE, SKELPAD_TRIANGLE }, { SCE_CTRL_CIRCLE, SKELPAD_CIRCLE },
 		{ SCE_CTRL_CROSS, SKELPAD_CROSS }, { SCE_CTRL_SQUARE, SKELPAD_SQUARE }, { SCE_CTRL_SELECT, SKELPAD_SELECT }, { SCE_CTRL_START, SKELPAD_START },
@@ -123,14 +125,19 @@ ReadPad()
 	SceTouchData touch;
 	memset(&touch, 0, sizeof(touch));
 	bool center = false;
-	if(sceTouchPeek(SCE_TOUCH_PORT_FRONT, &touch, 1) > 0)
+	if(hud.buttons(pad.buttons, vblank)) revcs::trace::mark();
+	if(sceTouchPeek(SCE_TOUCH_PORT_FRONT, &touch, 1) > 0){
 		for(unsigned int i = 0; i < touch.reportNum && i < SCE_TOUCH_MAX_REPORT; i++){
 			const int x = touch.report[i].x, y = touch.report[i].y;
 			if(x < 640) pad.buttons |= y < 544 ? SKELPAD_L2 : SKELPAD_L3;
 			else if(x >= 1280) pad.buttons |= y < 544 ? SKELPAD_R2 : SKELPAD_R3;
 			else center = true;
 		}
-	revcs::trace::touch(center);
+		if(hud.tap(touch.reportNum, center)){
+			if(touch.report[0].y >= 816) revcs::trace::toggleHud();
+			else revcs::trace::tap();
+		}
+	}
 	gPad = pad;
 }
 
@@ -141,7 +148,7 @@ WindowPicture()
 	static unsigned int lastVblank, lastPowerTick, pictures;
 	const unsigned int vblank = sceDisplayGetVcount();
 	if(!pictures || vblank != lastVblank){
-		ReadPad();
+		ReadPad(vblank);
 		lastVblank = vblank;
 	}
 	if(!pictures || vblank - lastPowerTick >= 60){

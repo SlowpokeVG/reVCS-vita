@@ -1,5 +1,6 @@
 // CarAI.cpp: CCarAI. Functions in address order (0x29A1C0 ... 0x29CB64)
 #include "carai.h"
+#include "../skel/phase.h"
 #include "../skel/scan_ticks.h"
 #include "carctrl.h"
 #include "vehicle.h"
@@ -59,6 +60,7 @@ static inline float FindSpeedMultiplierWithSpeedFromNodes(int8 type)
 
 void CCarAI::UpdateCarAI(CVehicle *pVehicle)
 {
+	REVCS_PHASE(CarAI);
 	if(pVehicle->bIsLawEnforcer){
 		if(pVehicle->AutoPilot.GetCarMission() == MISSION_BLOCKPLAYER_FARAWAY ||
 			pVehicle->AutoPilot.GetCarMission() == MISSION_RAMPLAYER_FARAWAY ||

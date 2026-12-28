@@ -119,16 +119,19 @@ CMattRenderer::Render()
 	CRenderer::ConstructRenderList();
 	REVCS_PHASE_SET(City);
 	cWorldStream::Instance()->Render(0);
-	REVCS_PHASE_SET(Entities);
+	REVCS_PHASE_SET(PreRender);
 	ResetRenderStates();
 	SetLighting(true);
 	CRenderer::PreRender();
+	REVCS_PHASE_SET(Reflections);
 	CCoronas::RenderReflections();
 	REVCS_PHASE_SET(City);
 	cWorldStream::Instance()->Render(1);
-	REVCS_PHASE_SET(Entities);
+	REVCS_PHASE_SET(Roads);
 	CRenderer::RenderRoads();
+	REVCS_PHASE_SET(Entities);
 	CRenderer::RenderEverythingBarRoads();
+	REVCS_PHASE_SET(Fading);
 	CRenderer::RenderFadingInEntities();
 }
 

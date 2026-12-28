@@ -7,6 +7,7 @@ struct sVitaCounters {	// for the line in the log once in a while
 	float swapMs, shaderMs;
 	unsigned direct;
 	unsigned targetNow;	// the FBO that is bound; ~0: not known
+	unsigned screenDraws;
 };
 extern sVitaCounters gVita;
 struct Shader;

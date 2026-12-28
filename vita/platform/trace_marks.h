@@ -1,12 +1,21 @@
 // Included from both GNU C++98 game code and the C++17 platform. The game
 // thread owns the phase, the trace worker only reads it. No clock per scope.
 #pragma once
+// Append only. The numeric IDs are stored in trace.bin. Update hud_functions.h too.
 #define REVCS_PHASES(X) \
  X(Other) X(Game) X(Input) X(Scripts) X(Streaming) X(Population) X(Effects) \
  X(World) X(Animation) X(Peds) X(Vehicles) X(Physics) X(Collision) X(Raycast) \
  X(Camera) X(Audio) X(BuildScene) X(Visibility) X(City) X(Entities) X(Water) \
  X(Hud) X(ReplayLink) X(CityJoin) X(ReplayDraw) X(Present) X(Limiter) \
- X(Swap) X(DiscWait) X(SoundRPC) X(Texture) X(Shader) X(Submit) X(Sleep)
+ X(Swap) X(DiscWait) X(SoundRPC) X(Texture) X(Shader) X(Submit) X(Sleep) \
+ X(Weather) X(ParticleSim) X(Traffic) X(SectorUpdate) X(ZoneModels) X(ColStream) \
+ X(Requests) X(Convert) X(SceneLoad) X(PlayerCtrl) X(PedLists) X(Threats) \
+ X(Objective) X(CarAI) X(Routes) X(ColModels) X(CheckCol) X(SkinBlend) \
+ X(Offscreen) X(Matrices) X(Bones) X(PedPrep) X(PedDraw) X(AutoPrep) \
+ X(AutoDraw) X(PreRender) X(Reflections) X(Roads) X(Fading) X(StaticShad) \
+ X(StoredShad) X(VehDraw) X(AlphaDraw) X(Rain) X(Coronas) X(ParticleDraw) \
+ X(Fog) X(MotionBlur) X(SectorPrep) X(CityBoxes) X(CityIndices) X(MeshReplay) \
+ X(WorldReplay) X(ScreenReplay) X(TraceHUD)
 
 // All experiments are selected once before GameMain and remain immutable.
 // The counters are owned by the game thread and published at the next swap.
