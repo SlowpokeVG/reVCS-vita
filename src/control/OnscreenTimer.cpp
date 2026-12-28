@@ -62,7 +62,7 @@ void COnscreenTimerEntry::Process()
 			m_bClockProcessed = false;
 		}else if(oldSeconds < 12){
 			int32 newSeconds = newTime / 1000;
-			m_nFlashFrames = Max(m_nFlashFrames - 1, 0);
+			m_nFlashFrames = Max(m_nFlashFrames - (int32)CTimer::GetTickCount(), 0);
 			if(newSeconds != oldSeconds){
 				m_nFlashFrames = 8;
 				DMAudio.PlayFrontEndSound(168, newSeconds);

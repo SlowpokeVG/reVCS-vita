@@ -37,6 +37,25 @@ static int countOpen()
 	return n;
 }
 
+// Step the worker explicitly, including a signal arriving after a new post.
+uint64 gNow;
+bool gRealTime = true;
+uint32 gNumPictures;
+static int semaphores[2], nextSemaphore;
+bool IsOurMemory(const void *, uint32) { return true; }
+int VitaSemaphore() { return nextSemaphore++; }
+bool VitaStartReader(void *(*)(void *)) { return true; }
+void VitaSignal(int id) { ++semaphores[id]; }
+void VitaDrain(int id) { if(semaphores[id]) --semaphores[id]; }
+void VitaWait(int id, unsigned int) { assert(semaphores[id]); VitaDrain(id); }
+
+static void runWorker()
+{
+	VitaWait(gReadStart, 0);
+	ReadBackground();
+	assert(ReaderDone(0));
+}
+
 static void checkDisc()
 {
 	rlimit limit{64, 64};
@@ -58,10 +77,17 @@ static void checkDisc()
 
 	const int splash = DiscIndex("\\SPLASH\\LOADSC8.XTX;1");
 	assert(splash >= 0);
-	// Mimic Begin: the background thread may still be using the copied fd
-	// while the main and audio threads cycle through their own caches.
-	const int pending = FileAt(gFiles[splash].lsn, SECTOR, true).fd;
-	uint8 bytes[SECTOR];
+	uint8 bytes[SECTOR], splashData[SECTOR];
+	const int before = countOpen();
+	gChannels[0] = {true, false, 1, {0, splashData, gFiles[splash].lsn, 1}};
+	Begin();
+	assert(DiscBusy() && !ReaderDone(0) && countOpen() == before);
+	runWorker();
+	assert(gReader.fd >= 0 && gFiles[splash].fd < 0);
+	const int pending = gReader.fd;
+	DiscUpdate();
+	assert(!DiscBusy() && memcmp(splashData, "splash", 6) == 0 && splashData[6] == 0);
+	// Immediate reads and audio use separate caches from the worker.
 	uint32 size = 0;
 	assert(VitaAudioOpen("\\missing;1", &size) == -1);
 	for(int i = 0; i < 68; ++i){
@@ -75,8 +101,21 @@ static void checkDisc()
 	}
 	ReadFrom(pending, 0, bytes, SECTOR);
 	assert(memcmp(bytes, "splash", 6) == 0 && bytes[6] == 0);
-	for(int i = 0; i < gNumFiles; ++i)
-		if(!gFiles[i].directory) FileAt(gFiles[i].lsn, SECTOR, true);
+	for(int i = 0; i < gNumFiles; ++i){
+		const auto &f = gFiles[i];
+		if(f.directory || !f.size) continue;
+		assert(&FindSector(f.lsn, SECTOR) == &f);
+		const uint32 last = f.lsn + (f.size - 1) / SECTOR;
+		assert(&FindSector(last, SECTOR) == &f);
+		gChannels[1] = {true, false, 1, {1, bytes, last, 1}};
+		Begin();
+		assert(!semaphores[gReadEnd]);
+		VitaSignal(gReadEnd);
+		assert(!ReaderDone(2000));
+		runWorker();
+		DiscUpdate();
+		assert(!DiscBusy());
+	}
 	assert(countOpen() <= baseline + 4 + 2 + 8);
 	printf("64 FD limit: baseline %d, music %d, samples %d, splash OK, after streaming %d\n",
 	       baseline, music, samples, countOpen());

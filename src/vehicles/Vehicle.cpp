@@ -356,7 +356,10 @@ CVehicle::ProcessWheel(CVector &wheelFwd, CVector &wheelRight, CVector &wheelCon
 		if(wheelStatus == WHEEL_STATUS_BURST){
 			float fwdspeed = MinF(fBurstSpeedMax, contactSpeedFwd);
 			float mod = fBurstTyreMod;
-			right += fwdspeed * CGeneral::GetRandomNumberInRange(-mod, mod);
+			// One random draw per update. Scale amplitude by sqrt(time) for constant variance per second.
+			float kick = fwdspeed * CGeneral::GetRandomNumberInRange(-mod, mod);
+			if(CTimer::GetTickScale() != 1.0f) kick *= Sqrt(CTimer::GetTickScale());
+			right += kick;
 		}
 	}
 
@@ -382,6 +385,8 @@ CVehicle::ProcessWheel(CVector &wheelFwd, CVector &wheelRight, CVector &wheelCon
 				brake = 0.2f * fWheelFriction / pHandling->GetMass();
 			else
 				brake = fWheelFriction / pHandling->GetMass();
+			// Passive rolling resistance is a force per original tick.
+			brake *= CTimer::GetTickScale();
 		}
 		if(brake <= adhesion){
 			if(fwd > 0.0f){
@@ -495,7 +500,10 @@ CVehicle::ProcessBikeWheel(CVector &wheelFwd, CVector &wheelRight, CVector &whee
 		if(wheelStatus == WHEEL_STATUS_BURST){
 			float fwdspeed = MinF(fBurstBikeSpeedMax, contactSpeedFwd);
 			float mod = fBurstBikeTyreMod;
-			right += fwdspeed * CGeneral::GetRandomNumberInRange(-mod, mod);
+			// One random draw per update. Scale amplitude by sqrt(time) for constant variance per second.
+			float kick = fwdspeed * CGeneral::GetRandomNumberInRange(-mod, mod);
+			if(CTimer::GetTickScale() != 1.0f) kick *= Sqrt(CTimer::GetTickScale());
+			right += kick;
 		}
 	}
 
@@ -519,6 +527,8 @@ CVehicle::ProcessBikeWheel(CVector &wheelFwd, CVector &wheelRight, CVector &whee
 				brake = 0.2f * fWheelFriction / pHandling->GetMass();
 			else
 				brake = fWheelFriction / pHandling->GetMass();
+			// Passive rolling resistance is a force per original tick.
+			brake *= CTimer::GetTickScale();
 		}
 		if(brake <= adhesion){
 			if(fwd > 0.0f){
@@ -2222,7 +2232,7 @@ CVehicle::HeliDustGenerate(CEntity *heli, float radius, float ground, int32 rnd)
 		return;
 
 	uint8 surface = SURFACE_TARMAC;
-	uint8 frm = CTimer::GetFrameCounter() & 7;
+	uint8 frm = CTimer::GetTickCounter() & 7;
 	float testLowZ = ground - 10.0f;
 	float dustSize = 0.0f;
 	float baseSize = 1.0f;
@@ -2912,7 +2922,7 @@ CVehicle::AddBowSplashes(const RslRGBA &jetColor, const RslRGBA &splashColor, fl
 {
 	float speed = GetMoveSpeed().Magnitude2D();
 	if(bIsInWater && speed > 0.05f && GetUp().z > 0.0f && !TheCamera.GetLookingForwardFirstPerson() && IsVisible() &&
-	   (AutoPilot.GetCarMission() != MISSION_CRUISE || (CTimer::GetFrameCounter() & 2) == 0)){
+	   (AutoPilot.GetCarMission() != MISSION_CRUISE || (CTimer::GetTickCounter() & 2) == 0)){
 		static float lifeMult = 1000.0f;
 		static float lifeBase = 300.0f;
 		float front = GetColModel()->boundingBox.max.y*pBoatHandling->fSplashPosFront;
@@ -3036,7 +3046,7 @@ CVehicle::ProcessWheelOverPeds(const CVector &wheelPos)
 		if(pDriver->m_nearPeds[i]->Dead() || pDriver->m_nearPeds[i]->IsLyingOnGround()){
 			CVector2D dist(pos.x - pDriver->m_nearPeds[i]->GetPosition().x, pos.y - pDriver->m_nearPeds[i]->GetPosition().y);
 			if(dist.MagnitudeSqr() < 1.0f){
-				ApplyTurnForce(CVector(0.0f, 0.0f, force), wheelPos);
+				ApplyTurnForce(CVector(0.0f, 0.0f, force * CTimer::GetTickScale()), wheelPos);
 				return;
 			}
 		}

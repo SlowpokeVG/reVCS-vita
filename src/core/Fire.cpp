@@ -301,8 +301,8 @@ void CFire::ProcessFire()
 				if(ped->m_pMyVehicle->IsCar())
 					ped->m_pMyVehicle->m_fHealth = 75.0f;
 			}else if(ped == FindPlayerPed())
-				ped->InflictDamage(m_pSource, WEAPONTYPE_FLAMETHROWER, CTimer::GetTimeStep() * 1.2f, PEDPIECE_TORSO, 0);
-			else if(ped->InflictDamage(m_pSource, WEAPONTYPE_FLAMETHROWER, CTimer::GetTimeStep() * 1.2f, PEDPIECE_TORSO, 0))
+				ped->InflictDamage(m_pSource, WEAPONTYPE_FLAMETHROWER, CTimer::GetTimeStep() * 1.2f, PEDPIECE_TORSO, 0, nil, true);
+			else if(ped->InflictDamage(m_pSource, WEAPONTYPE_FLAMETHROWER, CTimer::GetTimeStep() * 1.2f, PEDPIECE_TORSO, 0, nil, true))
 				ped->bRenderScorched = true;
 		}else if(ped->GetType() == ENTITY_TYPE_VEHICLE){
 			if(((CVehicle*)ped)->m_pCarFire != this){

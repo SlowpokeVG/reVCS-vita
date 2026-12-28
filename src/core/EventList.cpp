@@ -16,11 +16,55 @@ enum { EVENT_STATE_0, EVENT_STATE_CANDELETE, EVENT_STATE_CLEAR };
 int32 CEventList::ms_nFirstFreeSlotIndex;
 CEvent gaEvent[NUMEVENTS];
 
+#ifdef __vita__
+// CPed::ScanForThreats asks about four types per ped. Index slots, not
+// positions or distances: equal distances still pick the lowest slot.
+static uint32 eventSlots[EVENT_LAST_EVENT][2] = {{~0u, ~0u}}; // all EVENT_NULL
+
+struct EventMatches {
+	uint32 low, high;
+	EventMatches(eEventType type) {
+		if((uint32)type < EVENT_LAST_EVENT){
+			low = eventSlots[type][0];
+			high = eventSlots[type][1];
+		}else
+			low = high = ~0u; // unknown types use the original equality test
+	}
+	int32 Next() {
+		if(low){
+			int32 index = __builtin_ctz(low);
+			low &= low - 1;
+			return index;
+		}
+		if(high){
+			int32 index = 32 + __builtin_ctz(high);
+			high &= high - 1;
+			return index;
+		}
+		return NUMEVENTS;
+	}
+};
+#endif
+
+static inline void
+SetEventType(int32 slot, eEventType type)
+{
+#ifdef __vita__
+	// ClearEvent only changes the state. Keep its bit until Update removes
+	// the event, including the extra tick for EVENT_STATE_CANDELETE.
+	eEventType old = gaEvent[slot].type;
+	const uint32 bit = 1u << (slot & 31);
+	if((uint32)old < EVENT_LAST_EVENT) eventSlots[old][slot >> 5] &= ~bit;
+	if((uint32)type < EVENT_LAST_EVENT) eventSlots[type][slot >> 5] |= bit;
+#endif
+	gaEvent[slot].type = type;
+}
+
 void
 CEventList::Initialise()
 {
 	for(int i = 0; i < NUMEVENTS; i++){
-		gaEvent[i].type = EVENT_NULL;
+		SetEventType(i, EVENT_NULL);
 		gaEvent[i].entityType = EVENT_ENTITY_NONE;
 		gaEvent[i].entityRef = 0;
 		gaEvent[i].posn = CVector(0.0f, 0.0f, 0.0f);
@@ -44,7 +88,7 @@ CEventList::Update()
 		if(gaEvent[i].type == EVENT_NULL)
 			continue;
 		if(CTimer::GetTimeInMilliseconds() > gaEvent[i].timeout || gaEvent[i].state == EVENT_STATE_CANDELETE){
-			gaEvent[i].type = EVENT_NULL;
+			SetEventType(i, EVENT_NULL);
 			gaEvent[i].state = EVENT_STATE_0;
 		}
 		if(gaEvent[i].state == EVENT_STATE_CLEAR)
@@ -76,7 +120,12 @@ CEventList::RegisterEvent(eEventType type, eEventEntity entityType, CEntity *ent
 	}
 
 	// only update time if event exists already
+#ifdef __vita__
+	found = false;
+	for(EventMatches slots(type); !found && (i = slots.Next()) < NUMEVENTS; )
+#else
 	for(i = 0, found = false; i < NUMEVENTS && !found; i++)
+#endif
 		if(gaEvent[i].type == type && gaEvent[i].entityType == entityType && gaEvent[i].entityRef == ref){
 			gaEvent[i].timeout = CTimer::GetTimeInMilliseconds() + timeout;
 			found = true;
@@ -90,7 +139,7 @@ CEventList::RegisterEvent(eEventType type, eEventEntity entityType, CEntity *ent
 			break;
 		}
 	if(i < NUMEVENTS){
-		gaEvent[slot].type = type;
+		SetEventType(slot, type);
 		gaEvent[slot].entityType = entityType;
 		gaEvent[slot].timeout = CTimer::GetTimeInMilliseconds() + timeout;
 		gaEvent[slot].entityRef = ref;
@@ -114,7 +163,11 @@ CEventList::RegisterEvent(eEventType type, CVector posn, int32 timeout)
 	int32 i, slot;
 
 	// only update time if event exists already
+#ifdef __vita__
+	for(EventMatches slots(type); (i = slots.Next()) < NUMEVENTS; )
+#else
 	for(i = 0; i < NUMEVENTS; i++)
+#endif
 		if(gaEvent[i].type == type && gaEvent[i].posn.x == posn.x && gaEvent[i].posn.y == posn.y && gaEvent[i].posn.z == posn.z &&
 		   gaEvent[i].entityType == EVENT_ENTITY_NONE){
 			gaEvent[i].timeout = CTimer::GetTimeInMilliseconds() + timeout;
@@ -127,7 +180,7 @@ CEventList::RegisterEvent(eEventType type, CVector posn, int32 timeout)
 			break;
 		}
 	if(i < NUMEVENTS){
-		gaEvent[slot].type = type;
+		SetEventType(slot, type);
 		gaEvent[slot].entityType = EVENT_ENTITY_NONE;
 		gaEvent[slot].timeout = CTimer::GetTimeInMilliseconds() + timeout;
 		gaEvent[slot].posn = posn;
@@ -142,7 +195,12 @@ CEventList::RegisterEvent(eEventType type, CVector posn, int32 timeout)
 bool
 CEventList::GetEvent(eEventType type, int32 *event)
 {
+#ifdef __vita__
+	EventMatches slots(type);
+	for(int i = slots.Next(); i < NUMEVENTS; i = slots.Next())
+#else
 	for(int i = 0; i < NUMEVENTS; i++)
+#endif
 		if(gaEvent[i].type == type){
 			*event = i;
 			return true;
@@ -164,7 +222,12 @@ CEventList::FindClosestEvent(eEventType type, CVector posn, int32 *event)
 	bool found = false;
 	float mindist = 60.0f;
 
+#ifdef __vita__
+	EventMatches slots(type);
+	for(int i = slots.Next(); i < NUMEVENTS; i = slots.Next()){
+#else
 	for(int i = 0; i < NUMEVENTS; i++){
+#endif
 		if(gaEvent[i].type != type)
 			continue;
 		CVector diff;

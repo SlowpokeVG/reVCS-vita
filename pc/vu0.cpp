@@ -11,15 +11,24 @@ static inline float Dot(const RslV3 &a, const RslV3 &b) { return a.x * b.x + a.y
 static inline RslV3 Cross(const RslV3 &a, const RslV3 &b) { RslV3 r = { a.y * b.z - b.y * a.z, a.z * b.x - b.z * a.x, a.x * b.y - b.x * a.y }; return r; }	// opmula, opmsub
 static inline void Set(CVuVector &out, const RslV3 &v) { out.x = v.x; out.y = v.y; out.z = v.z; out.w = 0.0f; }
 
+static inline const RslV3 &Vertex(const CVuVector &v) { return v; }
+static inline RslV3 Vertex(const CompressedVector &v)
+{
+	RslV3 result = { v.x * (1.0f / 128), v.y * (1.0f / 128), v.z * (1.0f / 128) };
+	return result;
+}
+
 // 0x68: the line p0 p1 against a triangle. Hit: point, normal of the plane, dist 0..1 along the line. No hit: only hit = 0 has a meaning (in the original too)
-void
-Vu0LineToTriangle(const CVuVector &p0, const CVuVector &p1, const CVuVector &v0, const CVuVector &v1, const CVuVector &v2, const CVuVector &plane)
+template<class V>
+static inline void
+LineToTriangle(const CVuVector &p0, const CVuVector &p1, const V &a, const V &b, const V &c, const CVuVector &plane, bool contact)
 {
 	gVu0Result.hit = 0;
 	float d0 = Dot(plane, p0), d1 = Dot(plane, p1);
 	// both ends on the same side
 	if(__builtin_signbit(plane.w - d0) == __builtin_signbit(plane.w - d1))
 		return;
+	const RslV3 &v0 = Vertex(a), &v1 = Vertex(b), &v2 = Vertex(c);
 	float t = VuDiv(plane.w - d0, d1 - d0);
 	RslV3 dir = Sub(p1, p0);
 	RslV3 p = { p0.x + dir.x * t, p0.y + dir.y * t, p0.z + dir.z * t };
@@ -30,10 +39,11 @@ Vu0LineToTriangle(const CVuVector &p0, const CVuVector &p1, const CVuVector &v0,
 	int32 s2 = VuSigns(Cross(Sub(p, v2), Sub(v0, v2))) & axes;
 	if(s1 != s0 || s2 != s0)
 		return;
+	gVu0Result.hit = 1;
+	if(!contact) return;
 	Set(gVu0Result.point, p);
 	Set(gVu0Result.normal, plane);
 	gVu0Result.dist = t;
-	gVu0Result.hit = 1;
 }
 
 // 0x228: the point of the edge a, a + d that is nearest to c, and its squared distance
@@ -57,13 +67,15 @@ NearestPointOnEdge(RslV3 &out, const RslV3 &c, const RslV3 &a, const RslV3 &d)
 }
 
 // 0x3A0: a sphere (radius in w) against a triangle. Hit: nearest point of the triangle, direction from there to the centre, distance
-void
-Vu0SphereToTriangle(const CVuVector &sphere, const CVuVector &v0, const CVuVector &v1, const CVuVector &v2, const CVuVector &plane)
+template<class V>
+static inline void
+SphereToTriangle(const CVuVector &sphere, const V &a, const V &b, const V &c, const CVuVector &plane, bool contact)
 {
 	gVu0Result.hit = 0;
 	float s = Dot(sphere, plane) - plane.w;
 	if(!(sphere.w > Abs(s) || sphere.w < -Abs(s)))	// the clip test looks at both sides; a radius is never negative
 		return;
+	const RslV3 &v0 = Vertex(a), &v1 = Vertex(b), &v2 = Vertex(c);
 	RslV3 p = { sphere.x - plane.x * s, sphere.y - plane.y * s, sphere.z - plane.z * s };
 	RslV3 e0 = Sub(v1, v0), e1 = Sub(v2, v1), e2 = Sub(v0, v2);
 	int32 axes = VuAxes(plane, 0.1f);
@@ -74,11 +86,12 @@ Vu0SphereToTriangle(const CVuVector &sphere, const CVuVector &v0, const CVuVecto
 	int32 inside = in0 + in1 + in2;
 	RslV3 nearest;
 	if(inside == 3){
+		gVu0Result.hit = 1;
+		if(!contact) return;
 		RslV3 dir = Sub(sphere, p);
 		Set(gVu0Result.point, p);
 		Set(gVu0Result.normal, Scale(dir, VuDiv(1.0f, Sqrt(Dot(dir, dir)))));
 		gVu0Result.dist = Abs(s);
-		gVu0Result.hit = 1;
 		return;
 	}
 	float distSqr;
@@ -97,9 +110,42 @@ Vu0SphereToTriangle(const CVuVector &sphere, const CVuVector &v0, const CVuVecto
 	}
 	if(!(sphere.w * sphere.w > distSqr))
 		return;
+	gVu0Result.hit = 1;
+	if(!contact) return;
 	float dist = Sqrt(distSqr);
 	Set(gVu0Result.point, nearest);
 	Set(gVu0Result.normal, Scale(Sub(sphere, nearest), VuDiv(1.0f, dist)));
 	gVu0Result.dist = dist;
-	gVu0Result.hit = 1;
 }
+
+void
+Vu0LineToTriangle(const CVuVector &p0, const CVuVector &p1, const CVuVector &v0, const CVuVector &v1, const CVuVector &v2, const CVuVector &plane)
+{
+	LineToTriangle(p0, p1, v0, v1, v2, plane, true);
+}
+
+void
+Vu0SphereToTriangle(const CVuVector &sphere, const CVuVector &v0, const CVuVector &v1, const CVuVector &v2, const CVuVector &plane)
+{
+	SphereToTriangle(sphere, v0, v1, v2, plane, true);
+}
+
+#ifdef __vita__
+// Keep the VU plane scale (slightly different from 1/4096) and the order
+// of edge tests. A predicate can omit normalisation, including sqrt/divide.
+bool
+Vu0LineToModelTriangle(const CVuVector &p0, const CVuVector &p1, const CompressedVector *verts, const CColTriangle &tri, const CColTrianglePlane &plane, bool contact)
+{
+	LineToTriangle(p0, p1, GetVertex(verts, tri.a), GetVertex(verts, tri.b), GetVertex(verts, tri.c),
+	               VuScale(plane.Unpack(), 0.00024414f, 1.0f / 128), contact);
+	return gVu0Result.hit;
+}
+
+bool
+Vu0SphereToModelTriangle(const CVuVector &sphere, const CompressedVector *verts, const CColTriangle &tri, const CColTrianglePlane &plane, bool contact)
+{
+	SphereToTriangle(sphere, GetVertex(verts, tri.a), GetVertex(verts, tri.b), GetVertex(verts, tri.c),
+	                 VuScale(plane.Unpack(), 0.00024414f, 1.0f / 128), contact);
+	return gVu0Result.hit;
+}
+#endif

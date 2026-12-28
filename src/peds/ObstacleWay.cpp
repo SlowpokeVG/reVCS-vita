@@ -221,7 +221,7 @@ bool CObstacleAvoider::Process(bool force)
 		return false;
 	bool hadObstacle = m_ped->m_obstacle.m_pEntity != NULL;
 	bool search = false;
-	if((CPools::GetPedPool()->GetIndex(m_ped) + 1) % 4 == (int32)(CTimer::GetFrameCounter() & 3) || force)
+	if(CTimer::TickMatches(3, 0u - (CPools::GetPedPool()->GetIndex(m_ped) + 1)) || force)
 		search = true;
 	float time = CSeekTarget::GetMaxHeight();
 	bool found = false;

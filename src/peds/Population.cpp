@@ -299,7 +299,7 @@ void CPopulation::ManagePopulation()
 
 void CPopulation::RemovePedsIfThePoolGetsFull()
 {
-	if((CTimer::GetFrameCounter() & 7) == 4){
+	if(CTimer::TickMatches(7, 4)){
 		CPool<CPed, CPlayerPed> *pedPool = CPools::GetPedPool();
 		if(pedPool->GetNoOfFreeSpaces() < 8){
 			CPed *closestPed = nil;

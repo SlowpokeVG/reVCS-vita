@@ -338,10 +338,11 @@ CWaterLevel::UpdateTextureOffsets()
 	float fAngle = WATER_ANGLE;
 
 	if(!CTimer::m_UserPause && !CTimer::m_CodePause){
-		TEXTURE_ADDU += windAddUV;
-		TEXTURE_ADDV += windAddUV;
-		TEXTURE_ADDU2 += windAddUV * 1.1f + Sin(fAngle) * 0.0005f;
-		TEXTURE_ADDV2 -= windAddUV * 1.2f + Cos(fAngle * 1.3f) * 0.0005f;
+		const float scale = CTimer::GetTickScale();
+		TEXTURE_ADDU += windAddUV * scale;
+		TEXTURE_ADDV += windAddUV * scale;
+		TEXTURE_ADDU2 += (windAddUV * 1.1f + Sin(fAngle) * 0.0005f) * scale;
+		TEXTURE_ADDV2 -= (windAddUV * 1.2f + Cos(fAngle * 1.3f) * 0.0005f) * scale;
 	}
 	if(gbRenderBoatWakes)
 		UpdateWakes(windAddUV, fAngle);
@@ -362,7 +363,7 @@ CWaterLevel::RenderWater()
 	float fZ = 0.0f;
 
 	if(mRecentlyRenderedWavySector > 0)
-		mRecentlyRenderedWavySector--;
+		mRecentlyRenderedWavySector = Max(0, mRecentlyRenderedWavySector - (int32)CTimer::GetTickCount());
 
 	if(!CGame::CanSeeWaterFromCurrArea())
 		return;
@@ -835,7 +836,8 @@ void unk_271fe0() {}	// 0x271FE0, empty
 void
 CWaterLevel::RenderOneWavySector(float fX, float fY, float fZ, const RslRGBA &color, bool bDontRender)
 {
-	mRecentlyRenderedWavySector = 20;
+	// RenderWater runs after this pass. MusicManager tests for exactly 19.
+	mRecentlyRenderedWavySector = 19 + CTimer::GetTickCount();
 	if(!WavesCalculatedThisFrame){
 		if(gbMoveWaves)
 			mspSurface->CalcWaves(CWeather::WindClipped);

@@ -415,10 +415,9 @@ CCivilianPed::EnterVacantNearbyCars()
 		m_pMyVehicle->AutoPilot.m_nCruiseSpeed = 10;
 		m_pMyVehicle->bEngineOn = true;
 	} else if (!bHasAlreadyStoleACar) {
-		if (m_nLookForVacantCarsCounter != 8) {
-			++m_nLookForVacantCarsCounter;
-		} else {
-			m_nLookForVacantCarsCounter = 0;
+		m_nLookForVacantCarsCounter += CTimer::GetTickCount();
+		if (m_nLookForVacantCarsCounter >= 9) {
+			m_nLookForVacantCarsCounter -= 9;
 			if (IsPedInControl() && GetObjective() == OBJECTIVE_NONE) {
 				CVehicle *foundCar = NULL;
 				float closestDist = FLT_MAX;

@@ -1843,7 +1843,7 @@ IsAlliedGang(int32 type)
 }
 
 bool
-CPed::InflictDamage(void *damagedByPtr, eWeaponType method, float damage, ePedPieceTypes pedPiece, uint8 direction, const CVector *hitPos)
+CPed::InflictDamage(void *damagedByPtr, eWeaponType method, float damage, ePedPieceTypes pedPiece, uint8 direction, const CVector *hitPos, bool continuous)
 {
 	CEntity *damagedBy = (CEntity *)damagedByPtr;
 	float dieDelta = 4.0f;
@@ -1851,8 +1851,10 @@ CPed::InflictDamage(void *damagedByPtr, eWeaponType method, float damage, ePedPi
 	AnimationId dieAnim = ANIM_STD_KO_FRONT;
 	bool headShot = false;
 	bool willLinger = false;
-	if (damagedBy == FindPlayerPed() && damagedBy != this && damage > 3.0f)
-		++CWorld::Players[CWorld::PlayerInFocus].m_nHavocLevel;
+	// A long update must not turn two small burns into one large hit.
+	// Actual health damage remains integrated over the whole interval.
+	if (damagedBy == FindPlayerPed() && damagedBy != this && damage > (continuous ? 3.0f * CTimer::GetTickScale() : 3.0f))
+		CWorld::Players[CWorld::PlayerInFocus].m_nHavocLevel += continuous ? CTimer::GetTickCount() : 1;
 	if (GetPedState() == PED_FIGHT)
 		dieSpeed = 1.0f;
 	if (this == FindPlayerPed()) {

@@ -68,9 +68,10 @@ void CClouds::Init()
 
 void CClouds::Update()
 {
-	CloudRotation += sinf(TheCamera.Orientation - 0.85f) * 0.001f * CWeather::Wind;
+	const float scale = CTimer::GetTickScale();
+	CloudRotation += sinf(TheCamera.Orientation - 0.85f) * 0.001f * CWeather::Wind * scale;
 	float timeStep = CTimer::ms_fTimeStep;
-	IndividualRotation = (uint32)(IndividualRotation + (timeStep * CWeather::Wind * 0.5f + 0.3f) * 60.0f);
+	IndividualRotation = (uint32)(IndividualRotation + (timeStep * CWeather::Wind * 0.5f + 0.3f * scale) * 60.0f);
 }
 
 static inline float GetATanOfXY(float x, float y)

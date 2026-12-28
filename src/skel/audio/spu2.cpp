@@ -4,9 +4,17 @@
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
+#if defined(__vita__) && defined(__ARM_FEATURE_SIMD32)
+#include <arm_acle.h>
+#endif
 
 tSpu gSpu;
 static int16 gKernel[256][4];	// weights of four neighbours, sum 0x8000
+#ifdef __vita__
+// The only entry to an active envelope is SpuKeyOn. A release stays active
+// until its envelope reaches zero, including voices with both volumes muted.
+static uint32 gActive[2];
+#endif
 
 static inline int32 Clamp16(int32 x) { return x < -0x8000 ? -0x8000 : x > 0x7FFF ? 0x7FFF : x; }
 
@@ -20,6 +28,23 @@ AdpcmDecode(const uint8 *block, tAdpcmState &state, int16 *out)
 		shift = 9;
 	if(filter > 4)
 		filter = 4;
+#if defined(__vita__) && defined(__ARM_FEATURE_DSP)
+	// A byte yields two consecutive samples. The second prediction must
+	// use the first saturated sample, not the previous prediction.
+	const int32 a = filters[filter][0], b = filters[filter][1];
+	int32 last = state.last, last2 = state.last2;
+	for(int32 i = 0; i < ADPCM_SAMPLES; i += 2){
+		const uint8 pair = block[2 + i / 2];
+		int32 lo = (int16)(pair << 12) >> shift;
+		int32 hi = (int16)((pair & 0xF0) << 8) >> shift;
+		last2 = __ssat(lo + ((last * a + last2 * b + 32) >> 6), 16);
+		last = __ssat(hi + ((last2 * a + last * b + 32) >> 6), 16);
+		out[i] = last2;
+		out[i + 1] = last;
+	}
+	state.last = last;
+	state.last2 = last2;
+#else
 	for(int32 i = 0; i < ADPCM_SAMPLES; i++){
 		int32 nibble = i & 1 ? block[2 + i / 2] >> 4 : block[2 + i / 2] & 15;
 		int32 x = (int16)(nibble << 12) >> shift;
@@ -28,6 +53,7 @@ AdpcmDecode(const uint8 *block, tAdpcmState &state, int16 *out)
 		state.last = x;
 		out[i] = x;
 	}
+#endif
 }
 
 void
@@ -38,6 +64,9 @@ SpuInit()
 		memory = (uint8*)malloc(SPU_MEMORY);
 	memset(memory, 0, SPU_MEMORY);
 	memset(&gSpu, 0, sizeof(gSpu));
+#ifdef __vita__
+	gActive[0] = gActive[1] = 0;
+#endif
 	gSpu.memory = memory;
 	// The hardware has a table of 512 numbers that follows a bell curve: a sample next to the wanted place weighs about a fifth of it
 	// The result does not depend on the rounding mode, in which the game differs from the system. Do not change the mode here: fegetround sees only the x87 unit
@@ -136,14 +165,33 @@ VoiceTick(int32 number, tSpuVoice &v)
 		v.history[3] = v.samples[v.index++];
 	}
 	const int16 *w = gKernel[v.fraction >> 4];
+#if defined(__vita__) && defined(__ARM_FEATURE_SIMD32)
+	// Two signed halfword products per ARM DSP instruction. Copying the
+	// pairs this way permits unaligned loads and keeps aliasing well-defined.
+	int16x2_t h01, h23, w01, w23;
+	memcpy(&h01, v.history, sizeof(h01));
+	memcpy(&h23, v.history + 2, sizeof(h23));
+	memcpy(&w01, w, sizeof(w01));
+	memcpy(&w23, w + 2, sizeof(w23));
+	int32 x = __smlad(h23, w23, __smuad(h01, w01)) >> 15;
+#else
 	int32 x = (v.history[0] * w[0] + v.history[1] * w[1] + v.history[2] * w[2] + v.history[3] * w[3]) >> 15;
-	Envelope(v);
+#endif
+#ifdef __vita__
+	// Both IOP presets sustain at rate 0x7F. Envelope returns before even
+	// decrementing wait in that case. Attack, decay and release still tick.
+	if(v.phase != ENV_SUSTAIN || (v.adsr2 & 0x1FC0) != 0x1FC0)
+#endif
+		Envelope(v);
 	return x * v.envelope >> 15;
 }
 
 void
 SpuKeyOn(int32 core, uint32 voices)
 {
+#ifdef __vita__
+	gActive[core] |= voices & ((1u << SPU_CORE_VOICES) - 1);
+#endif
 	for(int32 i = 0; i < SPU_CORE_VOICES; i++){
 		if(!(voices & 1 << i))
 			continue;
@@ -216,12 +264,22 @@ SpuTick(int32 *left, int32 *right)
 {
 	int32 sum[2] = { 0, 0 };
 	for(int32 core = 0; core < 2; core++){	// what the first core gives goes into the second one
+#ifdef __vita__
+		// Visit set bits from low to high to retain the interrupt order.
+		for(uint32 pending = gActive[core]; pending; pending &= pending - 1){
+			const int32 i = __builtin_ctz(pending);
+			const int32 number = core * SPU_CORE_VOICES + i;
+			tSpuVoice &v = gSpu.voices[number];
+			const int32 x = VoiceTick(number, v);
+			if(v.phase == ENV_OFF) gActive[core] &= ~(1u << i);
+#else
 		for(int32 i = 0; i < SPU_CORE_VOICES; i++){
 			int32 number = core * SPU_CORE_VOICES + i;
 			tSpuVoice &v = gSpu.voices[number];
 			if(v.phase == ENV_OFF)
 				continue;
 			int32 x = VoiceTick(number, v);
+#endif
 			sum[0] += x * (int16)(v.volumeLeft << 1) >> 15;
 			sum[1] += x * (int16)(v.volumeRight << 1) >> 15;
 		}

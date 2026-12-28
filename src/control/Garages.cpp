@@ -134,7 +134,7 @@ CGarages::Update()
 		if(aGarages[i].m_eGarageType != GARAGE_NONE)
 			aGarages[i].Update();
 	}
-	if((CTimer::m_FrameCounter & 0xF) != 0xC)
+	if(!CTimer::TickMatches(0xF, 4))
 		return;
 	if(++GarageToBeTidied >= NUM_GARAGES)
 		GarageToBeTidied = 0;
@@ -866,7 +866,7 @@ CGarage::UpdateMission()
 	switch(m_eGarageState){
 	case GS_OPENED:
 		if(SQR(FindPlayerCoors().x - GARAGE_CENTER_X) + SQR(FindPlayerCoors().y - GARAGE_CENTER_Y) > SQR(DISTANCE_TO_CLOSE_MISSION_GARAGE)){
-			if((CTimer::m_FrameCounter & 0x1F) == 0 && !IsAnyOtherCarTouchingGarage(nil)){
+			if(CTimer::TickMatches(0x1F) && !IsAnyOtherCarTouchingGarage(nil)){
 				m_eGarageState = GS_CLOSING;
 				m_bClosingWithoutTargetCar = true;
 			}
@@ -1121,17 +1121,19 @@ CGarage::UpdateCrusher()
 	case GS_OPENED:
 	{
 		CVehiclePool *pool = CPools::GetVehiclePool();
-		int32 frame = CTimer::m_FrameCounter & 7;
-		int32 size = pool->GetSize();
-		for(int32 i = frame * size / 8; i < (frame + 1) * size / 8; i++){
-			CVehicle *pVehicle = pool->GetSlot(i);
-			if(pVehicle && (pVehicle->IsCar() || pVehicle->m_vehType == VEHICLE_TYPE_BIKE || pVehicle->m_vehType == VEHICLE_TYPE_QUAD)){
-				if(IsEntityEntirelyInside3D(pVehicle, 0.0f)){
-					m_nTimeCarEntered = CTimer::GetTimeInMilliseconds();
-					m_eGarageState = GS_ABOUTTOCRUSH;
-					m_pTarget = pVehicle;
-					if(m_pTarget)
-						m_pTarget->RegisterReference((CEntity**)&m_pTarget);
+		for(uint32 n = CTimer::GetTickCount(); n && m_eGarageState == GS_OPENED; n--){
+			int32 frame = (CTimer::GetTickCounter() - n + 1) & 7;
+			int32 size = pool->GetSize();
+			for(int32 i = frame * size / 8; i < (frame + 1) * size / 8; i++){
+				CVehicle *pVehicle = pool->GetSlot(i);
+				if(pVehicle && (pVehicle->IsCar() || pVehicle->m_vehType == VEHICLE_TYPE_BIKE || pVehicle->m_vehType == VEHICLE_TYPE_QUAD)){
+					if(IsEntityEntirelyInside3D(pVehicle, 0.0f)){
+						m_nTimeCarEntered = CTimer::GetTimeInMilliseconds();
+						m_eGarageState = GS_ABOUTTOCRUSH;
+						m_pTarget = pVehicle;
+						if(m_pTarget)
+							m_pTarget->RegisterReference((CEntity**)&m_pTarget);
+					}
 				}
 			}
 		}
@@ -1186,7 +1188,7 @@ CGarage::UpdateCrusher()
 	default:
 		break;
 	}
-	if((CTimer::m_FrameCounter & 0x1F) == 0x17){
+	if(CTimer::TickMatches(0x1F, 9)){
 		if(FindPlayerCoors().x > m_fInfX && FindPlayerCoors().x < m_fSupX &&
 			FindPlayerCoors().y > m_fInfY && FindPlayerCoors().y < m_fSupY &&
 			FindPlayerCoors().z > m_vecCorner1.z - 1.0f && FindPlayerCoors().z < m_fSupZ)
@@ -1202,7 +1204,7 @@ CGarage::UpdateMissionKeepCar()
 		UpdateDoorsHeight();
 		float distance = SQR(FindPlayerCoors().x - GARAGE_CENTER_X) + SQR(FindPlayerCoors().y - GARAGE_CENTER_Y);
 		if(distance > SQR(DISTANCE_TO_CLOSE_MISSION_GARAGE) || m_pTarget == nil){
-			if((CTimer::m_FrameCounter & 0x1F) == 0 && !IsAnyOtherCarTouchingGarage(nil)){
+			if(CTimer::TickMatches(0x1F) && !IsAnyOtherCarTouchingGarage(nil)){
 				m_eGarageState = GS_CLOSING;
 				m_bClosingWithoutTargetCar = true;
 			}

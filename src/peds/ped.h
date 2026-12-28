@@ -551,7 +551,7 @@ class CPed : public CPhysical { public:	// size 0x900 ok
 	void InvestigateEvent();
 	void ClearInvestigateEvent();
 	RslMatrix *GetBoneMatrix(int32 bone);	// 0x1FA7D0, name ours: matrix of a bone id in the skeleton
-	bool InflictDamage(void *, eWeaponType, float, ePedPieceTypes, uint8, const CVector *hitPos = 0);	// 0x1D7940, the sixth parameter is new: the position of the hit (only FightHitPed passes one)
+	bool InflictDamage(void *, eWeaponType, float, ePedPieceTypes, uint8, const CVector *hitPos = 0, bool continuous = false);	// 0x1D7940, hitPos for FightHitPed, continuous for ongoing fire
 	void RemoveBodyPart(int32, int8);
 	bool IsPedHeadAbovePos(float);
 	bool GetPedBoneWorldPosition(CVector &, int32) const;

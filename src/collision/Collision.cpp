@@ -25,6 +25,7 @@ void CCollision::CalculateTrianglePlanes(CColModel *model)
 	if(model->trianglePlanes){
 		// move to the front so that it is not thrown out soon
 		link = model->GetLinkPtr();
+		if(ms_colModelCache.head.next == link) return;
 		link->Remove();
 		ms_colModelCache.head.Insert(link);
 	}else{

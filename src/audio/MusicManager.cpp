@@ -376,7 +376,7 @@ void cMusicManager::Service()
 			m_bMusicModeChangeStarted = TRUE;
 			if(!m_bUserResumedGame && !AudioManager.m_bIsPaused && AudioManager.m_bWasPaused)
 				m_bUserResumedGame = TRUE;
-			if(AudioManager.m_FrameCounter % 4 == 0){
+			if(AudioManager.OnAudioTick(4)){
 				gNumRetunePresses = 0;
 				gRetuneCounter = 0;
 				m_bSetNextStation = FALSE;
@@ -437,7 +437,8 @@ void cMusicManager::ServiceFrontEndMode()
 		m_nAnnouncement = NO_TRACK;
 		m_bAnnouncementInProgress = FALSE;
 	}
-	if(AudioManager.m_FrameCounter % 4 != 0)
+	// Latency and fade below advance once per four ticks, not every update.
+	if(!AudioManager.OnAudioTick(4))
 		return;
 	if(!m_bTrackChangeStarted && !m_bVerifyNextTrackStartedToPlay){
 		m_nNextTrack = m_nFrontendTrack;
@@ -630,20 +631,16 @@ void cMusicManager::ServiceGameMode()
 				gRetuneCounter = 0;
 				m_bSetNextStation = FALSE;
 			}else{
-				if(gNumRetunePresses != 0){
-					gRetuneCounter--;
-					if(gRetuneCounter == 0){
-						m_bSetNextStation = TRUE;
-						gRetuneCounter = 0;
-					}
-				}else if(gRetuneCounter != 0)
-					gRetuneCounter--;
+				const int32 previousRetune = gRetuneCounter;
+				gRetuneCounter = AudioManager.AudioCountdown(gRetuneCounter);
+				if(gNumRetunePresses != 0 && gRetuneCounter == 0)
+					m_bSetNextStation = TRUE;
 				if(gRetuneCounter != 0 && m_nPlayingTrack != STREAMED_SOUND_CUSTOM_TRACK && !cUserTracks::Instance()->IsActive()){
 					uint32 station = vehicle->m_nRadioStation + gNumRetunePresses;
 					while(station >= NUM_RADIOS + 1)
 						station -= NUM_RADIOS + 1;
 					if(station == RADIO_OFF){
-						if(gRetuneCounter == 24)
+						if(previousRetune == 25 && gRetuneCounter < 25)
 							unk_1 = TRUE;
 					}else{
 						if(unk_1)
@@ -737,7 +734,7 @@ void cMusicManager::SetUpCorrectAmbienceTrack()
 		}
 		if(CWaterLevel::NearWater() == 19){
 			if(gWaterAmbienceCounter > 0)
-				gWaterAmbienceCounter--;
+				gWaterAmbienceCounter = AudioManager.AudioCountdown(gWaterAmbienceCounter);
 		}else
 			gWaterAmbienceCounter = 20;
 		if(CWaterLevel::NearWater() <= 0){
@@ -815,9 +812,9 @@ void cMusicManager::ComputeAmbienceVol(uint8 reset, uint8 &outVolume)
 		fVol = 0.0f;
 	else if(fVol < 40.0f){
 		if(m_nPlayingTrack >= STREAMED_SOUND_HAVANA_CITY_AMBIENT && m_nPlayingTrack <= STREAMED_SOUND_HAVANA_BEACH_AMBIENT)
-			fVol += 20.0f;
+			fVol += 20.0f * CTimer::GetTickScale();
 		else
-			fVol += 40.0f / 60.0f;
+			fVol += (40.0f / 60.0f) * CTimer::GetTickScale();
 		if(fVol > 40.0f)
 			fVol = 40.0f;
 	}
@@ -906,7 +903,7 @@ void cMusicManager::ServiceTrack(CVehicle *veh, CPed *ped)
 	if(m_nNextTrack != m_nPlayingTrack || m_bRadioSetByScript){
 		m_bTrackChangeStarted = TRUE;
 		cMusicStreamer::SetVolumeAndPan(0, 63, 30, FALSE, FALSE);
-		if(AudioManager.m_FrameCounter & 1)
+		if(!AudioManager.OnAudioTick(2))
 			return;
 		m_bRadioSetByScript = FALSE;
 		if(!m_bVerifyNextTrackStartedToPlay && cMusicStreamer::IsFilePlaying()){
@@ -1023,12 +1020,12 @@ void cMusicManager::ServiceTrack(CVehicle *veh, CPed *ped)
 					volume = m_nCurrentVolume;
 				else
 					volume = duckedVolume;
-				nFramesSinceCutsceneEnded++;
+				nFramesSinceCutsceneEnded += CTimer::GetTickCount();
 			}else if(nFramesSinceCutsceneEnded < 40){
 				volume = duckedVolume + 5 * (nFramesSinceCutsceneEnded - 20);
 				if(m_nCurrentVolume < volume)
 					volume = m_nCurrentVolume;
-				nFramesSinceCutsceneEnded++;
+				nFramesSinceCutsceneEnded += CTimer::GetTickCount();
 			}else{
 				nFramesSinceCutsceneEnded = -1;
 				volume = m_nCurrentVolume;
@@ -1041,9 +1038,9 @@ void cMusicManager::ServiceTrack(CVehicle *veh, CPed *ped)
 	}
 	}
 	if(m_nVolumeLatency > 0)
-		m_nVolumeLatency--;
+		m_nVolumeLatency = AudioManager.AudioCountdown(m_nVolumeLatency);
 	else if(m_nCurrentVolume < m_nMaxVolume)
-		m_nCurrentVolume = MinV<int32>(m_nMaxVolume, m_nCurrentVolume + 6);
+		m_nCurrentVolume = MinV<int32>(m_nMaxVolume, m_nCurrentVolume + CTimer::GetTickAmount(6));
 }
 
 bool cMusicManager::SpecialFullVolumeTrack() { return false; }
@@ -1140,7 +1137,7 @@ void cMusicManager::PlayAnnouncement(uint8 announcement)
 void cMusicManager::UpdateTrackTimers()
 {
 	for(uint8 i = 0; i < 53; i++)
-		m_aTracks[i].m_nLastPosCheckTimer++;
+		m_aTracks[i].m_nLastPosCheckTimer += CTimer::GetTickCount();
 }
 
 uint32 cMusicManager::GetTrackStartPos(uint8 track)
@@ -1327,7 +1324,7 @@ void cMusicManager::DisplayRadioStationName()
 				return;
 			}
 			if(nHelpMessageDelay != 0){
-				nHelpMessageDelay--;
+				nHelpMessageDelay = AudioManager.AudioCountdown(nHelpMessageDelay);
 				cDisplay = 0;
 				nNumDisplays = 5;
 				return;
@@ -1339,7 +1336,7 @@ void cMusicManager::DisplayRadioStationName()
 					nNumDisplays = 5;
 					return;
 				}
-				cDisplay--;
+				cDisplay = AudioManager.AudioCountdown(cDisplay);
 			}else{
 				pCurrentStation = name;
 				if(track == STREAMED_SOUND_CUSTOM_TRACK)
@@ -1360,7 +1357,7 @@ void cMusicManager::DisplayRadioStationName()
 			}
 			if(cDisplay != 0 && nNumDisplays != 0){
 				cDisplay = 60;
-				nNumDisplays--;
+				nNumDisplays = AudioManager.AudioCountdown(nNumDisplays);
 				return;
 			}
 			CFont::SetFontStyle(0);
@@ -1446,7 +1443,7 @@ bool cMusicManager::ComputeZoneAmbienceVol(uint8 reset, uint8 &outVolume)
 	}
 	if(unk_5E0 > 0){
 		outVolume = 0;
-		unk_5E0--;
+		unk_5E0 = AudioManager.AudioCountdown(unk_5E0);
 	}
 	return false;
 }

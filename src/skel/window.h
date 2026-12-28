@@ -1,6 +1,8 @@
 // The part of skel.h that knows no header of the game: for files that include SDL or librw (their C headers and types.h do not go together)
 #pragma once
 const unsigned long long CYCLES_PER_MS = 147456;	// of the bus; the timers and the cycle counter of the game are in this unit
+const unsigned long long CYCLES_PER_VBLANK = 2460049;	// 59.94 pictures a second
+const unsigned int MAX_TICK_CYCLES = 1000 * CYCLES_PER_MS / 15;	// CTimer's physics limit
 void PlatformFail(const char *format, ...) __attribute__((noreturn));	// something the platform layer does not know: message and abort
 void PlatformLog(const char *format, ...);
 

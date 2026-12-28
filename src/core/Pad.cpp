@@ -726,6 +726,20 @@ void unk_16f7e8(int16 *axis)
 }
 #define ANY_BUTTON_PRESSED(s) (s.RightStickX || s.RightStickY || s.LeftStickX || s.LeftStickY || s.DPadUp || s.DPadDown || s.DPadLeft || s.DPadRight || s.Triangle || s.Cross || s.Circle || s.Square || s.Start || s.Select || s.LeftShoulder1 || s.LeftShoulder2 || s.RightShoulder1 || s.RightShoulder2 || s.LeftShock || s.RightShock)
 inline uint32 GetTimeOfMenuOrGame() { if(cMenu::Instance()->IsActive()) return CTimer::GetTimeInMillisecondsPauseMode(); return CTimer::GetTimeInMilliseconds(); }	// name ours
+
+static void UpdateHornHistory(CPad &pad)
+{
+	// Fill any elapsed slots with the previous reading. The latest slot
+	// must keep the release edge used by the bike and car siren tests.
+	const uint8 previous = pad.bHornHistory[pad.iCurrHornHistory];
+	for(uint32 tick = 0; tick < CTimer::GetTickCount(); tick++){
+		if(++pad.iCurrHornHistory >= CPad::HORNHISTORY_SIZE)
+			pad.iCurrHornHistory = 0;
+		pad.bHornHistory[pad.iCurrHornHistory] = previous;
+	}
+	pad.bHornHistory[pad.iCurrHornHistory] = pad.GetHorn();
+}
+
 void CPad::Update(int16 pad)
 {
 	OldState = NewState;
@@ -941,9 +955,7 @@ void CPad::Update(int16 pad)
 					LastTimeTouched = CTimer::GetTimeInMilliseconds();
 				break;
 			}
-			if ( ++iCurrHornHistory >= 8 )
-				iCurrHornHistory = 0;
-			bHornHistory[iCurrHornHistory] = GetHorn();
+			UpdateHornHistory(*this);
 			NewState.Clear();
 			return;
 		}
@@ -977,17 +989,17 @@ void CPad::Update(int16 pad)
 		unk_C8 = cMenu::Instance()->IsActive() ? CTimer::GetTimeInMillisecondsPauseMode() : (uint32)&CTimer::GetTimeInMillisecondsNonClipped;
 	if(GetCrossJustUp())
 		unk_C8 = 0xFFFFFFFF;
-	if(++iCurrHornHistory >= 8)
-		iCurrHornHistory = 0;
-	bHornHistory[iCurrHornHistory] = GetHorn();
-	for(int32 i = 8; i >= 0; i--){
-		SteeringLeftRightBuffer[i + 1] = SteeringLeftRightBuffer[i];
-		SteeringUpDownBuffer[i + 1] = SteeringUpDownBuffer[i];
+	UpdateHornHistory(*this);
+	const int32 ticks = CTimer::GetTickCount();
+	for(int32 i = DRUNK_BUFFER_SIZE - 1; i > 0; i--){
+		const int32 src = Max(0, i - ticks);
+		SteeringLeftRightBuffer[i] = SteeringLeftRightBuffer[src];
+		SteeringUpDownBuffer[i] = SteeringUpDownBuffer[src];
 	}
 	if(!bDisplayNoControllerMessage)
 		CGame::bDemoMode = false;
 	if(JustOutOfFrontend != 0)
-		--JustOutOfFrontend;
+		JustOutOfFrontend = Max(0, JustOutOfFrontend - ticks);
 }
 void CPad::FixPadsAfterSave()
 {

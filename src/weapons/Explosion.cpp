@@ -425,7 +425,7 @@ void CExplosion::Update()
 			CWorld::CheckObjectsEffectedByFire(firePos.x, firePos.y, firePos.z, 6.0f, explosion.m_pCreatorEntity);
 			RslRGBA colorFire = { 255, 255, 0, 30 };
 			if(explosion.m_nIteration < 10){
-				if(explosion.m_nIteration == 1){
+				if(explosion.m_nIteration == 1 && CTimer::GetTickCount()){
 					CVector point1 = explosion.m_vecPosition;
 					point1.z += 2.0f;
 					CColPoint colPoint;
@@ -457,7 +457,7 @@ void CExplosion::Update()
 				for(int j = 0; j < 4; j++)
 					CParticle::AddParticle(PARTICLE_CARFLAME_SMOKE, pos, CVector(0.0f, 0.0f, 0.0f));
 			}
-			if(explosion.m_nIteration == 7){
+			if(explosion.m_nIteration <= 7 && explosion.m_nIteration + CTimer::GetTickCount() > 7){
 				CVector pos = explosion.m_vecPosition;
 				pos.z = explosion.m_fZshift + 1.7f;
 				for(int j = 0; j < 10; j++){
@@ -504,7 +504,7 @@ void CExplosion::Update()
 			break;
 		}
 		if(someTime > 0)
-			explosion.m_nIteration++;
+			explosion.m_nIteration = Min(255u, explosion.m_nIteration + CTimer::GetTickCount());
 		else
 			explosion.m_nIteration = 0;
 	}

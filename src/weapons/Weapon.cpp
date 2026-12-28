@@ -676,8 +676,8 @@ CWeapon::FireMelee(CEntity *shooter, CVector &fireSource)
 			}
 
 			if (GetWeaponType() == WEAPONTYPE_CHAINSAW) {
-				if ((pedState != PED_DEAD && !((CTimer::GetFrameCounter() + 17) & 1))
-					|| (pedState == PED_DEAD && !((CTimer::GetFrameCounter() + 17) & 3)))
+				if ((pedState != PED_DEAD && CTimer::TickMatches(1, 17))
+					|| (pedState == PED_DEAD && CTimer::TickMatches(3, 17)))
 					CParticle::AddParticle(PARTICLE_TEST, bloodPos, CVector(0.0f, 0.0f, 0.0f), NULL, 0.2f);
 
 				CParticle::AddParticle(PARTICLE_BLOOD_SMALL, bloodPos, dir + CVector(0.0f, 0.0f, 0.2f));

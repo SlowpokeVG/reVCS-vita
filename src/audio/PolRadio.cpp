@@ -35,7 +35,7 @@ void cAudioManager::InitialisePoliceRadio()
 	uint8 i;
 	for(i = 0; i < 10; i++) m_aCrimes[i].type = CRIME_NONE;
 	gSpecialSuspectLastSeenReport = FALSE;
-	for(i = 0; i < NUM_CRIME_TYPES; i++) gMinTimeToNextReport[i] = m_FrameCounter;
+	for(i = 0; i < NUM_CRIME_TYPES; i++) gMinTimeToNextReport[i] = AudioTicks();
 }
 
 void cAudioManager::ResetPoliceRadio()
@@ -141,7 +141,7 @@ void cAudioManager::ReportCrime(eCrimeType type, const CVector &pos)
 	if(!m_bIsInitialised) return;
 	if(MusicManager.m_nMusicMode == MUSICMODE_CUTSCENE) return;
 	if(FindPlayerPed()->m_Wanted.m_nWantedLevel <= 0) return;
-	if(m_FrameCounter < gMinTimeToNextReport[type]) return;
+	if(AudioTicks() < gMinTimeToNextReport[type]) return;
 	for(uint8 i = 0; i < 10; i++){
 		if(m_aCrimes[i].type != CRIME_NONE){
 			if(m_aCrimes[i].type == type){
@@ -155,7 +155,7 @@ void cAudioManager::ReportCrime(eCrimeType type, const CVector &pos)
 		m_aCrimes[lastCrime].type = type;
 		m_aCrimes[lastCrime].position = pos;
 		m_aCrimes[lastCrime].timer = 0;
-		gMinTimeToNextReport[type] = m_FrameCounter + 500;
+		gMinTimeToNextReport[type] = AudioTicks() + 500;
 	}
 }
 
@@ -211,7 +211,8 @@ void cAudioManager::AgeCrimes()
 {
 	for(uint8 i = 0; i < 10; i++){
 		if(m_aCrimes[i].type != CRIME_NONE){
-			if(++m_aCrimes[i].timer > 900) m_aCrimes[i].type = CRIME_NONE;
+			m_aCrimes[i].timer += CTimer::GetTickCount();
+			if(m_aCrimes[i].timer > 900) m_aCrimes[i].type = CRIME_NONE;
 		}
 	}
 }

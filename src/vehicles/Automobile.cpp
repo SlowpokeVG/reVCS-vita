@@ -1533,7 +1533,7 @@ void
 CAutomobile::ReduceHornCounter()
 {
 	if(m_nCarHornTimer != 0)
-		m_nCarHornTimer--;
+		m_nCarHornTimer -= Min(m_nCarHornTimer, CTimer::GetTickCount());
 }
 
 void
@@ -1743,7 +1743,7 @@ CAutomobile::ProcessBuoyancy()
 					CParticle::AddParticle(PARTICLE_RUBBER_SMOKE,
 						pos + GetPosition(), -0.6f*vSpeed, 0, size, smokeCol, 0, 0, 0, 0);
 
-					if((CTimer::GetFrameCounter() & 0xF) == 0)
+					if(CTimer::TickMatches(0xF))
 						DMAudio.PlayOneShot(m_audioEntityId, SOUND_CAR_SPLASH, 2000.0f*fSpeed);
 				}
 			}
@@ -1915,7 +1915,7 @@ CAutomobile::ProcessControl()
 	// Park car
 	if(bCanPark)
 	if(!bParking && VehicleCreatedBy != MISSION_VEHICLE && GetAutoPilot()->m_nCarMission == MISSION_CRUISE &&
-	   ((CTimer::GetFrameCounter() + m_randomSeed)&0xF) == 0 &&
+	   CTimer::TickMatches(0xF, m_randomSeed) &&
 	   !(GetModelIndex() == MI_TAXI || GetModelIndex() == MI_CABBIE || GetModelIndex() == MI_BORGNINE || GetModelIndex() == MI_KAUFMAN)){
 		CVector parkPosition = GetPosition() + 10.0f*GetForward() + 3.0f*GetRight();
 		CEntity *ent = nil;
@@ -2176,17 +2176,16 @@ CAutomobile::ProcessControl()
 			distanceLimit = 0.005f;
 		}
 
-		m_vecMoveSpeedAvg = (m_vecMoveSpeedAvg + GetMoveSpeed())/2.0f;
-		m_vecTurnSpeedAvg = (m_vecTurnSpeedAvg + m_vecTurnSpeed)/2.0f;
+		const float restStep = UpdateRestingSpeeds();
 
 		if(bUnk48_52 || bUnk268_29)
 			m_nStaticFrames = 0;
-		else if(m_vecMoveSpeedAvg.MagnitudeSqr() <= sq(moveSpeedLimit*CTimer::GetTimeStep()) &&
-		   m_vecTurnSpeedAvg.MagnitudeSqr() <= sq(turnSpeedLimit*CTimer::GetTimeStep()) &&
-		   m_fDistanceTravelled < distanceLimit &&
+		else if(m_vecMoveSpeedAvg.MagnitudeSqr() <= sq(moveSpeedLimit*restStep) &&
+		   m_vecTurnSpeedAvg.MagnitudeSqr() <= sq(turnSpeedLimit*restStep) &&
+		   m_fDistanceTravelled < distanceLimit * CTimer::GetPreviousTickScale() &&
 		   !(m_fDamageImpulse > 0.0f && m_pDamageEntity && m_pDamageEntity->IsPed()) ||
 		   makeStatic){
-			m_nStaticFrames++;
+			m_nStaticFrames = Min(11u, m_nStaticFrames + CTimer::GetTickCount());
 
 			if((m_nStaticFrames > 10 || makeStatic) && !CCarCtrl::MapCouldMoveInThisArea(GetPosition().x, GetPosition().y)){
 				if(!makeStatic || m_nStaticFrames > 10)
@@ -2386,53 +2385,57 @@ CAutomobile::ProcessControl()
 				contactPoints[i] = CVector(0.0f, 0.0f, 0.0f);
 		}
 
-		// Make springs push up vehicle
-		for(int32 i = 0; i < 4; i++){
-			if(m_aSuspensionSpringRatio[i] < 1.0f){
-				float bias = pHandling->fSuspensionBias;
-				if(i == CARWHEEL_REAR_LEFT || i == CARWHEEL_REAR_RIGHT)
-					bias = 1.0f - bias;
+		// Re-measure contact velocities between substeps, including the
+		// motion of a platform under a wheel until the final pass.
+		const SuspensionStep springs(pHandling->fSuspensionDampingLevel, bIsHeavy);
+		for(int pass = 0; pass < springs.passes; pass++){
+			// Make springs push up vehicle
+			for(int32 i = 0; i < 4; i++){
+				if(m_aSuspensionSpringRatio[i] < 1.0f){
+					float bias = pHandling->fSuspensionBias;
+					if(i == CARWHEEL_REAR_LEFT || i == CARWHEEL_REAR_RIGHT)
+						bias = 1.0f - bias;
 
-				ApplySpringCollisionAlt(pHandling->fSuspensionForceLevel,
-					springDirections[i], contactPoints[i],
-					m_aSuspensionSpringRatio[i], bias, m_aWheelColPoints[i].GetNormal(), springImpulse[i]);
+					ApplySpringCollisionAlt(pHandling->fSuspensionForceLevel,
+						springDirections[i], contactPoints[i],
+						m_aSuspensionSpringRatio[i], bias, m_aWheelColPoints[i].GetNormal(), springImpulse[i], springs.step);
 
-				m_aWheelSkidmarkUnk[i] = false;
-				switch(m_aWheelColPoints[i].GetSurfaceB()){
-				case SURFACE_SAND:
-				case SURFACE_SAND_BEACH:
-					m_aWheelSkidmarkType[i] = SKIDMARK_SANDY;
-					m_aWheelSkidmarkUnk[i] = true;
-					break;
-				case SURFACE_GRASS:
-				case SURFACE_MUD_DRY:
-					m_aWheelSkidmarkType[i] = SKIDMARK_MUDDY;
-					break;
-				default:
-					m_aWheelSkidmarkType[i] = SKIDMARK_NORMAL;
-					break;
+					m_aWheelSkidmarkUnk[i] = false;
+					switch(m_aWheelColPoints[i].GetSurfaceB()){
+					case SURFACE_SAND:
+					case SURFACE_SAND_BEACH:
+						m_aWheelSkidmarkType[i] = SKIDMARK_SANDY;
+						m_aWheelSkidmarkUnk[i] = true;
+						break;
+					case SURFACE_GRASS:
+					case SURFACE_MUD_DRY:
+						m_aWheelSkidmarkType[i] = SKIDMARK_MUDDY;
+						break;
+					default:
+						m_aWheelSkidmarkType[i] = SKIDMARK_NORMAL;
+						break;
+					}
 				}
 			}
-		}
 
-		// Get speed at contact points
-		for(uint16 i = 0; i < 4; i++){
-			contactSpeeds[i] = GetSpeed(contactPoints[i]);
-			if(m_aGroundPhysical[i]){
-				// subtract movement of physical we're standing on
-				contactSpeeds[i] -= m_aGroundPhysical[i]->GetSpeed(m_aGroundOffset[i]);
-				// this shouldn't be reset because we still need it below
-				m_aGroundPhysical[i] = nil;
+			// Get speed at contact points
+			for(uint16 i = 0; i < 4; i++){
+				contactSpeeds[i] = GetSpeed(contactPoints[i]);
+				if(m_aGroundPhysical[i]){
+					// subtract movement of physical we're standing on
+					contactSpeeds[i] -= m_aGroundPhysical[i]->GetSpeed(m_aGroundOffset[i]);
+					if(pass + 1 == springs.passes) m_aGroundPhysical[i] = nil;
+				}
+				if(m_aSuspensionSpringRatio[i] < 1.0f && m_aWheelColPoints[i].GetNormal().z > 0.35f)
+					springDirections[i] = -m_aWheelColPoints[i].GetNormal();
 			}
-			if(m_aSuspensionSpringRatio[i] < 1.0f && m_aWheelColPoints[i].GetNormal().z > 0.35f)
-				springDirections[i] = -m_aWheelColPoints[i].GetNormal();
-		}
 
-		// dampen springs
-		for(uint16 i = 0; i < 4; i++)
-			if(m_aSuspensionSpringRatio[i] < 0.99999f)
-				ApplySpringDampening(pHandling->fSuspensionDampingLevel, springImpulse[i],
-					springDirections[i], contactPoints[i], contactSpeeds[i]);
+			// dampen springs
+			for(uint16 i = 0; i < 4; i++)
+				if(m_aSuspensionSpringRatio[i] < 0.99999f)
+					ApplySpringDampening(springs.damping, springImpulse[i],
+						springDirections[i], contactPoints[i], contactSpeeds[i]);
+		}
 
 		// Get speed at contact points again
 		for(int32 i = 0; i < 4; i++){
@@ -2476,7 +2479,23 @@ CAutomobile::ProcessControl()
 			}
 		}
 
-		float acceleration = pHandling->Transmission.CalculateDriveAcceleration(m_fGasPedal, m_nCurrentGear, m_fChangeGearTime, fwdSpeed, &unk_6A4, &unk_6A8, m_nDriveWheelsOnGround, strongGrip1 || CVehicle::bCheat3);
+		DriveHistory *history = nil;
+#ifdef __vita__
+		if(CTimer::IsFrameRateFixEnabled()){
+			static DriveHistory states[40]; // vehicle pool in Pools.cpp
+			const int32 handle = CPools::GetVehicleRef(this);
+			if(handle >= 0 && (handle >> 8) < 40){
+				history = &states[handle >> 8];
+				if(history->handle != handle || CTimer::GetFrameCounter() - history->frame != 1){
+					history->handle = handle;
+					history->target = 1.0f;
+					history->shiftLeft = 0.0f;
+				}
+				history->frame = CTimer::GetFrameCounter();
+			}
+		}
+#endif
+		float acceleration = pHandling->Transmission.CalculateDriveAcceleration(m_fGasPedal, m_nCurrentGear, m_fChangeGearTime, fwdSpeed, &unk_6A4, &unk_6A8, m_nDriveWheelsOnGround, strongGrip1 || CVehicle::bCheat3, history);
 		acceleration /= m_fForceMultiplier;
 
 		if(IsRealHeli() || IsRealPlane())
@@ -2674,7 +2693,7 @@ CAutomobile::ProcessControl()
 	ProcessDelayedExplosion();
 
 
-	if(m_bSirenOrAlarm && (CTimer::GetFrameCounter()&7) == 5 &&
+	if(m_bSirenOrAlarm && CTimer::TickMatches(7, 3) &&
 	   UsesSiren() && GetModelIndex() != MI_MRWHOOP)
 		CCarAI::MakeWayForCarWithSiren(this);
 
@@ -2687,6 +2706,7 @@ CAutomobile::ProcessControl()
 	float speedsq = GetMoveSpeed().MagnitudeSqr();
 	for(int32 i = 0; i < 4; i++){
 		float suspChange = m_aSuspensionSpringRatioPrev[i] - m_aSuspensionSpringRatio[i];
+		if(CTimer::GetTickScale() != 1.0f) suspChange /= CTimer::GetTickScale();
 		if(suspChange > 0.2f && !drivingInSand && speedsq > SQR(0.3f)){
 			if(Damage.GetWheelStatus(i) == WHEEL_STATUS_BURST)
 				DMAudio.PlayOneShot(m_audioEntityId, SOUND_CAR_JUMP_2, suspChange);
@@ -3834,7 +3854,7 @@ CAutomobile::PreRender()
 		   m_aWheelColPoints[CARWHEEL_REAR_RIGHT].GetSurfaceB() == SURFACE_WATER){
 			// hovering on water
 			mat.RotateY(-HALFPI);
-			if((CTimer::GetFrameCounter()+CARWHEEL_REAR_RIGHT) & 1){
+			if(CTimer::TickMatches(1, CARWHEEL_REAR_RIGHT + 1)){
 				CParticle::AddParticle(PARTICLE_STEAM_NY_SLOWMOTION, m_aWheelColPoints[CARWHEEL_REAR_RIGHT].GetPoint(),
 					0.5f*GetMoveSpeed()+0.1f*GetRight(), nil, 0.4f, hoverParticleCol);
 			}else{
@@ -3873,7 +3893,7 @@ CAutomobile::PreRender()
 		   m_aWheelColPoints[CARWHEEL_REAR_LEFT].GetSurfaceB() == SURFACE_WATER){
 			// hovering on water
 			mat.RotateY(HALFPI);
-			if((CTimer::GetFrameCounter()+CARWHEEL_REAR_LEFT) & 1){
+			if(CTimer::TickMatches(1, CARWHEEL_REAR_LEFT + 1)){
 				CParticle::AddParticle(PARTICLE_STEAM_NY_SLOWMOTION, m_aWheelColPoints[CARWHEEL_REAR_LEFT].GetPoint(),
 					0.5f*GetMoveSpeed()-0.1f*GetRight(), nil, 0.4f, hoverParticleCol);
 			}else{
@@ -4073,7 +4093,7 @@ CAutomobile::PreRender()
 			   m_aWheelColPoints[CARWHEEL_FRONT_RIGHT].GetSurfaceB() == SURFACE_WATER){
 				// hovering on water
 				mat.RotateY(-HALFPI);
-				if((CTimer::GetFrameCounter()+CARWHEEL_FRONT_RIGHT) & 1){
+				if(CTimer::TickMatches(1, CARWHEEL_FRONT_RIGHT + 1)){
 					CParticle::AddParticle(PARTICLE_STEAM_NY_SLOWMOTION, m_aWheelColPoints[CARWHEEL_FRONT_RIGHT].GetPoint(),
 						0.5f*GetMoveSpeed()+0.1f*GetRight(), nil, 0.4f, hoverParticleCol);
 				}else{
@@ -4114,7 +4134,7 @@ CAutomobile::PreRender()
 			   m_aWheelColPoints[CARWHEEL_FRONT_LEFT].GetSurfaceB() == SURFACE_WATER){
 				// hovering on water
 				mat.RotateY(HALFPI);
-				if((CTimer::GetFrameCounter()+CARWHEEL_FRONT_LEFT) & 1){
+				if(CTimer::TickMatches(1, CARWHEEL_FRONT_LEFT + 1)){
 					CParticle::AddParticle(PARTICLE_STEAM_NY_SLOWMOTION, m_aWheelColPoints[CARWHEEL_FRONT_LEFT].GetPoint(),
 						0.5f*GetMoveSpeed()-0.1f*GetRight(), nil, 0.4f, hoverParticleCol);
 				}else{
@@ -4257,7 +4277,7 @@ CAutomobile::AddDamagedVehicleParticles()
 {
 	if(this == FindPlayerVehicle() && TheCamera.GetLookingForwardFirstPerson())
 		return;
-	if(this != FindPlayerVehicle() && (CTimer::GetFrameCounter() + m_randomSeed) & 1)
+	if(this != FindPlayerVehicle() && !CTimer::TickMatches(1, m_randomSeed))
 		return;
 	if(m_fHealth < 650.0f){
 	CVector direction = fSpeedMult[5]*GetMoveSpeed();
@@ -4301,7 +4321,7 @@ CAutomobile::AddDamagedVehicleParticles()
 		int32 n = (CGeneral::GetRandomNumber() & 10) + 2;
 		for(int16 i = 0; i < n; i++)
 			CParticle::AddParticle(PARTICLE_SPARK_SMALL, damagePos, direction);
-		if(((CTimer::GetFrameCounter() + m_randomSeed) & 10) == 0){
+		if(((CTimer::GetTickCounter() + m_randomSeed) & 10) == 0){
 			direction = 0.8f*GetMoveSpeed();
 			CParticle::AddParticle(PARTICLE_ENGINE_SMOKE2, damagePos, direction, 0, 0.1f, 0, 0, 0, 1000);
 		}
@@ -4313,7 +4333,7 @@ CAutomobile::AddDamagedVehicleParticles()
 		int32 n = (CGeneral::GetRandomNumber() & 5) + 1;
 		for(int16 i = 0; i < n; i++)
 			CParticle::AddParticle(PARTICLE_SPARK_SMALL, damagePos, direction);
-		if(((CTimer::GetFrameCounter() + m_randomSeed) & 10) == 0){
+		if(((CTimer::GetTickCounter() + m_randomSeed) & 10) == 0){
 			direction = 0.8f*GetMoveSpeed();
 			CParticle::AddParticle(PARTICLE_ENGINE_SMOKE, damagePos, direction, 0, 0.1f, 0, 0, 0, 1000);
 		}
@@ -4330,8 +4350,7 @@ CAutomobile::AddDamagedVehicleParticles()
 		CParticle::AddParticle(PARTICLE_ENGINE_SMOKE, damagePos, direction);
 		CParticle::AddParticle(PARTICLE_ENGINE_SMOKE, damagePos, direction);
 	}else if(m_fHealth < 460.0f){
-		if(((CTimer::GetFrameCounter() + m_randomSeed) & 3) == 0 ||
-		   ((CTimer::GetFrameCounter() + m_randomSeed) & 3) == 2){
+		if(CTimer::TickMatches(1, m_randomSeed)){
 			CParticle::AddParticle(PARTICLE_ENGINE_STEAM, damagePos, fSpeedMult[3]*direction);
 			CParticle::AddParticle(PARTICLE_ENGINE_STEAM, damagePos, fSpeedMult[3]*direction);
 		}
@@ -4339,7 +4358,7 @@ CAutomobile::AddDamagedVehicleParticles()
 		CParticle::AddParticle(PARTICLE_ENGINE_STEAM, damagePos, fSpeedMult[3]*direction);
 	}else{
 		int32 seed = m_randomSeed;
-		int32 rnd = (CTimer::GetFrameCounter() + seed) & 0xFF;
+		int32 rnd = (CTimer::GetTickCounter() + seed) & 0xFF;
 		if(rnd < 10 ||
 		   rnd < 70 && rnd > 25 ||
 		   rnd < 160 && rnd > 100 ||
@@ -4355,7 +4374,7 @@ CAutomobile::AddDamagedVehicleParticles()
 			int32 n = (CGeneral::GetRandomNumber() & 2) + 2;
 			for(int16 i = 0; i < n; i++)
 				CParticle::AddParticle(PARTICLE_SPARK_SMALL, damagePos, direction);
-			if(((CTimer::GetFrameCounter() + m_randomSeed) & 0xF) == 0){
+			if(CTimer::TickMatches(0xF, m_randomSeed)){
 				direction = 0.8f*GetMoveSpeed();
 				CParticle::AddParticle(PARTICLE_ENGINE_SMOKE, damagePos, direction, 0, 0.1f, 0, 0, 0, 1000);
 			}
@@ -4363,7 +4382,7 @@ CAutomobile::AddDamagedVehicleParticles()
 			if(TheCamera.GetLookDirection() != LOOKING_FORWARD){
 				CParticle::AddParticle(PARTICLE_ENGINE_STEAM, damagePos, direction, 0, 0.1f, 0, 0, 0, 1000);
 				CParticle::AddParticle(PARTICLE_ENGINE_STEAM, damagePos, direction, 0, 0.1f, 0, 0, 0, 1000);
-			}else if(((CTimer::GetFrameCounter() + m_randomSeed) & 1) == 0){
+			}else if(CTimer::TickMatches(1, m_randomSeed)){
 				direction = fSpeedMult[4]*GetMoveSpeed();
 				CParticle::AddParticle(PARTICLE_ENGINE_STEAM, damagePos, direction, 0, 0.1f, 0, 0, 0, 1000);
 			}
@@ -4421,7 +4440,7 @@ CAutomobile::AddWheelDirtAndWater(CColPoint &colpoint, uint32 belowEffectSpeed)
 	case SURFACE_SAND:
 	case SURFACE_SAND_BEACH: {
 		float wetRoads;
-		if(CTimer::GetFrameCounter() & 2 ||
+		if(CTimer::GetTickCounter() & 2 ||
 		   (wetRoads = CWeather::WetRoads) > 0.0f && CGeneral::GetRandomNumberInRange(wetRoads, 1.01f) > 0.5f)
 			return 0;
 		CVector pos = colpoint.point;
@@ -4441,7 +4460,7 @@ CAutomobile::AddWheelDirtAndWater(CColPoint &colpoint, uint32 belowEffectSpeed)
 			CVector pos = colpoint.point;
 			pos.z += 0.25f;
 			RslRGBA colour = { 48, 48, 64, 0 };
-			if(CTimer::GetFrameCounter() & 1){
+			if(CTimer::TickMatches(1, 1)){
 				CVector sprayPos = pos;
 				sprayPos.z += 0.25f;
 				CVector dir(0.0f, 0.0f, CGeneral::GetRandomNumberInRange(0.005f, 0.04f));

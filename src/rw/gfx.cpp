@@ -13,6 +13,7 @@
 #include "pipelines.inc"	// pipeShaders, pipeDefaults
 #ifdef __vita__
 #include "gl3_vita.h"
+#include "sprite_skip.h"
 #endif
 using namespace rw;
 
@@ -771,10 +772,14 @@ DrawScreenNow(const State &given, Primitive primitive, const ScreenVertex *verti
 	}
 	if(numVertices == 0 || !Prepare(state, false, 0, 0, &p, ExactBlending(state))) return;
 	const bool hasIndices = indices != nil;
-	std::vector<uint16> count;
+	static std::vector<uint16> count;
 	if(indices == nil){
-		count.resize(numVertices);
-		for(Word i = 0; i < numVertices; i++) count[i] = i;
+		// Immediate-mode draws consume the indices before returning.
+		if(count.size() < numVertices){
+			const Word first = count.size();
+			count.resize(numVertices);
+			for(Word i = first; i < numVertices; i++) count[i] = i;
+		}
 		indices = count.data(); numIndices = numVertices;
 	}
 	gl3::AttribDesc a[3] = {
@@ -799,7 +804,8 @@ DrawScreenNow(const State &given, Primitive primitive, const ScreenVertex *verti
 #endif
 			gl3::im2dOverrideShader = how < 0 ? (p.before ? gExactShader : gScreenShader) : IsFlat(how, vertices, numVertices) ? GetFlatShader() : GetSimpleScreenShader(how);
 			ListDraw("screen", state, nil, 0, how, numIndices, i);
-			if(getenv(GAME_ENV "DRAWLIST") && gPicture == (Word)atoi(getenv(GAME_ENV "DRAWLIST")) && primitive >= TRIANGLES){
+			static const char *drawlist = getenv(GAME_ENV "DRAWLIST");
+			if(drawlist && gPicture == (Word)atoi(drawlist) && primitive >= TRIANGLES){
 				float area = 0.0f;
 				const int step = primitive == TRIANGLES ? 3 : 1;
 				for(Word k = 0; k + 2 < numIndices; k += step){
@@ -1184,6 +1190,9 @@ DrawScreen(const State &state, Primitive primitive, const ScreenVertex *vertices
 		gSky.push_back(d);
 		return;
 	}
+#ifdef __vita__
+	if(primitive >= TRIANGLES && InvisibleQuad(state, vertices, numVertices)) return;
+#endif
 	if(gSky.size() && state.target == gSky[0].state.target && state.frame >> 56 != 0xFF && BITS(state.zbuf, 32, 1)){	// only the alpha of all pixels: the sky can go on waiting
 		DrawWaitingMesh();
 		if(IsWithoutColour(state, primitive, vertices, numVertices, indices)) return;

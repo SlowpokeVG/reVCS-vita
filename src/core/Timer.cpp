@@ -4,6 +4,43 @@
 
 #define CYCLES_PER_MILLISECOND 147456
 
+#ifdef __vita__
+#include "../skel/window.h"
+extern bool gRealTime;
+extern "C" char *getenv(const char *);
+
+bool CTimer::ms_bFrameRateFixEnabled;
+float CTimer::ms_fTickScale = 1.0f, CTimer::ms_fPreviousTickScale = 1.0f, CTimer::ms_fTickStep = 1.0f;
+uint32 CTimer::ms_nTickCount = 1, CTimer::ms_nTickOffset, CTimer::ms_nTickMilliseconds = 20;
+
+// Two PS2 vblanks are 33.36655 ms. Carry the fractional milliseconds from
+// tick to tick instead of losing ~11 ms each second at the normal rate.
+static const uint32 TICK_CYCLES = 2 * CYCLES_PER_VBLANK;
+static uint32 gameFraction, unclippedFraction, pauseFraction, tickFraction;
+static uint32 tickStartPhase, tickCycles = TICK_CYCLES;
+
+// Integer ramps: the difference between the rounded totals at the ends
+// of this tick. All consumers see the same amount without per-object state.
+uint32 CTimer::GetTickAmount(uint32 step)
+{
+	if(tickCycles == TICK_CYCLES)
+		return step;
+	const uint64 phase = ((uint64)tickStartPhase * step + TICK_CYCLES / 2) % TICK_CYCLES;
+	return (uint32)((phase + (uint64)tickCycles * step) / TICK_CYCLES);
+}
+
+static uint32 Milliseconds(uint32 cycles, uint32 &fraction)
+{
+	fraction += cycles % CYCLES_PER_MILLISECOND;
+	uint32 ms = cycles / CYCLES_PER_MILLISECOND;
+	if(fraction >= CYCLES_PER_MILLISECOND){
+		fraction -= CYCLES_PER_MILLISECOND;
+		ms++;
+	}
+	return ms;
+}
+#endif
+
 extern uint32 suspendDepth;
 
 // 0x3D72B8.. in this order: the file's initialised data
@@ -56,6 +93,17 @@ int32 VBlankCounter(void*) { CTimer::m_snVBlankCount++; PC_ONLY(return 0;) }	// 
 
 void CTimer::Initialise()
 {
+#ifdef __vita__
+	const char *fix = getenv(GAME_ENV "FPS_FIX");
+	ms_bFrameRateFixEnabled = gRealTime && !(fix && fix[0] == '0');
+	ms_fPreviousTickScale = ms_fTickScale = ms_fTickStep = 1.0f;
+	ms_nTickCount = 1;
+	ms_nTickOffset = 0;
+	ms_nTickMilliseconds = 20;
+	gameFraction = unclippedFraction = pauseFraction = 0;
+	tickFraction = TICK_CYCLES / 2;	// round cumulative ticks to nearest
+	tickCycles = TICK_CYCLES;
+#endif
 	if(!m_sbInstalledVBlankCounter){
 		AddVBlankCallback(VBlankCounter, nil);
 		m_sbInstalledVBlankCounter = 1;
@@ -85,18 +133,38 @@ void CTimer::Shutdown()
 
 void CTimer::Update()
 {
+#ifdef __vita__
+	ms_fPreviousTickScale = ms_fTickScale;
+#endif
 	m_snPreviousTimeInMilliseconds = m_snTimeInMilliseconds;
 	uint64 now = ReadTimer(timerHandle);
 	m_snFrameTimeInCycles = (uint32)(now - lastTimerValue);
 	lastTimerValue = now;
 	REPLAY(ReplayFrameTime(&m_snFrameTimeInCycles);)
-	m_snTimeInMillisecondsPauseMode += m_snFrameTimeInCycles / CYCLES_PER_MILLISECOND;
+#ifdef __vita__
+	if(ms_bFrameRateFixEnabled)
+		m_snTimeInMillisecondsPauseMode += Milliseconds(m_snFrameTimeInCycles, pauseFraction);
+	else
+#endif
+		m_snTimeInMillisecondsPauseMode += m_snFrameTimeInCycles / CYCLES_PER_MILLISECOND;
 	if(m_UserPause || m_CodePause){
 		ms_fTimeStepPauseMode = m_snFrameTimeInCycles * ms_fTimeScale * (0.05f / CYCLES_PER_MILLISECOND);
 		m_snFrameTimeInCycles = 0;
 	}
-	m_snTimeInMilliseconds += (uint32)(ms_fTimeScale * m_snFrameTimeInCycles * (1.0f / CYCLES_PER_MILLISECOND));
-	m_snTimeInMillisecondsNonClipped += (uint32)(ms_fTimeScale * m_snFrameTimeInCycles * (1.0f / CYCLES_PER_MILLISECOND));
+#ifdef __vita__
+	const bool adjust = ms_bFrameRateFixEnabled && CRecordDataForGame::RecordingState != 2;
+	if(adjust){
+		const uint32 scaled = (uint32)(ms_fTimeScale * m_snFrameTimeInCycles);
+		m_snTimeInMillisecondsNonClipped += Milliseconds(scaled, unclippedFraction);
+		if(CRecordDataForChase::Status != 1)
+			m_snTimeInMilliseconds += Milliseconds(Min(scaled, MAX_TICK_CYCLES), gameFraction);
+	}else
+#endif
+	{
+		const uint32 ms = (uint32)(ms_fTimeScale * m_snFrameTimeInCycles * (1.0f / CYCLES_PER_MILLISECOND));
+		m_snTimeInMilliseconds += ms;
+		m_snTimeInMillisecondsNonClipped += ms;
+	}
 	ms_fTimeStep = m_snFrameTimeInCycles * ms_fTimeScale * (0.05f / CYCLES_PER_MILLISECOND);
 	SetupPerformanceCounters();
 	if(ms_fTimeStep < 0.5f && !m_UserPause && !m_CodePause && !CSpecialFX::bSnapShotActive)
@@ -105,12 +173,36 @@ void CTimer::Update()
 	SetupPerformanceCounters();
 	if(CRecordDataForGame::RecordingState != 2){
 		ms_fTimeStep = MinF(50.0f * (1.0f / 15.0f), ms_fTimeStep);
-		m_snTimeInMilliseconds = Min(m_snTimeInMilliseconds, m_snPreviousTimeInMilliseconds + 60);
+		if(!IsFrameRateFixEnabled())
+			m_snTimeInMilliseconds = Min(m_snTimeInMilliseconds, m_snPreviousTimeInMilliseconds + 60);
 	}
 	if(CRecordDataForChase::Status == 1){
 		ms_fTimeStep = 1.0f;
 		m_snTimeInMilliseconds = m_snPreviousTimeInMilliseconds + 16;
 	}
+#ifdef __vita__
+	ms_fTickScale = 1.0f;
+	tickCycles = TICK_CYCLES;
+	ms_nTickCount = 1;
+	ms_fTickStep = ms_fTimeStep;
+	ms_nTickMilliseconds = (uint32)(ms_fTimeStep * 20.0f);
+	if(adjust && CRecordDataForChase::Status != 1 && m_snFrameTimeInCycles != 0){
+		// Preserve the original minimum step under slow motion. For normal
+		// steps scripts, HUD and the game clock should agree to the millisecond.
+		if(ms_fTimeStep > 0.5f)
+			ms_nTickMilliseconds = m_snTimeInMilliseconds - m_snPreviousTimeInMilliseconds;
+		// Count original ticks in real time. Slow motion and adrenaline are
+		// already handled by ms_fTimeStep in the game.
+		tickCycles = Min(m_snFrameTimeInCycles, MAX_TICK_CYCLES);
+		if(tickCycles != TICK_CYCLES)
+			ms_fTickScale = (float)tickCycles / TICK_CYCLES;
+		tickStartPhase = (tickFraction + TICK_CYCLES / 2) % TICK_CYCLES;
+		tickFraction += tickCycles;
+		ms_nTickCount = tickFraction / TICK_CYCLES;
+		tickFraction %= TICK_CYCLES;
+		ms_nTickOffset += ms_nTickCount - 1;
+	}
+#endif
 	m_FrameCounter++;
 }
 

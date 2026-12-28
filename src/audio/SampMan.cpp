@@ -376,7 +376,7 @@ void cSampleManager::Service()
 		return;
 	int32 volume = m_nMenuFadeVolume;
 	if(volume < 127)
-		volume = volume + 4 > 127 ? 127 : volume + 4;
+		volume = MinV<int32>(127, volume + CTimer::GetTickAmount(4));
 	SetMenuFadeVolume(volume);
 	bool duck = false;
 	for(int32 slot = 0; slot < MISSION_AUDIO_SLOTS; slot++){
@@ -387,9 +387,9 @@ void cSampleManager::Service()
 	}
 	if(duck){
 		m_nLastMissionAudioTime = CTimer::GetTimeInMilliseconds();
-		gSfxVolumeScale = MaxF(gSfxDuckedVolume, gSfxVolumeScale - gSfxDuckStep);
+		gSfxVolumeScale = MaxF(gSfxDuckedVolume, gSfxVolumeScale - gSfxDuckStep * CTimer::GetTickScale());
 	}else
-		gSfxVolumeScale = MinF(1.0f, gSfxVolumeScale + gSfxUnduckStep);
+		gSfxVolumeScale = MinF(1.0f, gSfxVolumeScale + gSfxUnduckStep * CTimer::GetTickScale());
 	sceSifCallRpc(&gSampleClient, 0xB0000, 0, &gChannels, sizeof(tChannelTable), &gSampleBuffer, sizeof(tChannelTable), nil, nil);
 	int32 i;
 	gChannels.unk_8 = 0;

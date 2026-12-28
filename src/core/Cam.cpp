@@ -537,8 +537,9 @@ void CCam::Process()
 			TargetSpeedVar = Min(1.0f, Sqrt(SQR(FwdSpeedX) + SQR(FwdSpeedY)) / 0.1125f);
 		else
 			TargetSpeedVar = -MinF(Sqrt(SQR(FwdSpeedX) + SQR(FwdSpeedY)) / 0.225f, 0.5f);
-		float last = 0.895f * SpeedVar;
-		SpeedVar = (1.0f - 0.895f) * TargetSpeedVar + last;
+		const float keep = CTimer::GetTickScale() == 1.0f ? 0.895f : Pow(0.895f, CTimer::GetTickScale());
+		float last = keep * SpeedVar;
+		SpeedVar = (1.0f - keep) * TargetSpeedVar + last;
 
 		if(DirectionWasLooking != LOOKING_FORWARD){
 			if(!CPad::GetPad(0)->GetLookBehindForCar() || CPad::GetPad(0)->GetLookLeft() || CPad::GetPad(0)->GetLookRight())
@@ -885,12 +886,12 @@ void CCam::Process_1stPerson(const CVector &cameraTarget, float targetOrientatio
 
 		if(((CVehicle*)CamTargetEntity)->IsUpsideDown()){
 			if(DontLookThroughWorldFixer < 0.5f)
-				DontLookThroughWorldFixer += 0.03f;
+				DontLookThroughWorldFixer += 0.03f * CTimer::GetTickScale();
 			else
 				DontLookThroughWorldFixer = 0.5f;
 		}else{
 			if(DontLookThroughWorldFixer < 0.0f)
-				DontLookThroughWorldFixer -= 0.03f;
+				DontLookThroughWorldFixer -= 0.03f * CTimer::GetTickScale();
 			else
 				DontLookThroughWorldFixer = 0.0f;
 		}
@@ -2127,6 +2128,7 @@ void CCam::Process_FollowPed_SA(const CVector &cameraTarget, float, float, float
 		StickMoved = true;
 	bool Moving = player->m_vecMoveSpeed.Magnitude() > 0.0f ? true : false;
 
+	const float tickScale = CTimer::GetTickScale();
 	if(!StickMoved && gFollowPedAvoidTimer == 0){
 		CVector Point = TargetCoors;
 		Point -= 0.3f * Front;
@@ -2141,7 +2143,7 @@ void CCam::Process_FollowPed_SA(const CVector &cameraTarget, float, float, float
 				bool Far = Dist.Magnitude() > RslCameraGetNearClipPlane(Scene.camera) ? true : false;
 				if(Far){
 					if(Moving)
-						gFollowPedAvoidBeta += (i - 2) * 0.03f;
+						gFollowPedAvoidBeta += (i - 2) * 0.03f * tickScale;
 					hits++;
 				}
 			}
@@ -2152,12 +2154,12 @@ void CCam::Process_FollowPed_SA(const CVector &cameraTarget, float, float, float
 		Blocked = true;
 
 	if(gFollowPedAvoidTimer)
-		gFollowPedAvoidTimer--;
+		gFollowPedAvoidTimer = Max(0, gFollowPedAvoidTimer - (int32)CTimer::GetTickCount());
 	if(Blocked)
 		gFollowPedAvoidBeta = 0.0f;
 	else{
-		Beta += gFollowPedAvoidBeta;
-		gFollowPedAvoidBeta *= 0.95f;
+		Beta += gFollowPedAvoidBeta * tickScale;
+		gFollowPedAvoidBeta *= tickScale == 1.0f ? 0.95f : Pow(0.95f, tickScale);
 	}
 
 	int area = CGame::currArea != AREA_MAIN_MAP && CGame::currArea != 4 ? 1 : 0;
@@ -2357,7 +2359,13 @@ void CCam::Process_FollowPed_SA(const CVector &cameraTarget, float, float, float
 	if(Beta < 0.0f)
 		Beta += TWOPI;
 
-	AlphaSpeed = Damping * LookUpDown + (1.0f - Damping) * AlphaSpeed;
+	// Unlike Beta, Alpha applies Damping to the input. Recover the fraction
+	// retained per tick before raising it to this frame's duration.
+	if(tickScale != 1.0f){
+		const float keep = Pow(1.0f - Pow(Damping, 1.0f / tickScale), tickScale);
+		AlphaSpeed = (1.0f - keep) * LookUpDown + keep * AlphaSpeed;
+	}else
+		AlphaSpeed = Damping * LookUpDown + (1.0f - Damping) * AlphaSpeed;
 	if(AlphaSpeed > BetaMax)
 		AlphaSpeed = BetaMax;
 	else if(AlphaSpeed < -BetaMax)

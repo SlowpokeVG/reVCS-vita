@@ -97,10 +97,11 @@ CRubbish::Update()
 	bool foundGround;
 	int16 i;
 
+	const int32 fade = CTimer::GetTickAmount(5);
 	if(bRubbishInvisible)
-		RubbishVisibility = Max(0, RubbishVisibility - 5);
+		RubbishVisibility = Max(0, RubbishVisibility - fade);
 	else
-		RubbishVisibility = Min(255, RubbishVisibility + 5);
+		RubbishVisibility = Min(255, RubbishVisibility + fade);
 
 	if(RubbishVisibility == 0)
 		return;
@@ -175,7 +176,7 @@ CRubbish::Update()
 		freq = 1;
 	else
 		freq = 0;
-	if((CTimer::m_FrameCounter & freq) == 0){
+	if(CTimer::TickMatches(freq)){
 		i = CGeneral::GetRandomNumber() % NUM_RUBBISH_SHEETS;
 		if(aSheets[i].m_state == 1){
 			aSheets[i].m_moveStart = CTimer::GetTimeInMilliseconds();
@@ -363,7 +364,7 @@ COneSheet::RemoveFromList()
 void
 CRubbish::StirUp(CVehicle *veh)
 {
-	if((veh->m_randomSeed ^ CTimer::m_FrameCounter) & 3)
+	if(!CTimer::TickMatches(3, 0u - veh->m_randomSeed))
 		return;
 
 	bool isNear = Abs(veh->GetPosition().x - TheCamera.GetPosition().x) < 20.0f &&

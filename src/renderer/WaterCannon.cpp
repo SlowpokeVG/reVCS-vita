@@ -65,8 +65,10 @@ void
 CWaterCannon::Update_OncePerFrame(int16 index)
 {
 	if(CTimer::GetTimeInMilliseconds() > m_nTimeCreated + WATERCANNON_LIFETIME){
-		m_nCur = (m_nCur + 1) % NUM_SEGMENTPOINTS;
-		m_abUsed[m_nCur] = false;
+		for(uint32 tick = 0; tick < CTimer::GetTickCount(); tick++){
+			m_nCur = (m_nCur + 1) % NUM_SEGMENTPOINTS;
+			m_abUsed[m_nCur] = false;
+		}
 	}
 
 	for(int16 i = 0; i < NUM_SEGMENTPOINTS; i++)
@@ -79,7 +81,7 @@ CWaterCannon::Update_OncePerFrame(int16 index)
 		if(m_abUsed[i] && gFireManager.ExtinguishPointWithWater(m_avecPos[i], 4.0f))
 			i = NUM_SEGMENTPOINTS;
 
-	if(((CTimer::GetFrameCounter() + index) & 3) == 0)
+	if(CTimer::TickMatches(3, index))
 		PushPeds();
 
 	// free if unused
@@ -95,6 +97,17 @@ CWaterCannon::Update_NewInput(CVector *pos, CVector *dir)
 	m_avecPos[m_nCur] = *pos;
 	m_avecVelocity[m_nCur] = *dir;
 	m_abUsed[m_nCur] = true;
+	// A two-tick update retired two points. Fill the gap only during
+	// continuous fire, after the ring started advancing.
+	if(CTimer::GetTickCount() == 2 && CTimer::GetTimeInMilliseconds() > m_nTimeCreated + WATERCANNON_LIFETIME){
+		const int32 gap = (m_nCur + NUM_SEGMENTPOINTS - 1) % NUM_SEGMENTPOINTS;
+		const int32 prev = (m_nCur + NUM_SEGMENTPOINTS - 2) % NUM_SEGMENTPOINTS;
+		if(m_abUsed[prev] && !m_abUsed[gap]){
+			m_avecPos[gap] = (*pos + m_avecPos[prev]) * 0.5f;
+			m_avecVelocity[gap] = (*dir + m_avecVelocity[prev]) * 0.5f;
+			m_abUsed[gap] = true;
+		}
+	}
 }
 
 void

@@ -752,7 +752,7 @@ void CWorld::Process()
 	CPtrNode *node;
 	CPhysical *e;
 
-	if(!(CTimer::m_FrameCounter & 63))
+	if(CTimer::TickMatches(63))
 		CReferences::PruneAllReferencesInWorld();
 
 	if(bProcessCutsceneOnly){
@@ -969,9 +969,9 @@ void CWorld::Process()
 		if(Players[PlayerInFocus].m_pPed)
 			Players[PlayerInFocus].Process();
 		CRecordDataForChase::SaveOrRetrieveCarPositions();
-		if((CTimer::m_FrameCounter & 7) == 1)
+		if(CTimer::TickMatches(7, 7))
 			RemoveFallenPeds();
-		else if((CTimer::m_FrameCounter & 7) == 5)
+		else if(CTimer::TickMatches(7, 3))
 			RemoveFallenCars();
 	}
 }

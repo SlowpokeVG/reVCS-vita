@@ -575,6 +575,8 @@ CBicycle::PreRender()
 	float c = Cos(m_fSteerAngle);
 	CVector frontWheelFwd = Multiply3x3(GetMatrix(), CVector(-s, c, 0.0f));
 	CVector rearWheelFwd = GetForward();
+	// ProcessWheelRotation already integrates angular velocity over this step.
+	const float wheelFactor = CTimer::GetTimeStep() / CTimer::GetTickScale();
 	if(m_aWheelTimer[BIKESUSP_F1] > 0.0f || m_aWheelTimer[BIKESUSP_F2] > 0.0f){
 		float springRatio = MinF(m_aSuspensionSpringRatioPrev[BIKESUSP_F2], m_aSuspensionSpringRatioPrev[BIKESUSP_F1]);
 		contactPoint.x = 0.0f;
@@ -583,7 +585,7 @@ CBicycle::PreRender()
 		contactSpeed = GetSpeed(contactPoint);
 		// Why is wheel state always normal?
 		m_aWheelSpeed[BIKEWHEEL_FRONT] = ProcessWheelRotation(WHEEL_STATE_NORMAL, frontWheelFwd, contactSpeed, 0.5f*mi->m_wheelScale);
-		m_aWheelRotation[BIKEWHEEL_FRONT] += m_aWheelSpeed[BIKEWHEEL_FRONT]*CTimer::GetTimeStep();
+		m_aWheelRotation[BIKEWHEEL_FRONT] += m_aWheelSpeed[BIKEWHEEL_FRONT]*wheelFactor;
 	}
 	if(m_aWheelTimer[BIKESUSP_R1] > 0.0f || m_aWheelTimer[BIKESUSP_R2] > 0.0f){
 		float springRatio = MinF(m_aSuspensionSpringRatioPrev[BIKESUSP_R2], m_aSuspensionSpringRatioPrev[BIKESUSP_R1]);
@@ -592,7 +594,7 @@ CBicycle::PreRender()
 		contactPoint.z = colModel->lines[BIKESUSP_R1].p0.z - springRatio*m_aSuspensionSpringLength[BIKESUSP_R1] - 0.5f*mi->m_wheelScale;
 		contactSpeed = GetSpeed(contactPoint);
 		m_aWheelSpeed[BIKEWHEEL_REAR] = ProcessWheelRotation(m_aWheelState[BIKEWHEEL_REAR], rearWheelFwd, contactSpeed, 0.5f*mi->m_rearWheelScale);
-		m_aWheelRotation[BIKEWHEEL_REAR] += m_aWheelSpeed[BIKEWHEEL_REAR]*CTimer::GetTimeStep();
+		m_aWheelRotation[BIKEWHEEL_REAR] += m_aWheelSpeed[BIKEWHEEL_REAR]*wheelFactor;
 	}
 
 	// Front fork

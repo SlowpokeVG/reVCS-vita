@@ -90,18 +90,20 @@ CPickups::Update()
 	if(CPad::GetPad(0)->ForceCameraBehindPlayerJustDown())
 		CollectPickupBuffer = span;
 	else
-		CollectPickupBuffer = Max(0, CollectPickupBuffer - 1);
+		CollectPickupBuffer = Max(0, CollectPickupBuffer - (int32)CTimer::GetTickCount());
 
 	if(PlayerOnWeaponPickup)
-		PlayerOnWeaponPickup = Max(0, PlayerOnWeaponPickup - 1);
+		PlayerOnWeaponPickup = Max(0, PlayerOnWeaponPickup - (int32)CTimer::GetTickCount());
 
-	int32 frame = CTimer::m_FrameCounter % span;
-	int32 i;
-	for(i = frame * (NUMGENERALPICKUPS / span); i < (frame + 1) * (NUMGENERALPICKUPS / span); i++){
-		if(aPickUps[i].m_eType != PICKUP_NONE && aPickUps[i].Update(FindPlayerPed(), FindPlayerVehicle(), CWorld::PlayerInFocus))
-			AddToCollectedPickupsArray(i);
+	for(uint32 n = CTimer::GetTickCount(); n; n--){
+		int32 frame = (CTimer::GetTickCounter() - n + 1) % span;
+		int32 i;
+		for(i = frame * (NUMGENERALPICKUPS / span); i < (frame + 1) * (NUMGENERALPICKUPS / span); i++){
+			if(aPickUps[i].m_eType != PICKUP_NONE && aPickUps[i].Update(FindPlayerPed(), FindPlayerVehicle(), CWorld::PlayerInFocus))
+				AddToCollectedPickupsArray(i);
+		}
 	}
-	for(i = NUMGENERALPICKUPS; i < NUMPICKUPS; i++){
+	for(int32 i = NUMGENERALPICKUPS; i < NUMPICKUPS; i++){
 		if(aPickUps[i].m_eType != PICKUP_NONE && aPickUps[i].Update(FindPlayerPed(), FindPlayerVehicle(), CWorld::PlayerInFocus))
 			AddToCollectedPickupsArray(i);
 	}

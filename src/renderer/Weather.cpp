@@ -14,6 +14,16 @@
 #include "world.h"
 
 static bool startStreamAfterRain = false;
+
+// One random draw per call, even on a long frame. At the 15 Hz game
+// limit at most two ticks fit, so the combined chance is 1 - (1-p)^2.
+static uint32 WeatherChance(uint32 below, uint32 range)
+{
+	const uint32 ticks = CTimer::GetTickCount();
+	if(ticks <= 1)
+		return ticks * below;
+	return 2 * below - (below * below + range / 2) / range;
+}
 int32 CWeather::SoundHandle = -5;
 int32 CWeather::StreamAfterRainTimer = 800;
 
@@ -100,9 +110,9 @@ void CWeather::Update()
 	// Lightning
 	if(NewWeatherType == WEATHER_RAINY && OldWeatherType == WEATHER_RAINY && !CCullZones::CamNoRain() && !CCullZones::PlayerNoRain() && pTimeCycle->m_ExtraColourInter <= 0.0f){
 		if(LightningBurst){
-			if((CGeneral::GetRandomNumber() & 255) < 32){
+			if((CGeneral::GetRandomNumber() & 255u) < WeatherChance(32, 256)){
 				LightningBurst = false;
-				LightningDuration = Min(20u, CTimer::m_FrameCounter - LightningStart);
+				LightningDuration = Min(20u, CTimer::GetTickCounter() - LightningStart);
 				LightningFlash = false;
 				WhenToPlayLightningSound = CTimer::m_snTimeInMilliseconds + 150 * (20 - LightningDuration);
 			}else if(CTimer::m_snTimeInMilliseconds - LightningFlashLastChange > 50){
@@ -112,9 +122,9 @@ void CWeather::Update()
 					LightningFlashLastChange = CTimer::m_snTimeInMilliseconds;
 			}
 		}else{
-			if(CGeneral::GetRandomNumber() < 200){
+			if(CGeneral::GetRandomNumber() < WeatherChance(200, 65536)){
 				LightningBurst = true;
-				LightningStart = CTimer::m_FrameCounter;
+				LightningStart = CTimer::GetTickCounter();
 				LightningFlash = true;
 				LightningFlashLastChange = CTimer::m_snTimeInMilliseconds;
 			}else
@@ -225,7 +235,7 @@ void CWeather::Update()
 	AddRain();
 
 	if((NewWeatherType == WEATHER_SUNNY || NewWeatherType == WEATHER_EXTRA_SUNNY || NewWeatherType == WEATHER_EXTRA_SUNNY_2) &&
-	   !CGame::currArea && !CCutsceneMgr::GetRunning() && (CTimer::m_FrameCounter & 7) == 0){
+	   !CGame::currArea && !CCutsceneMgr::GetRunning() && CTimer::TickMatches(7)){
 		if((!FindPlayerPed()->CheckIfInTheAir() || (FindPlayerPed()->CheckIfInTheAir() && FindPlayerPed()->GetPosition().z < 7.5f)) &&
 		   CClock::GetHours() > 6 && CClock::GetHours() < 18)
 			AddHeatHaze();
@@ -336,7 +346,7 @@ void CWeather::AddRain()
 	}else if(startStreamAfterRain){
 		if(StreamAfterRainTimer > 0){
 			AddStreamAfterRain();
-			StreamAfterRainTimer--;
+			StreamAfterRainTimer = Max(0, StreamAfterRainTimer - (int32)CTimer::GetTickCount());
 		}else{
 			startStreamAfterRain = false;
 			StreamAfterRainTimer = 800;
@@ -581,7 +591,7 @@ void CWeather::AddHeatHaze()
 
 void CWeather::AddBeastie()
 {
-	if(FindPlayerVehicle() || CTimer::m_FrameCounter % 10 || (CGeneral::GetRandomNumber() & 5) == 0)
+	if(FindPlayerVehicle() || CTimer::GetTickCounter() % 10 >= CTimer::GetTickCount() || (CGeneral::GetRandomNumber() & 5) == 0)
 		return;
 	CVector pos = TheCamera.GetPosition();
 	float dist = CGeneral::GetRandomNumberInRange(90.0f, 150.0f);

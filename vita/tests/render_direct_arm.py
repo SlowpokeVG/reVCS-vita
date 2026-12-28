@@ -1,0 +1,182 @@
+#!/usr/bin/env python3
+"""Run vitaGL's linked ARM direct path. GXM calls are captured, no GPU required."""
+import struct
+import sys
+
+from unicorn import UC_HOOK_CODE
+from unicorn.arm_const import (UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_SP, UC_ARM_REG_R0,
+                               UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3)
+
+from game_cpu_arm import Machine
+
+
+def hooks(m):
+    cpu, sym = m.cpu, m.symbols
+
+    def hook(name, argc, callback):
+        def invoke(uc, address, size, data):
+            args = [uc.reg_read(reg) for reg in (UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3)]
+            sp = uc.reg_read(UC_ARM_REG_SP)
+            args.extend(m.read(sp + i * 4) for i in range(argc - 4))
+            result = callback(*args[:argc])
+            uc.reg_write(UC_ARM_REG_R0, result or 0)
+            uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))
+        pc = sym[name] & ~1
+        cpu.hook_add(UC_HOOK_CODE, invoke, begin=pc, end=pc)
+
+    return hook
+
+
+def check(path):
+    m = Machine(path)
+    cpu, sym = m.cpu, m.symbols
+    events = []
+    hook = hooks(m)
+    hook('sceClibMemset', 3, lambda dst, val, n: cpu.mem_write(dst, bytes([val & 255]) * n) or dst)
+    hook('sceClibMemcpy', 3, lambda dst, src, n: cpu.mem_write(dst, bytes(cpu.mem_read(src, n))) or dst)
+    for name in ('glViewport', 'sceGxmSetViewport', 'update_scissor_test', 'change_cull_mode'):
+        if name in sym:
+            hook(name, 0, lambda: 0)
+    for name, argc in [('BeginScene', 1), ('EndScene', 1), ('SetVertexProgram', 2),
+                       ('SetFragmentProgram', 2), ('SetVertexStream', 3), ('SetFragmentTexture', 3),
+                       ('SetVertexDefaultUniformBuffer', 2), ('SetFragmentDefaultUniformBuffer', 2),
+                       ('Draw', 5)]:
+        hook('sceGxm' + name, argc, lambda ctx, *args, key=name: events.append((key, *args)))
+
+    # Pinned vitaGL ABI in custom_shaders.c and shared.h. Program 1 has a
+    # textured fragment shader and non-contiguous active attribute locations.
+    p = sym['progs']
+    vs, fs, attrs, vertex, index, texunit, vu, fu, pool = [0x10010000 + 4096 * i for i in range(9)]
+    m.put(p, 'IIBBB', vs, fs, 2, 1, 0)
+    m.put(p + 76, 'I', texunit)
+    m.put(p + 332, '4B', 6, 1, 7, 3)
+    m.put(p + 352, 'III', 0xf001, 0, 4)  # fprog, blend_info, attr_num
+    m.put(p + 372, 'II', vu, fu)
+    m.put(p + 412, 'II', fu, vu)
+    m.put(vs + 792, 'I8xI', 0xcafe, 80)
+    m.put(fs + 804, 'I', 32)
+    for loc, reg in ((1, 2), (3, 8), (6, 12), (7, 4)):
+        m.put(p + 140 + 8 * loc + 6, 'H', reg)
+    # Location, components, GL type, normalization, byte offset. Different
+    # input order from the shader. GXM regIndex is not the GL location.
+    for i, a in enumerate(((1, 3, 0x1402, 0, 0), (3, 4, 0x1401, 1, 12),
+                           (6, 3, 0x1400, 1, 8), (7, 2, 0x1406, 0, 16))):
+        m.put(attrs + i * 20, '5I', *a)
+
+    def patcher(handle, ident, data, count, stream, streams, out):
+        assert (ident, count, streams) == (0xcafe, 4, 1)
+        actual = list(struct.iter_unpack('<HHBBH', cpu.mem_read(data, count * 8)))
+        assert actual == [(0, 8, 5, 3, 12), (0, 0, 3, 3, 2),
+                          (0, 16, 9, 2, 4), (0, 12, 4, 4, 8)], actual
+        assert struct.unpack('<HH', cpu.mem_read(stream, 4)) == (24, 0)
+        m.put(out, 'I', 0xb001)
+        return patch_failure
+
+    hook('sceGxmShaderPatcherCreateVertexProgram', 7, patcher)
+    layout = 'vglDirectLayout'
+    patch_failure = 0
+    assert not m.call(layout, 1, attrs, 3, 24)  # missing attribute
+    m.put(attrs + 8, 'I', 0x1405)
+    assert not m.call(layout, 1, attrs, 4, 24)  # GL_UNSIGNED_INT
+    m.put(attrs + 8, 'I', 0x1402)
+    for off, fmt, val in ((9, 'B', 2), (10, 'B', 1), (388, 'I', vu), (392, 'I', fu)):
+        old = m.read(p + off, fmt)
+        m.put(p + off, fmt, val)
+        assert not m.call(layout, 1, attrs, 4, 24)
+        m.put(p + off, fmt, old)
+    patch_failure = 1
+    assert not m.call(layout, 1, attrs, 4, 24) and not m.read(p + 400)
+    patch_failure = 0
+    assert m.call(layout, 1, attrs, 4, 24)
+    assert not m.call(layout, 1, attrs, 4, 24)  # already bound
+    print('direct layout: packed S16/S8N/U8N/F32, shader register mapping and fallback OK')
+
+    m.put(sym['cur_program'], 'I', 1)
+    m.put(sym['legacy_pool_size'], 'I', 0)
+    m.put(sym['is_splashscreen_active'], 'B', 0)
+    m.put(sym['unif_pool'], 'I', pool)
+    m.put(texunit + 12, 'BB', 1, 2)
+    m.put(sym['texture_units'] + 2 * 172 + 160, 'I', 3)
+    tex = sym['texture_slots'] + 3 * 56
+    m.put(tex + 12, '4I', 101, 102, 103, 104)
+    cpu.mem_write(vu, bytes(range(80)))
+    cpu.mem_write(fu, bytes(range(32, 64)))
+    m.put(vertex, 'I', vertex + 64)
+    m.put(index, 'I', index + 64)
+
+    def draw(frame, first, count):
+        events.clear()
+        m.put(sym['vgl_framecount'], 'I', frame)
+        m.call('vglDirectDrawU16', vertex, index, first, count)
+        assert events.pop() == ('Draw', 0, 0, m.read(index) + first * 2, count)
+        assert all(m.read(a) == frame for a in (vertex + 12, index + 12, tex))
+        assert m.read(sym['vgl_direct_known'], 'B')
+        return events
+
+    programs = [('SetFragmentProgram', 0xf001), ('SetFragmentTexture', 0, tex + 12),
+                ('SetVertexProgram', 0xb001), ('SetVertexStream', 0, vertex + 64)]
+    assert draw(17, 3, 12) == [('BeginScene',)] + programs + [
+        ('SetVertexDefaultUniformBuffer', pool), ('SetFragmentDefaultUniformBuffer', pool + 80)], events
+    assert cpu.mem_read(pool, 112) == cpu.mem_read(vu, 80) + cpu.mem_read(fu, 32)
+    assert not draw(18, 9, 6)
+    # Same GL objects, replacement storage and altered GXM texture descriptor.
+    m.put(vertex, 'I', vertex + 256)
+    m.put(index, 'I', index + 256)
+    m.put(tex + 24, 'I', 105)
+    programs[-1] = ('SetVertexStream', 0, vertex + 256)
+    assert draw(19, 4, 3) == [programs[1], programs[-1]]
+    m.put(sym['dirty_shader_frag_unifs'], 'B', 1)
+    m.put(fu, 'I', 0x12345678)
+    assert draw(20, 0, 6) == [('SetFragmentDefaultUniformBuffer', pool + 112)]
+    assert m.read(pool + 112) == 0x12345678
+    m.put(sym['needs_scene_reset'], 'B', 1)
+    assert draw(21, 5, 9) == [('EndScene',), ('BeginScene',)] + programs, events
+    print('direct draw: uniforms, U16 offsets, usage tracking, storage and scene changes OK')
+
+
+def packets(path):
+    """Run the game's two actual mesh submitters, with GL calls captured."""
+    m = Machine(path)
+    hook = hooks(m)
+    gl = '_ZN2rw3gl3'
+    simple = gl + '15drawInst_simpleEPNS0_18InstanceDataHeaderEPNS0_12InstanceDataE'
+    page = gl + '17drawInstIndexedByEPNS0_18InstanceDataHeaderES2_jj'
+    shader, data, mesh, index, part, layout = [0x10030000 + i * 4096 for i in range(6)]
+    m.put(m.symbols[gl + '13currentShaderE'], 'I', shader)
+    m.put(shader, 'I12xI', 7, data)
+    # VkShaderData starts with 64 places of 24 bytes. No active uniforms,
+    # no flip uniform, no textures. Keep real Ready and ApplyStates.
+    m.put(data + 64 * 24 + 8, 'i', -1)
+    m.put(mesh + 16, 'I', 4)  # triangles
+    m.put(mesh + 40, 'III', 41, 42, layout)
+    m.put(index + 40, 'I', 43)
+    m.put(part, 'I20xI', 12, 18)  # index count and byte offset
+    m.put(layout, 'I16xI', 3, 24)
+    calls, states = [], []
+    for name in ('glEnable', 'glDisable', 'glDepthMask', 'glDepthFunc'):
+        hook(name, 1, lambda arg, key=name: states.append((key, arg)))
+    hook('vglDirectLayout', 4, lambda prog, fmt, n, stride:
+         calls.append(('layout', prog, n, stride)) or 1)
+    hook('vglDirectDrawU16', 4, lambda *args: calls.append(('direct', *args)))
+    hook('glBindBuffer', 2, lambda *args: None)
+    hook('glDrawElements', 4, lambda *args: calls.append(('GL', *args)))
+    m.call(simple, mesh, part)
+    assert states and calls == [('layout', 7, 3, 24), ('direct', 42, 41, 9, 12)], calls
+    states.clear()
+    m.call(page, mesh, index, 13, 60)
+    assert not states and calls[-1] == ('direct', 42, 43, 13, 60), calls
+    m.put(mesh + 48, 'I', layout + 256)  # changed layout must fall back
+    m.call(simple, mesh, part)
+    m.put(mesh + 48, 'I', layout)
+    m.put(data + 64 * 24 + 28, 'B', 1)  # tex1
+    m.call(page, mesh, index, 13, 60)
+    assert calls[3:] == [('GL', 4, 12, 0x1403, 18), ('GL', 4, 60, 0x1403, 26)], calls
+    m.put(data + 64 * 24 + 28, 'B', 0)
+    m.call(simple, mesh, part)
+    assert calls[5:] == [('direct', 42, 41, 9, 12)], calls
+    print('mesh submission: VBO, alternate IBO, layout reuse, GL fallback and return OK')
+
+
+if __name__ == '__main__':
+    check(sys.argv[1])
+    packets(sys.argv[1])

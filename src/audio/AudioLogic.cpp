@@ -903,11 +903,11 @@ void cAudioManager::ProcessFrontEnd()
 		default: continue;
 		}
 		if(processedPickup){
-			if(m_FrameCounter <= cPickupNextFrame) continue;
-			cPickupNextFrame = m_FrameCounter + 5;
+			if(AudioTicks() <= cPickupNextFrame) continue;
+			cPickupNextFrame = AudioTicks() + 5;
 		} else if(processedMission){
-			if(m_FrameCounter <= cPartMisComNextFrame) continue;
-			cPartMisComNextFrame = m_FrameCounter + 5;
+			if(AudioTicks() <= cPartMisComNextFrame) continue;
+			cPartMisComNextFrame = AudioTicks() + 5;
 		}
 		if(m_asAudioEntities[m_sQueueSample.m_nEntityIndex].m_awAudioEvent[i] == SOUND_FRONTEND_RADIO_TURN_OFF) m_sQueueSample.m_nFrequency = 28509;
 		else if(m_asAudioEntities[m_sQueueSample.m_nEntityIndex].m_awAudioEvent[i] == SOUND_FRONTEND_RADIO_TURN_ON) m_sQueueSample.m_nFrequency = 32000;
@@ -1116,7 +1116,7 @@ void cAudioManager::ProcessGarages()
 				if(m_sQueueSample.m_nVolume > 0){
 					if(CGarages::aGarages[i].m_eGarageType == GARAGE_CRUSHER){
 						if(CGarages::aGarages[i].m_eGarageState == GS_AFTERDROPOFF){
-							if(m_FrameCounter & 1){
+							if(OnAudioTick(2, 1)){
 								if(m_anRandomTable[1] & 1) m_sQueueSample.m_nSampleIndex = (m_anRandomTable[2] & 3) + 95;
 								else m_sQueueSample.m_nSampleIndex = (m_anRandomTable[2] & 3) + 99;
 								m_sQueueSample.m_nFrequency = SampleManager.GetSampleBaseFrequency(m_sQueueSample.m_nSampleIndex) >> 1;
@@ -1467,7 +1467,7 @@ void cAudioManager::ProcessMissionAudio()
 	for(uint8 i = 0; i < MISSION_AUDIO_SLOTS; i++) ProcessMissionAudioSlot(i);
 	if(m_bIsMissionAudioPhoneCall[0] || m_bIsMissionAudioPhoneCall[1]) m_nGlobalSfxVolumeMultiplier = 64;
 	else if(m_nGlobalSfxVolumeMultiplier < MAX_VOLUME){
-		m_nGlobalSfxVolumeMultiplier += 5;
+		m_nGlobalSfxVolumeMultiplier += CTimer::GetTickAmount(5);
 		if(m_nGlobalSfxVolumeMultiplier > MAX_VOLUME) m_nGlobalSfxVolumeMultiplier = MAX_VOLUME;
 	}
 }
@@ -1517,7 +1517,8 @@ void cAudioManager::ProcessMissionAudioSlot(uint8 slot)
 			nFramesUntilFailedLoad[slot] = 0;
 			nFramesForPretendPlaying[slot] = 0;
 		} else if(!m_bIsPaused){
-			if(++nFramesForPretendPlaying[slot] >= 90){
+			nFramesForPretendPlaying[slot] += CTimer::GetTickCount();
+			if(nFramesForPretendPlaying[slot] >= 90){
 				m_nMissionAudioPlayStatus[slot] = PLAY_STATUS_FINISHED;
 				m_bIsMissionAudioAllowedToPlay[slot] = FALSE;
 				if(ReleasesMissionAudioSlotItself(slot)) ReleaseMissionAudioSlot(slot);
@@ -1561,7 +1562,7 @@ void cAudioManager::ProcessMissionAudioSlot(uint8 slot)
 		if(MissionScriptAudioUsesPoliceChannel(m_nMissionAudioSampleIndex[slot])){
 			if(m_bIsPaused) return;
 			if(nCheckPlayingDelay[slot]){
-				nCheckPlayingDelay[slot]--;
+				nCheckPlayingDelay[slot] = AudioCountdown(nCheckPlayingDelay[slot]);
 				return;
 			}
 			if(g_bMissionAudioLoadFailed[slot]){
@@ -1612,7 +1613,8 @@ void cAudioManager::ProcessMissionAudioSlot(uint8 slot)
 				}
 			}
 		} else if(!m_bIsPaused){
-			if(nCheckPlayingDelay[slot]-- != 0){
+			if(nCheckPlayingDelay[slot] != 0){
+				nCheckPlayingDelay[slot] = AudioCountdown(nCheckPlayingDelay[slot]);
 				if(!SampleManager.GetChannelUsedFlag(channel + index)) return;
 				nCheckPlayingDelay[slot] = 0;
 			}

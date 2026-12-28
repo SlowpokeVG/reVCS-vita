@@ -2,6 +2,7 @@
 // fight style of the ped (PedFightStyles.cpp). Names ours
 #include "pedfight.h"
 #include "general.h"
+#include "timer.h"
 static int32 gNumFightMovesStarting;	// 0x48A020: depth of StartMove; not read anywhere else
 
 cPedFightAI::cPedFightAI()
@@ -318,7 +319,7 @@ void cPedFightAI::Process(sFightKeys *keys, CPed *ped)
 			pos = m_opponent->GetPosition();
 		TurnTo(ped, pos, GetLookMode(ped));
 		if(m_wait)
-			m_wait--;
+			m_wait -= MinV<uint32>(m_wait, CTimer::GetTickCount());
 	}else{
 		if(ped->GetPedState() == PED_FIGHT)
 			ped->ClearLookFlag();

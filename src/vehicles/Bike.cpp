@@ -492,7 +492,7 @@ void
 CBike::ReduceHornCounter()
 {
 	if(m_nCarHornTimer != 0)
-		m_nCarHornTimer--;
+		m_nCarHornTimer -= Min(m_nCarHornTimer, CTimer::GetTickCount());
 }
 
 void
@@ -828,14 +828,13 @@ CBike::ProcessControl()
 			distanceLimit = 0.005f;
 		}
 
-		m_vecMoveSpeedAvg = (m_vecMoveSpeedAvg + GetMoveSpeed())/2.0f;
-		m_vecTurnSpeedAvg = (m_vecTurnSpeedAvg + m_vecTurnSpeed)/2.0f;
+		const float restStep = UpdateRestingSpeeds();
 
-		if(m_vecMoveSpeedAvg.MagnitudeSqr() <= sq(moveSpeedLimit*CTimer::GetTimeStep()) &&
-		   m_vecTurnSpeedAvg.MagnitudeSqr() <= sq(turnSpeedLimit*CTimer::GetTimeStep()) &&
-		   m_fDistanceTravelled < distanceLimit ||
+		if(m_vecMoveSpeedAvg.MagnitudeSqr() <= sq(moveSpeedLimit*restStep) &&
+		   m_vecTurnSpeedAvg.MagnitudeSqr() <= sq(turnSpeedLimit*restStep) &&
+		   m_fDistanceTravelled < distanceLimit * CTimer::GetPreviousTickScale() ||
 		   makeStatic){
-			m_nStaticFrames++;
+			m_nStaticFrames = Min(11u, m_nStaticFrames + CTimer::GetTickCount());
 
 			if((m_nStaticFrames > 10 || makeStatic) && !CCarCtrl::MapCouldMoveInThisArea(GetPosition().x, GetPosition().y)){
 				if(!makeStatic || m_nStaticFrames > 10)
@@ -1001,95 +1000,99 @@ CBike::ProcessControl()
 		m_aWheelSkidmarkType[0] = m_aWheelSkidmarkType[1] = SKIDMARK_NORMAL;
 		m_aWheelSkidmarkUnk[0] = m_aWheelSkidmarkUnk[1] = false;
 
-		// Make springs push up vehicle
-		for(int32 i = 0; i < 4; i++){
-			if(m_aSuspensionSpringRatio[i] < 1.0f){
-				float bias = pHandling->fSuspensionBias;
-				if(i == BIKESUSP_R1 || i == BIKESUSP_R2)
-					bias = 1.0f - bias;
+		// Re-measure contact velocities between substeps, including the
+		// motion of a platform under a wheel until the final pass.
+		const SuspensionStep springs(pHandling->fSuspensionDampingLevel, bIsHeavy);
+		for(int pass = 0; pass < springs.passes; pass++){
+			// Make springs push up vehicle
+			for(int32 i = 0; i < 4; i++){
+				if(m_aSuspensionSpringRatio[i] < 1.0f){
+					float bias = pHandling->fSuspensionBias;
+					if(i == BIKESUSP_R1 || i == BIKESUSP_R2)
+						bias = 1.0f - bias;
 
-				if(m_aWheelColPoints[i].normal.z > 0.35f)
-					ApplySpringCollisionAlt(pHandling->fSuspensionForceLevel,
-						springDirections[i], contactPoints[i],
-						m_aSuspensionSpringRatio[i], bias, m_aWheelColPoints[i].normal, springImpulse[i]);
-				else
-					ApplySpringCollision(pHandling->fSuspensionForceLevel,
-						springDirections[i], contactPoints[i],
-						m_aSuspensionSpringRatio[i], bias, springImpulse[i]);
-
-				switch(m_aWheelColPoints[i].GetSurfaceB()){
-				case SURFACE_SAND:
-				case SURFACE_SAND_BEACH:
-					if(i < 2){
-						m_aWheelSkidmarkType[0] = SKIDMARK_SANDY;
-						m_aWheelSkidmarkUnk[0] = true;
-					}else{
-						m_aWheelSkidmarkType[1] = SKIDMARK_SANDY;
-						m_aWheelSkidmarkUnk[1] = true;
-					}
-					break;
-				case SURFACE_GRASS:
-				case SURFACE_MUD_DRY:
-					if(i < 2)
-						m_aWheelSkidmarkType[0] = SKIDMARK_MUDDY;
+					if(m_aWheelColPoints[i].normal.z > 0.35f)
+						ApplySpringCollisionAlt(pHandling->fSuspensionForceLevel,
+							springDirections[i], contactPoints[i],
+							m_aSuspensionSpringRatio[i], bias, m_aWheelColPoints[i].normal, springImpulse[i], springs.step);
 					else
-						m_aWheelSkidmarkType[1] = SKIDMARK_MUDDY;
-					break;
+						ApplySpringCollision(pHandling->fSuspensionForceLevel,
+							springDirections[i], contactPoints[i],
+							m_aSuspensionSpringRatio[i], bias, springImpulse[i], springs.step);
+
+					switch(m_aWheelColPoints[i].GetSurfaceB()){
+					case SURFACE_SAND:
+					case SURFACE_SAND_BEACH:
+						if(i < 2){
+							m_aWheelSkidmarkType[0] = SKIDMARK_SANDY;
+							m_aWheelSkidmarkUnk[0] = true;
+						}else{
+							m_aWheelSkidmarkType[1] = SKIDMARK_SANDY;
+							m_aWheelSkidmarkUnk[1] = true;
+						}
+						break;
+					case SURFACE_GRASS:
+					case SURFACE_MUD_DRY:
+						if(i < 2)
+							m_aWheelSkidmarkType[0] = SKIDMARK_MUDDY;
+						else
+							m_aWheelSkidmarkType[1] = SKIDMARK_MUDDY;
+						break;
+					}
+				}else{
+					CColLine &line = colModel->lines[i];
+					contactPoints[i] = Multiply3x3(GetMatrix(), line.p1);
 				}
-			}else{
-				CColLine &line = colModel->lines[i];
-				contactPoints[i] = Multiply3x3(GetMatrix(), line.p1);
 			}
-		}
 
-		// Get speed at contact points
-		for(uint16 i = 0; i < 4; i++){
-			contactSpeeds[i] = GetSpeed(contactPoints[i]);
-			if(m_aGroundPhysical[i]){
-				// subtract movement of physical we're standing on
-				contactSpeeds[i] -= m_aGroundPhysical[i]->GetSpeed(m_aGroundOffset[i]);
-				// this shouldn't be reset because we still need it below
-				m_aGroundPhysical[i] = nil;
+			// Get speed at contact points
+			for(uint16 i = 0; i < 4; i++){
+				contactSpeeds[i] = GetSpeed(contactPoints[i]);
+				if(m_aGroundPhysical[i]){
+					// subtract movement of physical we're standing on
+					contactSpeeds[i] -= m_aGroundPhysical[i]->GetSpeed(m_aGroundOffset[i]);
+					if(pass + 1 == springs.passes) m_aGroundPhysical[i] = nil;
+				}
 			}
-		}
 
-		CVector normal;
-		if(m_aSuspensionSpringRatio[0] < 1.0f || m_aSuspensionSpringRatio[1] < 1.0f){
-			if(m_aSuspensionSpringRatio[0] < 1.0f)
-				normal = m_aWheelColPoints[0].GetNormal();
-			else
-				normal = m_aWheelColPoints[1].GetNormal();
-			if(normal.z > 0.35f)
-				springDirections[0] = -normal;
-			if(m_aSuspensionSpringRatio[1] < 1.0f)
-				normal = m_aWheelColPoints[1].GetNormal();
-			else
-				normal = m_aWheelColPoints[0].GetNormal();
-			if(normal.z > 0.35f)
-				springDirections[1] = -normal;
-		}
-		if(m_aSuspensionSpringRatio[2] < 1.0f || m_aSuspensionSpringRatio[3] < 1.0f){
-			if(m_aSuspensionSpringRatio[2] < 1.0f)
-				normal = m_aWheelColPoints[2].GetNormal();
-			else
-				normal = m_aWheelColPoints[3].GetNormal();
-			if(normal.z > 0.35f)
-				springDirections[2] = -normal;
-			if(m_aSuspensionSpringRatio[3] < 1.0f)
-				normal = m_aWheelColPoints[3].GetNormal();
-			else
-				normal = m_aWheelColPoints[2].GetNormal();
-			if(normal.z > 0.35f)
-				springDirections[3] = -normal;
-		}
+			CVector normal;
+			if(m_aSuspensionSpringRatio[0] < 1.0f || m_aSuspensionSpringRatio[1] < 1.0f){
+				if(m_aSuspensionSpringRatio[0] < 1.0f)
+					normal = m_aWheelColPoints[0].GetNormal();
+				else
+					normal = m_aWheelColPoints[1].GetNormal();
+				if(normal.z > 0.35f)
+					springDirections[0] = -normal;
+				if(m_aSuspensionSpringRatio[1] < 1.0f)
+					normal = m_aWheelColPoints[1].GetNormal();
+				else
+					normal = m_aWheelColPoints[0].GetNormal();
+				if(normal.z > 0.35f)
+					springDirections[1] = -normal;
+			}
+			if(m_aSuspensionSpringRatio[2] < 1.0f || m_aSuspensionSpringRatio[3] < 1.0f){
+				if(m_aSuspensionSpringRatio[2] < 1.0f)
+					normal = m_aWheelColPoints[2].GetNormal();
+				else
+					normal = m_aWheelColPoints[3].GetNormal();
+				if(normal.z > 0.35f)
+					springDirections[2] = -normal;
+				if(m_aSuspensionSpringRatio[3] < 1.0f)
+					normal = m_aWheelColPoints[3].GetNormal();
+				else
+					normal = m_aWheelColPoints[2].GetNormal();
+				if(normal.z > 0.35f)
+					springDirections[3] = -normal;
+			}
 
-		// game has dead code here if GetMoveSpeed().Magnitude() < 0.01f
+			// game has dead code here if GetMoveSpeed().Magnitude() < 0.01f
 
-		// dampen springs
-		for(uint16 i = 0; i < 4; i++)
-			if(m_aSuspensionSpringRatio[i] < 1.0f)
-				ApplySpringDampening(pHandling->fSuspensionDampingLevel, springImpulse[i],
-					springDirections[i], contactPoints[i], contactSpeeds[i]);
+			// dampen springs
+			for(uint16 i = 0; i < 4; i++)
+				if(m_aSuspensionSpringRatio[i] < 1.0f)
+					ApplySpringDampening(springs.damping, springImpulse[i],
+						springDirections[i], contactPoints[i], contactSpeeds[i]);
+		}
 
 		// Get speed at contact points again
 		for(int32 i = 0; i < 4; i++){
@@ -1463,11 +1466,11 @@ CBike::ProcessControl()
 			if(m_aSuspensionSpringRatio[BIKESUSP_R1] < 1.0f || m_aSuspensionSpringRatio[BIKESUSP_R2] < 1.0f){
 				// BUG: this clamp makes no sense and the arguments seem swapped too
 				ApplyTurnForce(contactPoints[BIKESUSP_R1],
-					MinF(MaxF(fwdSpeed, 0.5f), 0.2f)*Sin(m_fBrakeDestabilization)*m_fTurnMass*0.03f*GetRight());
+					MinF(MaxF(fwdSpeed, 0.5f), 0.2f)*Sin(m_fBrakeDestabilization)*m_fTurnMass*CTimer::GetTickScale()*0.03f*GetRight());
 			}else{
 				// BUG: this clamp makes no sense and the arguments seem swapped too
 				ApplyTurnForce(contactPoints[BIKESUSP_R1],
-					MinF(MaxF(fwdSpeed, 0.5f), 0.2f)*Sin(m_fBrakeDestabilization)*m_fTurnMass*0.007f*GetRight());
+					MinF(MaxF(fwdSpeed, 0.5f), 0.2f)*Sin(m_fBrakeDestabilization)*m_fTurnMass*CTimer::GetTickScale()*0.007f*GetRight());
 			}
 		}else
 			m_fBrakeDestabilization = 0.0f;
@@ -1566,7 +1569,7 @@ CBike::ProcessControl()
 
 	ProcessDelayedExplosion();
 
-	if(m_bSirenOrAlarm && (CTimer::GetFrameCounter()&7) == 5 && UsesSiren())
+	if(m_bSirenOrAlarm && CTimer::TickMatches(7, 3) && UsesSiren())
 		CCarAI::MakeWayForCarWithSiren(this);
 
 	// Find out how much to shake the pad depending on suspension and ground surface
@@ -1576,6 +1579,7 @@ CBike::ProcessControl()
 	float speedsq = GetMoveSpeed().MagnitudeSqr();
 	for(int32 i = 0; i < 4; i++){
 		float suspChange = m_aSuspensionSpringRatioPrev[i] - m_aSuspensionSpringRatio[i];
+		if(CTimer::GetTickScale() != 1.0f) suspChange /= CTimer::GetTickScale();
 		if(suspChange > 0.3f && (i == BIKESUSP_F1 || i == BIKESUSP_R1) && speedsq > SQR(0.2f)){
 			if(GetStatus() == STATUS_PLAYER || GetStatus() == STATUS_PHYSICS){
 				if(m_wheelStatus[i] == WHEEL_STATUS_BURST)
@@ -2289,7 +2293,7 @@ CBike::AddDamagedVehicleParticles()
 {
 	if(this == FindPlayerVehicle() && TheCamera.GetLookingForwardFirstPerson())
 		return;
-	if(this != FindPlayerVehicle() && (CTimer::GetFrameCounter() + m_randomSeed) & 1)
+	if(this != FindPlayerVehicle() && !CTimer::TickMatches(1, m_randomSeed))
 		return;
 	if(m_fHealth < 650.0f){
 	CVector direction = 0.5f*GetMoveSpeed();
@@ -2306,17 +2310,15 @@ CBike::AddDamagedVehicleParticles()
 		direction = direction * 0.2f;
 		CParticle::AddParticle(PARTICLE_ENGINE_SMOKE2, damagePos, direction + 0.02f*m_leanMatrix.GetRight());
 	}else if(m_fHealth < 390.0f){
-		if(((CTimer::GetFrameCounter() + m_randomSeed) & 3) == 0 ||
-		   ((CTimer::GetFrameCounter() + m_randomSeed) & 3) == 2)
+		if(CTimer::TickMatches(1, m_randomSeed))
 			CParticle::AddParticle(PARTICLE_ENGINE_STEAM, damagePos, direction + 0.05f*m_leanMatrix.GetRight());
 		direction = direction * 0.3f;
 		CParticle::AddParticle(PARTICLE_ENGINE_SMOKE, damagePos, direction + 0.04f*m_leanMatrix.GetRight());
 	}else if(m_fHealth < 460.0f){
-		if(((CTimer::GetFrameCounter() + m_randomSeed) & 3) == 0 ||
-		   ((CTimer::GetFrameCounter() + m_randomSeed) & 3) == 2)
+		if(CTimer::TickMatches(1, m_randomSeed))
 			CParticle::AddParticle(PARTICLE_ENGINE_STEAM, damagePos + 0.06f*m_leanMatrix.GetRight(), direction);
 	}else{
-		int32 rnd = (CTimer::GetFrameCounter() + m_randomSeed) & 0xFF;
+		int32 rnd = (CTimer::GetTickCounter() + m_randomSeed) & 0xFF;
 		if(rnd < 10 ||
 		   rnd < 70 && rnd > 25 ||
 		   rnd < 160 && rnd > 100 ||
@@ -2326,7 +2328,7 @@ CBike::AddDamagedVehicleParticles()
 		direction.z += 0.05f;
 		if(TheCamera.GetLookDirection() != LOOKING_FORWARD){
 			CParticle::AddParticle(PARTICLE_ENGINE_STEAM, damagePos, direction + 0.08f*m_leanMatrix.GetRight(), nil, 0.1f, 0, 0, 0, 1000);
-		}else if(((CTimer::GetFrameCounter() + m_randomSeed) & 1) == 0){
+		}else if(CTimer::TickMatches(1, m_randomSeed)){
 			direction = 0.8f*GetMoveSpeed();
 			CParticle::AddParticle(PARTICLE_ENGINE_STEAM, damagePos, direction + 0.07f*m_leanMatrix.GetRight(), nil, 0.1f, 0, 0, 0, 1000);
 		}
@@ -2581,7 +2583,7 @@ CBike::AddWheelDirtAndWater(CColPoint &colpoint, uint32 belowEffectSpeed)
 	}
 	case SURFACE_SAND:
 	case SURFACE_SAND_BEACH: {
-		if(CTimer::GetFrameCounter() & 2)
+		if(CTimer::GetTickCounter() & 2)
 			return 0;
 		CVector pos = colpoint.point;
 		CVector dir;

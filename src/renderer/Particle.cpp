@@ -852,6 +852,8 @@ void CParticle::Update()
 	RslRGBA color = { 0, 0, 0, 0 };
 
 	float fTimeStep = CTimer::GetTimeStep();
+	const float tickScale = CTimer::GetTickScale();
+	const int32 ticks = CTimer::GetTickCount();
 	float fFricDeccel[6];	// an array by the stack, the index in the order of the names
 	fFricDeccel[0] = powf(0.50f, fTimeStep);
 	fFricDeccel[1] = powf(0.80f, fTimeStep);
@@ -1015,17 +1017,20 @@ void CParticle::Update()
 					if ( psystem->m_Type == PARTICLE_EXHAUST_FUMES || psystem->m_Type == PARTICLE_ENGINE_STEAM )
 						speed *= 2.0f;
 
+					// Movement and wind already include the time step. Only
+					// the constant part of expansion was per frame.
+					const float expansion = speed * particle->m_fExpansionRate + particle->m_fExpansionRate * tickScale;
 					if ( ( psystem->m_Type == PARTICLE_BOAT_SPLASH || psystem->m_Type == PARTICLE_CAR_SPLASH )
 							&& size > 1.2f )
 					{
-						size -= speed * particle->m_fExpansionRate + particle->m_fExpansionRate;
-						particle->m_vecVelocity.z -= 0.15f;
+						size -= expansion;
+						particle->m_vecVelocity.z -= 0.15f * tickScale;
 					}
 					else
-						size += speed * particle->m_fExpansionRate + particle->m_fExpansionRate;
+						size += expansion;
 				}
 				else
-					size += particle->m_fExpansionRate;
+					size += particle->m_fExpansionRate * tickScale;
 
 				if ( size < 0.0f )
 				{
@@ -1299,14 +1304,14 @@ void CParticle::Update()
 
 			if ( particle->m_nFadeToBlackTimer != 0 )
 			{
-				int32 intensity = particle->m_nColorIntensity - particle->m_nFadeToBlackTimer;
+				int32 intensity = particle->m_nColorIntensity - particle->m_nFadeToBlackTimer * ticks;
 				if(intensity < 0) intensity = 0; else if(intensity > 255) intensity = 255;
 				particle->m_nColorIntensity = intensity;
 			}
 
-			if ( particle->m_nFadeAlphaTimer != 0 )
+			if ( particle->m_nFadeAlphaTimer != 0 && ticks != 0 )
 			{
-				int32 alpha = particle->m_nAlpha - particle->m_nFadeAlphaTimer;
+				int32 alpha = particle->m_nAlpha - particle->m_nFadeAlphaTimer * ticks;
 				if(alpha < 0) alpha = 0; else alpha = Min(alpha, (psystem->m_Type == PARTICLE_FIREBALL_SMOKE ? 100 : 255));
 				particle->m_nAlpha = alpha;
 				if ( particle->m_nAlpha == 0 )
@@ -1317,6 +1322,7 @@ void CParticle::Update()
 			}
 
 			if ( psystem->m_nAnimationSpeed != 0 )
+			for ( int32 tick = 0; tick < ticks; tick++ )
 			{
 				if ( particle->m_nAnimationSpeedTimer > psystem->m_nAnimationSpeed )
 				{
@@ -1335,7 +1341,7 @@ void CParticle::Update()
 			}
 
 			if ( particle->m_nRotationStep != 0 )
-				particle->m_nRotation += particle->m_nRotationStep;
+				particle->m_nRotation += particle->m_nRotationStep * ticks;
 
 			particle->m_vecPosition = vecPos;
 		}

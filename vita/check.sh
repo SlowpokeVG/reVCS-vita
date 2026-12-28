@@ -6,7 +6,13 @@ source "${VITA_DEPS_DIR:-$root/.vita-deps}/env.sh"
 version=$(cat vita/VERSION)
 elf="$root/build-vita/reVCS-$version.elf"
 python3 vita/tests/check.py "$root"
+python3 vita/tests/timing.py
+python3 vita/tests/vehicle.py
 python3 vita/tests/float_abi_arm.py
 python3 vita/tests/startup_arm.py "$elf"
 python3 vita/tests/render_buffers_arm.py "$elf"
 python3 vita/tests/render_depth_arm.py "$elf"
+python3 vita/tests/render_direct_arm.py "$elf"
+python3 vita/tests/audio_arm.py "$elf"
+python3 vita/tests/game_cpu_arm.py "$elf"
+python3 vita/tests/events_arm.py "$elf"

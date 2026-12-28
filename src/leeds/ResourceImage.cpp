@@ -251,6 +251,9 @@ bool LoadResourceImage()
 	CCarCtrl::CarArrays = image->carArrays;
 	CCarCtrl::TotalNumOfCarsOfRating = image->totalNumOfCarsOfRating;
 	gpTheZones = image->zones;
+#ifdef __vita__
+	if(gpTheZones) gpTheZones->BuildZoneGrids();
+#endif
 	CWorld::ms_aSectors = image->sectors;
 	CWorld::ms_bigBuildingsList = image->bigBuildingsList;
 	CModelInfo::Load2dEffects(image->num2dEffects, image->effects2d);

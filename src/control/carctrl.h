@@ -18,7 +18,7 @@ class CCarCtrl { public:	// 0x3D56A0
 	static int32 NumRequestsOfCarRating[NUM_CLASSES], NumOfLoadedCarsOfRating[NUM_CLASSES];	// 0x661960, 0x667258 ok
 	static int32 CarFreqArrays[NUM_CLASSES][MAX_CAR_MODELS_IN_ARRAY], LoadedCarsArray[NUM_CLASSES][MAX_CAR_MODELS_IN_ARRAY];	// 0x667288, 0x6676D8 ok
 	static void GenerateRandomCars();
-	static void GenerateOneRandomCar();
+	static void GenerateOneRandomCar(uint32 tick);
 	static int32 ChooseCarRating(CZoneInfo *);
 	static int32 ChooseBoatRating(CZoneInfo *);
 	static int32 ChooseModel(CZoneInfo *, int32 *);

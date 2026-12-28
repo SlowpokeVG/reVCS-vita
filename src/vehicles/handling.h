@@ -9,6 +9,12 @@ enum tVehicleType {	// only the borders are known; names after the Vice City lis
 };
 enum { TRANSMISSION_FLAG_1 = 1, TRANSMISSION_FLAG_2 = 2 };
 struct cGear { float fMaxVelocity, fShiftUpVelocity, fShiftDownVelocity; };
+// Temporary per-vehicle history lives outside the PS2 model and save layout.
+struct DriveHistory {
+	int32 handle;
+	uint32 frame;
+	float target, shiftLeft;
+};
 class cTransmission { public:	// size 0x60, order as in Vice City; fCurVelocity of LCS is gone
 	cGear Gears[6];		// 0x00 ok
 	float fEngineAcceleration;	// 0x48 ok
@@ -22,7 +28,7 @@ class cTransmission { public:	// size 0x60, order as in Vice City; fCurVelocity 
 	uint8 Flags;		// 0x5F ok
 	bool HasFrontWheelDrive() { return nDriveType != 'R'; }	// of the manager in LCS
 	bool HasRearWheelDrive() { return nDriveType != 'F'; }
-	float CalculateDriveAcceleration(const float &gasPedal, uint8 &currentGear, float &gearChangeCount, const float &velocity, float *acceleration1, float *acceleration2, uint8 nDriveWheels, uint8 cheat);
+	float CalculateDriveAcceleration(const float &gasPedal, uint8 &currentGear, float &gearChangeCount, const float &velocity, float *acceleration1, float *acceleration2, uint8 nDriveWheels, uint8 cheat, DriveHistory *history = nil);
 	void CalculateGearForSimpleCar(float speed, uint8 &currentGear);
 };
 struct tHandlingData {	// size at least 0xD4. The data comes ready from the level file: the code that computed it (HandlingMgr.cpp) is gone

@@ -154,30 +154,40 @@ VitaAudioRead(int32 file, uint32 offset, void *buffer, uint32 bytes)
 #endif
 
 static sFile &
-FileAt(uint32 lsn, uint32 bytes, bool background = false)	// opened
+FindSector(uint32 lsn, uint32 bytes)
 {
-	for(int32 i = 0; i < gNumFiles; i++){
-		sFile &f = gFiles[i];
-		uint32 sectors = (f.size + SECTOR - 1) / SECTOR;
-		if(f.directory || lsn < f.lsn || lsn >= f.lsn + sectors)
-			continue;
-		if(lsn + (bytes + SECTOR - 1) / SECTOR > f.lsn + sectors)
-			PlatformLog("disc: read of sector %u, %u bytes goes over the end of %s\n", lsn - f.lsn, bytes, f.name);
-#ifdef __vita__
-		// Begin copies this fd into gReader. Only the next Begin, after
-		// completion, may evict it. Immediate reads use a separate cache.
-		static VitaReadCache<8> streaming;
-		static VitaReadCache<2> immediate;
-		f.fd = background ? streaming.get(f.path) : immediate.get(f.path);
-		if(f.fd < 0)
-			PlatformFail("cannot open %s (errno %d)", f.path, errno);
-#else
-		if(f.fd < 0 && (f.fd = open(f.path, O_RDONLY)) < 0)
-			PlatformFail("cannot open %s", f.path);
-#endif
-		return f;
+	// AddDirectory emits ascending LSNs. Directories share the first
+	// child's LSN, so the file is always the last entry at that address.
+	int32 lo = 0, hi = gNumFiles;
+	while(lo < hi){
+		const int32 mid = (lo + hi) / 2;
+		if(gFiles[mid].lsn <= lsn) lo = mid + 1;
+		else hi = mid;
 	}
-	PlatformFail("disc: no file at sector %u", lsn);
+	if(!lo) PlatformFail("disc: no file at sector %u", lsn);
+	sFile &f = gFiles[lo - 1];
+	const uint32 sectors = (f.size + SECTOR - 1) / SECTOR;
+	if(f.directory || lsn - f.lsn >= sectors)
+		PlatformFail("disc: no file at sector %u", lsn);
+	if(lsn - f.lsn + (bytes + SECTOR - 1) / SECTOR > sectors)
+		PlatformLog("disc: read of sector %u, %u bytes goes over the end of %s\n", lsn - f.lsn, bytes, f.name);
+	return f;
+}
+
+static sFile &
+FileAt(uint32 lsn, uint32 bytes)	// opened
+{
+	sFile &f = FindSector(lsn, bytes);
+#ifdef __vita__
+	static VitaReadCache<2> immediate;
+	f.fd = immediate.get(f.path);
+	if(f.fd < 0)
+		PlatformFail("cannot open %s (errno %d)", f.path, errno);
+#else
+	if(f.fd < 0 && (f.fd = open(f.path, O_RDONLY)) < 0)
+		PlatformFail("cannot open %s", f.path);
+#endif
+	return f;
 }
 
 static void
@@ -211,7 +221,29 @@ static struct {
 static int32 gSlow;
 #ifdef __vita__
 int VitaSemaphore(); void VitaSignal(int); void VitaWait(int, unsigned int us); bool VitaStartReader(void *(*)(void*));	// skel_vita.cpp
+void VitaDrain(int);
 static int gReadStart, gReadEnd;
+static const char *gReadPath;
+static int gOpenError;
+
+static void
+ReadBackground()
+{
+	if(!__atomic_exchange_n(&gReader.wanted, false, __ATOMIC_ACQUIRE))
+		return;
+	// Cache misses can block on close/open too. The reader owns these
+	// descriptors and never writes the main thread's gFiles[].fd.
+	static VitaReadCache<8> streaming;
+	const uint64 begin = StopClock();
+	gReader.fd = streaming.get(gReadPath);
+	if(gReader.fd < 0)
+		gOpenError = errno;
+	else
+		ReadFrom(gReader.fd, gReader.offset, gReader.out, gReader.bytes);
+	gReader.time = StopClock() - begin;
+	__atomic_store_n(&gReader.done, true, __ATOMIC_RELEASE);
+	VitaSignal(gReadEnd);
+}
 #endif
 
 static uint32
@@ -228,12 +260,7 @@ ReaderThread(void *)
 #ifdef __vita__
 	while(true){
 		VitaWait(gReadStart, 0);
-		const uint64 begin = StopClock();
-		ReadFrom(gReader.fd, gReader.offset, gReader.out, gReader.bytes);
-		gReader.time = StopClock() - begin;
-		__sync_synchronize();
-		gReader.done = true;
-		VitaSignal(gReadEnd);
+		ReadBackground();
 	}
 #endif
 	pthread_mutex_lock(&gReader.mutex);
@@ -268,7 +295,7 @@ UseReader()
 #ifdef __vita__
 		if(state){
 			gReadStart = VitaSemaphore(); gReadEnd = VitaSemaphore();
-			if(!VitaStartReader(ReaderThread)){ PlatformLog("disc: no thread, the game waits for each read\n"); state = 0; }
+			if(gReadStart < 0 || gReadEnd < 0 || !VitaStartReader(ReaderThread)){ PlatformLog("disc: no thread, the game waits for each read\n"); state = 0; }
 		}
 		return state != 0;
 #endif
@@ -285,10 +312,8 @@ static bool
 ReaderDone(uint32 wait)	// at most so many microseconds
 {
 #ifdef __vita__
-	if(!gReader.done && wait) VitaWait(gReadEnd, wait);
-	const bool ready = gReader.done;
-	__sync_synchronize();
-	return ready;
+	if(wait && !__atomic_load_n(&gReader.done, __ATOMIC_RELAXED)) VitaWait(gReadEnd, wait);
+	return __atomic_load_n(&gReader.done, __ATOMIC_ACQUIRE);
 #endif
 	pthread_mutex_lock(&gReader.mutex);
 	if(!gReader.done && wait){
@@ -399,10 +424,20 @@ Begin()
 	if(UseReader()){
 		const uint32 bytes = Bytes(r);
 		CheckMemory(r);
-		const sFile &f = FileAt(r.sector, bytes, true);
 #ifdef __vita__
-		VitaWait(gReadEnd, 1);	// what nobody waited for
-#endif
+		const sFile &f = FindSector(r.sector, bytes);
+		// Drain a previous unread notification before posting this request.
+		// A late notification may wake SYNC early. Only done grants access.
+		VitaDrain(gReadEnd);
+		gReadPath = f.path;
+		gReader.offset = (off_t)(r.sector - f.lsn) * SECTOR;
+		gReader.out = r.buffer;
+		gReader.bytes = bytes;
+		__atomic_store_n(&gReader.done, false, __ATOMIC_RELAXED);
+		__atomic_store_n(&gReader.wanted, true, __ATOMIC_RELEASE);
+		VitaSignal(gReadStart);
+#else
+		const sFile &f = FileAt(r.sector, bytes);
 		pthread_mutex_lock(&gReader.mutex);
 		gReader.fd = f.fd; gReader.offset = (off_t)(r.sector - f.lsn) * SECTOR; gReader.out = r.buffer; gReader.bytes = bytes;
 		if(gSlow > 0) gReader.before = Sum(r.buffer, bytes);
@@ -410,9 +445,6 @@ Begin()
 		gReader.wanted = true;
 		pthread_cond_signal(&gReader.start);
 		pthread_mutex_unlock(&gReader.mutex);
-#ifdef __vita__
-		__sync_synchronize();
-		VitaSignal(gReadStart);
 #endif
 	}
 }
@@ -425,6 +457,9 @@ DiscUpdate()
 		if(UseReader()){
 			if(!ReaderDone(0))
 				return;
+#ifdef __vita__
+			if(gReader.fd < 0) PlatformFail("cannot open %s (errno %d)", gReadPath, gOpenError);
+#endif
 			gStops.longestRead = Max(gStops.longestRead, gReader.time);
 		}else{
 			CheckMemory(r);

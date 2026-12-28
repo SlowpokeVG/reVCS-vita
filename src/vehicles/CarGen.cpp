@@ -266,12 +266,15 @@ void CTheCarGenerators::Process()
 {
 	if(FindPlayerTrain() || CCutsceneMgr::GetProcessing())
 		return;
-	if(++ProcessCounter == 4)
-		ProcessCounter = 0;
-	for(int32 i = ProcessCounter; i < NumOfCarGenerators; i += 4)
-		CarGeneratorArray[i].Process();
-	if(GenerateEvenIfPlayerIsCloseCounter)
-		GenerateEvenIfPlayerIsCloseCounter--;
+	for(uint32 remaining = CTimer::GetTickCount(); remaining; remaining--){
+		if(++ProcessCounter == 4)
+			ProcessCounter = 0;
+		for(int32 i = ProcessCounter; i < NumOfCarGenerators; i += 4)
+			CarGeneratorArray[i].Process();
+		if(GenerateEvenIfPlayerIsCloseCounter)
+			GenerateEvenIfPlayerIsCloseCounter--;
+	}
+
 }
 
 int32 CTheCarGenerators::CreateCarGenerator(float x, float y, float z, float angle, int32 mi, int32 color1, int32 color2, uint8 force, uint8 alarm, uint8 lock, uint16 min_delay, uint16 max_delay)

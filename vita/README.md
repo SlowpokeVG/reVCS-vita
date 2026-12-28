@@ -1,4 +1,4 @@
-# reVCS on the PS Vita (trial 0.9)
+# reVCS on the PS Vita (development build 0.10)
 
 Vita port of [Polarrrris/reVCS](https://github.com/Polarrrris/reVCS), based on the
 American PS2 release SLUS-21590. The Vita changes are applied directly to this
@@ -18,6 +18,14 @@ Original author credits and licensing notices remain in the [root README](../REA
 | `tests/` | Host checks and executable ARM regressions |
 | `VERSION`, `APP_VERSION` | Release version and Vita package upgrade version |
 | `RELEASE_NOTES.md` | Notes used by GitHub Releases |
+
+## Development build 0.10
+
+[Optimization notes](OPTIMIZATION.md) cover the changes adapted from the PSP
+port, the timing model, reproducible tests and console comparison procedure.
+Direct mesh submission and frame timing corrections default to on. Use
+`VCS_GL_DIRECT=0` or `VCS_FPS_FIX=0` in `ux0:data/reVCS/env.txt` to isolate
+them. The FPS overlay has a separate switch.
 
 ## Build and check
 
@@ -57,8 +65,9 @@ Build artifacts are retained for 30 days. Only a version tag publishes a release
 
 1. Update `vita/VERSION` and `vita/RELEASE_NOTES.md`. Increment `vita/APP_VERSION`
    (Vita format `NN.NN`) so an installed package can be upgraded.
-2. Commit and push the changes, then tag that commit: `git tag v0.9` and
-   `git push origin v0.9` for this version. Do not reuse or move a published tag.
+2. Commit and push the changes. When ready to publish, create and push a
+   new tag matching `v` followed by the contents of `vita/VERSION`. Keep
+   existing release tags unchanged.
 3. The workflow requires the tag to match `vita/VERSION`, builds from scratch,
    runs the host/ARM regressions, and publishes a prerelease containing VPK,
    ELF, map, build manifest and checksums.

@@ -316,7 +316,7 @@ CPlayerPed::ProcessControl()
 	if (bUnk48_51)
 		return;
 	if (m_nEvadeAmount != 0)
-		--m_nEvadeAmount;
+		m_nEvadeAmount -= MinV<uint32>(m_nEvadeAmount, CTimer::GetTickCount());
 	if (m_nEvadeAmount == 0)
 		m_pEvadingFrom = NULL;
 	if (m_Wanted.GetWantedLevel() > 0)
@@ -324,7 +324,7 @@ CPlayerPed::ProcessControl()
 	UpdateMeleeAttackers();
 	if (m_pCurrentPhysSurface && m_pCurrentPhysSurface->IsVehicle() && ((CVehicle*)m_pCurrentPhysSurface)->m_vehType == VEHICLE_TYPE_BOAT) {
 		bTryingToReachDryLand = true;
-	} else if (((CTimer::GetFrameCounter() + m_randomSeed) & 0xF) == 0) {
+	} else if (CTimer::TickMatches(0xF, m_randomSeed)) {
 		CVehicle *nearVeh = (CVehicle*)CWorld::TestSphereAgainstWorld(GetPosition(), 7.0f, NULL, false, true, false, false, false, false);
 		if (nearVeh && nearVeh->m_vehType == VEHICLE_TYPE_BOAT)
 			bTryingToReachDryLand = true;
@@ -332,12 +332,12 @@ CPlayerPed::ProcessControl()
 			bTryingToReachDryLand = false;
 	}
 	if (m_nFadeDrunkenness) {
-		if (m_nDrunkenness - 1 <= 0) {
+		if (m_nDrunkenness <= CTimer::GetTickCount()) {
 			m_nDrunkenness = 0;
 			TheCamera.ClearDrunkBlur();
 			m_nFadeDrunkenness = 0;
 		} else {
-			--m_nDrunkenness;
+			m_nDrunkenness -= CTimer::GetTickCount();
 		}
 	}
 	if (m_nDrunkenness != 0) {
@@ -1537,7 +1537,7 @@ CPlayerPed::ProcessPlayerWeapon(CPad *padUsed)
 	bool targetJustDown = padUsed->TargetJustDown();
 
 	if(unk_CCC){
-		unk_CCC--;
+		unk_CCC -= MinV<uint32>(unk_CCC, CTimer::GetTickCount());
 		if(unk_CCC == 0 && padUsed->GetTarget())
 			targetJustDown = true;
 	}
@@ -2189,7 +2189,7 @@ void
 CPlayerPed::FindNewAttackPoints()
 {
 	// once in 16 frames: the other frames only allow the next search
-	if (((CTimer::GetFrameCounter() + 2) & 0xF) == 0) {
+	if (CTimer::TickMatches(0xF, 2)) {
 		bUnkCCE_6 = false;
 		return;
 	}
@@ -2324,7 +2324,7 @@ void
 CPlayerPed::UpdateMeleeAttackers()
 {
 	CVector attackCoord;
-	if (((CTimer::GetFrameCounter() + m_randomSeed + 7) & 3) == 0) {
+	if (CTimer::TickMatches(3, m_randomSeed + 7)) {
 		GetMeleeAttackCoords(attackCoord, m_nAttackDirToCheck, 2.0f);
 		// Check if there is any vehicle/building inbetween us and m_nAttackDirToCheck. Peds will be able to attack us from those available directions.
 		if (!CWorld::GetIsLineOfSightClear(GetPosition(), attackCoord, true, true, false, true, false, false, false)

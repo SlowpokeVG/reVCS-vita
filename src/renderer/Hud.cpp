@@ -40,6 +40,19 @@ extern uint16 gUString[];
 #define PLAYERINFO CWorld::Players[CWorld::PlayerInFocus]
 #define WIDESCREEN WIDE_LAYOUT(cPreferences::Instance()->GetWidescreen())
 #define SHOWHUD (cPreferences::Instance()->GetShowHud())
+
+// Pager and odd-job messages use exponential motion with a speed limit.
+// Only the portion at the limit moves a constant distance per tick.
+static float SlideAmount(float x, float rate, float step, bool grow)
+{
+	const float scale = CTimer::GetTickScale();
+	if(scale == 1.0f)
+		return step;
+	if(step != x * rate)
+		return step * scale;
+	return grow ? x * (powf(1.0f + rate, scale) - 1.0f) : x * (1.0f - powf(1.0f - rate, scale));
+}
+
 struct sWeaponFilenames { const char *name, *mask; };
 sWeaponFilenames WeaponFilenames[NUM_HUD_SPRITES] = {
 	{ "fist", "noMaskNeeded" }, { "brassk", "brasskA" }, { "screw", "screwA" }, { "golf", "golfA" }, { "nightstick", "nightstickA" }, { "knife", "knifeA" },
@@ -563,7 +576,7 @@ CHud::DrawAfterFade()
 				float step = OddJob2XOffset * (1.0f/6.0f);
 				if(step > 40.0f)
 					step = 40.0f;
-				OddJob2XOffset -= step;
+				OddJob2XOffset -= SlideAmount(OddJob2XOffset, 1.0f/6.0f, step, false);
 			}else{
 				OddJob2On = 2;
 				OddJob2Timer = 0;
@@ -579,7 +592,7 @@ CHud::DrawAfterFade()
 			float step = OddJob2XOffset * (1.0f/5.0f);
 			if(step < 30.0f)
 				step = 30.0f;
-			OddJob2XOffset -= step;
+			OddJob2XOffset -= SlideAmount(OddJob2XOffset, 1.0f/5.0f, step, false);
 			}
 			if(OddJob2XOffset < -380.0f){
 				OddJob2On = 0;
@@ -707,7 +720,7 @@ CHud::ResetWastedText()
 #define BAR_SCALE(x) (WIDESCREEN ? (x)*0.85f*0.8f : (x)*0.85f)
 #define FLASH_BAR(FLASHES, PEDVALUE, ITEM) \
 	if(m_ItemToFlash == ITEM && PLAYERINFO.m_pPed->PEDVALUE > 10.0f){ \
-		if(--FLASHES == -1){ \
+		if((FLASHES -= (int32)CTimer::GetTickCount()) < 0){ \
 			FLASHES = 50; \
 			m_ItemToFlash = ITEM_NONE; \
 		} \
@@ -802,10 +815,10 @@ CHud::DrawArmour()
 	static int32 armourFlashes = 50;
 	if(!m_bDrawItem[ITEM_ARMOUR])
 		return;
-	if(m_ItemToFlash != ITEM_ARMOUR || CTimer::GetFrameCounter() & 8){
+	if(m_ItemToFlash != ITEM_ARMOUR || CTimer::GetTickCounter() & 8){
 		if(PLAYERINFO.m_pPed->m_fArmour > 1.0f){
 			if(SHOWHUD){
-				if(PLAYERINFO.m_nTimeLastArmourLoss == 0 || CTimer::GetTimeInMilliseconds() > PLAYERINFO.m_nTimeLastArmourLoss + 2000 || CTimer::GetFrameCounter() & 4){
+				if(PLAYERINFO.m_nTimeLastArmourLoss == 0 || CTimer::GetTimeInMilliseconds() > PLAYERINFO.m_nTimeLastArmourLoss + 2000 || CTimer::GetTickCounter() & 4){
 					FLASH_BAR(armourFlashes, m_fArmour, ITEM_ARMOUR)
 					int16 armour = PLAYERINFO.m_pPed->m_fArmour;
 					DRAW_BAR(armour, m_nMaxArmour, HUD_BAR_INSIDE1DARK, HUD_BAR_INSIDE1, 29.0f)
@@ -935,14 +948,14 @@ CHud::DoHudFade()
 {
 	if(mFadeHudAlphaDown == 0){
 		if(m_HudAlpha < 209){
-			m_HudAlpha += 8;
+			m_HudAlpha += CTimer::GetTickAmount(8);
 			if(m_HudAlpha > 209)
 				m_HudAlpha = 209;
 		}
 	}else{
-		mFadeHudAlphaDown--;
+		mFadeHudAlphaDown = Max(0, mFadeHudAlphaDown - (int32)CTimer::GetTickCount());
 		if(m_HudAlpha > 100){
-			m_HudAlpha -= 8;
+			m_HudAlpha -= CTimer::GetTickAmount(8);
 			if(m_HudAlpha < 100)
 				m_HudAlpha = 100;
 		}
@@ -1103,8 +1116,8 @@ CHud::DrawWeapon()
 void
 CHud::DrawHealth()
 {
-	if(m_ItemToFlash != ITEM_HEALTH || CTimer::GetFrameCounter() & 8){
-		if((int16)PLAYERINFO.m_pPed->m_fHealth >= 10 || CTimer::GetFrameCounter() & 8){
+	if(m_ItemToFlash != ITEM_HEALTH || CTimer::GetTickCounter() & 8){
+		if((int16)PLAYERINFO.m_pPed->m_fHealth >= 10 || CTimer::GetTickCounter() & 8){
 			if(SHOWHUD){
 				DrawHealthBar((int16)PLAYERINFO.m_pPed->m_fHealth);
 				unk_31ef00();
@@ -1130,9 +1143,9 @@ CHud::DrawWantedLevel()
 		float x = 441.0f;
 		for(int32 i = 0; i < 6; i++){
 			if(SHOWHUD && m_bDrawItem[ITEM_WANTED]){
-				if(wantedLevel > i && (CTimer::GetTimeInMilliseconds() > PLAYERINFO.m_pPed->m_Wanted.m_nLastWantedLevelChange + 2000 || CTimer::GetFrameCounter() & 4))
+				if(wantedLevel > i && (CTimer::GetTimeInMilliseconds() > PLAYERINFO.m_pPed->m_Wanted.m_nLastWantedLevelChange + 2000 || CTimer::GetTickCounter() & 4))
 					DrawTimeAndCashNumbers(sIcon, x, 63.0f, false);
-				else if(minWantedLevel > i && CTimer::GetFrameCounter() & 4)
+				else if(minWantedLevel > i && CTimer::GetTickCounter() & 4)
 					DrawTimeAndCashNumbers(sIcon, x, 63.0f, true);
 			}
 			x -= WIDESCREEN ? 11.0f : 13.5f;
@@ -1165,7 +1178,7 @@ CHud::DrawMediaAttention()
 				nMediaLevelCounter = 100;
 			}
 			if(nMediaLevelCounter != 0){
-				nMediaLevelCounter--;
+				nMediaLevelCounter = Max(0, nMediaLevelCounter - (int32)CTimer::GetTickCount());
 				UnicodeMakeUpperCase(gUString, chaseString);
 				CFont::PrintString(gUString, 461, 128);
 			}
@@ -1356,10 +1369,11 @@ CHud::DrawCounterTexts()
 				CounterFlashTimer[i] = 1;
 			CounterOnLastFrame[i] = true;
 			if(CounterFlashTimer[i] != 0){
-				if(++CounterFlashTimer[i] > 50)
+				CounterFlashTimer[i] += CTimer::GetTickCount();
+				if(CounterFlashTimer[i] > 50)
 					CounterFlashTimer[i] = 0;
 			}
-			if(CTimer::m_FrameCounter & 4 || CounterFlashTimer[i] == 0){
+			if(CTimer::GetTickCounter() & 4 || CounterFlashTimer[i] == 0){
 				if(counter.m_aCounterText2[0]){
 					uint16 *text = TheText.Get(counter.m_aCounterText2);
 					UseTimerCounterFontSettings();
@@ -1422,7 +1436,7 @@ CHud::DrawCounters()
 	for(int32 i = 0; i < NUMONSCREENCOUNTERS; i++){
 		COnscreenCounterEntry &counter = CUserDisplay::OnscnTimer.m_sCounters[i];
 		if(counter.m_bCounterProcessed == true){
-			if(CTimer::GetFrameCounter() & 4 || CounterFlashTimer[i] == 0 || counter.m_aCounterText2[0]){
+			if(CTimer::GetTickCounter() & 4 || CounterFlashTimer[i] == 0 || counter.m_aCounterText2[0]){
 				float width = 0.0f;
 				if(counter.m_nType == COUNTER_DISPLAY_NUMBER){
 					uint16 sPrint[200];
@@ -1466,7 +1480,7 @@ CHud::DrawRadar()
 	if(!m_bDrawItem[ITEM_RADAR])
 		return;
 	if(RADAR_IS_ON){
-		if(m_ItemToFlash != ITEM_RADAR || CTimer::GetFrameCounter() & 8){
+		if(m_ItemToFlash != ITEM_RADAR || CTimer::GetTickCounter() & 8){
 			RslRenderStateSet(rslRENDERSTATETEXTUREFILTER, (void*)rslFILTERLINEAR);
 			CRadar::Instance()->DrawMap();
 			CRadar::Instance();
@@ -1798,7 +1812,7 @@ CHud::DrawPager()
 						step = 10.0f;
 					else if(step < 2.0f)
 						step = 2.0f;
-					PagerXOffset = Max(PagerXOffset - step, 0.0f);
+					PagerXOffset = Max(PagerXOffset - SlideAmount(PagerXOffset, 0.1f, step, false), 0.0f);
 				}
 				if(!PagerTimer){
 					DMAudio.PlayFrontEndSound(101, 0);
@@ -1808,7 +1822,7 @@ CHud::DrawPager()
 				float step = PagerXOffset * 0.1f;
 				if(step < 2.0f)
 					step = 2.0f;
-				PagerXOffset += step;
+				PagerXOffset += SlideAmount(PagerXOffset, 0.1f, step, true);
 				if(PagerXOffset > 150.0f){
 					PagerOn = 0;
 					PagerXOffset = 150.0f;

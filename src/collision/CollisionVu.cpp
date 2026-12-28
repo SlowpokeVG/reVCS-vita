@@ -63,8 +63,27 @@ inline bool ProcessSphereTriangleResult(CColPoint &point, CVuVector &pnt, CVuVec
 
 #define UNPACK_TRIANGLE(i) UnpackTriangle(vutri, GetVertex(verts, tri->a), GetVertex(verts, tri->b), GetVertex(verts, tri->c), model.GetTrianglePlanes()[i])
 
+#ifdef __vita__
+// ARM runs the VU calculation synchronously. Consume each hit immediately:
+// no lookahead, no duplicate test of the first eligible triangle.
+static inline bool LineHitsTriangle(CColModel &model, int32 i, const CVuLine &line, bool contact)
+{
+	return Vu0LineToModelTriangle(line.p0, line.p1, model.vertices, model.triangles[i], model.GetTrianglePlanes()[i], contact);
+}
+#endif
+
 void CCollision::ProcessLineTriangles(CColModel &model, int32 first, int32 last, bool ignoreSeeThrough, bool ignoreShootThrough, const CVuLine &line, CColPoint &point, float &mindist)
 {
+#ifdef __vita__
+	CVuVector pnt, normal;
+	for(int32 i = first; i < last; i++){
+		CColTriangle *tri = &model.triangles[i];
+		if(ignoreSeeThrough && IsSeeThrough(tri->surface)) continue;
+		if(ignoreShootThrough && IsShootThrough(tri->surface)) continue;
+		if(LineHitsTriangle(model, i, line, true))
+			ProcessLineTriangleResult(point, pnt, normal, tri, mindist);
+	}
+#else
 	CompressedVector *verts = model.vertices;
 	CColTriangle *tris = model.triangles;
 	VuTriangle vutri;
@@ -92,10 +111,19 @@ void CCollision::ProcessLineTriangles(CColModel &model, int32 first, int32 last,
 	}
 	if(lasttri)
 		ProcessLineTriangleResult(point, pnt, normal, lasttri, mindist);
+#endif
 }
 
 bool CCollision::TestLineTriangles(CColModel &model, int32 first, int32 last, bool ignoreSeeThrough, bool ignoreShootThrough, const CVuLine &line)
 {
+#ifdef __vita__
+	for(int32 i = first; i < last; i++){
+		CColTriangle *tri = &model.triangles[i];
+		if(ignoreSeeThrough && IsSeeThrough(tri->surface)) continue;
+		if(ignoreShootThrough && IsShootThrough(tri->surface)) continue;
+		if(LineHitsTriangle(model, i, line, false)) return true;
+	}
+#else
 	int32 lastTest = -1;
 	CompressedVector *verts = model.vertices;
 	CColTriangle *tris = model.triangles;
@@ -122,6 +150,7 @@ bool CCollision::TestLineTriangles(CColModel &model, int32 first, int32 last, bo
 	}
 	if(lastTest != -1 && GetVUresult())
 		return true;
+#endif
 	return false;
 }
 
@@ -135,6 +164,15 @@ inline void StorePoly(CStoredCollPoly &poly, const CompressedVector *verts, cons
 
 void CCollision::ProcessVerticalLineTriangles(CColModel &model, const CVuLine &line, CColPoint &point, float &mindist, CStoredCollPoly &poly, int32 first, int32 last)
 {
+#ifdef __vita__
+	CVuVector pnt, normal;
+	const CColTriangle *nearest = nil;
+	for(int32 i = first; i < last; i++)
+		if(LineHitsTriangle(model, i, line, true) &&
+		   ProcessLineTriangleResult(point, pnt, normal, &model.triangles[i], mindist))
+			nearest = &model.triangles[i];
+	if(nearest) StorePoly(poly, model.vertices, nearest);
+#else
 	CompressedVector *verts = model.vertices;
 	CColTriangle *tris = model.triangles;
 	CColTriangle *lasttri = 0;
@@ -162,15 +200,20 @@ void CCollision::ProcessVerticalLineTriangles(CColModel &model, const CVuLine &l
 		if(registered)
 			StorePoly(poly, verts, lasttri);
 	}
+#endif
 }
 
 void CCollision::FindSphereTriangles(const CColTriangle *tris, const CompressedVector *verts, CColModel &model, const CVuVector &sphere, int32 first, int32 last, int32 *indices, int32 &numIndices, VuTriangle &vutri)
 {
 	for(int32 i = first; i < last; i++){
 		const CColTriangle *tri = &tris[i];
+#ifdef __vita__
+		if(Vu0SphereToModelTriangle(sphere, verts, *tri, model.GetTrianglePlanes()[i], false)){
+#else
 		UNPACK_TRIANGLE(i);
 		SphereToTriangleCollisionCompressed(sphere, vutri);
 		if(GetVUresult()){
+#endif
 			indices[numIndices] = i;
 			numIndices++;
 		}
@@ -382,13 +425,12 @@ int32 CCollision::ProcessColModels(const CMatrix &matrixA, CColModel &modelA, co
 	int32 *aSphereIndicesB = (int32*)SPR(0x1400);
 	int32 *aBoxIndicesB = (int32*)SPR(0x1600);
 	int32 *aTriangleIndicesB = (int32*)SPR(0x1680);
-	matBA.m_attachment = 0;
-	Invert(matrixA, matBA);
-	matBA *= matrixB;
-
 	// B's volumes against A's bounding volumes
 	int32 numSpheresB = 0;
 	if(modelB.numSpheres){
+		matBA.m_attachment = 0;
+		Invert(matrixA, matBA);
+		matBA *= matrixB;
 		TransformPoints(aSpheresB, modelB.numSpheres, matBA, &modelB.spheres->center, sizeof(CColSphere));
 		for(j = 0; j < modelB.numSpheres; j++)
 			aSpheresB[j].w = modelB.spheres[j].radius;
@@ -402,7 +444,9 @@ int32 CCollision::ProcessColModels(const CMatrix &matrixA, CColModel &modelA, co
 			aBoxIndicesB[numBoxesB++] = j;
 	CompressedVector *verts;
 	CColTriangle *tris;
+#ifndef __vita__
 	CColTriangle *tri, *lasttri;
+#endif
 	CalculateTrianglePlanes(&modelB);
 	verts = modelB.vertices;
 	tris = modelB.triangles;
@@ -443,6 +487,14 @@ int32 CCollision::ProcessColModels(const CMatrix &matrixA, CColModel &modelA, co
 				hasCollided = true;
 			}
 		if(numTrianglesB){
+#ifdef __vita__
+			for(j = 0; j < numTrianglesB; j++){
+				k = aTriangleIndicesB[j];
+				if(Vu0SphereToModelTriangle(vusphA, verts, tris[k], modelB.GetTrianglePlanes()[k], true) &&
+				   ProcessSphereTriangleResult(spherepoints[numCollisions], pnt, normal, sphA, &tris[k]))
+					hasCollided = true;
+			}
+#else
 			k = aTriangleIndicesB[0];
 			tri = &tris[k];
 			UnpackTriangle(vutri, GetVertex(verts, tri->a), GetVertex(verts, tri->b), GetVertex(verts, tri->c), modelB.GetTrianglePlanes()[k]);
@@ -458,6 +510,7 @@ int32 CCollision::ProcessColModels(const CMatrix &matrixA, CColModel &modelA, co
 			}
 			if(ProcessSphereTriangleResult(spherepoints[numCollisions], pnt, normal, sphA, tri))
 				hasCollided = true;
+#endif
 		}
 
 		if(hasCollided){
@@ -488,6 +541,14 @@ int32 CCollision::ProcessColModels(const CMatrix &matrixA, CColModel &modelA, co
 			if(ProcessLineBox(lineA.Line(), modelB.boxes[aBoxIndicesB[j]], linepoints[i], linedists[i]))
 				aCollided[i] = true;
 		if(numTrianglesB){
+#ifdef __vita__
+			for(j = 0; j < numTrianglesB; j++){
+				k = aTriangleIndicesB[j];
+				if(LineHitsTriangle(modelB, k, lineA, true) &&
+				   ProcessLineTriangleResult(linepoints[i], pnt, normal, &tris[k], linedists[i]))
+					aCollided[i] = true;
+			}
+#else
 			k = aTriangleIndicesB[0];
 			tri = &tris[k];
 			UnpackTriangle(vutri, GetVertex(verts, tri->a), GetVertex(verts, tri->b), GetVertex(verts, tri->c), modelB.GetTrianglePlanes()[k]);
@@ -503,6 +564,7 @@ int32 CCollision::ProcessColModels(const CMatrix &matrixA, CColModel &modelA, co
 			}
 			if(ProcessLineTriangleResult(linepoints[i], pnt, normal, tri, linedists[i]))
 				aCollided[i] = true;
+#endif
 		}
 
 		if(aCollided[i]){
@@ -515,13 +577,17 @@ int32 CCollision::ProcessColModels(const CMatrix &matrixA, CColModel &modelA, co
 
 bool CCollision::TestSphereTriangle(const CColSphere &sphere, const CompressedVector *verts, const CColTriangle &tri, const CColTrianglePlane &plane)
 {
-	VuTriangleData vutri;
 	CVuVector vusphere;
 	vusphere = *(const CVector*)&sphere.center;
 	vusphere.w = sphere.radius;
+#ifdef __vita__
+	return Vu0SphereToModelTriangle(vusphere, verts, tri, plane, false);
+#else
+	VuTriangleData vutri;
 	UnpackTriangle(vutri, GetVertex(verts, tri.a), GetVertex(verts, tri.b), GetVertex(verts, tri.c), plane);
 	SphereToTriangleCollisionCompressed(vusphere, vutri);
 	return GetVUresult() != 0;
+#endif
 }
 
 // like TestLineOfSight, but only triangles with one surface, no spheres and no boxes
@@ -538,6 +604,11 @@ bool CCollision::TestLineOfSightSurface(const CColLine &line, const CMatrix &mat
 
 	CalculateTrianglePlanes(&model);
 	if(model.numTriangles){
+#ifdef __vita__
+		for(int32 i = 0; i < model.numTriangles; i++)
+			if(model.triangles[i].surface == surface && LineHitsTriangle(model, i, newline, false))
+				return true;
+#else
 		int32 lastTest = -1;
 		CompressedVector *verts = model.vertices;
 		CColTriangle *tris = model.triangles;
@@ -562,6 +633,7 @@ bool CCollision::TestLineOfSightSurface(const CColLine &line, const CMatrix &mat
 		}
 		if(lastTest != -1 && GetVUresult())
 			return true;
+#endif
 	}
 	return false;
 }

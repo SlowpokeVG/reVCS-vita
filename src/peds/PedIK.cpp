@@ -1,5 +1,6 @@
 // CPedIK: head, torso and arm movement of peds
 #include "ped.h"
+#include "timer.h"
 #include "camera.h"
 #include "pedmisc.h"
 #include "general.h"
@@ -69,14 +70,16 @@ void CPedIK::ExtractYawAndPitchWorld(RslMatrix *mat, float &yaw, float &pitch)
 }
 LimbMoveStatus CPedIK::MoveLimb(LimbOrientation &limb, float targetYaw, float targetPitch, LimbMovementInfo &moveInfo)
 {
+	const float yawStep = moveInfo.yawD * CTimer::GetTickScale();
+	const float pitchStep = moveInfo.pitchD * CTimer::GetTickScale();
 	LimbMoveStatus result = ONE_ANGLE_COULDNT_BE_SET_EXACTLY;
-	if(Abs(limb.yaw - targetYaw) < moveInfo.yawD){
+	if(Abs(limb.yaw - targetYaw) < yawStep){
 		limb.yaw = targetYaw;
 		result = ANGLES_SET_EXACTLY;
 	}else if(limb.yaw < targetYaw)
-		limb.yaw += moveInfo.yawD;
+		limb.yaw += yawStep;
 	else if(limb.yaw > targetYaw)
-		limb.yaw -= moveInfo.yawD;
+		limb.yaw -= yawStep;
 	if(limb.yaw > moveInfo.maxYaw){
 		limb.yaw = moveInfo.maxYaw;
 		result = ANGLES_SET_TO_MAX;
@@ -84,14 +87,14 @@ LimbMoveStatus CPedIK::MoveLimb(LimbOrientation &limb, float targetYaw, float ta
 		limb.yaw = moveInfo.minYaw;
 		result = ANGLES_SET_TO_MAX;
 	}
-	if(Abs(limb.pitch - targetPitch) < moveInfo.pitchD)
+	if(Abs(limb.pitch - targetPitch) < pitchStep)
 		limb.pitch = targetPitch;
 	else{
 		if(limb.pitch < targetPitch){
-			limb.pitch += moveInfo.pitchD;
+			limb.pitch += pitchStep;
 			result = ONE_ANGLE_COULDNT_BE_SET_EXACTLY;
 		}else if(limb.pitch > targetPitch){
-			limb.pitch -= moveInfo.pitchD;
+			limb.pitch -= pitchStep;
 			result = ONE_ANGLE_COULDNT_BE_SET_EXACTLY;
 		}
 	}

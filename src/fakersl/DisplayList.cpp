@@ -2,8 +2,10 @@
 // The waiting is that of the original, because the time of the game depends on it: 30 pictures a second at most
 #include "draw.h"
 #include "replay.h"
+#include "../core/timer.h"
 
 void WaitForVBlank();
+void PlatformSpend(uint64 cycles);
 void AddVBlankCallback(int32 (*function)(void*), void *data);
 
 sDisplayList gDisplayList;
@@ -57,10 +59,16 @@ sDisplayList::EndFrame()
 {
 	FlushState();
 	const bool shown = ReplayTick();	// that takes its time itself
-	if(!shown)
-		do
+	if(!shown){
+		// A slow frame may have crossed both blanks already. Poll the real
+		// clock before deciding whether we still need to wait for one.
+		if(CTimer::IsFrameRateFixEnabled())
+			PlatformSpend(0);
+		else
 			WaitForVBlank();
-		while((uint32)m_vblanks < 2);
+		while((uint32)m_vblanks < 2)
+			WaitForVBlank();
+	}
 	m_vblanks = 0;
 	m_ready = m_building;
 	if(!shown){

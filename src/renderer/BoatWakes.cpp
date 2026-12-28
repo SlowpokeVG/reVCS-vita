@@ -26,8 +26,8 @@ void
 CWaterLevel::UpdateWakes(float wind, float fAngle)
 {
 	if(!CTimer::m_UserPause && !CTimer::m_CodePause){
-		gWakeTextureU -= wind + Sin(fAngle) * 0.0003f;
-		gWakeTextureV += wind + Cos(fAngle * 0.7f) * 0.0003f;
+		gWakeTextureU -= (wind + Sin(fAngle) * 0.0003f) * CTimer::GetTickScale();
+		gWakeTextureV += (wind + Cos(fAngle * 0.7f) * 0.0003f) * CTimer::GetTickScale();
 	}
 	if(gWakeTextureU <= 0.0f)
 		gWakeTextureU = 1.0f;

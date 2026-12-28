@@ -1,12 +1,12 @@
 diff --git a/source/custom_shaders.c b/source/custom_shaders.c
-index 82fa015..0f094df 100644
+index 82fa015..b0537c8 100644
 --- a/source/custom_shaders.c
 +++ b/source/custom_shaders.c
 @@ -413,6 +413,7 @@ typedef struct {
  	ubo *vert_ubos;
  	ubo *frag_ubos;
  	GLuint attr_highest_idx;
-+	SceGxmVertexProgram *direct_vprog[2]; // vglDirectLayout: for 16 and 32 bit indices
++	SceGxmVertexProgram *direct_vprog; // fixed interleaved layout for the Vita mesh renderer
  	GLboolean has_unaligned_attrs;
  	GLboolean is_fbo_float;
  	uint8_t num_glsl_attr;
@@ -14,19 +14,23 @@ index 82fa015..0f094df 100644
  			progs[i].vert_ubos = NULL;
  			progs[i].frag_ubos = NULL;
  			progs[i].attr_highest_idx = 0;
-+			progs[i].direct_vprog[0] = progs[i].direct_vprog[1] = NULL;
++			progs[i].direct_vprog = NULL;
  			progs[i].num_glsl_attr = 0;
  			progs[i].glsl_attr_map = NULL;
  			progs[i].is_fbo_float = 0xFF;
-@@ -2599,6 +2601,7 @@ void glLinkProgram(GLuint progr) {
- 		return;
- 	}
- 	p->status = PROG_LINKED;
-+	p->direct_vprog[0] = p->direct_vprog[1] = NULL;
- 	
- 	// Set up uniform buffers
- 	if (p->vshader->unif_buf_size) {
-@@ -4203,3 +4206,150 @@ void vglShaderGxpBinary(GLsizei count, const GLuint *handles, const void *binary
+@@ -2371,6 +2373,11 @@ void glDeleteProgram(GLuint prog) {
+ 	// Releasing both vertex and fragment programs from sceGxmShaderPatcher
+ 	if (p->status) {
+ 		sceGxmFinish(gxm_context);
++		vgl_direct_known = GL_FALSE;
++		if (p->direct_vprog) {
++			sceGxmShaderPatcherReleaseVertexProgram(gxm_shader_patcher, p->direct_vprog);
++			p->direct_vprog = NULL;
++		}
+ 		if (p->vert_uniforms) {
+ 			vgl_free(p->vert_uniforms);
+ 			if (p->unif_vbuffer) {
+@@ -4203,3 +4210,128 @@ void vglShaderGxpBinary(GLsizei count, const GLuint *handles, const void *binary
  	sceGxmShaderPatcherRegisterProgram(gxm_shader_patcher, s->prog, &s->id);
  	s->unif_buf_size = sceGxmProgramGetDefaultUniformBufferSize(s->prog);
  }
@@ -44,7 +48,7 @@ index 82fa015..0f094df 100644
 +
 +GLboolean vglDirectLayout(GLuint prog, const vglDirectAttribute *attributes, GLuint count, GLsizei stride) {
 +	program *p = &progs[prog - 1];
-+	if (p->status != PROG_LINKED || !p->vert_uniforms || p->vert_ubos || p->frag_ubos || p->max_vert_texunit_idx || p->max_frag_texunit_idx > 1) {
++	if (p->status != PROG_LINKED || p->direct_vprog || !p->vert_uniforms || p->vert_ubos || p->frag_ubos || p->max_vert_texunit_idx || p->max_frag_texunit_idx > 1) {
 +		return GL_FALSE;
 +	}
 +	SceGxmVertexAttribute attr[VERTEX_ATTRIBS_NUM];
@@ -61,6 +65,10 @@ index 82fa015..0f094df 100644
 +		}
 +		if (attributes[j].type == GL_FLOAT) {
 +			attr[i].format = SCE_GXM_ATTRIBUTE_FORMAT_F32;
++		} else if (attributes[j].type == GL_SHORT) {
++			attr[i].format = attributes[j].normalized ? SCE_GXM_ATTRIBUTE_FORMAT_S16N : SCE_GXM_ATTRIBUTE_FORMAT_S16;
++		} else if (attributes[j].type == GL_BYTE) {
++			attr[i].format = attributes[j].normalized ? SCE_GXM_ATTRIBUTE_FORMAT_S8N : SCE_GXM_ATTRIBUTE_FORMAT_S8;
 +		} else if (attributes[j].type == GL_UNSIGNED_BYTE) {
 +			attr[i].format = attributes[j].normalized ? SCE_GXM_ATTRIBUTE_FORMAT_U8N : SCE_GXM_ATTRIBUTE_FORMAT_U8;
 +		} else {
@@ -71,39 +79,18 @@ index 82fa015..0f094df 100644
 +		attr[i].componentCount = attributes[j].size;
 +		attr[i].regIndex = p->attr[location].regIndex;
 +	}
-+	for (int i = 0; i < 2; i++) {
-+		stream.stride = stride;
-+		stream.indexSource = i ? SCE_GXM_INDEX_SOURCE_INDEX_32BIT : SCE_GXM_INDEX_SOURCE_INDEX_16BIT;
-+		if (sceGxmShaderPatcherCreateVertexProgram(gxm_shader_patcher, p->vshader->id, attr, p->attr_num, &stream, 1, &p->direct_vprog[i])) {
-+			p->direct_vprog[0] = p->direct_vprog[1] = NULL;
-+			return GL_FALSE;
-+		}
++	stream.stride = stride;
++	stream.indexSource = SCE_GXM_INDEX_SOURCE_INDEX_16BIT;
++	if (sceGxmShaderPatcherCreateVertexProgram(gxm_shader_patcher, p->vshader->id, attr, p->attr_num, &stream, 1, &p->direct_vprog)) {
++		p->direct_vprog = NULL;
++		return GL_FALSE;
 +	}
 +	return GL_TRUE;
 +}
 +
-+GLint vglDirectVertexUniform(GLuint prog, const GLchar *name) {
-+	const SceGxmProgramParameter *u = sceGxmProgramFindParameterByName(progs[prog - 1].vshader->prog, name);
-+	if (!u || sceGxmProgramParameterGetCategory(u) != SCE_GXM_PARAMETER_CATEGORY_UNIFORM || sceGxmProgramParameterGetContainerIndex(u) != UBOS_NUM || sceGxmProgramParameterGetType(u) != SCE_GXM_PARAMETER_TYPE_F32) {
-+		return -1;
-+	}
-+	return sceGxmProgramParameterGetResourceIndex(u);
-+}
-+
-+GLsizei vglDirectVertexUniformsSize(GLuint prog) {
-+	return progs[prog - 1].vshader->unif_buf_size;
-+}
-+
-+GLfloat *vglDirectVertexUniforms(void) {
-+	// (a GL draw that comes later has to send its own block)
-+	dirty_shader_vert_unifs = GL_TRUE;
-+	return (GLfloat *)vglReserveVertexUniformBuffer(progs[cur_program - 1].vshader->unif_buf_size);
-+}
-+
-+void vglDirectDraw(GLuint vertex_buffer, GLuint index_buffer, GLenum index_type, GLuint first, GLsizei count) {
++void vglDirectDrawU16(GLuint vertex_buffer, GLuint index_buffer, GLuint first, GLsizei count) {
 +	program *p = &progs[cur_program - 1];
 +	vbo *vertices = (vbo *)vertex_buffer, *indices = (vbo *)index_buffer;
-+	const GLboolean wide = index_type == GL_UNSIGNED_INT;
 +
 +	scene_reset();
 +
@@ -155,8 +142,8 @@ index 82fa015..0f094df 100644
 +	}
 +
 +	// Vertex program and its one stream
-+	if (!known || direct_vprog != p->direct_vprog[wide]) {
-+		direct_vprog = p->direct_vprog[wide];
++	if (!known || direct_vprog != p->direct_vprog) {
++		direct_vprog = p->direct_vprog;
 +		(sceGxmSetVertexProgram)(gxm_context, direct_vprog);
 +	}
 +	vertices->last_frame = vgl_framecount;
@@ -165,17 +152,12 @@ index 82fa015..0f094df 100644
 +		(sceGxmSetVertexStream)(gxm_context, 0, direct_stream);
 +	}
 +
-+	// Fragment uniforms, as upload_uniforms
-+	update_frag_coord_flip()
-+	if (p->frag_uniforms && dirty_shader_frag_unifs) {
-+		void *buffer = vglReserveFragmentUniformBuffer(p->fshader->unif_buf_size);
-+		vgl_fast_memcpy(buffer, p->unif_fbuffer, p->fshader->unif_buf_size);
-+		dirty_shader_frag_unifs = GL_FALSE;
-+	}
++	// reVCS uses glUniform* on both paths, including the bone matrices.
++	upload_uniforms();
 +	vgl_direct_known = GL_TRUE;
 +
 +	indices->last_frame = vgl_framecount;
-+	sceGxmDraw(gxm_context, SCE_GXM_PRIMITIVE_TRIANGLES, wide ? SCE_GXM_INDEX_FORMAT_U32 : SCE_GXM_INDEX_FORMAT_U16, (uint8_t *)indices->ptr + (first << (wide ? 2 : 1)), count);
++	sceGxmDraw(gxm_context, SCE_GXM_PRIMITIVE_TRIANGLES, SCE_GXM_INDEX_FORMAT_U16, (uint8_t *)indices->ptr + first * 2, count);
 +}
 diff --git a/source/shared.h b/source/shared.h
 index 0f6a3d2..324ed8f 100644
@@ -199,24 +181,19 @@ index 0f6a3d2..324ed8f 100644
 +
  #endif
 diff --git a/source/vitaGL.h b/source/vitaGL.h
-index 332d7f4..2b7fb24 100644
+index 332d7f4..1aa07c8 100644
 --- a/source/vitaGL.h
 +++ b/source/vitaGL.h
-@@ -1354,6 +1354,36 @@ void vglUseExtraMem(GLboolean usage);
+@@ -1354,6 +1354,21 @@ void vglUseExtraMem(GLboolean usage);
  // Simplified function to enable or disable V-Sync. For more fine granularity on the swap interval use eglSwapInterval.
  void vglWaitVblankStart(GLboolean enable);
  
-+// Direct draws (added by the LanceVanceDance port, docs/TASK_GL_4_VITAGL.md).
-+// GL_TRIANGLES out of a vertex and an index buffer object with one interleaved
-+// vertex, by the program of glUseProgram. Texture, sampler, blend, depth,
-+// scissor and the fragment uniforms are the GL's; the vertex attributes and the
-+// vertex uniforms are not: the layout is fixed per program (vglDirectLayout),
-+// and the vertex uniform block is written by the caller into GPU memory
-+// (vglDirectVertexUniforms). Both kinds of draws can be mixed freely.
++// Adapted from LanceVanceDance GL-4. Interleaved VBO, U16 triangle list,
++// first in indices. Both uniform blocks and the active shader are GL's.
 +typedef struct {
 +	GLuint location;      // as in glVertexAttribPointer
 +	GLint size;
-+	GLenum type;          // GL_FLOAT or GL_UNSIGNED_BYTE
++	GLenum type;          // GL_FLOAT, GL_SHORT, GL_BYTE or GL_UNSIGNED_BYTE
 +	GLboolean normalized;
 +	GLuint offset;
 +} vglDirectAttribute;
@@ -224,17 +201,7 @@ index 332d7f4..2b7fb24 100644
 +// Sets the vertex layout of a linked program. GL_FALSE: the program can't be drawn this way.
 +GLboolean vglDirectLayout(GLuint prog, const vglDirectAttribute *attributes, GLuint count, GLsizei stride);
 +
-+// Where a float uniform of the vertex shader lies in the vertex uniform block, in floats (vec4 arrays are tight). -1: the shader has none of that name.
-+GLint vglDirectVertexUniform(GLuint prog, const GLchar *name);
-+
-+// Size of the vertex uniform block of a program in bytes.
-+GLsizei vglDirectVertexUniformsSize(GLuint prog);
-+
-+// A new vertex uniform block for the draws from now on with the current program. Write only, all of it.
-+GLfloat *vglDirectVertexUniforms(void);
-+
-+// Draws count indices (GL_UNSIGNED_INT or GL_UNSIGNED_SHORT) from first on.
-+void vglDirectDraw(GLuint vertex_buffer, GLuint index_buffer, GLenum index_type, GLuint first, GLsizei count);
++void vglDirectDrawU16(GLuint vertex_buffer, GLuint index_buffer, GLuint first, GLsizei count);
 +
  #ifdef __cplusplus
  }

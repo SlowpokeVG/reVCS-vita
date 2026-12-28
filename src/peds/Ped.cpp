@@ -521,7 +521,7 @@ CPed::BuildPedLists()
 	float distSq = nThreatReactionRangeMultiplier * 30.0f;
 	float range = nThreatReactionRangeMultiplier * 20.0f;
 	distSq *= distSq;
-	if(((m_randomSeed + CTimer::GetFrameCounter()) & 15) == 0){
+	if(CTimer::TickMatches(15, m_randomSeed)){
 		int32 numDead = 0;
 		CVector centre = GetBoundCentre();
 		CRect rect;
@@ -631,11 +631,47 @@ CPed::IsLineOfSightClear(CPed *ped, CEntity *target, bool shootablesDoBlock)
 	return true;
 }
 
+#ifdef __vita__
+// PED-3. Cache the exact magnitudes for one scan. Preserve the original
+// pivot, tie ordering and recursion; equal distances affect the ten kept.
+static void
+SortNeighbours(CPhysical **list, float *distance, int32 min, int32 max)
+{
+	if(min >= max) return;
+	int32 right = min, left = max;
+	const float middle = distance[(right + left) / 2];
+	do{
+		while(right < max && distance[right] < middle) right++;
+		while(min < left && middle < distance[left]) left--;
+		if(left < right) break;
+		CPhysical *ped = list[right];
+		list[right] = list[left];
+		list[left] = ped;
+		float d = distance[right];
+		distance[right] = distance[left];
+		distance[left] = d;
+		right++;
+		left--;
+	}while(left >= right);
+	SortNeighbours(list, distance, min, left);
+	SortNeighbours(list, distance, right, max);
+}
+#endif
+
 void
 CPed::SortPeds(CPhysical **list, int32 min, int32 max)
 {
 	if(min >= max)
 		return;
+#ifdef __vita__
+	if(max - min < 72){ // BuildPedLists uses at most 72 entries
+		float distance[72];
+		for(int32 i = min; i <= max; i++)
+			distance[i - min] = (GetPosition() - list[i]->GetPosition()).Magnitude();
+		SortNeighbours(list + min, distance, 0, max - min);
+		return;
+	}
+#endif
 	int32 right = min;
 	int32 left = max;
 	float middleDist = (GetPosition() - list[(right + left) / 2]->GetPosition()).Magnitude();
@@ -917,7 +953,7 @@ CPed::ScanForThreats()
 	uint32 flagsOfThreat = 0;
 	bool weSawOurEnemy = false;
 	float closestEnemyDist = 60.0f;
-	if(IsShootingPassenger() || (CTimer::GetFrameCounter() + m_randomSeed) & 4){
+	if(IsShootingPassenger() || (CTimer::GetTickCounter() + m_randomSeed) & 4){
 		for(i = 0; i < m_numNearPeds; i++){
 			if(CharCreatedBy == RANDOM_CHAR && m_nearPeds[i]->CharCreatedBy == MISSION_CHAR && !m_nearPeds[i]->IsPlayer())
 				continue;
@@ -2029,19 +2065,19 @@ CPed::ProcessControl()
 		unk_8AC = 0;
 	}
 
-	if (((CTimer::GetFrameCounter() + m_randomSeed) & 31) == 0)
+	if (CTimer::TickMatches(31, m_randomSeed))
 		PruneReferences();
 
 	int32 alpha = CVisibilityComponents::GetElementGroupAlpha((RslElementGroup *)m_rslObject);
 	if (bFadeOut) {
 		RemoveUnloadedAnims();
-		alpha -= 8;
+		alpha -= (int32)CTimer::GetTickAmount(8);
 		if (alpha < 0) {
 			alpha = 0;
 			FlagToDestroyWhenNextProcessed();
 		}
 	} else if (alpha < 255) {
-		alpha += 16;
+		alpha += (int32)CTimer::GetTickAmount(16);
 		if (alpha > 255)
 			alpha = 255;
 	}
@@ -2158,7 +2194,7 @@ CPed::ProcessControl()
 	if (IsPedInControl() && m_nWaitState == WAITSTATE_FALSE && 0.01f * CTimer::GetTimeStep() > m_fDistanceTravelled
 		&& (m_nStoredMoveState == PEDMOVE_WALK || m_nStoredMoveState == PEDMOVE_RUN || m_nStoredMoveState == PEDMOVE_SPRINT)) {
 		if (m_panicCounter < 50)
-			m_panicCounter++;
+			m_panicCounter = MinV<uint32>(50, m_panicCounter + CTimer::GetTickCount());
 	} else
 		m_panicCounter = 0;
 
@@ -2530,12 +2566,12 @@ CPed::ProcessControl()
 			m_nPedStateTimer++;
 
 			// has hardly moved for some time
-			bool isStuck = (m_nPedStateTimer > 50.0f / (4.0f * Max(0.5f, CTimer::GetTimeStep())) && forceDir.MagnitudeSqr() < m_nPedStateTimer * 0.01f)
+			bool isStuck = (m_nPedStateTimer > 50.0f / (4.0f * Max(0.5f, CTimer::GetTimeStep())) && forceDir.MagnitudeSqr() < m_nPedStateTimer * 0.01f * CTimer::GetTickScale())
 				|| (m_nCollisionRecords > 1 && m_nPedStateTimer > 50.0f / (2.0f * Max(0.5f, CTimer::GetTimeStep()))
-				&& Abs(forceDir.z) < m_nPedStateTimer * 0.004f);
+				&& Abs(forceDir.z) < m_nPedStateTimer * 0.004f * CTimer::GetTickScale());
 
 			if (isStuck) {
-				if (((m_randomSeed + 3 + CTimer::GetFrameCounter()) % 8) == 0) {
+				if (CTimer::TickMatches(7, m_randomSeed + 3)) {
 					value1 = 1.0f;
 					value2 = 1.04f;
 					posToCheck = CVector(px, py, pz + value1);
@@ -2591,7 +2627,7 @@ CPed::ProcessControl()
 				}
 			} else {
 				bool isStuckAtBuilding = m_nCollisionRecords == 1 && m_aCollisionRecords[0] && m_aCollisionRecords[0]->IsBuilding()
-					&& m_nPedStateTimer > 50.0f / (2.0f * Max(0.5f, CTimer::GetTimeStep())) && Abs(forceDir.z) < m_nPedStateTimer * 0.004f;
+					&& m_nPedStateTimer > 50.0f / (2.0f * Max(0.5f, CTimer::GetTimeStep())) && Abs(forceDir.z) < m_nPedStateTimer * 0.004f * CTimer::GetTickScale();
 
 				if (isStuckAtBuilding) {
 					posToCheck.x = -forceDir.y;
@@ -2929,8 +2965,8 @@ CPed::ProcessControl()
 
 	if ((bPedIsBleeding || m_bleedCounter != 0) && CGame::nastyGame) {
 		if (m_bleedCounter != 0)
-			m_bleedCounter--;
-		if (!(CTimer::GetFrameCounter() & 7)) {
+			m_bleedCounter -= MinV<uint32>(m_bleedCounter, CTimer::GetTickCount());
+		if (CTimer::TickMatches(7)) {
 			CVector cameraDist = GetPosition() - TheCamera.GetPosition();
 			if (cameraDist.MagnitudeSqr() < SQR(50.0f)) {
 				float length = (CGeneral::GetRandomNumber() & 127) * 0.0015f + 0.15f;
@@ -3261,7 +3297,8 @@ CPed::PlayFootSteps()
 	CVector footPosR(0.0f, 0.0f, 0.0f), footPosL(0.0f, 0.0f, 0.0f);
 
 	if(m_nUnk1D8_12 && m_bloodyFootprintCountOrDeathTime && m_bloodyFootprintCountOrDeathTime < 300){
-		if(--m_bloodyFootprintCountOrDeathTime == 0)
+		m_bloodyFootprintCountOrDeathTime -= MinV<uint32>(m_bloodyFootprintCountOrDeathTime, CTimer::GetTickCount());
+		if(m_bloodyFootprintCountOrDeathTime == 0)
 			m_nUnk1D8_12 = 0;
 	}
 
@@ -3442,7 +3479,7 @@ CPed::PlayFootSteps()
 	if(m_nSurfaceTouched == SURFACE_WATER){
 		float pedSpeed = m_vecMoveSpeed.MagnitudeSqr2D();
 		RslRGBA rubberSmokeColor = { 255, 255, 255, 196 };
-		if(pedSpeed > sq(0.03f) && !(CTimer::GetFrameCounter() & 1) && pedSpeed > sq(0.13f)){
+		if(pedSpeed > sq(0.03f) && CTimer::TickMatches(1) && pedSpeed > sq(0.13f)){
 			float particleSize = 2.0f * Sqrt(pedSpeed);
 			if(particleSize < 0.25f)
 				particleSize = 0.25f;
@@ -5409,7 +5446,7 @@ CPed::SetGetUp()
 	CVehicle *collidingVeh;
 	if((veh && !IsBikeOrQuad(veh) && veh != m_attachedTo) ||
 	   ((collidingVeh = (CVehicle*)m_pCollidingEntity) != NULL && collidingVeh->IsVehicle() && !IsBikeOrQuad(collidingVeh)
-	    && ((CTimer::GetFrameCounter() + m_randomSeed + 5) % 8 ||
+	    && (!CTimer::TickMatches(7, m_randomSeed + 5) ||
 	        CCollision::ProcessColModels(GetMatrix(), *GetColModel(), collidingVeh->GetMatrix(), *collidingVeh->GetColModel(), aTempPedColPts, NULL, NULL) > 0))){
 		bGetUpAnimStarted = false;
 		if(IsPlayer())
@@ -5552,7 +5589,12 @@ CPed::TurnBodyTo(const CVector &pos, float slowness, bool always)
 	m_fRotationDest = limitedLookDir;
 	if (Abs(neededTurn) > 0.05f) {
 		turnDone = false;
-		currentRot -= neededTurn / slowness;
+		// One tick removes 1/slowness of the remaining angle. Keep the
+		// original division at normal speed and the instant turn when aiming.
+		if (slowness > 1.0f && CTimer::GetTickScale() != 1.0f)
+			currentRot -= neededTurn * (1.0f - Pow(1.0f - 1.0f / slowness, CTimer::GetTickScale()));
+		else
+			currentRot -= neededTurn / slowness;
 	}
 	m_fRotationCur = currentRot;
 	m_fLookDirection = limitedLookDir;
@@ -5725,7 +5767,7 @@ CPed::Seek()
 	seekPos = GetSeekPos();
 	if(GetObjective() != OBJECTIVE_ENTER_CAR_AS_DRIVER && GetPedState() != PED_EXIT_TRAIN && GetPedState() != PED_ENTER_TRAIN &&
 	   GetPedState() != PED_SEEK_IN_BOAT && GetObjective() != OBJECTIVE_ENTER_CAR_AS_PASSENGER && GetObjective() != OBJECTIVE_SOLICIT_VEHICLE &&
-	   !bDuckAndCover && (!m_pedInObjective || !m_pedInObjective->InVehicle()) && (CTimer::GetFrameCounter() + m_randomSeed + 316) % 32 == 0){
+	   !bDuckAndCover && (!m_pedInObjective || !m_pedInObjective->InVehicle()) && CTimer::TickMatches(31, m_randomSeed + 316)){
 		CEntity *obstacle = CWorld::TestSphereAgainstWorld(seekPos, 0.4f, NULL, false, true, false, false, false, false);
 		if(obstacle){
 			if(obstacle->IsVehicle() && ((CVehicle*)obstacle)->m_vehType != VEHICLE_TYPE_BOAT){
@@ -5794,7 +5836,7 @@ CPed::Seek()
 		bool findNow = false;
 		int32 index = CPools::GetPedPool()->GetIndex(this) % 4;
 		if(!nextNode)
-			findNow = CTimer::GetFrameCounter() % 4 == index;
+			findNow = index >= 0 && CTimer::TickMatches(3, 0u - index);
 		if(findNow){
 			if(FindWayOnGrid(&way, this)){
 				if(m_nNumPathNodes == 0)
@@ -5997,7 +6039,7 @@ CPed::Flee()
 		}
 		m_fleeTimer = CTimer::GetTimeInMilliseconds() + 5000;
 	}
-	if (bMakeFleeScream && !((CTimer::GetFrameCounter() + m_randomSeed) & 7)) {
+	if (bMakeFleeScream && CTimer::TickMatches(7, m_randomSeed)) {
 		Say(SOUND_PED_FLEE_SPRINT);
 		bMakeFleeScream = false;
 	}
@@ -7702,8 +7744,16 @@ IsPedPointerValid_NotInWorld(CPed *ped)
 bool
 CPed::IsPointerValid()
 {
+#ifdef __vita__
+	// We only need the slot, not its generation or free flag. Keep the
+	// original pool bounds and the player exception below.
+	CPedPool *pool = CPools::GetPedPool();
+	uint32 pedIndex = pool->GetJustIndex(this);
+	if(pedIndex >= 70 || pedIndex >= (uint32)pool->GetSize())
+#else
 	int32 pedIndex = CPools::GetPedPool()->GetIndex(this) >> 8;
 	if(pedIndex < 0 || pedIndex >= 70)
+#endif
 		return false;
 	if(m_entryInfoList.first == nil && this != FindPlayerPed())
 		return false;

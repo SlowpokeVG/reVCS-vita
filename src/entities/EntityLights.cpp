@@ -24,9 +24,7 @@ CEntity::unk_32E750()
 		C2dEffect *effect = Get2dEffect(mi, i);
 
 		switch(effect->type){
-		case EFFECT_LIGHT:
-			pos = *this * effect->pos;
-
+		case EFFECT_LIGHT: {
 			lightOn = false;
 			lightFlickering = false;
 			switch(effect->light.lightType){
@@ -119,6 +117,17 @@ CEntity::unk_32E750()
 				return;
 			}
 
+			// HIDE_OBJECT above mutates the building even when it is far away.
+			if(!lightOn && !lightFlickering && !(effect->light.flags & LIGHTFLAG_FOG_ALWAYS))
+				break;
+			pos = *this * effect->pos;
+#ifdef __vita__
+			// The three consumers reject in XY at 22 (point lights), 40
+			// (shadows) and the effect's own distance (coronas, inclusive).
+			const float distanceSq = SQR(pos.x - TheCamera.GetPosition().x) + SQR(pos.y - TheCamera.GetPosition().y);
+			if(distanceSq >= SQR(40.0f) && distanceSq > SQR(effect->light.dist))
+				break;
+#endif
 			// Corona
 			if(lightOn)
 				CCoronas::RegisterCorona((uint32)this + i,
@@ -135,6 +144,9 @@ CEntity::unk_32E750()
 					effect->light.flags & LIGHTFLAG_LOSCHECK, CCoronas::STREAK_OFF, 0.0f,
 					!!(effect->light.flags & LIGHTFLAG_LONG_DIST));
 
+#ifdef __vita__
+			if(distanceSq >= SQR(40.0f)) break;
+#endif
 			// Pointlight
 			bool alreadyProcessedFog;
 			alreadyProcessedFog = false;
@@ -196,7 +208,7 @@ CEntity::unk_32E750()
 				}
 			}
 			break;
-
+		}
 		case EFFECT_SUNGLARE:
 			if(CWeather::SunGlare >= 0.0f){
 				pos = *this * effect->pos;

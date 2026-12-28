@@ -20,8 +20,9 @@ math-neon, vitaShaRK, and SceShaccCgExt needed by the port. It contains no game
 data. Runtime `libshacccg.suprx` must already be installed on the user's console.
 
 vitaGL is rebuilt from `a226645aa83088ec6824b3e2c695c9bdf5b51217` with
-`HAVE_SHADER_CACHE=1` and the imported `vitagl-direct.patch`; the bundled older
-`libvitaGL.a` in the SDK is not linked. zlib is built from its pinned 1.3.1 source.
+`HAVE_SHADER_CACHE=1` and the reVCS variant of `vitagl-direct.patch`. The
+patch supports packed signed attributes, U16 mesh indices and GL-managed
+uniforms in both stages. The build ignores the older library in the SDK. zlib is built from its pinned 1.3.1 source.
 The ARM tests depend on this vitaGL layout, so update and rerun them if changing
 the library revision or build flags.
 

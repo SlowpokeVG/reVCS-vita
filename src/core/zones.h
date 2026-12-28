@@ -50,6 +50,9 @@ class CTheZones { public:
 	uint16 NumberOfAudioZones;		// 0x6E ok
 
 	void Update();
+#ifdef __vita__
+	void BuildZoneGrids();
+#endif
 	bool PointLiesWithinZone(const CVector *v, CZone *zone);
 	int16 FindZoneByLabelAndReturnIndex(char *name, eZoneType type);
 	int16 FindNextZoneByLabelAndReturnIndex(char *name, eZoneType type);

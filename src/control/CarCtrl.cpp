@@ -88,18 +88,19 @@ void CCarCtrl::GenerateRandomCars()
 	}
 	if(NumRandomCars < 30){
 		if(CountDownToCarsAtStart != 0){
-			if(--CountDownToCarsAtStart == 0){
+			CountDownToCarsAtStart -= Min((uint32)CountDownToCarsAtStart, CTimer::GetTickCount());
+			if(CountDownToCarsAtStart == 0){
 				for(int16 i = 0; i < 100; i++){
-					GenerateOneRandomCar();
-					GenerateOneRandomCar();
-					GenerateOneRandomCar();
+					GenerateOneRandomCar(CTimer::GetTickCounter());
+					GenerateOneRandomCar(CTimer::GetTickCounter());
+					GenerateOneRandomCar(CTimer::GetTickCounter());
 				}
 				CTheCarGenerators::GenerateEvenIfPlayerIsCloseCounter = 20;
 			}
 		}else{
-			GenerateOneRandomCar();
-			for(int32 i = 0; i < 5; i++)
-				GenerateOneRandomCar();
+			for(uint32 n = CTimer::GetTickCount(); n && NumRandomCars < 30; n--)
+				for(int32 i = 0; i < 6; i++)
+					GenerateOneRandomCar(CTimer::GetTickCounter() - n + 1);
 		}
 	}
 	// about once in four seconds
@@ -112,7 +113,7 @@ static inline float GetPositionAlongCurrentCurve(CVehicle *pVehicle)
 	return ((float)CTimer::GetTimeInMilliseconds() - pVehicle->GetAutoPilot()->m_nTimeEnteredCurve) / pVehicle->GetAutoPilot()->m_nTimeToSpendOnCurrentCurve;
 }
 
-void CCarCtrl::GenerateOneRandomCar()
+void CCarCtrl::GenerateOneRandomCar(uint32 tick)
 {
 	CVector spawnPosition, direction2D, direction, finalPosition, vectorBetweenNodes, directionIncludingCurve;
 	CVector speedDifferenceWithTarget, distanceToTarget, moveSpeed;
@@ -204,7 +205,7 @@ void CCarCtrl::GenerateOneRandomCar()
 				testForCollision = false;
 				frontX = speedX / speed;
 				frontY = speedY / speed;
-				switch(CTimer::GetFrameCounter() & 3){
+				switch(tick & 3){
 				case 0:
 				case 1:
 					// in a narrow angle in front of the player
@@ -228,7 +229,7 @@ void CCarCtrl::GenerateOneRandomCar()
 				testForCollision = false;
 				frontX = speedX / speed;
 				frontY = speedY / speed;
-				switch(CTimer::GetFrameCounter() & 3){
+				switch(tick & 3){
 				case 0:
 					invertAngleLimitTest = true;
 					angleLimit = 0.85f;
@@ -250,7 +251,7 @@ void CCarCtrl::GenerateOneRandomCar()
 				frontX = TheCamera.CamFrontXNorm;
 				frontY = TheCamera.CamFrontYNorm;
 				testForCollision = true;
-				switch(CTimer::GetFrameCounter() & 1){
+				switch(tick & 1){
 				case 0:
 					invertAngleLimitTest = true;
 					angleLimit = 0.707f;
@@ -267,7 +268,7 @@ void CCarCtrl::GenerateOneRandomCar()
 			frontX = TheCamera.CamFrontXNorm;
 			frontY = TheCamera.CamFrontYNorm;
 			testForCollision = true;
-			switch(CTimer::GetFrameCounter() & 1){
+			switch(tick & 1){
 			case 0:
 				invertAngleLimitTest = true;
 				angleLimit = 0.707f;
@@ -867,7 +868,7 @@ void CCarCtrl::RemoveDistantCars()
 
 void CCarCtrl::RemoveCarsIfThePoolGetsFull()
 {
-	if((CTimer::GetFrameCounter() & 7) != 2)
+	if(!CTimer::TickMatches(7, 6))
 		return;
 	CVehiclePool *pool = CPools::GetVehiclePool();
 	if(pool->GetNoOfFreeSpaces() >= 8)

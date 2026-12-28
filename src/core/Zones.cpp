@@ -3,6 +3,18 @@
 #include "text.h"
 #include "clock.h"
 #include "world.h"
+#ifdef __vita__
+#include "ZoneGrid.h"
+
+static ZoneGrid mapGrid, navigationGrid, informationGrid;
+
+void CTheZones::BuildZoneGrids()
+{
+	mapGrid.Build(MapZoneArray, TotalNumberOfMapZones);
+	navigationGrid.Build(NavigationZoneArray, TotalNumberOfNavigationZones);
+	informationGrid.Build(InfoZoneArray, TotalNumberOfInfoZones);
+}
+#endif
 // the vehicle the player drives by remote control; only the flag word is known here
 
 uint16*
@@ -106,11 +118,15 @@ CTheZones::FindNextZoneByLabelAndReturnIndex(char *name, eZoneType type)
 eLevelName
 CTheZones::GetLevelFromPosition(const CVector *v)
 {
-	uint16 i = 1;
 	eLevelName level = LEVEL_GENERIC;
 	if(v->z <= -100.0f)
 		return (eLevelName)LEVEL_UNDERGROUND;
-	for(; i < TotalNumberOfMapZones; i++)
+#ifdef __vita__
+	ZoneGrid::Candidates candidates = mapGrid.At(MapZoneArray, TotalNumberOfMapZones, *v);
+	while(unsigned i = candidates.Next())
+#else
+	for(uint16 i = 1; i < TotalNumberOfMapZones; i++)
+#endif
 		if(PointLiesWithinZone(v, &MapZoneArray[i])){
 			eLevelName l = MapZoneArray[i].level;
 			m_lastMapZone = i;
@@ -128,9 +144,15 @@ CTheZones::GetCollisionLevelFromPosition(const CVector *v)
 	eLevelName result = CGame::currLevel;
 	if(v->z <= -100.0f)
 		return (eLevelName)LEVEL_UNDERGROUND;
+#ifdef __vita__
+	ZoneGrid::Candidates candidates = mapGrid.At(MapZoneArray, TotalNumberOfMapZones, *v);
+	while(unsigned i = candidates.Next()){
+		CZone *zone = &MapZoneArray[i];
+#else
 	CZone *zone = &MapZoneArray[1];
 	CZone *end = &MapZoneArray[TotalNumberOfMapZones];
-	for(; zone != end; zone++)
+	for(; zone != end; zone++){
+#endif
 		if(v->x >= zone->minx && v->x <= zone->maxx &&
 		   v->y >= zone->miny && v->y <= zone->maxy){
 			eLevelName level = zone->level;
@@ -142,6 +164,7 @@ CTheZones::GetCollisionLevelFromPosition(const CVector *v)
 				return level;
 			result = level;
 		}
+	}
 	return result;
 }
 
@@ -149,7 +172,12 @@ CZone*
 CTheZones::FindNavigationZoneForPosition(const CVector *v)
 {
 	CZone *zone = &NavigationZoneArray[0];
+#ifdef __vita__
+	ZoneGrid::Candidates candidates = navigationGrid.At(NavigationZoneArray, TotalNumberOfNavigationZones, *v);
+	while(unsigned i = candidates.Next())
+#else
 	for(uint16 i = 1; i < TotalNumberOfNavigationZones; i++)
+#endif
 		if(PointLiesWithinZone(v, &NavigationZoneArray[i])){
 			zone = &NavigationZoneArray[i];
 			break;
@@ -161,7 +189,12 @@ CZone*
 CTheZones::FindInformationZoneForPosition(const CVector *v)
 {
 	CZone *zone = &InfoZoneArray[0];
+#ifdef __vita__
+	ZoneGrid::Candidates candidates = informationGrid.At(InfoZoneArray, TotalNumberOfInfoZones, *v);
+	while(unsigned i = candidates.Next())
+#else
 	for(uint16 i = 1; i < TotalNumberOfInfoZones; i++)
+#endif
 		if(PointLiesWithinZone(v, &InfoZoneArray[i])){
 			zone = &InfoZoneArray[i];
 			break;
@@ -287,8 +320,14 @@ CTheZones::GetZoneInfoForTimeOfDay(const CVector *pos, CZoneInfo *info)
 {
 	float n, d;
 	int i;
+#ifdef __vita__
+	CZone *zone = FindInformationZoneForPosition(pos);
+	CZoneInfo *day = &ZoneInfoArray[zone ? zone->zoneinfoDay : 0];
+	CZoneInfo *night = &ZoneInfoArray[zone ? zone->zoneinfoNight : 0];
+#else
 	CZoneInfo *day = GetZoneInfo(pos, 1);
 	CZoneInfo *night = GetZoneInfo(pos, 0);
+#endif
 
 	if(CClock::GetIsTimeInRange(8, 19)){
 		info->carDensity = day->carDensity;

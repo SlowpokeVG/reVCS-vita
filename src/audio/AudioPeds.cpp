@@ -778,7 +778,8 @@ PedCommentAlreadyAdded:
 	}
 	for(i = 0; i < m_nPedCommentCount[queue]; i++){
 		if(m_aPedCommentQueue[queue][m_aPedCommentOrderList[queue][i]].m_nLoadingTimeout > 0){
-			m_aPedCommentQueue[queue][m_aPedCommentOrderList[queue][i]].m_nLoadingTimeout--;
+			int8 &timeout = m_aPedCommentQueue[queue][m_aPedCommentOrderList[queue][i]].m_nLoadingTimeout;
+			timeout = AudioManager.AudioCountdown(timeout);
 			Add(&m_aPedCommentQueue[queue][m_aPedCommentOrderList[queue][i]]);
 		}
 	}
@@ -1561,8 +1562,8 @@ void cAudioManager::ProcessPedOneShots(cPedParams &params)
 		case 235: SetUpPedOneShot(194, iSound, vol, maxDistSquared, narrowSoundRange, SampleManager.GetSampleBaseFrequency(194), 127, L"KSW"); break;
 		case 236: SetUpPedOneShot(192, iSound, vol, maxDistSquared, narrowSoundRange, SampleManager.GetSampleBaseFrequency(192), 127, L"KSL"); break;
 		case SOUND_SPLASH:
-			if(m_FrameCounter <= iSplashFrame) continue;
-			iSplashFrame = m_FrameCounter + 6;
+			if(AudioTicks() <= iSplashFrame) continue;
+			iSplashFrame = AudioTicks() + 6;
 			m_sQueueSample.m_nSampleIndex = 267;
 			m_sQueueSample.m_nBankIndex = SFX_BANK_0;
 			m_sQueueSample.m_nCounter = iSound++;

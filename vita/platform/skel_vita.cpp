@@ -6,6 +6,7 @@
 #include <psp2/io/fcntl.h>
 #include <psp2/power.h>
 #include <psp2/ctrl.h>
+#include <psp2/display.h>
 #include <psp2/touch.h>
 #include <psp2/audioout.h>
 #include <stdio.h>
@@ -74,6 +75,8 @@ FirstOfAll()
 	};
 	for(auto &s : settings) setenv(s[0], s[1], 0);
 	ReadEnvironment();
+	const char *fix = getenv("VCS_FPS_FIX");
+	fprintf(stderr, "vita: real-time FPS fix %s\n", fix && fix[0] == '0' ? "off" : "on");
 	SceIoStat st;
 	char name[300];
 	snprintf(name, sizeof(name), "%s/SYSTEM.CNF", getenv("VCS_DATA"));
@@ -112,7 +115,7 @@ ReadPad()
 		{ SCE_CTRL_UP, SKELPAD_UP }, { SCE_CTRL_RIGHT, SKELPAD_RIGHT }, { SCE_CTRL_DOWN, SKELPAD_DOWN }, { SCE_CTRL_LEFT, SKELPAD_LEFT } };
 	SceCtrlData c;
 	memset(&c, 0, sizeof(c));
-	if(sceCtrlPeekBufferPositive(0, &c, 1) < 0) return;
+	if(sceCtrlPeekBufferPositive(0, &c, 1) <= 0) return;
 	sPadState pad = { 0, c.lx, c.ly, c.rx, c.ry };
 	for(auto &b : buttons) if(c.buttons & b.vita) pad.buttons |= b.pad;
 	// what the Vita has no buttons for lies in the corners of the screen: above L2 and R2, below L3 and R3. 1920 x 1088
@@ -131,9 +134,16 @@ void
 WindowPicture()
 {
 	sNormalFloats normal;
-	ReadPad();
-	sceKernelPowerTick(SCE_KERNEL_POWER_TICK_DISABLE_AUTO_SUSPEND);
-	static unsigned int pictures;
+	static unsigned int lastVblank, lastPowerTick, pictures;
+	const unsigned int vblank = sceDisplayGetVcount();
+	if(!pictures || vblank != lastVblank){
+		ReadPad();
+		lastVblank = vblank;
+	}
+	if(!pictures || vblank - lastPowerTick >= 60){
+		sceKernelPowerTick(SCE_KERNEL_POWER_TICK_DISABLE_AUTO_SUSPEND);
+		lastPowerTick = vblank;
+	}
 	if(++pictures % 300 == 0) fflush(stdout);
 }
 
@@ -151,7 +161,7 @@ const char *
 DeviceState()
 {
 	static char text[320];
-	static unsigned int pictures, draws, indices, targets;
+	static unsigned int pictures, draws, direct, indices, targets;
 	rw::gl3::sVitaCounters &v = rw::gl3::gVita;
 	const unsigned int n = v.pictures > pictures ? v.pictures - pictures : 1;
 	SceKernelFreeMemorySizeInfo free;
@@ -159,10 +169,10 @@ DeviceState()
 	free.size = sizeof(free);
 	sceKernelGetFreeMemorySize(&free);
 	const struct mallinfo m = mallinfo();
-	snprintf(text, sizeof(text), "GL a picture: %u draws, %u indices, %u targets, swap %.1f ms; %u textures %.1f MB, %u meshes %.1f MB, %u shaders %.0f ms; heap %.1f MB used, free user %d cdram %d KB",
-		(v.draws - draws) / n, (v.indices - indices) / n, (v.targets - targets) / n, v.swapMs / n, v.textures, v.textureBytes / 1048576.0f, v.meshes, v.meshBytes / 1048576.0f, v.shaders, v.shaderMs,
+	snprintf(text, sizeof(text), "GL a picture: %u draws (%u direct), %u indices, %u targets, swap %.1f ms; %u textures %.1f MB, %u meshes %.1f MB, %u shaders %.0f ms; heap %.1f MB used, free user %d cdram %d KB",
+		(v.draws - draws) / n, (v.direct - direct) / n, (v.indices - indices) / n, (v.targets - targets) / n, v.swapMs / n, v.textures, v.textureBytes / 1048576.0f, v.meshes, v.meshBytes / 1048576.0f, v.shaders, v.shaderMs,
 		m.uordblks / 1048576.0f, free.size_user / 1024, free.size_cdram / 1024);
-	pictures = v.pictures; draws = v.draws; indices = v.indices; targets = v.targets; v.swapMs = 0.0f;
+	pictures = v.pictures; draws = v.draws; direct = v.direct; indices = v.indices; targets = v.targets; v.swapMs = 0.0f;
 	return text;
 }
 
@@ -255,6 +265,7 @@ SkelAudioShutdown()
 // ----- the thread of DiscFiles.cpp waits on these: the conditions of the Vita's pthread have lost a wake-up before (port of the PSP version, 0.31)
 int VitaSemaphore() { return sceKernelCreateSema("reVCS disc", 0, 0, 1000, nullptr); }
 void VitaSignal(int s) { sceKernelSignalSema(s, 1); }
+void VitaDrain(int s) { sceKernelPollSema(s, 1); }
 void VitaWait(int s, unsigned int us) { sceKernelWaitSema(s, 1, us ? &us : nullptr); }
 static void *(*gStart)(void*);
 static int Started(SceSize, void *) { SetFloatMode(FLOATS_NORMAL); gStart(nullptr); return 0; }

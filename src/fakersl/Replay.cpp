@@ -7,7 +7,9 @@
 #include "vumath.h"
 #include "rsl.h"
 #include "replay.h"
+#include "replayclock.h"
 #include "../skel/skel.h"
+#include "../core/timer.h"
 #include "../skel/situation.h"
 #include "../extras/settings.h"
 #include <vector>
@@ -1064,8 +1066,10 @@ IsOutside(const sEdges &e, const float *centre, const float *half)
 static void
 GetBoxes()	// once for all pictures of the tick
 {
+	const bool pages = CityNumPages() != 0;
 	for(uint32 i = 0; i < gNew->city.size(); i++){
 		sCityDraw &d = gNew->city[i];
+		if(pages && d.at.page >= 0) continue; // JoinCity uses the box in page space
 		const float (*rows)[4] = gNew->cityConstants[d.constants].rows;	// scale, offset
 		for(int32 k = 0; k < 3; k++){
 			d.centre[k] = (d.range.low[k] + d.range.high[k]) * 0.5f * rows[0][k] + rows[1][k];
@@ -1245,6 +1249,10 @@ JoinCity()
 	static std::vector<uint16> indices;
 	indices.resize(num);
 	for(uint32 i = 0; i < gItems.size(); i++){
+#ifdef __vita__
+		// The next source range often lives on a different model.
+		if(i + 2 < gItems.size()) __builtin_prefetch(gItems[i + 2].indices, 0, 0);
+#endif
 		sJoined &j = gJoined[gItems[i].joined];
 		AddIndices(&indices[j.first + j.num], gItems[i].indices, gItems[i].num, gItems[i].base);
 		j.num += gItems[i].num;
@@ -1277,17 +1285,13 @@ Replay(float a)
 	if(gNew->camera >= 0)
 		GetPointMatrix(&toScreen, &limit, &factor, gViews[gNew->camera]);
 	const bool linked = !gCut && a < 1.0f;
-	static std::vector<float> gPlaces;	// 16 for each
+	// Only non-page city draws still need per-model transforms. Material
+	// passes for a model are adjacent. Keep a distinct matrix address for
+	// each place because DrawLook uses pointer identity to cache uniforms.
+	static std::vector<float> gPlaces;
 	gPlaces.resize(gNew->places.size() * 16);
-	for(uint32 i = 0; i < gNew->places.size(); i++)
-		if(linked)
-			MultiplyScreen(&gPlaces[i * 16], gViewMatrices[gNew->places[i].view], gNew->places[i].world);
-		else
-			memcpy(&gPlaces[i * 16], gNew->places[i].toScreen, 64);
-	static std::vector<sEdges> gEdges;
-	gEdges.resize(gNew->places.size());
-	for(uint32 i = 0; i < gNew->places.size(); i++)
-		GetEdges(&gEdges[i], &gPlaces[i * 16], gNew->places[i].width, gNew->places[i].height);
+	int32 lastPlace = -1;
+	sEdges edges;
 	if(!gJoined.empty())
 		GetPageMatrices();
 	for(uint32 i = 0; i < gCommands.size(); i++){
@@ -1301,9 +1305,16 @@ Replay(float a)
 		}
 		case DRAW_CITY: {
 			const sCityDraw &d = gNew->city[n];
-			if(IsOutside(gEdges[d.place], d.centre, d.half))
-				break;
-			gfx::DrawLook(d.look, &gPlaces[d.place * 16], gNew->cityConstants[d.constants].rows, d.mesh, d.range);
+			float *matrix = &gPlaces[d.place * 16];
+			if(d.place != lastPlace){
+				lastPlace = d.place;
+				const sPlace &p = gNew->places[d.place];
+				if(linked) MultiplyScreen(matrix, gViewMatrices[p.view], p.world);
+				else memcpy(matrix, p.toScreen, 64);
+				GetEdges(&edges, matrix, p.width, p.height);
+			}
+			if(IsOutside(edges, d.centre, d.half)) break;
+			gfx::DrawLook(d.look, matrix, gNew->cityConstants[d.constants].rows, d.mesh, d.range);
 			break;
 		}
 		case DRAW_MESH: ReplayMesh(gNew->meshes[n], linked ? gMeshLinks[n] : -1, a); break;
@@ -1361,30 +1372,7 @@ ReplayOnce()
 	}
 }
 
-// ----- the time. A tick is two vertical blanks of the PS2. The pictures follow each other at the pace of the screen: gNext is the time for which the next one is
-// made. It goes on by the mean time between two pictures and not by the clock, because the queue of the screen takes them faster or slower for a moment.
-static const double TICK = 2.0 * (double)CYCLES_PER_VBLANK, LONGEST = 60.0 * (double)CYCLES_PER_MS;	// the game itself never counts more than 60 ms
-static bool gRunning, gHaveLength;
-static double gStart, gLength = TICK, gNext, gPeriod = (double)CYCLES_PER_VBLANK;
-enum { NUM_TIMES = 64 };
-static double gTimes[NUM_TIMES], gSum, gLastTime;
-static uint32 gNumTimes;
-
-static void
-Measure(double now)
-{
-	const double time = now - gLastTime;
-	gLastTime = now;
-	if(time <= 0.0 || time > 3.0 * TICK)
-		return;
-	double &place = gTimes[gNumTimes % NUM_TIMES];
-	if(gNumTimes >= NUM_TIMES) gSum -= place;
-	place = time;
-	gSum += time;
-	gNumTimes++;
-	if(gNumTimes >= NUM_TIMES / 2)
-		gPeriod = gSum / Min(gNumTimes, (uint32)NUM_TIMES);
-}
+static sReplayClock gReplayClock;
 
 // LCS_RATE=1: a line in the log every ten seconds, and one for every stop
 static uint32 gNumStops;
@@ -1453,7 +1441,7 @@ ReplayTick()
 	extern double gCityMark[3];
 	gCityMark[0] = ThreadTime();
 	if(!gRecording || gNew->camera < 0){
-		gRunning = gHaveLength = false;
+		gReplayClock.Stop();
 		return false;
 	}
 	Link();
@@ -1480,44 +1468,26 @@ ReplayTick()
 	const double work = ThreadTime(), gameWork = work - lastWork;
 	double draw = 0.0, show = 0.0;
 	uint32 pictures = 0;
-	if(!gRunning || now > gNext + 3.0 * TICK || gNext > now + 6.0 * TICK){	// after a menu, a pause or loading
-		gStart = gNext = now;
-		gLength = TICK;
-		gLastTime = now;
-		gRunning = true;
-	}
+	gReplayClock.Begin(now, CTimer::IsFrameRateFixEnabled());
+	bool more;
 	do{
 		const double from = (double)WindowClock();
-		Replay((float)Min((gNext - gStart) / gLength, 1.0));
+		Replay(gReplayClock.Fraction());
 		const double drawn = (double)WindowClock();
 		ShowPicture();
 		now = (double)WindowClock();
 		draw += drawn - from;
 		show += now - drawn;
 		pictures++;
-		const double least = 4.0 * CYCLES_PER_MS;	// a screen that does not hold us up
-		if(now - gLastTime < least && gNumTimes > NUM_TIMES && gPeriod < least){
-			WindowSleep((uint64)(gLastTime + least - now) + CYCLES_PER_MS);
+		const uint64 sleep = gReplayClock.SleepCycles(now);
+		if(sleep){
+			WindowSleep(sleep);
 			now = (double)WindowClock();
 		}
 		WaitForWantedRate(&now);
-		Measure(now);
-		gNext += gPeriod;
+		more = gReplayClock.Picture(now);
 		PlatformSpend(0);	// sound, disc and vertical blank go on
-	}while(gNext < gStart + gLength);
-	gStart += gLength;
-	double late = gNext - gStart;
-	if(late > 2.0 * TICK){	// too slow even with the longest ticks: the game gets slower, as the original does
-		gStart = gNext - TICK;
-		late = TICK;
-	}
-	// With fewer than 60 pictures a second a tick has two of them or one, but it stays as long as always: 30 ticks a second. Only a tick that no picture would fall into
-	// is longer, or pictures that take longer than a tick each. (Longer ticks from half a tick on, as before: 24 to 27 in a second, 33 and 55 ms by turns)
-	gLength = Max(TICK, gPeriod);
-	if(late > TICK * 0.98)
-		gLength = Max(gLength, late + gPeriod * 0.25);
-	gLength = Min(gLength, LONGEST);
-	gHaveLength = true;
+	}while(more);
 	lastEnd = (double)WindowClock();
 	gCityMark[2] = ThreadTime();
 	lastWork = ThreadTime();
@@ -1528,7 +1498,5 @@ ReplayTick()
 void
 ReplayFrameTime(uint32 *cycles)	// CTimer::Update: a tick counts as long as its pictures are shown, not as long as it happened to take
 {
-	if(gHaveLength)
-		*cycles = (uint32)gLength;
-	gHaveLength = false;
+	gReplayClock.FrameTime(cycles);
 }

@@ -5,6 +5,11 @@
 #include "collision.h"
 #define GRAVITY 0.008f
 enum { PHYSICAL_MAX_COLLISIONRECORDS = 6 };
+struct SuspensionStep {
+	int passes;
+	float step, damping;
+	SuspensionStep(float coefficient, bool heavy);
+};
 class CPhysical : public CEntity { public:
 	int32 m_audioEntityId;	// 0x60 ok
 	float m_phys_unused1;	// 0x64
@@ -83,7 +88,9 @@ class CPhysical : public CEntity { public:
 	bool CheckCollision(); bool CheckCollision_SimpleCar();
 	void AddCollisionRecord_Treadable(CEntity *ent); void AddCollisionRecord(CEntity *ent); bool GetHasCollidedWith(CEntity *ent); void RemoveRefsToEntity(CEntity *ent);
 	bool ApplyCollision(CColPoint &colpoint, float &impulse); bool ApplyCollision(CPhysical *B, CColPoint &colpoint, float &impulseA, float &impulseB); bool ApplyCollisionAlt(CEntity *B, CColPoint &colpoint, float &impulse, CVector &moveSpeed, CVector &turnSpeed);
-	bool ApplySpringCollision(float springConst, CVector &springDir, CVector &point, float springRatio, float bias, float &impulse); bool ApplySpringCollisionAlt(float springConst, CVector &springDir, CVector &point, float springRatio, float bias, CVector &forceDir, float &impulse);
+	float UpdateRestingSpeeds();
+	bool ApplySpringCollision(float springConst, CVector &springDir, CVector &point, float springRatio, float bias, float &impulse, float step);
+	bool ApplySpringCollisionAlt(float springConst, CVector &springDir, CVector &point, float springRatio, float bias, CVector &forceDir, float &impulse, float step);
 	bool ApplySpringDampening(float damping, float limit, CVector &springDir, CVector &point, CVector &speed);
 	bool ApplyFriction(float adhesiveLimit, CColPoint &colpoint); bool ApplyFriction(CPhysical *B, float adhesiveLimit, CColPoint &colpoint);
 	void SendMuliVehicleCollision(CEntity *ent, CColPoint *colpoints, float impulse);

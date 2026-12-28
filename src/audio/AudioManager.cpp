@@ -42,6 +42,9 @@ cAudioManager::cAudioManager()
 	}
 	m_nAudioEntitiesCount = 0;
 	m_FrameCounter = 0;
+#ifdef __vita__
+	ms_nAudioTicks = 0;
+#endif
 	m_bReduceReleasingPriority = FALSE;
 	m_bTimerJustReset = FALSE;
 	m_nTimer = 0;
@@ -334,12 +337,17 @@ void cAudioManager::DestroyAllGameCreatedEntities()
 	}
 }
 
+#ifdef __vita__
+uint32 cAudioManager::ms_nAudioTicks;
+#endif
+
 void cAudioManager::ServiceSoundEffects()
 {
-	if(m_FrameCounter++ % 5 == 0)
-		m_bReduceReleasingPriority = TRUE;
-	else
-		m_bReduceReleasingPriority = FALSE;
+	m_FrameCounter++;
+#ifdef __vita__
+	ms_nAudioTicks += CTimer::GetTickCount();
+#endif
+	m_bReduceReleasingPriority = OnAudioTick(5, 1);
 	if(m_bIsPaused && !m_bWasPaused){
 		for(uint8 i = 0; i < NUM_CHANNELS_GENERIC; i++)
 			SampleManager.StopChannel(i);
@@ -660,12 +668,13 @@ void cAudioManager::AddReleasingSounds()
 						if(sample.m_nVolumeChange <= 0)
 							sample.m_nVolumeChange = 1;
 					}
-					if(volume <= (uint8)sample.m_nVolumeChange){
+					const uint32 loss = (uint8)sample.m_nVolumeChange * CTimer::GetTickCount();
+					if(volume <= loss){
 						sample.m_nFramesToPlay = 0;
 						continue;
 					}
-					volume -= sample.m_nVolumeChange;
-					sample.m_nFramesToPlay--;
+					volume -= loss;
+					sample.m_nFramesToPlay = AudioCountdown(sample.m_nFramesToPlay);
 					if(m_bReduceReleasingPriority){
 						if(sample.m_nPriority < 20)
 							sample.m_nPriority++;
@@ -683,6 +692,8 @@ inline int32 Clamp2(int32 v, int32 center, int32 radius) { return center < v ? M
 
 void cAudioManager::ProcessActiveQueues()
 {
+	const int32 pitchStep = CTimer::GetTickAmount(6000);
+	const int32 mixStep = CTimer::GetTickAmount(10);
 	CVector position;
 	uint8 channelOffset = 0;
 	bool8 flag;
@@ -735,7 +746,7 @@ void cAudioManager::ProcessActiveQueues()
 						CTimer::GetIsSlowMotionActive();
 						freq = act->m_nFrequency;
 						if(sample.m_nFrequency != freq){
-							freq = Clamp2(sample.m_nFrequency, freq, 6000);
+							freq = Clamp2(sample.m_nFrequency, freq, pitchStep);
 							act->m_nFrequency = freq;
 							if(CTimer::GetIsSlowMotionActive())
 								freq = freq * 0.75f;
@@ -743,7 +754,7 @@ void cAudioManager::ProcessActiveQueues()
 						}
 						int32 vol = act->m_nVolume;
 						if(sample.m_nVolume != vol){
-							vol = Clamp2(sample.m_nVolume, vol, 10);
+							vol = Clamp2(sample.m_nVolume, vol, mixStep);
 							act->m_nVolume = vol;
 						}
 						emittingVol = m_bDoubleVolume ? 2 * Min<int32>(vol, 63) : vol;
@@ -758,7 +769,7 @@ void cAudioManager::ProcessActiveQueues()
 						int32 pan = act->m_nPan;
 						int32 newPan = ComputePan(sample.m_MaxDistance, &position);
 						if(newPan != pan){
-							pan = Clamp2(newPan, pan, 10);
+							pan = Clamp2(newPan, pan, mixStep);
 							act->m_nPan = pan;
 						}
 						SampleManager.SetChannelPan(j, (uint8)pan);
@@ -766,7 +777,7 @@ void cAudioManager::ProcessActiveQueues()
 							int32 mix = act->m_nFrontRearPan;
 							int32 newMix = ComputeFrontRearMix(sample.m_MaxDistance, &position);
 							if(newMix != mix){
-								mix = Clamp2(newMix, mix, 10);
+								mix = Clamp2(newMix, mix, mixStep);
 								act->m_nFrontRearPan = mix;
 							}
 							SampleManager.SetChannelFrontRearPan(j, (uint8)mix);
@@ -790,7 +801,7 @@ void cAudioManager::ProcessActiveQueues()
 		if(!sample.m_bIsBeingPlayed && !sample.m_bIsPlayingFinished && m_asAudioEntities[sample.m_nEntityIndex].m_bIsUsed && sample.m_nSampleIndex < NO_SAMPLE){
 			if(sample.m_nCounter > 255 && sample.m_nLoopCount != 0 && sample.m_nReflectionDelay != 0){	// reflection
 				sample.m_nFramesToPlay = 1;
-				sample.m_nReflectionDelay--;
+				sample.m_nReflectionDelay = AudioCountdown(sample.m_nReflectionDelay);
 			}else{
 				for(j = 0; j < m_nActiveSamples; j++){
 					uint8 k = (j + m_nChannelOffset) % m_nActiveSamples;

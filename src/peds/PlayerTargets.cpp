@@ -282,14 +282,13 @@ tPlayerTarget::GetCentre(CVector &centre, float *radius)
 	*radius = m_radius;
 }
 
-// one list in every sixth frame
+// One list every sixth tick. The timer caps a frame at two ticks.
 void
 CPlayerTargets::Process()
 {
-	int32 frame = CTimer::GetFrameCounter() % (6 * NUM_LISTS);
-	int32 kind = frame / 6;
-	if(frame % 6 == 0)
-		Update(kind);
+	uint32 tick = CTimer::GetTickCounter() % (6 * NUM_LISTS);
+	if(tick % 6 < CTimer::GetTickCount())
+		Update(tick / 6);
 }
 
 void

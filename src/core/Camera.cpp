@@ -1203,7 +1203,8 @@ void CCamera::Process()
 		m_PreviousCameraPosition.z = pz;
 		m_bJustInitalised = false;
 	}
-	m_CameraSpeedSoFar += CVector(px - m_PreviousCameraPosition.x, py - m_PreviousCameraPosition.y, pz - m_PreviousCameraPosition.z).Magnitude();
+	// The rain and speech thresholds are distances per original tick.
+	m_CameraSpeedSoFar += CVector(px - m_PreviousCameraPosition.x, py - m_PreviousCameraPosition.y, pz - m_PreviousCameraPosition.z).Magnitude() / CTimer::GetTickScale();
 	m_iNumFramesSoFar++;
 	if(m_iNumFramesSoFar == m_iWorkOutSpeedThisNumFrames){
 		m_CameraAverageSpeed = m_CameraSpeedSoFar / m_iWorkOutSpeedThisNumFrames;
@@ -2760,13 +2761,13 @@ void CCamera::CamControl()
 	if(Cams[ActiveCam].CamTargetEntity == nil && pTargetEntity == nil)
 		pTargetEntity = PLAYER;
 
-	m_iZoneCullFrameNumWereAt++;
-	if(m_iZoneCullFrameNumWereAt > 6)
-		m_iZoneCullFrameNumWereAt = 1;
-	if(m_iZoneCullFrameNumWereAt == 6)
-		m_bCullZoneChecksOn = true;
-	else
-		m_bCullZoneChecksOn = false;
+	m_bCullZoneChecksOn = false;
+	for(uint32 tick = 0; tick < CTimer::GetTickCount(); tick++){
+		if(++m_iZoneCullFrameNumWereAt > 6)
+			m_iZoneCullFrameNumWereAt = 1;
+		if(m_iZoneCullFrameNumWereAt == 6)
+			m_bCullZoneChecksOn = true;
+	}
 	if(m_bCullZoneChecksOn == true || m_bRestoreByJumpCut){
 		if(CCullZones::CamCloseInForPlayer())
 			m_bFailedCullZoneTestPreviously = true;

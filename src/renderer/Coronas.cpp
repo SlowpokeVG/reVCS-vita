@@ -125,7 +125,7 @@ void CCoronas::Update()
 	if(CamLook != LastCamLook)
 		bChangeBrightnessImmediately = 3;
 	else
-		bChangeBrightnessImmediately = Max(0, bChangeBrightnessImmediately - 1);
+		bChangeBrightnessImmediately = Max(0, bChangeBrightnessImmediately - (int32)CTimer::GetTickCount());
 	LastCamLook = CamLook;
 
 	for(int32 i = 0; i < NUMCORONAS; i++)
@@ -144,14 +144,18 @@ void CCoronas::Render()
 	RslRenderStateSet(rslRENDERSTATESRCBLEND, (void *)rslBLENDONE);
 	RslRenderStateSet(rslRENDERSTATEDESTBLEND, (void *)rslBLENDONE);
 
+	const int32 ticks = CTimer::GetTickCount();
 	for(i = 0; i < NUMCORONAS; i++){
-		for(int16 j = 5; j > 0; j--){
-			aCoronas[i].prevX[j] = aCoronas[i].prevX[j - 1];
-			aCoronas[i].prevY[j] = aCoronas[i].prevY[j - 1];
-			aCoronas[i].prevRed[j] = aCoronas[i].prevRed[j - 1];
-			aCoronas[i].prevGreen[j] = aCoronas[i].prevGreen[j - 1];
-			aCoronas[i].prevBlue[j] = aCoronas[i].prevBlue[j - 1];
-			aCoronas[i].hasValue[j] = aCoronas[i].hasValue[j - 1];
+		// Keep six ticks of history. A missed sample repeats the latest
+		// position without another shift of all six arrays.
+		for(int16 j = 5; ticks && j > 0; j--){
+			const int32 src = Max(0, j - ticks);
+			aCoronas[i].prevX[j] = aCoronas[i].prevX[src];
+			aCoronas[i].prevY[j] = aCoronas[i].prevY[src];
+			aCoronas[i].prevRed[j] = aCoronas[i].prevRed[src];
+			aCoronas[i].prevGreen[j] = aCoronas[i].prevGreen[src];
+			aCoronas[i].prevBlue[j] = aCoronas[i].prevBlue[src];
+			aCoronas[i].hasValue[j] = aCoronas[i].hasValue[src];
 		}
 		aCoronas[i].hasValue[0] = false;
 
@@ -358,7 +362,7 @@ void CCoronas::RenderReflections()
 
 			// check if we want a reflection on this corona
 			if(aCoronas[i].renderReflection){
-				if(((CTimer::m_FrameCounter + i) & 0xF) == 0 &&
+				if(CTimer::TickMatches(0xF, i) &&
 				   CWorld::ProcessVerticalLine(aCoronas[i].coors, -1000.0f, point, entity, true, false, false, false, true, false, 0))
 					aCoronas[i].heightAboveRoad = aCoronas[i].coors.z - point.GetPoint().z;
 			}else{

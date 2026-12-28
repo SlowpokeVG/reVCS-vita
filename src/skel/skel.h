@@ -27,7 +27,6 @@ extern "C" {
 #endif
 	int fflush(struct _IO_FILE *);
 }
-const uint64 CYCLES_PER_VBLANK = 2460049;	// 59.94 pictures a second
 extern uint64 gNow;		// virtual time in cycles
 extern bool gRealTime;		// which clock; set before the game starts
 void PlatformAdvance(uint64 cycles);	// waits: time goes on by so much (real: at least); vertical blanks and the end of disc reads happen

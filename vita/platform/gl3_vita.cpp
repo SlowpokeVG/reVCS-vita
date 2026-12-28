@@ -23,6 +23,7 @@
 #include <vector>
 #include <algorithm>
 #include <string.h>
+#include <stdlib.h>
 #include "gl3_vita.h"
 #include "paths.h"
 #include "fps_overlay.h"
@@ -79,11 +80,13 @@ int32 registerBlock(const char *) { return -1; }
 int32 findBlock(const char *) { return -1; }
 
 struct VkShaderData {
-	struct sPlace { GLint at, atVertex; int32 rows, rowsVertex; uint32 serial; } places[MAX_UNIFORMS];
-	int32 numPlaces;	// registered when the places were looked up
+	struct sPlace { GLint at, atVertex; int32 rows, rowsVertex, id; uint32 serial; } places[MAX_UNIFORMS];
+	int32 active, numPlaces;	// registered when the places were looked up
 	GLint flip;
 	float flipNow;
 	uint32 attributes;	// mask of the locations that the vertex program reads
+	bool layoutTried;
+	VkGeoBuffers *layout;
 	bool second;		// it has tex1
 };
 
@@ -184,17 +187,19 @@ FlushTo(Shader *s, float flip)
 	for(; d->numPlaces < uniformRegistry.numUniforms; d->numPlaces++){
 		const char *name = uniformRegistry.uniforms[d->numPlaces].name;
 		const std::string vertex = std::string(name) + "V";	// a uniform that both programs read has this name in the one of the vertices
-		auto &p = d->places[d->numPlaces];
+		auto &p = d->places[d->active];
 		p.at = glGetUniformLocation(s->program, name);
 		p.atVertex = glGetUniformLocation(s->program, vertex.c_str());
 		p.rows = HasPlace(p.at) ? RowsOf(s->program, name) : 0;
 		p.rowsVertex = HasPlace(p.atVertex) ? RowsOf(s->program, vertex.c_str()) : 0;
 		p.serial = 0;
+		p.id = d->numPlaces;
+		if(p.rows || p.rowsVertex) d->active++;
 	}
-	for(int32 i = 0; i < d->numPlaces; i++){
+	for(int32 i = 0; i < d->active; i++){
 		auto &p = d->places[i];
-		const Uniform &u = uniformRegistry.uniforms[i];
-		if((p.rows | p.rowsVertex) == 0 || p.serial == u.serialNum) continue;
+		const Uniform &u = uniformRegistry.uniforms[p.id];
+		if(p.serial == u.serialNum) continue;
 		p.serial = u.serialNum;
 		const int32 rows = u.num * (u.type == UNIFORM_MAT4 ? 4 : 1);
 		if(p.rows) glUniform4fv(p.at, std::min(p.rows, rows), (const float*)u.data);
@@ -340,13 +345,14 @@ void registerNativeRaster() { nativeRasterOffset = Raster::registerPlugin(sizeof
 static uint32 gState[64];	// RenderState
 static bool gBlend, gAlphaReplace, gSubtract;
 static struct { int32 x, y, w, h; bool on; } gScissor;
-static bool gDirty = true;
+enum { BLENDING = 1, DEPTH = 2, STENCIL = 4, ALL_STATES = BLENDING | DEPTH | STENCIL };
+static unsigned gDirty = ALL_STATES;
 
-void setAlphaBlend(bool32 on) { if(gBlend != (on != 0)){ gBlend = on != 0; gDirty = true; } }
+void setAlphaBlend(bool32 on) { if(gBlend != (on != 0)){ gBlend = on != 0; gDirty |= BLENDING; } }
 bool32 getAlphaBlend() { return gBlend; }
-void setAlphaReplace(bool32 on) { if(gAlphaReplace != (on != 0)){ gAlphaReplace = on != 0; gDirty = true; } }
+void setAlphaReplace(bool32 on) { if(gAlphaReplace != (on != 0)){ gAlphaReplace = on != 0; gDirty |= BLENDING; } }
 bool32 getAlphaTest() { return 0; }
-void VitaSubtract(bool on) { if(gSubtract != on){ gSubtract = on; gDirty = true; } }
+void VitaSubtract(bool on) { if(gSubtract != on){ gSubtract = on; gDirty |= BLENDING; } }
 void
 VitaScissor(int32 x, int32 y, int32 w, int32 h)	// w 0: none
 {
@@ -376,7 +382,15 @@ SetState(int32 state, void *value)
 	case TEXTUREADDRESSU: gWanted[0].u = v; return;
 	case TEXTUREADDRESSV: gWanted[0].v = v; return;
 	}
-	if(state >= 0 && state < 64 && gState[state] != v){ gState[state] = v; gDirty = true; }
+	if(state < 0 || state >= 64 || gState[state] == v) return;
+	gState[state] = v;
+	switch(state){
+	case SRCBLEND: case DESTBLEND: gDirty |= BLENDING; break;
+	case ZTESTENABLE: case ZWRITEENABLE: gDirty |= DEPTH; break;
+	case STENCILENABLE: case STENCILFUNCTION: case STENCILFUNCTIONREF:
+	case STENCILFUNCTIONMASK: case STENCILFUNCTIONWRITEMASK:
+	case STENCILFAIL: case STENCILZFAIL: case STENCILPASS: gDirty |= STENCIL; break;
+	}
 }
 
 static void *
@@ -415,29 +429,35 @@ static void
 ApplyStates()
 {
 	if(!gDirty) return;
-	gDirty = false;
-	if(gBlend || gSubtract){
-		const GLenum s = Factor(gState[SRCBLEND]), d = Factor(gState[DESTBLEND]);
-		glEnable(GL_BLEND);
-		glBlendEquationSeparate(gSubtract ? GL_FUNC_REVERSE_SUBTRACT : GL_FUNC_ADD, GL_FUNC_ADD);
-		if(gAlphaReplace) glBlendFuncSeparate(s, d, GL_ONE, GL_ZERO);
-		else glBlendFuncSeparate(s, d, s, d);
-	}else
-		glDisable(GL_BLEND);
-	const bool test = gState[ZTESTENABLE] != 0, write = gState[ZWRITEENABLE] != 0;
-	if(test || write){	// GL writes no depth without a test
-		glEnable(GL_DEPTH_TEST);
-		glDepthFunc(test ? GL_LEQUAL : GL_ALWAYS);
-	}else
-		glDisable(GL_DEPTH_TEST);
-	glDepthMask(write ? GL_TRUE : GL_FALSE);
-	if(gState[STENCILENABLE]){
-		glEnable(GL_STENCIL_TEST);
-		glStencilFunc(StencilTest(gState[STENCILFUNCTION]), gState[STENCILFUNCTIONREF], gState[STENCILFUNCTIONMASK]);
-		glStencilMask(gState[STENCILFUNCTIONWRITEMASK]);
-		glStencilOp(StencilOperation(gState[STENCILFAIL]), StencilOperation(gState[STENCILZFAIL]), StencilOperation(gState[STENCILPASS]));
-	}else
-		glDisable(GL_STENCIL_TEST);
+	if(gDirty & BLENDING){
+		if(gBlend || gSubtract){
+			const GLenum s = Factor(gState[SRCBLEND]), d = Factor(gState[DESTBLEND]);
+			glEnable(GL_BLEND);
+			glBlendEquationSeparate(gSubtract ? GL_FUNC_REVERSE_SUBTRACT : GL_FUNC_ADD, GL_FUNC_ADD);
+			if(gAlphaReplace) glBlendFuncSeparate(s, d, GL_ONE, GL_ZERO);
+			else glBlendFuncSeparate(s, d, s, d);
+		}else
+			glDisable(GL_BLEND);
+	}
+	if(gDirty & DEPTH){
+		const bool test = gState[ZTESTENABLE] != 0, write = gState[ZWRITEENABLE] != 0;
+		if(test || write){	// GL writes no depth without a test
+			glEnable(GL_DEPTH_TEST);
+			glDepthFunc(test ? GL_LEQUAL : GL_ALWAYS);
+		}else
+			glDisable(GL_DEPTH_TEST);
+		glDepthMask(write ? GL_TRUE : GL_FALSE);
+	}
+	if(gDirty & STENCIL){
+		if(gState[STENCILENABLE]){
+			glEnable(GL_STENCIL_TEST);
+			glStencilFunc(StencilTest(gState[STENCILFUNCTION]), gState[STENCILFUNCTIONREF], gState[STENCILFUNCTIONMASK]);
+			glStencilMask(gState[STENCILFUNCTIONWRITEMASK]);
+			glStencilOp(StencilOperation(gState[STENCILFAIL]), StencilOperation(gState[STENCILZFAIL]), StencilOperation(gState[STENCILPASS]));
+		}else
+			glDisable(GL_STENCIL_TEST);
+	}
+	gDirty = 0;
 }
 
 static GLenum Wrap(uint32 a) { return a == Texture::WRAP ? GL_REPEAT : a == Texture::MIRROR ? GL_MIRRORED_REPEAT : GL_CLAMP_TO_EDGE; }
@@ -519,13 +539,66 @@ BindMesh(InstanceDataHeader *vertices, uint32 indices)
 	glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, indices);
 }
 
+// Only a handful of interleaved formats occur. Intern them when building
+// meshes so the draw loop needs just one pointer comparison per packet.
+struct VkGeoBuffers {
+	int32 count;
+	AttribDesc desc[NUM_ATTRIBUTES];
+	vglDirectAttribute direct[NUM_ATTRIBUTES];
+};
+static bool gDirect = true;
+
+static VkGeoBuffers *
+MeshLayout(const AttribDesc *a, int32 n)
+{
+	static VkGeoBuffers layouts[8];
+	static int used;
+	if(!gDirect || n <= 0 || n > NUM_ATTRIBUTES) return nil;
+	for(int i = 0; i < used; i++)
+		if(layouts[i].count == n && memcmp(layouts[i].desc, a, n * sizeof(*a)) == 0) return &layouts[i];
+	if(used == 8) return nil;
+	VkGeoBuffers &layout = layouts[used];
+	for(int i = 0; i < n; i++){
+		if(!a[i].stride || a[i].stride != a[0].stride || a[i].offset >= a[i].stride) return nil;
+		layout.direct[i] = { a[i].index, a[i].size, TypeOf(a[i].type), (GLboolean)!!a[i].normalized, a[i].offset };
+	}
+	layout.count = n;
+	memcpy(layout.desc, a, n * sizeof(*a));
+	used++;
+	return &layout;
+}
+
+static bool
+DirectLayout(VkGeoBuffers *layout)
+{
+	VkShaderData *d = currentShader->vk;
+	if(!layout || d->second) return false;
+	if(!d->layoutTried){
+		d->layoutTried = true;
+		if(vglDirectLayout(currentShader->program, layout->direct, layout->count, layout->desc[0].stride))
+			d->layout = layout;
+	}
+	return d->layout == layout;
+}
+
+static void
+DrawMesh(InstanceDataHeader *header, GLuint ibo, GLenum mode, uint32 offset, uint32 count)
+{
+	if(!count || !Ready()) return;
+	if(mode == GL_TRIANGLES && header->vbo && ibo && !(offset & 1) && DirectLayout(header->vk)){
+		vglDirectDrawU16(header->vbo, ibo, offset / 2, count);
+		gVita.direct++;
+	}else{
+		BindMesh(header, ibo);
+		glDrawElements(mode, count, GL_UNSIGNED_SHORT, (const void*)(uintptr)offset);
+	}
+	gVita.indices += count;
+}
+
 void
 drawInst_simple(InstanceDataHeader *header, InstanceData *inst)
 {
-	if(!Ready()) return;
-	BindMesh(header, header->ibo);
-	glDrawElements(header->primType, inst->numIndex, GL_UNSIGNED_SHORT, (const void*)(uintptr)inst->offset);
-	gVita.indices += inst->numIndex;
+	DrawMesh(header, header->ibo, header->primType, inst->offset, inst->numIndex);
 }
 void drawInst_GSemu(InstanceDataHeader *header, InstanceData *inst) { drawInst_simple(header, inst); }
 void drawInst(InstanceDataHeader *header, InstanceData *inst) { drawInst_simple(header, inst); }
@@ -533,10 +606,7 @@ void drawInst(InstanceDataHeader *header, InstanceData *inst) { drawInst_simple(
 void
 drawInstIndexedBy(InstanceDataHeader *header, InstanceDataHeader *indices, uint32 first, uint32 num)
 {
-	if(!Ready()) return;
-	BindMesh(header, indices->ibo);
-	glDrawElements(GL_TRIANGLES, num, GL_UNSIGNED_SHORT, (const void*)(uintptr)(first * 2));
-	gVita.indices += num;
+	DrawMesh(header, indices->ibo, GL_TRIANGLES, first * 2, num);
 }
 
 void
@@ -626,6 +696,7 @@ createInstanceData(PrimitiveType type, AttribDesc *attribs, int32 numAttribs, co
 	h->primType = type == PRIMTYPETRISTRIP ? GL_TRIANGLE_STRIP : GL_TRIANGLES;
 	h->totalNumVertex = numVertices; h->totalNumIndex = numIndices;
 	h->numAttribs = numAttribs;
+	h->vk = MeshLayout(attribs, numAttribs);
 	h->attribDesc = rwNewT(AttribDesc, numAttribs, MEMDUR_EVENT | ID_GEOMETRY);
 	memcpy(h->attribDesc, attribs, numAttribs * sizeof(AttribDesc));
 	h->inst = rwNewT(InstanceData, 1, MEMDUR_EVENT | ID_GEOMETRY);
@@ -690,7 +761,7 @@ ClearCamera(Camera *c, RGBA *colour, uint32 mode)
 	if(mode & Camera::CLEARIMAGE){ glClearColor(colour->red / 255.0f, colour->green / 255.0f, colour->blue / 255.0f, colour->alpha / 255.0f); mask |= GL_COLOR_BUFFER_BIT; }
 	if(mode & Camera::CLEARZ){ glEnable(GL_DEPTH_TEST); glDepthMask(GL_TRUE); glClearDepthf(1.0f); mask |= GL_DEPTH_BUFFER_BIT; }
 	if(mode & Camera::CLEARSTENCIL){ glStencilMask(0xFF); glClearStencil(0); mask |= GL_STENCIL_BUFFER_BIT; }
-	gDirty = true;
+	gDirty = ALL_STATES;
 	if(mask) glClear(mask);
 }
 
@@ -733,7 +804,8 @@ OpenVitaGL()
 	vglSetVDMBufferSize(512 * 1024);
 	vglSetShaderCachePath(REVCS_ROOT "/shaders");
 	const GLboolean simple = vglInitWithCustomSizes(0, SCREEN_WIDTH, SCREEN_HEIGHT, ram, cdram, phycont, 0, SCE_GXM_MULTISAMPLE_NONE);
-	printf("vita: vitaGL started (%d)\n", simple);
+	if(const char *value = getenv("VCS_GL_DIRECT")) gDirect = atoi(value) != 0;
+	printf("vita: vitaGL started (%d), direct meshes %d\n", simple, gDirect);
 	fflush(stdout);
 	glDisable(GL_CULL_FACE);
 	gState[SRCBLEND] = BLENDONE; gState[DESTBLEND] = BLENDZERO;

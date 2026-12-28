@@ -63,12 +63,12 @@ void CClock::Update()
 				ms_nGameClockHours = 0;
 		}
 	}else if(CTimer::GetTimeInMilliseconds() - ms_nLastClockTick > ms_nMillisecondsPerGameMinute || gbFastTime){
-		ms_nGameClockMinutes++;
+		ms_nGameClockMinutes += gbFastTime ? CTimer::GetTickCount() : 1;
 		ms_nLastClockTick += ms_nMillisecondsPerGameMinute;
 		if(gbFastTime)
 			ms_nLastClockTick = CTimer::GetTimeInMilliseconds();
 		if(ms_nGameClockMinutes >= 60){
-			ms_nGameClockMinutes = 0;
+			ms_nGameClockMinutes -= 60;
 			ms_nGameClockHours++;
 			if(ms_nGameClockHours >= 24){
 				CStats::DaysPassed++;

@@ -3309,9 +3309,9 @@ CPed::SetCarJack(CVehicle *car)
 	if(!(IsPlayer() || GetObjective() == OBJECTIVE_KILL_CHAR_ANY_MEANS || GetObjective() == OBJECTIVE_KILL_CHAR_ON_FOOT || CharCreatedBy == MISSION_CHAR ||
 	     (car->VehicleCreatedBy != MISSION_VEHICLE && car->GetModelIndex() != -950)))
 		return;
-	if(info.m_occupant->IsPedDoingDriveByShooting())
+	if(!info.m_occupant || info.m_occupant->IsPedDoingDriveByShooting())
 		return;
-	if(info.m_occupant->IsPlayer() && !IsPlayer() && (CTimer::GetFrameCounter() & 7) != (m_randomSeed & 7))
+	if(info.m_occupant->IsPlayer() && !IsPlayer() && !CTimer::TickMatches(7, 0u - m_randomSeed))
 		return;
 	if(GetPedState() != PED_CARJACK && !(car->m_nGettingInFlags & info.m_flag) && !(car->m_nGettingOutFlags & info.m_flag) && !car->bIsBeingCarJacked &&
 	   info.m_occupant && (info.m_occupant->GetPedState() == PED_DRIVING || info.m_occupant->GetPedState() == PED_PASSENGER) && car->IsDoorReadyOrFullyOpen(info.m_door) && !GetVehicleAnim())

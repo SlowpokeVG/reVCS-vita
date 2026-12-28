@@ -1,14 +1,16 @@
-Experimental reVCS port for PlayStation Vita, based on the American PS2 release
-(SLUS-21590). Requires the user's own extracted game files in
+Experimental reVCS port for PlayStation Vita, based on the American PS2
+release (SLUS-21590). Requires your own extracted game files in
 `ux0:data/reVCS/disc/` and an installed `libshacccg.suprx`.
 
-This release includes the Vita startup, disc access and ARM floating-point
-fixes, the city geometry buffer fix, and preservation of depth/stencil across
-render target switches. FPS is enabled by default (`VCS_FPS=0` disables it).
+The 0.10 build adds direct mesh submission, faster city and collision
+processing, background file opening and an optimized SPU2 mixer. It adjusts
+the game clock and frame-dependent physics, camera, input, effects and
+audio when the frame rate varies. The FPS overlay is on by default.
 
-Install the VPK. Keep the matching ELF when reporting a `.psp2dmp`; include
-`ux0:data/reVCS/log.txt`, `errors.txt`, and screenshots for rendering issues.
+For comparisons put `VCS_GL_DIRECT=0` or `VCS_FPS_FIX=0` on separate lines
+in `ux0:data/reVCS/env.txt` and restart. Use `VCS_FPS=0` to hide the overlay.
+Keep the matching ELF when reporting a crash. Include `log.txt`, `errors.txt`
+and screenshots for rendering issues.
 
-The build runs host checks and ARM executable regressions before publishing.
-These do not emulate GXM or certify full gameplay. Console visual confirmation
-of the 0.9 depth fix is still pending. No original game assets are included.
+Host and ARM tests use synthetic data. Console performance and visual
+verification are pending. No original game assets are included.

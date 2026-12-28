@@ -132,7 +132,7 @@ void CShotInfo::Update()
 				}
 			}
 		}
-		if(!((slot + CTimer::GetFrameCounter()) & 3)){
+		if(CTimer::TickMatches(3, slot)){
 			CWorld::SetCarsOnFire(shot.m_startPos.x, shot.m_startPos.y, shot.m_startPos.z, 2.0f, shot.m_sourceEntity);
 			CWorld::CheckObjectsEffectedByFire(shot.m_startPos.x, shot.m_startPos.y, shot.m_startPos.z, 2.0f, shot.m_sourceEntity);
 		}

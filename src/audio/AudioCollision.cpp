@@ -76,7 +76,8 @@ void cAudioManager::ServiceCollisions()
 			   && m_sCollisionManager.m_asCollisions1[index].m_bSurface1 == m_sCollisionManager.m_asCollisions2[j].m_bSurface1 && m_sCollisionManager.m_asCollisions1[index].m_bSurface2 == m_sCollisionManager.m_asCollisions2[j].m_bSurface2){
 				abRepeatedCollision1[index] = TRUE;
 				abRepeatedCollision2[j] = TRUE;
-				m_sCollisionManager.m_asCollisions1[index].m_nBaseVolume = ++m_sCollisionManager.m_asCollisions2[j].m_nBaseVolume;
+				m_sCollisionManager.m_asCollisions2[j].m_nBaseVolume += CTimer::GetTickCount();
+				m_sCollisionManager.m_asCollisions1[index].m_nBaseVolume = m_sCollisionManager.m_asCollisions2[j].m_nBaseVolume;
 				SetUpLoopingCollisionSound(m_sCollisionManager.m_asCollisions1[index], j);
 				break;
 			}

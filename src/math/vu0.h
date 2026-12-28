@@ -69,6 +69,12 @@ inline int32 VuSigns(const RslV3 &v) { return (__builtin_signbit(v.x) ? 0x80 : 0
 inline int32 VuAxes(const RslV3 &n, float limit) { return (Abs(n.x) > limit ? 0x80 : 0) | (Abs(n.y) > limit ? 0x40 : 0) | (Abs(n.z) > limit ? 0x20 : 0); }
 void Vu0LineToTriangle(const CVuVector &p0, const CVuVector &p1, const CVuVector &v0, const CVuVector &v1, const CVuVector &v2, const CVuVector &plane);
 void Vu0SphereToTriangle(const CVuVector &sphere, const CVuVector &v0, const CVuVector &v1, const CVuVector &v2, const CVuVector &plane);
+#ifdef __vita__
+// The ARM implementation can reject against the plane before decoding any
+// model vertices. With contact=false only the hit flag is valid.
+bool Vu0LineToModelTriangle(const CVuVector &p0, const CVuVector &p1, const CompressedVector *verts, const CColTriangle &tri, const CColTrianglePlane &plane, bool contact);
+bool Vu0SphereToModelTriangle(const CVuVector &sphere, const CompressedVector *verts, const CColTriangle &tri, const CColTrianglePlane &plane, bool contact);
+#endif
 // itof0, muli. The normal is scaled with 0.00024414, not with exactly 1/4096
 inline CVuVector VuScale(const uint128 &q, float xyz, float w)
 {

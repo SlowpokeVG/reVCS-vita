@@ -365,6 +365,12 @@ bool CObject::Damage(float amount, bool fire)
 	if(amount > 127.0f)
 		amount = 127.0f;
 	int8 damage = amount;
+	// Fire passes a continuous amount to a byte-sized health counter.
+	// Truncate one reference tick, then accumulate only the ticks crossed.
+	if(fire && CTimer::GetTickScale() != 1.0f && amount > 0.0f){
+		const uint32 perTick = (uint32)MinF(127.0f, amount / CTimer::GetTickScale());
+		damage = Min(127u, perTick * CTimer::GetTickCount());
+	}
 	m_nHealth = health - damage;
 	if(m_nHealth <= 0){
 		if(m_nCollisionDamageEffect == DAMAGE_EFFECT_CHANGE_MODEL || m_nCollisionDamageEffect == DAMAGE_EFFECT_CHANGE_THEN_SMASH)

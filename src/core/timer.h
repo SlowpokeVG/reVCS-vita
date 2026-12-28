@@ -27,7 +27,39 @@ class CTimer { public:
 	static float GetTimeStepInMillisecondsF() { return ms_fTimeStep / 50.0f * 1000.0f; }	// name ours; the form in the ped code
 	static float GetTimeStep() { return ms_fTimeStep; }
 	static void SetTimeStep(float step) { float &timeStep = ms_fTimeStep; timeStep = step; }
-	static uint32 GetTimeStepInMilliseconds() { return (uint32)(ms_fTimeStep * 20.0f); }
+	// Amount of work for quantities defined per original game tick. Pictures
+	// interpolated between ticks never advance these values.
+#ifdef __vita__
+	static bool ms_bFrameRateFixEnabled;
+	static float ms_fTickScale, ms_fPreviousTickScale, ms_fTickStep;
+	static uint32 ms_nTickCount, ms_nTickOffset, ms_nTickMilliseconds;
+	static bool IsFrameRateFixEnabled() { return ms_bFrameRateFixEnabled; }
+	static float GetTickScale() { return ms_fTickScale; }
+	static float GetPreviousTickScale() { return ms_fPreviousTickScale; }
+	static uint32 GetTickCount() { return ms_nTickCount; }
+	static uint32 GetTickCounter() { return m_FrameCounter + ms_nTickOffset; }
+	static uint32 GetTickAmount(uint32 step);
+#else
+	static bool IsFrameRateFixEnabled() { return false; }
+	static float GetTickScale() { return 1.0f; }
+	static float GetPreviousTickScale() { return 1.0f; }
+	static uint32 GetTickCount() { return 1; }
+	static uint32 GetTickCounter() { return m_FrameCounter; }
+	static uint32 GetTickAmount(uint32 step) { return step; }
+#endif
+	// For a power-of-two period, mask = period - 1. Include all ticks
+	// crossed this frame so a two-tick frame cannot skip a staggered job.
+	static bool TickMatches(uint32 mask, uint32 offset = 0) {
+		return ((GetTickCounter() + offset) & mask) < GetTickCount();
+	}
+	static uint32 GetTimeStepInMilliseconds() {
+#ifdef __vita__
+		// Physical.cpp can temporarily replace the step during collision tests.
+		if(ms_bFrameRateFixEnabled && ms_fTimeStep == ms_fTickStep)
+			return ms_nTickMilliseconds;
+#endif
+		return (uint32)(ms_fTimeStep * 20.0f);
+	}
 	static float GetTimeStepInSeconds() { return ms_fTimeStep / 50.0f; }
 	static float GetTimeStepNonClipped() { return ms_fTimeStepNonClipped; }
 	static uint32 GetPreviousTimeInMilliseconds() { return m_snPreviousTimeInMilliseconds; }

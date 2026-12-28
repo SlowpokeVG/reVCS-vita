@@ -5,6 +5,7 @@ struct sVitaCounters {	// for the line in the log once in a while
 	unsigned draws, indices, targets, pictures, shaders;
 	unsigned textures, textureBytes, meshes, meshBytes;	// there now
 	float swapMs, shaderMs;
+	unsigned direct;
 	unsigned targetNow;	// the FBO that is bound; ~0: not known
 };
 extern sVitaCounters gVita;

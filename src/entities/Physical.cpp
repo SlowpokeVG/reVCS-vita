@@ -298,7 +298,9 @@ void CPhysical::ApplyGravity()
 			surfaceUp = point.GetNormal();
 		else
 			surfaceUp = CVector(0.0f, 0.0f, 1.0f);
-		float t = Clamp(CTimer::GetTimeStep() * 0.5f, 0.05f, 0.8f);
+		const float ticks = CTimer::GetTickScale();
+		float t = Clamp(CTimer::GetTimeStep() * 0.5f / ticks, 0.05f, 0.8f);
+		if(ticks != 1.0f) t = 1.0f - Pow(1.0f - t, ticks);
 		gravityUp = gravityUp * (1.0f - t) + surfaceUp * t;
 		if(gravityUp.MagnitudeSqr() < 0.1f)
 			gravityUp = CVector(0.0f, 0.0f, 1.0f);
@@ -370,10 +372,9 @@ void CPhysical::ProcessControl()
 	}
 	if(!bIsStuck && checkStatic){
 		if(IsObject() || (IsPed() && !bPedPhysics)){
-			m_vecMoveSpeedAvg = (m_vecMoveSpeedAvg + GetMoveSpeed()) / 2.0f;
-			m_vecTurnSpeedAvg = (m_vecTurnSpeedAvg + m_vecTurnSpeed) / 2.0f;
-			if(!bUnk48_52 && m_vecMoveSpeedAvg.MagnitudeSqr() < sq(CTimer::GetTimeStep() * 0.003f) && m_vecTurnSpeedAvg.MagnitudeSqr() < sq(CTimer::GetTimeStep() * 0.003f)){
-				m_nStaticFrames++;
+			const float step = UpdateRestingSpeeds();
+			if(!bUnk48_52 && m_vecMoveSpeedAvg.MagnitudeSqr() < sq(step * 0.003f) && m_vecTurnSpeedAvg.MagnitudeSqr() < sq(step * 0.003f)){
+				m_nStaticFrames += CTimer::GetTickCount();
 				if(m_nStaticFrames > 10){
 					m_nStaticFrames = 10;
 					SetIsStatic(true);
@@ -1160,12 +1161,47 @@ bool CPhysical::ApplyCollisionAlt(CEntity *B, CColPoint &colpoint, float &impuls
 	return false;
 }
 
-bool CPhysical::ApplySpringCollision(float springConst, CVector &springDir, CVector &point, float springRatio, float bias, float &impulse)
+// The rest test compares speeds against thresholds for one reference tick.
+float CPhysical::UpdateRestingSpeeds()
+{
+	const float ticks = CTimer::GetTickScale();
+	if(ticks == 1.0f){
+		m_vecMoveSpeedAvg = (m_vecMoveSpeedAvg + GetMoveSpeed()) / 2.0f;
+		m_vecTurnSpeedAvg = (m_vecTurnSpeedAvg + m_vecTurnSpeed) / 2.0f;
+		return CTimer::GetTimeStep();
+	}
+	// All entities use the same decay during this update.
+	static float last, keep;
+	if(last != ticks){
+		last = ticks;
+		keep = Pow(0.5f, ticks);
+	}
+	m_vecMoveSpeedAvg = keep * m_vecMoveSpeedAvg + (1.0f - keep) * GetMoveSpeed();
+	m_vecTurnSpeedAvg = keep * m_vecTurnSpeedAvg + (1.0f - keep) * m_vecTurnSpeed;
+	return CTimer::GetTimeStep() / ticks;
+}
+
+// reVCS can stretch a logic update to two original ticks. Split only
+// the suspension solver. Do not change the shared timer or repeat inputs.
+SuspensionStep::SuspensionStep(float coefficient, bool heavy)
+{
+	const float ticks = CTimer::GetTickScale();
+	passes = ticks > 1.05f ? 2 : 1; // Ignore small pacing jitter around a single tick.
+	const float dt = CTimer::GetTimeStep();
+	step = ticks == 1.0f ? MinF(3.0f, dt) : dt / passes;
+	damping = coefficient * (ticks == 1.0f ? step : dt / ticks);
+	if(heavy) damping *= 2.0f;
+	if(damping > gMaxSpringDamping) damping = gMaxSpringDamping;
+	else if(damping < -gMaxSpringDamping) damping = -gMaxSpringDamping;
+	if(ticks != passes && damping != 0.0f)
+		damping = 1.0f - Pow(1.0f - damping, ticks / passes);
+}
+
+bool CPhysical::ApplySpringCollision(float springConst, CVector &springDir, CVector &point, float springRatio, float bias, float &impulse, float step)
 {
 	float compression = 1.0f - springRatio;
 	if(compression <= 0.0f)
 		return true;
-	float step = MinF(3.0f, CTimer::GetTimeStep());
 	impulse = 2.0f * (GRAVITY * m_fMass) * springConst * compression * step * bias;
 	CVector force = springDir * -impulse;
 	ApplyMoveForce(force);
@@ -1173,14 +1209,13 @@ bool CPhysical::ApplySpringCollision(float springConst, CVector &springDir, CVec
 	return true;
 }
 
-bool CPhysical::ApplySpringCollisionAlt(float springConst, CVector &springDir, CVector &point, float springRatio, float bias, CVector &forceDir, float &impulse)
+bool CPhysical::ApplySpringCollisionAlt(float springConst, CVector &springDir, CVector &point, float springRatio, float bias, CVector &forceDir, float &impulse, float step)
 {
 	float compression = 1.0f - springRatio;
 	if(compression <= 0.0f)
 		return true;
 	if(DotProduct(springDir, forceDir) > 0.0f)
 		forceDir *= -1.0f;
-	float step = MinF(3.0f, CTimer::GetTimeStep());
 	impulse = 2.0f * (GRAVITY * m_fMass) * springConst * compression * step * bias;
 	if(bIsHeavy)
 		impulse *= 0.75f;
@@ -1194,13 +1229,7 @@ bool CPhysical::ApplySpringDampening(float damping, float limit, CVector &spring
 {
 	float speedA = DotProduct(speed, springDir);
 	float speedB = DotProduct(GetSpeed(point), springDir);
-	float impulse = damping * Min(CTimer::GetTimeStep(), 3.0f);
-	if(bIsHeavy)
-		impulse *= 2.0f;
-	if(impulse > gMaxSpringDamping)
-		impulse = gMaxSpringDamping;
-	else if(impulse < -gMaxSpringDamping)
-		impulse = -gMaxSpringDamping;
+	float impulse = damping;
 
 	// never reverse the speed at the point
 	impulse *= -speedA;

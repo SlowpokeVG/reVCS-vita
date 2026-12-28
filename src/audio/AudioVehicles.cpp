@@ -461,9 +461,9 @@ bool cAudioManager::ProcessCarHeli(cVehicleParams &params)
 void cAudioManager::ProcessRainOnVehicle(cVehicleParams &params)
 {
 	if(params.m_fDistance < 22.0f * 22.0f && CWeather::Rain > 0.01f && (!CCullZones::CamNoRain() || !CCullZones::PlayerNoRain())){
-		params.m_pVehicle->m_bRainAudioCounter++;
+		params.m_pVehicle->m_bRainAudioCounter += CTimer::GetTickCount();
 		if(params.m_pVehicle->m_bRainAudioCounter > 1){
-			params.m_pVehicle->m_bRainAudioCounter = 0;
+			params.m_pVehicle->m_bRainAudioCounter -= 2;
 			CalculateDistance(params.m_bDistanceCalculated, params.m_fDistance);
 			uint8 vol = CWeather::Rain * 30.0f;
 			m_sQueueSample.m_nVolume = ComputeVolume(vol, 22.0f, m_sQueueSample.m_fDistance);
@@ -1222,8 +1222,8 @@ PlayCruising:
 			if(!isMoped && (accelerateState < 150 || wheelsOnGround == 0 || brakeState > 0 || params.m_pVehicle->bIsHandbrakeOn || lostTraction || currentGear < params.m_pTransmission->nNumberOfGears - 1)) nCruising = 0;
 			else {
 				if(accelerateState < 220 || params.m_fVelocityChange + 0.001f < velocityChangeForAudio){
-					if(nCruising > 3) nCruising--;
-				} else if(nCruising < 800) nCruising++;
+					if(nCruising > 3) nCruising = 3 + AudioCountdown(nCruising - 3);
+				} else if(nCruising < 800) nCruising = MinV<uint32>(800, nCruising + CTimer::GetTickCount());
 				freq = 22050;
 				if(isGolfCart) freq = 4270;
 				if(isGolfCart) freq = freq + params.m_fVelocityChange * 3000.0f;
@@ -1947,9 +1947,9 @@ void cAudioManager::ProcessVehicleOneShots(cVehicleParams &params)
 			vol = m_anRandomTable[0] % 15 + 55;
 			break;
 		case SOUND_WATER_FALL:
-			if(m_FrameCounter <= WaterFallFrame) continue;
+			if(AudioTicks() <= WaterFallFrame) continue;
 			maxDist = 40.0f * 40.0f;
-			WaterFallFrame = m_FrameCounter + 6;
+			WaterFallFrame = AudioTicks() + 6;
 			m_sQueueSample.m_nBankIndex = SFX_BANK_0;
 			m_sQueueSample.m_nSampleIndex = 267;
 			m_sQueueSample.m_nCounter = 15;
@@ -2459,7 +2459,7 @@ void cAudioManager::ProcessPlane(cVehicleParams &params)
 
 void DoJumboVolOffset()
 {
-	if(!(AudioManager.m_FrameCounter % (AudioManager.m_anRandomTable[0] % 6 + 3))) gJumboVolOffsetPercentage = AudioManager.m_anRandomTable[1] % 60;
+	if(AudioManager.OnAudioTick(AudioManager.m_anRandomTable[0] % 6 + 3)) gJumboVolOffsetPercentage = AudioManager.m_anRandomTable[1] % 60;
 }
 
 #define PLANE_POS(plane) (CPlane::mspInst->PlanePathPosition[(plane)->m_nPlaneId])

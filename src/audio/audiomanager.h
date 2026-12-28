@@ -5,6 +5,7 @@
 #include "audiocollision.h"
 #include "polradio.h"
 #include "vehicle.h"
+#include "timer.h"
 class CPlane; class CPed; class cTransmission;
 
 class tSound { public:	// size 0x60
@@ -134,6 +135,22 @@ struct tRecentPedSound {	// size 0xC, name ours: see 2A67E8
 enum { NUM_RECENT_SCRIPT_SOUNDS = 10, NUM_RECENT_PED_SOUNDS = 15 };
 
 class cAudioManager { public:	// size 0x7C30
+	// Keep the frame counter for alternating work (channel polling,
+	// reflections). Durations and periodic effects use the audio clock.
+#ifdef __vita__
+	static uint32 ms_nAudioTicks;
+	uint32 AudioTicks() const { return ms_nAudioTicks; }
+#else
+	uint32 AudioTicks() const { return m_FrameCounter; }
+#endif
+	bool OnAudioTick(uint32 period, uint32 phase = 0) const {
+		// The current update can span zero, one or two original ticks.
+		return (AudioTicks() - phase) % period < CTimer::GetTickCount();
+	}
+	static uint32 AudioCountdown(uint32 remaining) {
+		const uint32 ticks = CTimer::GetTickCount();
+		return remaining > ticks ? remaining - ticks : 0;
+	}
 	bool8 m_bIsInitialised;	// 0x0
 	bool8 m_bIsSurround;	// 0x1
 	bool8 unk_2;		// 0x2, flips with every mission sample started

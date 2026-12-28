@@ -44,7 +44,7 @@ float CTimeCycle::Interpolate(float *a, float *b)
 
 void CTimeCycle::Update()
 {
-	if((m_ExtraColourInter != 0.0f && m_ExtraColourInter != 1.0f) || (CTimer::m_FrameCounter & 0xF) == 0)
+	if((m_ExtraColourInter != 0.0f && m_ExtraColourInter != 1.0f) || CTimer::TickMatches(0xF))
 		ForceUpdate();
 }
 

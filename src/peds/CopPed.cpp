@@ -296,7 +296,7 @@ CCopPed::ProcessControl()
 			FlagToDestroyWhenNextProcessed();
 			dontShoot = true;
 		} else {
-			if (((CTimer::GetFrameCounter() + m_randomSeed) & 0x1F) == 17) {
+			if (CTimer::TickMatches(0x1F, m_randomSeed - 17)) {
 				CEntity *foundBuilding = NULL;
 				CColPoint foundCol;
 				CWorld::ProcessLineOfSight(TheCamera.GetGameCamPosition(), GetPosition() + CVector(0.0f, 0.0f, 0.7f), foundCol, foundBuilding,
