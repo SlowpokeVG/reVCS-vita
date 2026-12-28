@@ -37,7 +37,8 @@ python3 vita/package.py
 `build.sh` downloads checksum-verified tools into `.vita-deps/`, rebuilds the
 pinned vitaGL variant and compiles the repository sources. It does not need a
 LanceVanceDance checkout. Its SDK archive is fetched from a pinned, public
-LanceVanceDance revision; see [toolchain/README.md](toolchain/README.md).
+revision of this repository's `prebuilt/vita-gcc15.2` branch; see
+[toolchain/README.md](toolchain/README.md).
 `JOBS=4` is the default compilation parallelism. Set `VITA_DEPS_DIR` to relocate
 the dependency cache.
 

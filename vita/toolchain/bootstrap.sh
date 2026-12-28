@@ -19,7 +19,7 @@ PY
 download() {
   local url=$1 sha=$2 output=$3
   if [[ ! -f "$output" ]]; then
-    curl --fail --location --retry 3 "$url" --output "$output.part"
+    curl --fail --silent --show-error --location --retry 3 "$url" --output "$output.part"
     printf '%s  %s\n' "$sha" "$output.part" | sha256sum --check -
     mv "$output.part" "$output"
   fi
@@ -46,7 +46,7 @@ if [[ ! -f "$VITASDK/.ready" ]]; then
   archive="$deps/vitasdk-linux-x64.tar.xz"
   if [[ ! -f "$archive" ]]; then
     for part in 00 01; do
-      curl --fail --location --retry 3 "${locked[0]}.part-$part" --output "$archive.part-$part"
+      curl --fail --silent --show-error --location --retry 3 "${locked[0]}.part-$part" --output "$archive.part-$part"
     done
     cat "$archive.part-00" "$archive.part-01" > "$archive.part"
     printf '%s  %s\n' "${locked[1]}" "$archive.part" | sha256sum --check -

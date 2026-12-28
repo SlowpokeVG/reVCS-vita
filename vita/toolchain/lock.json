@@ -1,6 +1,6 @@
 {
   "sdk": {
-    "url": "https://raw.githubusercontent.com/SlowpokeVG/LanceVanceDance/e857064bcf8d01740cefb903370ee5597bb2ce11/vitasdk-linux-x64.tar.xz",
+    "url": "https://raw.githubusercontent.com/SlowpokeVG/reVCS-vita/a894f63ebba38abb596c0f149030b1c0fc4755a6/vitasdk-linux-x64.tar.xz",
     "parts": [".part-00", ".part-01"],
     "sha256": "ad4aa344381b0ed1ab6fd93e02e11b6f41b6e67a74ee601cc221a516800458dc",
     "provenance": "SlowpokeVG/LanceVanceDance e857064bcf8d01740cefb903370ee5597bb2ce11, prebuilt"

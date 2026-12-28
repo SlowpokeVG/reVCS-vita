@@ -8,12 +8,13 @@ it without replacing another SDK or changing system libraries.
 The SDK archive is the GCC 15.2 / binutils 2.42 toolchain already used for the
 0.9 console package. Its SHA256 is
 `ad4aa344381b0ed1ab6fd93e02e11b6f41b6e67a74ee601cc221a516800458dc`.
-It was originally published in
-[LanceVanceDance's prebuilt revision](https://github.com/SlowpokeVG/LanceVanceDance/tree/e857064bcf8d01740cefb903370ee5597bb2ce11)
-as two Git-sized parts. Bootstrap downloads those pinned parts and verifies
-the reconstructed archive before extracting it. No LanceVanceDance checkout
-is required. Sources and build recipes are documented in
-[tools/toolchain](https://github.com/SlowpokeVG/LanceVanceDance/tree/efff00fdc0e09a5f6b410f99737e29a0e74417e3/tools/toolchain).
+It is stored as two Git-sized parts in this repository's public
+[prebuilt/vita-gcc15.2 branch](https://github.com/SlowpokeVG/reVCS-vita/tree/a894f63ebba38abb596c0f149030b1c0fc4755a6).
+Bootstrap downloads that exact commit and verifies the reconstructed archive
+before extracting it. No LanceVanceDance checkout or access token is required.
+The unchanged archive originally came from LanceVanceDance prebuilt revision
+`e857064bcf8d01740cefb903370ee5597bb2ce11`. Its original local build recipes are
+preserved in [recipes](https://github.com/SlowpokeVG/reVCS-vita/tree/a894f63ebba38abb596c0f149030b1c0fc4755a6/recipes).
 The archive includes VitaSDK headers, public import libraries, pthread,
 math-neon, vitaShaRK, and SceShaccCgExt needed by the port. It contains no game
 data. Runtime `libshacccg.suprx` must already be installed on the user's console.

@@ -25,6 +25,7 @@ metadata = {
     'version': version,
     'app_version': (root / 'vita/APP_VERSION').read_text().strip(),
     'commit': subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=root, text=True).strip(),
+    'source_dirty': bool(subprocess.check_output(['git', 'status', '--porcelain'], cwd=root)),
     'dependencies': json.loads((root / 'vita/toolchain/lock.json').read_text()),
     'validation': 'Host and ARM checks; no full Vita/GXM gameplay emulation.',
 }
