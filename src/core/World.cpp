@@ -1,5 +1,6 @@
 // CWorld
 #include "world.h"
+#include "../skel/phase.h"
 #include "pools.h"
 #include "modelinfo.h"
 #include "dmaudio.h"
@@ -190,6 +191,7 @@ void CWorld::Remove(CEntity *ent, int32 mode)
 
 bool CWorld::GetIsLineOfSightClear(const CVector &point1, const CVector &point2, bool checkBuildings, bool checkVehicles, bool checkPeds, bool checkObjects, bool checkDummies, bool ignoreSeeThrough, bool ignoreSomeObjects, bool ignoreFallenLights)
 {
+	REVCS_PHASE(Raycast);
 	int32 xstart, xend;
 	int32 ystart, yend;
 	float fy;
@@ -304,6 +306,7 @@ bool CWorld::GetIsLineOfSightClear(const CVector &point1, const CVector &point2,
 
 bool CWorld::ProcessLineOfSight(const CVector &point1, const CVector &point2, CColPoint &point, CEntity *&entity, bool checkBuildings, bool checkVehicles, bool checkPeds, bool checkObjects, bool checkDummies, bool ignoreSeeThrough, bool ignoreSomeObjects, bool ignoreShootThrough, bool unk)
 {
+	REVCS_PHASE(Raycast);
 	int32 xstart, xend;
 	int32 ystart, yend;
 	float fy;
@@ -550,6 +553,7 @@ bool CWorld::ProcessLineOfSightSectorList(CPtrList &list, const CColLine &line, 
 
 bool CWorld::ProcessVerticalLine(const CVector &point1, float z2, CColPoint &point, CEntity *&entity, bool checkBuildings, bool checkVehicles, bool checkPeds, bool checkObjects, bool checkDummies, bool ignoreSeeThrough, CStoredCollPoly *poly, bool ignoreFallenLights)
 {
+	REVCS_PHASE(Raycast);
 	AdvanceCurrentScanCode();
 	CSector *sector = GetSector(Max(0, Min(NUMSECTORS_X - 1, GetSectorIndexX(point1.x))), Max(0, Min(NUMSECTORS_X - 1, GetSectorIndexY(point1.y))));
 	CColLine line(point1, CVector(point1.x, point1.y, z2));
@@ -739,6 +743,13 @@ static void SetOpponentOf(CEntity *e)
 
 inline void ProcessControlOf(CPhysical *e)	// name ours
 {
+#ifdef REVCS_TRACE
+	REVCS_PHASE(Physics);
+	if(e->GetType() == ENTITY_TYPE_PED)
+		REVCS_PHASE_SET(Peds);
+	else if(e->IsVehicle())
+		REVCS_PHASE_SET(Vehicles);
+#endif
 	CSector *sector = e->unk_vt58();
 	if(sector)
 		sector->ShowHiddenEntity();
@@ -749,6 +760,7 @@ inline void ProcessControlOf(CPhysical *e)	// name ours
 
 void CWorld::Process()
 {
+	REVCS_PHASE(World);
 	CPtrNode *node;
 	CPhysical *e;
 
@@ -756,6 +768,7 @@ void CWorld::Process()
 		CReferences::PruneAllReferencesInWorld();
 
 	if(bProcessCutsceneOnly){
+		REVCS_PHASE(Animation);
 		for(int32 i = 0; i < CCutsceneData::NUMCUTSCENEOBJECTS; i++){
 			CCutsceneObject *object = CCutsceneMgr::Instance()->GetObject(i);
 			if(object && object->m_entryInfoList.first){
@@ -774,6 +787,7 @@ void CWorld::Process()
 		CRecordDataForChase::ProcessControlCars();
 		CRecordDataForChase::SaveOrRetrieveCarPositions();
 	}else{
+		REVCS_PHASE_SET(Animation);
 		node = ms_listMovingEntityPtrs.first;
 		while(node){
 			e = (CPhysical*)node->item;
@@ -781,6 +795,7 @@ void CWorld::Process()
 			if(e->bRemoveFromWorld == false)
 				e->UpdateAnim();
 		}
+		REVCS_PHASE_SET(World);
 		MakeSirenList();
 		CCollectives::GetInstance()->Update();
 		node = ms_listMovingEntityPtrs.first;
@@ -822,6 +837,7 @@ void CWorld::Process()
 			}
 		}
 		bForceProcessControl = false;
+		REVCS_PHASE_SET(Collision);
 		bNoMoreCollisionTorque = false;
 		node = ms_listMovingEntityPtrs.first;
 		while(node){
@@ -878,6 +894,7 @@ void CWorld::Process()
 					e->SetIsStuck(true);
 			}
 		}
+		REVCS_PHASE_SET(Physics);
 		bSecondShift = false;
 		node = ms_listMovingEntityPtrs.first;
 		while(node){
@@ -911,6 +928,7 @@ void CWorld::Process()
 				}
 			}
 		}
+		REVCS_PHASE_SET(World);
 		node = ms_listMovingEntityPtrs.first;
 		while(node){
 			e = (CPhysical*)node->item;

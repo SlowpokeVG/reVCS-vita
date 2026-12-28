@@ -1,0 +1,268 @@
+#!/usr/bin/env python3
+"""Read native reVCS Vita trace.bin captures. No SDK or game data required.
+
+    python3 vita/trace_report.py logs/run --from 30 --to 90 --window 10
+    python3 vita/trace_report.py logs/run --between 1 2 --compare logs/run_b
+
+Times are seconds since launch. Intervals belong to the window in which they
+end. Sampled main-thread phases include waits. Kernel CPU times are independent.
+"""
+import argparse
+from array import array
+from bisect import bisect_left
+from collections import Counter, namedtuple
+import math
+from pathlib import Path
+import struct
+import sys
+
+SECOND = 1_000_000
+NA = 0xffffffff
+PREFIX = struct.Struct('<IQ')
+FRAME, SAMPLE, SYSTEM, MARK, COUNTERS = 1, 2, 3, 4, 5
+PAYLOAD = {FRAME: struct.Struct('<22I'), SAMPLE: struct.Struct('<I'),
+           SYSTEM: struct.Struct('<12I'), MARK: struct.Struct('<II')}
+Frame = namedtuple('Frame', 'us picture tick frame replay swap sleep draws direct indices '
+                            'targets shaders reads disc sound models textures mark vblank game scene effects link')
+System = namedtuple('System', 'us period main reader audio trace idle0 idle1 idle2 '
+                              'blocks late drops heap')
+Mark = namedtuple('Mark', 'us number picture')
+
+
+def read_header(f):
+    if f.readline(64) != b'REVCS_TRACE 1\n':
+        raise ValueError('expected a reVCS Vita trace, version 1')
+    fields = {}
+    for _ in range(64):
+        line = f.readline(8192)
+        if line == b'\n':
+            if 'phases' not in fields:
+                raise ValueError('missing phase dictionary')
+            return fields
+        if b'=' not in line or not line.endswith(b'\n'):
+            break
+        key, value = line[:-1].decode('ascii').split('=', 1)
+        fields[key] = value
+    raise ValueError('invalid or incomplete trace header')
+
+
+class Capture:
+    def __init__(self, path):
+        self.path = path / 'trace.bin' if path.is_dir() else path
+        # The writer drains each stream separately. Only timestamps of the
+        # same kind are ordered. Keep the high-rate sample stream compact.
+        self.times = {k: array('Q') for k in (*PAYLOAD, COUNTERS)}
+        self.counters = []
+        self.frames, self.samples, self.system, self.marks = [], array('I'), [], []
+        with self.path.open('rb') as f:
+            self.header = read_header(f)
+            self.phases = self.header['phases'].split(',')
+            self.metrics = self.header.get('metrics', '').split(',')
+            records = dict(PAYLOAD)
+            if self.metrics[0]:
+                records[COUNTERS] = struct.Struct(f'<{len(self.metrics)}I')
+            while True:
+                raw = f.read(PREFIX.size)
+                if not raw:
+                    return
+                if len(raw) != PREFIX.size:
+                    break
+                kind, us = PREFIX.unpack(raw)
+                if kind not in records:
+                    raise ValueError(f'unknown trace record {kind} at byte {f.tell() - PREFIX.size}')
+                payload = records[kind]
+                raw = f.read(payload.size)
+                if len(raw) != payload.size:
+                    break
+                times = self.times[kind]
+                if times and us < times[-1]:
+                    raise ValueError(f'out-of-order timestamps in stream {kind}')
+                times.append(us)
+                fields = payload.unpack(raw)
+                if kind == FRAME:
+                    self.frames.append(Frame(us, *fields))
+                elif kind == SAMPLE:
+                    self.samples.append(fields[0])
+                elif kind == SYSTEM:
+                    self.system.append(System(us, *fields))
+                elif kind == COUNTERS:
+                    self.counters.append(fields)
+                else:
+                    self.marks.append(Mark(us, *fields))
+        print(f'warning: {self.path}: ignored truncated final record', file=sys.stderr)
+
+    def describe(self, label):
+        print(f'{label}  {self.path}')
+        for key, value in self.header.items():
+            if key not in ('phases', 'metrics'):
+                print(f'  {key}  {value}')
+        drops = self.system[-1].drops if self.system else 'n/a'
+        gaps = sum((b.picture - a.picture - 1) & NA for a, b in zip(self.frames, self.frames[1:]))
+        print(f'  {len(self.frames)} presents, {len(self.samples)} samples, '
+              f'{len(self.system)} system periods, missing pictures between records {gaps}, '
+              f'dropped frames at last system record {drops}')
+        for mark in self.marks:
+            print(f'  mark {mark.number} at {mark.us/SECOND:.3f} s, last picture {mark.picture}')
+
+    def windows(self, args):
+        start, stop = args.start, args.stop
+        if args.between:
+            marks = {m.number: m.us for m in self.marks}
+            for n in args.between:
+                if n not in marks:
+                    raise ValueError(f'{self.path}: missing touch mark {n}')
+            start, stop = (marks[n] for n in args.between)
+        end = max((t[-1] + 1 for t in self.times.values() if t), default=0)
+        if start >= end or (stop is not None and stop <= start):
+            raise ValueError(f'{self.path}: empty or reversed time range')
+        stop = min(stop, end) if stop is not None else end
+        # Skip empty windows, even across a long suspension of the console.
+        width = args.window or stop - start
+        indexes = {(us - start) // width for times in self.times.values()
+                   for us in times if start <= us < stop}
+        if not indexes:
+            raise ValueError(f'{self.path}: no records in this range')
+        return {i: (start + i*width, min(start + (i+1)*width, stop)) for i in indexes}
+
+    def bounds(self, kind, start, stop):
+        times = self.times[kind]
+        return bisect_left(times, start), bisect_left(times, stop)
+
+
+def ratio(a, b, scale=1):
+    return scale * a / b if b else None
+
+
+def value(number):
+    return 'n/a' if number is None else f'{number:.2f}'
+
+
+def system_report(rows):
+    if not rows:
+        return
+    # A missing counter must also remove its period from the denominator.
+    def usage(name):
+        valid = [(getattr(s, name), s.period) for s in rows
+                 if getattr(s, name) != NA and s.period]
+        return value(ratio(sum(v for v, _ in valid), sum(p for _, p in valid), 100))
+    print('  CPU % of one core   ' + '  '.join(f'{k} {usage(k)}' for k in System._fields[2:9]))
+    peak = max((s.heap for s in rows if s.heap != NA), default=None)
+    print(f'  audio late/blocks {sum(s.late for s in rows)}/{sum(s.blocks for s in rows)}'
+          f'   peak heap KiB {peak if peak is not None else "n/a"}')
+
+
+def frame_report(run, first, last, verbose):
+    rows = run.frames[first:last]
+    # A present can be interpolated. Only consecutive picture IDs provide
+    # an unambiguous simulation-tick delta for one measured interval.
+    measured = [f for f in rows if f.frame]
+    durations = sorted(f.frame for f in measured)
+    ticks = elapsed = 0
+    for i in range(max(first, 1), last):
+        prev, cur = run.frames[i-1], run.frames[i]
+        if cur.frame and ((cur.picture - prev.picture) & NA) == 1:
+            ticks += (cur.tick - prev.tick) & NA
+            elapsed += cur.frame
+    stats = {'FPS': ratio(len(durations), sum(durations), SECOND),
+             'TPS': ratio(ticks, elapsed, SECOND)}
+    print(f'  presents {len(rows)}, timed {len(durations)}   '
+          f'FPS {value(stats["FPS"])}   TPS {value(stats["TPS"])}')
+    if durations:
+        # Nearest-rank percentiles, including stalls.
+        for p in (50, 95, 99, 100):
+            stats[f'p{p}'] = durations[(len(durations)*p - 1)//100] / 1000
+        print('  frame ms   ' + '  '.join(f'{k} {v:.2f}' for k, v in stats.items() if k.startswith('p'))
+              + f'   >50 ms {sum(t > 50000 for t in durations)}')
+        print('  mean ms per present   ' + '  '.join(
+            f'{key} {sum(getattr(f, key) for f in measured)/len(measured)/1000:.2f}'
+            for key in ('game', 'scene', 'effects', 'link', 'replay', 'swap', 'sleep', 'disc', 'sound', 'models', 'textures')))
+        print('  mean per present   ' + '  '.join(
+            f'{key} {sum(getattr(f, key) for f in measured)/len(measured):.1f}'
+            for key in ('draws', 'direct', 'indices', 'targets', 'reads'))
+            + f'   new shaders (total) {sum(f.shaders for f in measured)}')
+    if rows and (durations or verbose):
+        print('  ' + ('all' if verbose else 'slowest') + ' presents (times in ms)')
+        print('  sec pic tick mark vblank frame game scene effects link replay swap sleep draws direct indices targets '
+              'shaders reads disc sound models textures')
+        for f in rows if verbose else sorted(measured, key=lambda r: -r.frame)[:5]:
+            print(f'  {f.us/SECOND:.3f}', f.picture, f.tick, f.mark, f.vblank,
+                  *(f'{v/1000:.2f}' for v in (f.frame, f.game, f.scene, f.effects, f.link, f.replay, f.swap, f.sleep)),
+                  f.draws, f.direct, f.indices, f.targets, f.shaders, f.reads,
+                  *(f'{v/1000:.2f}' for v in (f.disc, f.sound, f.models, f.textures)))
+    return stats
+
+
+def report(run, label, start, stop, verbose):
+    print(f'\n{label}  [{start/SECOND:.6f}, {stop/SECOND:.6f}) s')
+    stats = frame_report(run, *run.bounds(FRAME, start, stop), verbose)
+    system_report(run.system[slice(*run.bounds(SYSTEM, start, stop))])
+    if run.metrics[0]:
+        a, b = run.bounds(COUNTERS, start, stop)
+        enabled = set(run.header.get('options', '').split())
+        totals = dict.fromkeys(run.metrics, 0)
+        for row in run.counters[a:b]:
+            for name, n in zip(run.metrics, row):
+                totals[name] += n
+        counts = [f'{k} {v}' for k, v in totals.items() if not k.endswith('Us')
+                  and (v or k + ':1' in enabled)]
+        if counts:
+            print('  experiment hits   ' + '  '.join(counts))
+        if totals.get('drawTimers'):
+            print('  mesh submission totals (ms)   ' + '  '.join(
+                f'{k[:-2]} {v/1000:.2f}' for k, v in totals.items() if k.endswith('Us')))
+    i, j = run.bounds(SAMPLE, start, stop)
+    if i < j:
+        times = run.times[SAMPLE]
+        rate = ratio(j-i-1, times[j-1] - times[i], SECOND)
+        gap = max((times[k] - times[k-1] for k in range(i+1, j)), default=0)
+        print(f'  sampled main-thread wall time including waits ({j-i} samples, '
+              f'{value(rate)} Hz, longest gap {gap/1000:.2f} ms)')
+        for phase, count in Counter(run.samples[i:j]).most_common():
+            name = run.phases[phase] if phase < len(run.phases) else f'unknown #{phase}'
+            print(f'    {100*count/(j-i):6.2f}%  {count:7d}  {name}')
+    return stats
+
+
+def seconds(text):
+    n = float(text)
+    if not math.isfinite(n * SECOND) or n < 0:
+        raise argparse.ArgumentTypeError('expected finite, nonnegative seconds')
+    return round(n * SECOND)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('run', type=Path, help='run folder or trace.bin')
+    parser.add_argument('--compare', type=Path, help='second capture, show absolute differences B minus A')
+    parser.add_argument('--from', dest='start', type=seconds, metavar='S', help='include times from S seconds')
+    parser.add_argument('--to', dest='stop', type=seconds, metavar='S', help='exclude times at or after S seconds')
+    parser.add_argument('--between', nargs=2, type=int, metavar=('M', 'N'),
+                        help='use touch marks [M,N) in each capture instead of --from/--to')
+    parser.add_argument('--window', type=seconds, metavar='S', help='report every S seconds')
+    parser.add_argument('--frames', action='store_true', help='print every present instead of the slowest five')
+    args = parser.parse_args()
+    if args.between and (args.start is not None or args.stop is not None):
+        parser.error('--between cannot be used with --from or --to')
+    if args.window == 0:
+        parser.error('--window must be at least one microsecond')
+    args.start = args.start or 0
+    try:
+        runs = {'A': Capture(args.run)}
+        if args.compare:
+            runs['B'] = Capture(args.compare)
+        windows = {k: run.windows(args) for k, run in runs.items()}
+        for label, run in runs.items():
+            run.describe(label)
+        for index in sorted(set().union(*windows.values())):
+            results = [report(run, label, *windows[label][index], args.frames)
+                       for label, run in runs.items() if index in windows[label]]
+            if len(results) == 2:
+                a, b = results
+                print('  B - A (percentiles in ms)   ' + '  '.join(
+                    f'{k} {b[k]-v:+.2f}' for k, v in a.items() if v is not None and b.get(k) is not None))
+    except (OSError, ValueError) as exc:
+        parser.error(str(exc))
+
+
+if __name__ == '__main__':
+    main()

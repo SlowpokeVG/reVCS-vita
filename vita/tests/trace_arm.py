@@ -1,0 +1,184 @@
+#!/usr/bin/env python3
+"""Round-trip a capture from the linked ARM recorder through the desktop reader."""
+from pathlib import Path
+import sys
+import tempfile
+
+from unicorn.arm_const import UC_ARM_REG_R1
+from render_direct_arm import Machine, hooks
+
+vita = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(vita))  # Import the actual reader, not tests/trace_report.py.
+from trace_report import Capture, COUNTERS, SAMPLE
+
+TRACE = '_ZN5revcs5trace'
+
+
+def check(elf):
+    m = Machine(elf)
+    cpu, sym = m.cpu, m.symbols
+    hook = hooks(m)
+    version = (vita / 'VERSION').read_text().strip()
+    folder = f'ux0:data/reVCS/logs/0008_1130-141918_{version}'
+    files, data, closed = [], bytearray(), []
+    epoch = 0xffff8000  # Cross the low clock word on the second frame.
+    now = epoch
+
+    def call(name, *args):
+        return m.call(TRACE + name, *args)
+
+    def clock():
+        cpu.reg_write(UC_ARM_REG_R1, now >> 32)
+        return now & 0xffffffff
+
+    # Keep real newlib snprintf, strtoul, directory numbering and option formatting.
+    hook('__getreent', 0, lambda: sym['_impure_data'])
+    hook('sceClibMemset', 3, lambda d, v, n: cpu.mem_write(d, bytes([v & 255]) * n) or d)
+    for name in ('sceClibMemcpy', 'sceClibMemmove'):
+        hook(name, 3, lambda d, s, n: cpu.mem_write(d, bytes(cpu.mem_read(s, n))) or d)
+    for name in ('setvbuf', 'fprintf', 'printf', 'fflush', 'fwrite', 'sceIoMkdir', 'sceIoDclose'):
+        hook(name, 0, lambda: 0)
+    hook('sceKernelGetThreadId', 0, lambda: 42)
+    hook('sceKernelGetProcessTimeWide', 0, clock)
+    hook('sceRtcGetCurrentClockLocalTime', 1, lambda p: m.put(p, '6HI', 2026, 11, 30, 14, 19, 18, 0))
+    hook('sceIoDopen', 0, lambda: 17)
+    children = iter([b'0007_previous', b'8ignore', b'0002_old'])
+
+    def read_entry(fd, p):
+        name = next(children, None)
+        if name is None:
+            return 0
+        cpu.mem_write(p + 0x58, name + b'\0')  # SceIoDirent.d_name
+        return 1
+
+    def open_file(p):
+        files.append(bytes(cpu.mem_read(p, 176)).split(b'\0', 1)[0].decode())
+        return 9
+
+    def write(fd, src, n):
+        assert fd == 9 and not closed
+        n = min(n, 113)  # Force writeAll to retry both the header and binary records.
+        data.extend(cpu.mem_read(src, n))
+        return n
+
+    hook('sceIoDread', 2, read_entry)
+    hook('freopen', 1, open_file)
+    hook('sceIoOpen', 1, open_file)
+    hook('sceIoWrite', 3, write)
+
+    def create(name, entry, priority, stack, attr, mask):
+        assert mask == 0x60000  # traceFlex on cores 1 + 2
+        sym['trace worker'] = entry
+        return 22
+
+    hook('sceKernelCreateThread', 6, create)
+    hook('sceKernelStartThread', 0, lambda: 0)
+    for name in ('sceKernelWaitThreadEnd', 'sceKernelDeleteThread', 'sceIoClose'):
+        hook(name, 1, lambda ident: closed.append(ident))
+
+    args = 0x10010000
+    # Five core switches plus the drawTimers and traceFlex experiments.
+    cpu.mem_write(args, bytes([1]*5 + [0]*9 + [1, 0, 1, 0, 0]))
+    call('8openLogsEv')
+    call('5startERKNS0_7OptionsE', args)
+    assert files == [folder + '/' + name for name in ('log.txt', 'errors.txt', 'trace.bin')], files
+    assert data.endswith(b'\n\n')
+    header_size = len(data)
+
+    def present(picture):
+        gl = sym['_ZN2rw3gl35gVitaE']
+        m.put(gl, '5I', 100*picture, 600*picture, 3*picture, picture, 1)
+        m.put(gl + 44, 'I', 72*picture)  # sVitaCounters.direct
+        call('9presentedEyjj', now & 0xffffffff, now >> 32, 2500, 32 + picture)
+
+    now += 20000
+    call('4tickEv')
+    call('8drawCostEjjb', 16, 25, 1)
+    m.put(sym['gStops'], '4QI', 100, 200, 300, 400, 1)
+    present(1)
+    for center in (1, 1, 0):  # Held touch counts just once.
+        call('5touchEb', center)
+
+    # Replay clears gStops for its periodic text log between two presents.
+    # A trace frame must include both the old tail and the new head.
+    m.put(sym['gStops'], '4QI', 110, 220, 330, 440, 2)
+    call('10resetStopsEv')
+    m.put(sym['gStops'], '4QI', 200, 300, 400, 500, 4)
+    for i in range(5):
+        call('10StageTimerC1ENS0_5StageE', args + 128, i)
+        now += (i + 1) * 1000
+        call('10StageTimerD1Ev', args + 128)
+    call('5sleptEj', 501)
+    call('8drawCostEjjb', 35, 77, 0)
+    now += 5000
+    present(2)  # interpolation, no tick
+    now += 20000
+    call('4tickEv')
+    present(3)
+    call('5touchEb', 1)
+    assert len(data) == header_size  # The game thread only queued records.
+
+    # Schedule the actual writer twice. Advance virtual time at its sleep,
+    # exercising mark-triggered flush, sampling and the 1 s system snapshot.
+    call('12readerThreadEi', 17)
+    call('11audioThreadEi', 18)
+    m.put(sym[TRACE + '7currentE'], 'I', 1)
+    iteration = 0
+
+    def thread_info(tid, out):
+        assert m.read(out) == 0x80
+        m.put(out + 96, 'Q', tid * iteration * 100)  # SceKernelThreadInfo.runClocks
+
+    def system_info(out):
+        assert m.read(out) == 0x48
+        m.put(out + 4, 'I', 0x70000)
+        for i in range(3):
+            m.put(out + 8 + i * 16, 'Q', 1000 * (i + 1) * iteration)
+
+    def delay(us):
+        nonlocal iteration, now
+        assert len(data) > header_size
+        iteration += 1
+        now += 1000000
+        if iteration == 2:
+            m.put(sym[TRACE + '12_GLOBAL__N_1L4quitE'], 'B', 1)
+
+    hook('sceKernelGetThreadInfo', 2, thread_info)
+    hook('sceKernelGetSystemInfo', 1, system_info)
+    hook('mallinfo', 1, lambda dst: m.put(dst + 28, 'I', 1024 * 8152) or dst)
+    hook('sceKernelDelayThread', 1, delay)
+    m.call('trace worker', 0, 0)
+    # The next overlay must agree with the captured clock and touch marks.
+    # AAPCS leaves r3 unused to align the 64-bit time on the stack.
+    label = args + 256
+    n = call('7overlayEPcjjy', label, 64, 50, 0, now & 0xffffffff, now >> 32)
+    assert 0 < n < 64 and cpu.mem_read(label, n).strip() == b'FPS 50 F 4 T 2.0 M 2'
+    call('4stopEv')
+    call('4stopEv')
+    assert closed == [22, 22, 9] and iteration == 2
+
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / 'trace.bin'
+        path.write_bytes(data)
+        run = Capture(path)
+    assert run.header['version'] == version and run.header['commit']
+    options = dict(field.split(':') for field in run.header['options'].split())
+    assert options['drawTimers'] == options['traceFlex'] == '1' and options['syncDisc'] == '0'
+    assert [run.phases[i] for i in run.samples] == ['Game', 'Game']
+    assert list(run.times[SAMPLE]) == [60000, 1060000]
+    assert run.marks == [(20000, 1, 1), (60000, 2, 3)]
+    first, middle, last = run.frames
+    assert first.picture == first.tick == first.shaders == 1 and first.frame == 0
+    assert middle == (40000, 2, 1, 20000, 5000, 2500, 501, 100, 72, 600, 3, 0,
+                      5, 210, 320, 430, 540, 1, 34, 1000, 2000, 3000, 4000), middle
+    assert (last.tick, last.sleep, last.reads, last.disc, last.game, last.replay) == (2, 0, 0, 0, 0, 0)
+    assert list(run.times[COUNTERS]) == [20000, 40000]
+    assert [{k: v for k, v in zip(run.metrics, row) if v} for row in run.counters] == [
+        dict(drawTimers=1, traceFlex=1, directSetupUs=16, directIssueUs=25),
+        dict(drawTimers=1, glSetupUs=35, glIssueUs=77)]
+    assert run.system == [(1060000, 1000000, 4200, 1700, 1800, 2200, 1000, 2000, 3000, 0, 0, 0, 8152)]
+    print('ARM trace to desktop reader: 3 presents, 2 ticks, 2 marks, stages, metrics, overlay and CPU snapshot OK')
+
+
+if __name__ == '__main__':
+    check(sys.argv[1])

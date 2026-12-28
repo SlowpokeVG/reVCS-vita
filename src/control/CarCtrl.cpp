@@ -1,5 +1,6 @@
 // CarCtrl.cpp: CCarCtrl. Functions in address order (0x212938 ... 0x21F7C0)
 #include "carctrl.h"
+#include "../skel/scan_ticks.h"
 #include "vehicle.h"
 #include "heli.h"
 #include "ped.h"
@@ -1085,7 +1086,7 @@ void CCarCtrl::SlowCarOnRailsDownForTrafficAndLights(CVehicle *pVehicle)
 		CCarAI::CarHasReasonToStop(pVehicle);
 		maxSpeed = 0.0f;
 	}else{
-		if(CPools::GetVehicleRef(pVehicle) % 3 != CTimer::GetFrameCounter() % 3)	// every car only in one of three frames
+		if(!ScanTicks().matches(3, CPools::GetVehicleRef(pVehicle) % 3))	// every car only in one of three frames
 			return;
 		maxSpeed = FindMaximumSpeedForThisCarInTraffic(pVehicle);
 	}

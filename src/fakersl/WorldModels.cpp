@@ -220,7 +220,8 @@ MakeModel(const sModelData *model, const void *const *textures)
 	if(all.indices.empty())
 		return nil;
 	gfx::Mesh *mesh = gfx::CreateMesh(&vertices[0], vertices.size(), &all.indices[0], all.indices.size(), &parts[0], parts.size());
-	CityKeepModel(mesh, vertices, all.indices);
+	if(CityBatching())
+		CityKeepModel(mesh, vertices, all.indices);
 	return mesh;
 }
 
@@ -339,6 +340,8 @@ AreaOf(const sStreamedSector *sector)	// nil: not there, or being replaced
 static void
 AddPlace(const std::unordered_map<int32, sJob> &models, int32 id, const sInstance *instance)	// not for what the game moves
 {
+	if(!CityBatching())
+		return;
 	std::unordered_map<int32, sJob>::const_iterator model = models.find(id);
 	if(model == models.end() || instance->matrix || instance->GetId() < WORLDSTREAM_NUM_ANIMATED)
 		return;

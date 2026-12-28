@@ -1,5 +1,6 @@
 // CObject: things that are not vehicles or pedestrians but have physics (Object.o, 0x21F9B8)
 #include "object.h"
+#include "../core/fps_experiments.h"
 #include "pools.h"
 #include "radar.h"
 #include "particle.h"
@@ -193,7 +194,7 @@ void CObject::ProcessControl()
 		SetMoveSpeed(damp * GetMoveSpeed());
 		m_vecTurnSpeed *= damp;
 	}
-	if(IsExplosiveThingModel(GetModelIndex()) && bHasBeenDamaged && bIsVisible != 0 && (CGeneral::GetRandomNumber() & 0x1F) == 10){
+	if(IsExplosiveThingModel(GetModelIndex()) && bHasBeenDamaged && bIsVisible != 0 && FrameTrials::masked(CGeneral::GetRandomNumber(), 32, 10)){
 		bExplosionProof = true;
 		bIsVisible = false;
 		bUsesCollision = false;

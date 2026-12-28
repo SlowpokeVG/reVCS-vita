@@ -30,7 +30,12 @@ void DecodeTexture(const TextureData &data, Word level, Word *out);
 Texture *CreateTexture(const TextureData &data);
 Texture *CreateTexture(Word width, Word height, Word numLevels, const Word *const *levels);	// decoded already
 void DestroyTexture(Texture *texture);
-struct TextureInfo { Byte logWidth, logHeight, depth, numLevels, wrapU, wrapV, minAlpha, soft; };	// as in C_Texture; wrap: 0 repeat, 1 clamp; soft: percent of the pixels that are neither solid nor empty. A plugin of rw::Raster
+struct TextureInfo {
+	Byte logWidth, logHeight, depth, numLevels, wrapU, wrapV, minAlpha, soft;
+#ifdef REVCS_TRACE
+	Half left, right, top, bottom; // nontransparent texels, padded for filtering
+#endif
+};	// as in C_Texture; wrap: 0 repeat, 1 clamp; soft: percent of the pixels that are neither solid nor empty. A plugin of rw::Raster
 TextureInfo *GetTextureInfo(Texture *texture);
 
 // ----- pictures that are drawn to

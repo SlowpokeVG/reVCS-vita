@@ -15,6 +15,10 @@
 #include "gl3_vita.h"
 #include "sprite_skip.h"
 #endif
+#ifdef REVCS_TRACE
+#include "trace_marks.h"
+#include "trace_sprites.h"
+#endif
 using namespace rw;
 
 unsigned long long WindowClock();	// SdlWindow.cpp
@@ -80,6 +84,10 @@ CreateTexture(Word width, Word height, Word numLevels, const Word *const *levels
 				Word soft = 0;
 				for(Word k = 0; k < w * h; k++) soft += small[k] >> 24 >= 8 && small[k] >> 24 < 0x78;
 				info->soft = soft * 100 / (w * h);
+#ifdef REVCS_TRACE
+				if(revcs::trace::enabled(revcs::trace::TrimSprites))
+					measureSprite(*info, w, h, small.data());
+#endif
 			}
 		}
 		else{	// not there in the game: the level before, half as large (the card may take it, see gSimpleFragmentSource)
@@ -797,6 +805,13 @@ DrawScreenNow(const State &given, Primitive primitive, const ScreenVertex *verti
 		SetPass(&p, i);
 		if(gSimple){
 			int how = SimplePass(state, p, i);
+#ifdef REVCS_TRACE
+			if(how >= 0 && (how & SIMPLE_TEST) && revcs::trace::enabled(revcs::trace::SoftAlpha) &&
+			   p.numPasses == 1 && softAlpha(state)){
+				how &= ~SIMPLE_TEST;
+				revcs::trace::hit(revcs::trace::SoftAlpha);
+			}
+#endif
 			gCounters.complete += how < 0;
 			if(how < 0) gl3::setUniform(u_pixel, p.pixel);
 #ifdef __vita__
@@ -1192,6 +1207,21 @@ DrawScreen(const State &state, Primitive primitive, const ScreenVertex *vertices
 	}
 #ifdef __vita__
 	if(primitive >= TRIANGLES && InvisibleQuad(state, vertices, numVertices)) return;
+#endif
+#ifdef REVCS_TRACE
+	// Join() and the layer queue copy the vertices. Never edit a replay buffer.
+	if(gSimple && revcs::trace::enabled(revcs::trace::TrimSprites) && !indices &&
+	   primitive >= TRIANGLES && state.texture && canTrim(state, *GetTextureInfo(state.texture))){
+		const Word stride = primitive == TRIANGLES ? 6 : 4;
+		if(numVertices && numVertices % stride == 0 && (stride == 6 || numVertices == 4)){
+			static std::vector<ScreenVertex> scratch;
+			scratch.assign(vertices, vertices + numVertices);
+			for(Word i = 0; i < numVertices; i += stride)
+				if(trimQuad(scratch.data()+i, stride, *GetTextureInfo(state.texture), primitive))
+					revcs::trace::hit(revcs::trace::TrimSprites);
+			vertices = scratch.data();
+		}
+	}
 #endif
 	if(gSky.size() && state.target == gSky[0].state.target && state.frame >> 56 != 0xFF && BITS(state.zbuf, 32, 1)){	// only the alpha of all pixels: the sky can go on waiting
 		DrawWaitingMesh();

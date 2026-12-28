@@ -1,5 +1,6 @@
 // main.cpp (0x21c238-0x21fb38): the loop of the game and what is drawn in each frame
 #include "game.h"
+#include "../skel/phase.h"
 #include "camera.h"
 #include "clouds.h"
 #include "coronas.h"
@@ -814,6 +815,7 @@ inline bool DisplayListHasRoom() { return sDisplayList::BUFFERSIZE - gDisplayLis
 // returns false when the game is to be started again
 bool GameCoreTick()
 {
+	REVCS_PHASE(Game);
 	CdStreamUpdateError();
 	cMainMemoryManager::Instance()->CheckHeap();
 	cSmallHeap::msInstance.CheckHeap();
@@ -824,8 +826,10 @@ bool GameCoreTick()
 	gInGameCore = true;
 	CGame::Process();
 	gInGameCore = false;
-	if(!gbGameRestarted)
+	if(!gbGameRestarted){
+		REVCS_PHASE(Audio);
 		DMAudio.Service();
+	}
 	SetLightsWithTimeOfDayColour();
 	if(gbStartNewGame){
 		TheCamera.Fade(0.0f, FADE_OUT);
@@ -852,6 +856,7 @@ bool GameCoreTick()
 		return false;
 	}
 	if(!gbMultiplayerSplashScreen && !gbLoadingSplash){
+		REVCS_PHASE(BuildScene);
 		if(!cMenu::Instance()->IsActive() && TheCamera.GetScreenFadeStatus() != FADE_2){
 			if(CWeather::LightningFlash && !CCullZones::CamNoRain())
 				DoRslStuffBeginFrame_Setup(255, 255, 255, 255, 255, 255, 255);
@@ -862,11 +867,13 @@ bool GameCoreTick()
 			RslCameraSetFarClipPlane(Scene.camera, 2000.0f);
 			RslCameraSetFogDistance(Scene.camera, pTimeCycle->m_fCurrentFogStart);
 			RenderScene();
+			REVCS_PHASE_SET(Effects);
 			if(DisplayListHasRoom())
 				RenderEffects();
 			RenderDebugShit();
 			if(DisplayListHasRoom())
 				TheCamera.RenderMotionBlur();
+			REVCS_PHASE_SET(Hud);
 			Render2dStuff();
 		}else{
 			CDraw::CalculateAspectRatio();
@@ -875,6 +882,7 @@ bool GameCoreTick()
 			RsCameraBeginUpdate(Scene.camera);
 			RslCameraClear(Scene.camera, gColourTop, 2);
 		}
+		REVCS_PHASE_SET(Hud);
 		RenderMenus();
 		DoFade();
 		if(!gbStartNewGame && gbGameRestarted == true){
@@ -886,6 +894,7 @@ bool GameCoreTick()
 		gInGameCore = false;
 		CCredits::Render();
 		gInGameCore = true;
+		REVCS_PHASE_SET(BuildScene);
 		DoRslStuffEndFrame(true);
 	}
 	if(gbStartNewGame){
@@ -937,6 +946,7 @@ restart:
 
 void RenderScene()
 {
+	REVCS_TIME(Scene);
 	CClouds::Render();
 	DoRslRenderHorizon();
 	MattRenderScene();
@@ -955,6 +965,7 @@ void RenderDebugShit() {}
 
 void RenderEffects()
 {
+	REVCS_TIME(Effects);
 	if(!DisplayListHasRoom())
 		return;
 	CGlass::Render();

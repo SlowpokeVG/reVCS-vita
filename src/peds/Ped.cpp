@@ -1,5 +1,6 @@
 // Ped.cpp. Follows Vice City, adapted to the LCS code; state of every function: notes/progress.md
 #include "ped.h"
+#include "../core/fps_experiments.h"
 #include "pedfight.h"
 #include "animation.h"
 #include "modelinfo.h"
@@ -1363,8 +1364,8 @@ CPed::ScanForInterestingStuff()
 	if(LookForInterestingNodes())
 		return;
 	if(m_nPedType == PEDTYPE_CRIMINAL && m_carJackTimer < CTimer::GetTimeInMilliseconds()){
-		int32 chance = (uint16)CGeneral::GetRandomNumber() % 100;
-		if(chance < 10){
+		const FrameTrials::CrimeRoll roll;
+		if(roll.car(CGeneral::GetRandomNumber())){
 			uint32 bestMonetaryValue = 0;
 			int16 mostExpensiveVehAround = -1;
 			CVehicle *veh;
@@ -1388,7 +1389,7 @@ CPed::ScanForInterestingStuff()
 				return;
 			}
 			m_carJackTimer = CTimer::GetTimeInMilliseconds() + 5000;
-		}else if(GetObjective() != OBJECTIVE_MUG_CHAR && !(CGeneral::GetRandomNumber() & 7)){
+		}else if(GetObjective() != OBJECTIVE_MUG_CHAR && roll.mug(CGeneral::GetRandomNumber())){
 			CPed *charToMug = NULL;
 			for(uint16 i = 0; i < m_numNearPeds; i++){
 				if((m_nearPeds[i]->GetPosition() - GetPosition()).MagnitudeSqr() > sq(7.0f))
@@ -7267,7 +7268,7 @@ CPed::Chat()
 	}
 	CAnimBlendAssociation *chatAssoc;
 	if (bIsTalking) {
-		if (CGeneral::GetRandomNumber() < 512) {
+		if (CGeneral::GetRandomNumber() < FrameTrials::threshold(512)) {
 			chatAssoc = GetAnimAssociation((RslElementGroup *)m_rslObject, ANIM_STD_CHAT);
 			if (chatAssoc) {
 				chatAssoc->blendDelta = -4.0f;
@@ -7277,7 +7278,7 @@ CPed::Chat()
 		} else
 			Say(SOUND_PED_CHAT);
 	} else {
-		if (CGeneral::GetRandomNumber() < 20 && !RslAnimBlendElementGroupGetFirstAssociation((RslElementGroup *)m_rslObject, ASSOC_IDLE)) {
+		if (CGeneral::GetRandomNumber() < FrameTrials::threshold(20) && !RslAnimBlendElementGroupGetFirstAssociation((RslElementGroup *)m_rslObject, ASSOC_IDLE)) {
 			BlendAnimation((RslElementGroup *)m_rslObject, ASSOCGRP_STD, ANIM_STD_XPRESS_SCRATCH, 4.0f);
 		}
 		if (!partner->bIsTalking && !RslAnimBlendElementGroupGetFirstAssociation((RslElementGroup *)m_rslObject, ASSOC_IDLE)) {
@@ -8664,7 +8665,7 @@ CPed::Wait()
 				bGotUpOfMyOwnAccord = true;
 				SetGetUp();
 				ClearWaitState();
-			} else if (CClock::GetHours() > 18 && CGeneral::GetRandomNumberInRange(0.0f, 1.0f) < 0.005f) {
+			} else if (CClock::GetHours() > 18 && CGeneral::GetRandomNumberInRange(0.0f, 1.0f) < FrameTrials::chance(0.005f)) {
 				ClearNextPathNode();
 				bGotUpOfMyOwnAccord = true;
 				SetGetUp();

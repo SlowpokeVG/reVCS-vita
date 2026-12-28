@@ -1,4 +1,5 @@
 #include "weather.h"
+#include "../core/fps_experiments.h"
 #include "stats.h"
 #include "timer.h"
 #include "clock.h"
@@ -7,6 +8,7 @@
 #include "camera.h"
 #include "render.h"
 #include "particle.h"
+#include "particle_rate.h"
 #include "ZoneCull.h"
 #include "game.h"
 #include "pad.h"
@@ -19,6 +21,8 @@ static bool startStreamAfterRain = false;
 // limit at most two ticks fit, so the combined chance is 1 - (1-p)^2.
 static uint32 WeatherChance(uint32 below, uint32 range)
 {
+	if(FrameTrials::rollScale() != 1.0f)
+		return FrameTrials::threshold(below, range);
 	const uint32 ticks = CTimer::GetTickCount();
 	if(ticks <= 1)
 		return ticks * below;
@@ -287,7 +291,7 @@ void CWeather::AddStreamAfterRain()
 			pos.y = TheCamera.GetPosition().y + dist * cosf(angle);
 			pos.z = groundZ;
 			CVector steamPos(pos.x, pos.y, pos.z);	// not used
-			CParticle::AddParticle(PARTICLE_GROUND_STEAM, pos, CVector(0.0f, 0.0f, 0.015f), 0, 0.0f, colour);
+			ParticleEmitter().add(PARTICLE_GROUND_STEAM, pos, CVector(0.0f, 0.0f, 0.015f), 0, 0.0f, colour);
 		}
 	}else{
 		StreamAfterRainTimer = 800;
@@ -321,7 +325,7 @@ void CWeather::AddSplashesDuringHurricane()
 		pos.z = groundZ;
 		if(foundGround){
 			CVector steamPos(pos.x, pos.y, pos.z);	// not used
-			CParticle::AddParticle(PARTICLE_GROUND_STEAM, pos, CVector(-0.002f, -0.002f, 0.015f), 0, 0.0f, colour);
+			ParticleEmitter().add(PARTICLE_GROUND_STEAM, pos, CVector(-0.002f, -0.002f, 0.015f), 0, 0.0f, colour);
 		}
 	}
 }
@@ -369,7 +373,7 @@ void CWeather::AddRain()
 			dir.y = CGeneral::GetRandomNumberInRange(30.0f, 40.0f);
 			dir.z = 0.0f;
 			frame = (int32)Rain & 3;
-			CParticle::AddParticle(PARTICLE_RAINDROP_2D, pos, dir, 0, CGeneral::GetRandomNumberInRange(0.1f, 0.75f), colour, 0, 0, frame, 0);
+			ParticleEmitter().add(PARTICLE_RAINDROP_2D, pos, dir, 0, CGeneral::GetRandomNumberInRange(0.1f, 0.75f), colour, 0, 0, frame, 0);
 
 			pos.x = CGeneral::GetRandomNumberInRange(0, (int32)SCREEN_WIDTH);
 			pos.y = CGeneral::GetRandomNumberInRange((int32)SCREEN_HEIGHT / 5, (int32)SCREEN_HEIGHT / 2);
@@ -378,7 +382,7 @@ void CWeather::AddRain()
 			dir.y = CGeneral::GetRandomNumberInRange(30.0f, 40.0f);
 			dir.z = 0.0f;
 			frame = (int32)Rain & 3;
-			CParticle::AddParticle(PARTICLE_RAINDROP_2D, pos, dir, 0, CGeneral::GetRandomNumberInRange(0.1f, 0.75f), colour, 0, 0, frame, 0);
+			ParticleEmitter().add(PARTICLE_RAINDROP_2D, pos, dir, 0, CGeneral::GetRandomNumberInRange(0.1f, 0.75f), colour, 0, 0, frame, 0);
 
 			pos.x = CGeneral::GetRandomNumberInRange(0, (int32)SCREEN_WIDTH);
 			pos.y = 0.0f;
@@ -387,7 +391,7 @@ void CWeather::AddRain()
 			dir.y = CGeneral::GetRandomNumberInRange(30.0f, 40.0f);
 			dir.z = 0.0f;
 			frame = (int32)Rain & 3;
-			CParticle::AddParticle(PARTICLE_RAINDROP_2D, pos, dir, 0, CGeneral::GetRandomNumberInRange(0.1f, 0.75f), colour, 0, 0, frame, 0);
+			ParticleEmitter().add(PARTICLE_RAINDROP_2D, pos, dir, 0, CGeneral::GetRandomNumberInRange(0.1f, 0.75f), colour, 0, 0, frame, 0);
 		}
 	}
 }

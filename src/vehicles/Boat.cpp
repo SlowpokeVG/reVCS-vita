@@ -18,6 +18,7 @@
 #include "modelindices.h"
 #include "buoyancy.h"
 #include "particle.h"
+#include "particle_rate.h"
 #include "particleobject.h"
 #include "timecycle.h"
 #include "waterlevel.h"
@@ -1820,12 +1821,12 @@ CBoat::VehicleDamage(float impulse, uint16 damagedPiece, CEntity*, CVector*, CVe
 			flameDir.x = 0.0f;
 			flameDir.y = 0.0f;
 			flameDir.z = CGeneral::GetRandomNumberInRange(2.25f*0.005f, 2.25f*0.04f);
-			CParticle::AddParticle(PARTICLE_CARFLAME, smokePos, flameDir, nil, 0.9f);
+			ParticleEmitter().add(PARTICLE_CARFLAME, smokePos, flameDir, nil, 0.9f);
 			CVector smokePos2 = smokePos;
 			smokePos2.x += CGeneral::GetRandomNumberInRange(-2.25f/4.0f, 2.25f/4.0f);
 			smokePos2.y += CGeneral::GetRandomNumberInRange(-2.25f/4.0f, 2.25f/4.0f);
 			smokePos2.z += CGeneral::GetRandomNumberInRange(2.25f/4.0f, 2.25f);
-			CParticle::AddParticle(PARTICLE_ENGINE_SMOKE2, smokePos2, CVector(0.0f, 0.0f, 0.0f));
+			ParticleEmitter().add(PARTICLE_ENGINE_SMOKE2, smokePos2, CVector(0.0f, 0.0f, 0.0f));
 
 			m_fDamage += CTimer::GetTimeStepInMilliseconds();
 			if(m_fDamage > 5000.0f)
@@ -1836,7 +1837,7 @@ CBoat::VehicleDamage(float impulse, uint16 damagedPiece, CEntity*, CVector*, CVe
 			CParticle::AddParticle(PARTICLE_ENGINE_STEAM, smokePos, smokeDir);
 		if(speedSq < 0.25f && m_fHealth <= 390.0f){
 			smokeDir *= 1.25f;
-			CParticle::AddParticle(PARTICLE_ENGINE_SMOKE, smokePos, smokeDir);
+			ParticleEmitter().add(PARTICLE_ENGINE_SMOKE, smokePos, smokeDir);
 		}
 	}
 }

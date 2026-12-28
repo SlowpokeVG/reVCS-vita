@@ -9,6 +9,7 @@
 #include "replay.h"
 #include "replayclock.h"
 #include "../skel/skel.h"
+#include "../skel/phase.h"
 #include "../core/timer.h"
 #include "../skel/situation.h"
 #include "../extras/settings.h"
@@ -267,7 +268,7 @@ AddCity(gfx::Mesh *mesh, const gfx::Range &range, int32 look, const sCityStart &
 	sCityDraw d = { mesh, range, look, start.place, start.constants, { -1 } };
 	if(num && gNew->city[num - 1].mesh == mesh && gNew->city[num - 1].place == start.place)
 		d.at = gNew->city[num - 1].at;
-	else{
+	else if(CityBatching()){
 		const sPlace &place = gNew->places[start.place];
 		if(!CityFindPlace(&d.at, mesh, place.world, gNew->views[place.view].offset))
 			d.at.page = -1;
@@ -456,7 +457,8 @@ StartCity(sCityStart *start, const gfx::State &state, uint32 stages, const gfx::
 	if(!gRecording || gThing || !gfx::IsSimple() || (start->base = gfx::FindBase(state, stages, constants)) < 0)
 		return false;
 	SetCityPlace(start, state, constants);
-	gRun.any = true;
+	// Without pages, keep the ordinary per-model DRAW_CITY path, not DRAW_KEPT.
+	gRun.any = CityBatching();
 	gRun.start = *start;
 	return true;
 }
@@ -1066,6 +1068,7 @@ IsOutside(const sEdges &e, const float *centre, const float *half)
 static void
 GetBoxes()	// once for all pictures of the tick
 {
+	REVCS_PHASE(CityJoin);
 	const bool pages = CityNumPages() != 0;
 	for(uint32 i = 0; i < gNew->city.size(); i++){
 		sCityDraw &d = gNew->city[i];
@@ -1169,6 +1172,7 @@ static uint16 *AddIndices(uint16 *to, const uint16 *from, uint32 num, uint32 bas
 static void
 JoinCity()
 {
+	REVCS_PHASE(CityJoin);
 	gCommands.clear(); gJoined.clear(); gItems.clear(); gSameView.clear();
 	if(CityNumPages() == 0){
 		gCommands = gNew->commands;
@@ -1279,6 +1283,8 @@ AddIndices(uint16 *to, const uint16 *from, uint32 num, uint32 base)	// four at a
 static void
 Replay(float a)
 {
+	REVCS_PHASE(ReplayDraw);
+	REVCS_TIME(Replay);
 	cVuMatrix toScreen;
 	float limit = 0.0f, factor = 1.0f;
 	MixViews(a);
@@ -1396,6 +1402,9 @@ Report(double game, double draw, double show, uint32 pictures, double gameWork, 
 	}
 	pipelines = pipelines1;
 	gSpriteLayers = 0.0f;
+#ifdef REVCS_TRACE
+	revcs::trace::resetStops();
+#endif
 	memset(&gStops, 0, sizeof(gStops));
 	drawsBefore = gfx::gCounters.draws; copiesBefore = gfx::gCounters.copies; marksBefore = gfx::gCounters.marks;
 	const double now = (double)WindowClock(), second = 1000.0 * (double)CYCLES_PER_MS;
@@ -1420,6 +1429,7 @@ Report(double game, double draw, double show, uint32 pictures, double gameWork, 
 static void
 WaitForWantedRate(double *now)
 {
+	REVCS_PHASE(Limiter);
 	static double due;
 	const int rate = GetSetting(SETTING_FRAMERATE);
 	const float screen = gfx::GetScreenRate();
@@ -1438,16 +1448,23 @@ WaitForWantedRate(double *now)
 bool
 ReplayTick()
 {
+	REVCS_PHASE(ReplayLink);
 	extern double gCityMark[3];
 	gCityMark[0] = ThreadTime();
 	if(!gRecording || gNew->camera < 0){
 		gReplayClock.Stop();
 		return false;
 	}
-	Link();
-	GetBoxes();
-	JoinCity();
-	PrepareNextSector();
+	{
+		REVCS_TIME(Link);
+		Link();
+		GetBoxes();
+		JoinCity();
+	}
+	{
+		REVCS_PHASE(Streaming);
+		PrepareNextSector();
+	}
 	gCityMark[1] = ThreadTime();
 	if(!gRealTime){
 		do
@@ -1481,6 +1498,7 @@ ReplayTick()
 		pictures++;
 		const uint64 sleep = gReplayClock.SleepCycles(now);
 		if(sleep){
+			REVCS_PHASE(Limiter);
 			WindowSleep(sleep);
 			now = (double)WindowClock();
 		}

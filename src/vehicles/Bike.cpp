@@ -27,6 +27,7 @@
 #include "rubbish.h"
 #include "weapon.h"
 #include "particle.h"
+#include "particle_rate.h"
 #include "clock.h"
 #include "coronas.h"
 #include "pointlights.h"
@@ -1549,15 +1550,15 @@ CBike::ProcessControl()
 		}
 
 		damagePos = GetMatrix()*damagePos;
-		CParticle::AddParticle(PARTICLE_CARFLAME, damagePos, fireDir,
+		ParticleEmitter().add(PARTICLE_CARFLAME, damagePos, fireDir,
 			nil, 0.9f);
 
-		CParticle::AddParticle(PARTICLE_ENGINE_SMOKE2, damagePos, CVector(0.0f, 0.0f, 0.0f), nil, 0.5f);
+		ParticleEmitter().add(PARTICLE_ENGINE_SMOKE2, damagePos, CVector(0.0f, 0.0f, 0.0f), nil, 0.5f);
 
 		damagePos.x += CGeneral::GetRandomNumberInRange(-0.5625f, 0.5625f);
 		damagePos.y += CGeneral::GetRandomNumberInRange(-0.5625f, 0.5625f);
 		damagePos.z += CGeneral::GetRandomNumberInRange(0.5625f, 2.25f);
-		CParticle::AddParticle(PARTICLE_CARFLAME_SMOKE, damagePos, CVector(0.0f, 0.0f, 0.0f));
+		ParticleEmitter().add(PARTICLE_CARFLAME_SMOKE, damagePos, CVector(0.0f, 0.0f, 0.0f));
 
 		// Blow up car after 5 seconds
 		m_fFireBlowUpTimer += CTimer::GetTimeStepInMilliseconds();
@@ -1714,7 +1715,7 @@ CBike::PreRender()
 			if(m_aSuspensionSpringRatioPrev[BIKESUSP_R1] < 1.0f)
 				groundPos = (groundPos + m_aWheelColPoints[BIKESUSP_R1].GetPoint())/2.0f;
 			groundPos += leanOffset*GetRight();
-			CParticle::AddParticle(PARTICLE_RUBBER_SMOKE,
+			ParticleEmitter().add(PARTICLE_RUBBER_SMOKE,
 				groundPos + CVector(0.0f, 0.0f, 0.25f), CVector(0.0f, 0.0f, 0.0f),
 				nil, smokeSize);
 
@@ -1724,10 +1725,10 @@ CBike::PreRender()
 			if(m_aWheelState[BIKEWHEEL_REAR] == WHEEL_STATE_SPINNING &&
 			   (CSurfaceTable::GetAdhesionGroup(m_aWheelColPoints[BIKESUSP_R2].GetSurfaceB()) == ADHESIVE_HARD ||
 			    CSurfaceTable::GetAdhesionGroup(m_aWheelColPoints[BIKESUSP_R2].GetSurfaceB()) == ADHESIVE_ROAD)){
-				CParticle::AddParticle(PARTICLE_BURNINGRUBBER_SMOKE,
+				ParticleEmitter().add(PARTICLE_BURNINGRUBBER_SMOKE,
 					groundPos + CVector(0.0f, 0.0f, 0.25f),
 					CVector(0.0f, 0.0f, 0.0f));
-				CParticle::AddParticle(PARTICLE_BURNINGRUBBER_SMOKE,
+				ParticleEmitter().add(PARTICLE_BURNINGRUBBER_SMOKE,
 					groundPos + CVector(0.0f, 0.0f, 0.25f),
 					CVector(0.0f, 0.0f, 0.05f));
 			}
@@ -2171,9 +2172,9 @@ CBike::PreRender()
 				float gas = m_fGasPedal;
 				float fumes = (gas + 1.1f)*CGeneral::GetRandomNumberInRange(1.0f, 3.0f);
 				if(fumes > fumesLimit){
-					CParticle::AddParticle(PARTICLE_EXHAUST_FUMES, pos1, dir);
+					ParticleEmitter().add(PARTICLE_EXHAUST_FUMES, pos1, dir);
 					if(dblExhaust)
-						CParticle::AddParticle(PARTICLE_EXHAUST_FUMES, pos2, dir);
+						ParticleEmitter().add(PARTICLE_EXHAUST_FUMES, pos2, dir);
 				}
 			}
 		}
@@ -2548,7 +2549,7 @@ CBike::AddWheelDirtAndWater(CColPoint &colpoint, uint32 belowEffectSpeed)
 			float maxSize = fMaxWheelDirtSize;
 			float size = CGeneral::GetRandomNumberInRange(minSize, maxSize);
 			dir.z = CGeneral::GetRandomNumberInRange(0.03f, 0.04f);
-			CParticle::AddParticle(PARTICLE_WHEEL_DIRT, pos, dir, 0, size, colour);
+			ParticleEmitter().add(PARTICLE_WHEEL_DIRT, pos, dir, 0, size, colour);
 		}
 		return 0;
 	}
@@ -2563,7 +2564,7 @@ CBike::AddWheelDirtAndWater(CColPoint &colpoint, uint32 belowEffectSpeed)
 			float maxSize = fMaxWheelDirtSize;
 			float size = CGeneral::GetRandomNumberInRange(minSize, maxSize);
 			dir.z = CGeneral::GetRandomNumberInRange(0.03f, 0.04f);
-			CParticle::AddParticle(PARTICLE_WHEEL_DIRT, pos, dir, 0, size, colour);
+			ParticleEmitter().add(PARTICLE_WHEEL_DIRT, pos, dir, 0, size, colour);
 		}
 		return 1;
 	}
@@ -2577,7 +2578,7 @@ CBike::AddWheelDirtAndWater(CColPoint &colpoint, uint32 belowEffectSpeed)
 			float minSize = fMinWheelDirtSize;
 			float size = CGeneral::GetRandomNumberInRange(minSize, minSize);
 			dir.z = CGeneral::GetRandomNumberInRange(0.03f, 0.04f);
-			CParticle::AddParticle(PARTICLE_WHEEL_DIRT, pos, dir, 0, size, colour);
+			ParticleEmitter().add(PARTICLE_WHEEL_DIRT, pos, dir, 0, size, colour);
 		}
 		return 0;
 	}
@@ -2593,7 +2594,7 @@ CBike::AddWheelDirtAndWater(CColPoint &colpoint, uint32 belowEffectSpeed)
 		for(int32 i = 0; i < 1; i++){
 			float size = 0.8f*GetMoveSpeed().Magnitude();
 			dir.z = CGeneral::GetRandomNumberInRange(0.02f, 0.055f);
-			CParticle::AddParticle(PARTICLE_SAND, pos, dir, 0, size, colour);
+			ParticleEmitter().add(PARTICLE_SAND, pos, dir, 0, size, colour);
 		}
 		return 0;
 	}

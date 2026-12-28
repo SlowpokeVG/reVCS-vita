@@ -6,5 +6,5 @@ cd "$root"
 bash vita/toolchain/bootstrap.sh
 source "${VITA_DEPS_DIR:-$root/.vita-deps}/env.sh"
 version=$(cat vita/VERSION)
-[[ "$version" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] || { echo 'Invalid vita/VERSION' >&2; exit 1; }
+[[ "$version" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?-trace$ ]] || { echo 'Invalid vita/VERSION' >&2; exit 1; }
 python3 -u vita/build.py "$root" "$root/build-vita" "$version"

@@ -1,6 +1,7 @@
 // CHeli. In VCS made from CAutomobile, so that helicopters can be flown; the three fixed helicopters of LCS (random, script, Catalina) are gone,
 // police helicopters are ordinary vehicles with a driver that CCarCtrl steers. Written from the machine code (0x2E62E8 to 0x2EBA08); the text of LCS is in ref/lcs
 #include "vehicle.h"
+#include "../core/fps_experiments.h"
 #include "heli.h"
 #include "handling.h"
 #include "ped.h"
@@ -842,7 +843,7 @@ CHeli::SendDownSwat()
 		return false;
 	if(!CStreaming::HasModelLoaded(MI_SWAT))
 		return false;
-	if(CGeneral::GetRandomNumber() & 0x7F)
+	if(!FrameTrials::masked(CGeneral::GetRandomNumber(), 128))
 		return false;
 	if((GetPosition() - targetPos).Magnitude() > 50.0f)
 		return false;

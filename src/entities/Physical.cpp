@@ -1,4 +1,5 @@
 #include "netmessages.h"
+#include "../core/fps_experiments.h"
 #include "effects.h"
 #include "particle.h"
 #include "stats.h"
@@ -973,6 +974,7 @@ bool CPhysical::ApplyCollision(CPhysical *B, CColPoint &colpoint, float &impulse
 				A->ApplyMoveForce(forceA);
 			}
 			if(!B->bInfiniteMass && !ispedcontactB){
+				if(pedA && B->IsVehicle()) FrameTrials::pedPush(forceB);
 				B->ApplyMoveForce(forceB);
 				B->ApplyTurnForce(forceB, pointposB);
 			}
@@ -1003,6 +1005,7 @@ bool CPhysical::ApplyCollision(CPhysical *B, CColPoint &colpoint, float &impulse
 			if(!A->bInfiniteMass && !ispedcontactA){
 				if(forceA.z < 0.0f)
 					forceA.z = 0.0f;
+				if(pedB && A->IsVehicle()) FrameTrials::pedPush(forceA);
 				A->ApplyMoveForce(forceA);
 				A->ApplyTurnForce(forceA, pointposA);
 			}

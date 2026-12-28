@@ -2,6 +2,7 @@
 // The waiting is that of the original, because the time of the game depends on it: 30 pictures a second at most
 #include "draw.h"
 #include "replay.h"
+#include "../skel/phase.h"
 #include "../core/timer.h"
 
 void WaitForVBlank();
@@ -60,6 +61,7 @@ sDisplayList::EndFrame()
 	FlushState();
 	const bool shown = ReplayTick();	// that takes its time itself
 	if(!shown){
+		REVCS_PHASE(Limiter);
 		// A slow frame may have crossed both blanks already. Poll the real
 		// clock before deciding whether we still need to wait for one.
 		if(CTimer::IsFrameRateFixEnabled())

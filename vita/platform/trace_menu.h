@@ -1,0 +1,20 @@
+#pragma once
+
+namespace revcs::trace {
+
+struct Options {
+	bool direct = true, timing = true, city = true, overlay = true, sample = true;
+	bool lazyBones = false, animCache = false, randomRate = false, particleRate = false, pedPush = false, aiTicks = false;
+	bool softAlpha = false, trimSprites = false, scale75 = false, drawTimers = false;
+	bool audioFlex = false, traceFlex = false, syncDisc = false, audioOne = false;
+	bool scriptArgs = false;
+};
+
+// Call after reading env.txt, before starting the game, vitaGL or worker threads.
+void launchMenu(Options &options);
+
+// Stable ASCII key:value pairs for the text log and trace header.
+// As for snprintf, the length excludes the NUL even when truncated.
+int describeOptions(char *out, unsigned capacity, const Options &options);
+
+}

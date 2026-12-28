@@ -27,6 +27,8 @@
 #include "gl3_vita.h"
 #include "paths.h"
 #include "fps_overlay.h"
+#include "trace_vita.h"
+#include <psp2/display.h>
 
 namespace rw {
 namespace gl3 {
@@ -118,6 +120,7 @@ Shader *
 Shader::create(const char **vsrc, const char **fsrc)
 {
 	const SceUInt64 from = sceKernelGetProcessTimeWide();
+	REVCS_PHASE(Shader);
 	const std::string v = Join(vsrc), f = Join(fsrc);
 	const GLuint vs = Compile(GL_VERTEX_SHADER, v);
 	const GLuint fs = vs ? Compile(GL_FRAGMENT_SHADER, f) : 0;
@@ -297,6 +300,7 @@ rasterLock(Raster *raster, int32 level, int32 mode)
 void
 rasterUnlock(Raster *raster, int32 level)
 {
+	REVCS_PHASE(Texture);
 	Gl3Raster *n = GETGL3RASTEREXT(raster);
 	if(raster->privateFlags & Raster::LOCKWRITE && level == 0 && n->texid && raster->pixels){	// the smaller levels: made by vitaGL out of this one
 		BindForChange(n->texid);
@@ -584,14 +588,19 @@ DirectLayout(VkGeoBuffers *layout)
 static void
 DrawMesh(InstanceDataHeader *header, GLuint ibo, GLenum mode, uint32 offset, uint32 count)
 {
+	REVCS_PHASE(Submit);
+	const bool measure = revcs::trace::enabled(revcs::trace::DrawTimers);
+	const auto from = measure ? sceKernelGetProcessTimeWide() : 0;
 	if(!count || !Ready()) return;
-	if(mode == GL_TRIANGLES && header->vbo && ibo && !(offset & 1) && DirectLayout(header->vk)){
+	const bool direct = mode == GL_TRIANGLES && header->vbo && ibo && !(offset & 1) && DirectLayout(header->vk);
+	if(!direct) BindMesh(header, ibo);
+	const auto submit = measure ? sceKernelGetProcessTimeWide() : 0;
+	if(direct){
 		vglDirectDrawU16(header->vbo, ibo, offset / 2, count);
 		gVita.direct++;
-	}else{
-		BindMesh(header, ibo);
+	}else
 		glDrawElements(mode, count, GL_UNSIGNED_SHORT, (const void*)(uintptr)offset);
-	}
+	if(measure) revcs::trace::drawCost(submit - from, sceKernelGetProcessTimeWide() - submit, direct);
 	gVita.indices += count;
 }
 
@@ -614,6 +623,7 @@ im2DRenderIndexedPrimitiveCustom(PrimitiveType type, AttribDesc *attribs, int32 
 {
 	static const GLenum modes[] = { GL_TRIANGLES, GL_LINES, GL_LINE_STRIP, GL_TRIANGLES, GL_TRIANGLE_STRIP, GL_TRIANGLE_FAN };	// PRIMTYPE...
 	if(im2dOverrideShader == nil || numIndices <= 0) return;
+	REVCS_PHASE(Submit);
 	im2dOverrideShader->use();
 	if(!Ready()) return;
 	glBindBuffer(GL_ARRAY_BUFFER, 0);
@@ -652,8 +662,9 @@ VitaDrawFPS(Shader *copyShader)
 	}
 
 	static fps::Counter counter;
-	char text[12];
-	const int length = snprintf(text, sizeof(text), " FPS %u ", counter.present(sceKernelGetProcessTimeWide()));
+	char text[72];
+	const auto now = sceKernelGetProcessTimeWide();
+	const int length = revcs::trace::overlay(text, sizeof(text), counter.present(now), now);
 	if(length <= 0 || length >= (int)sizeof(text)) return;
 	fps::Vertex vertices[4 * sizeof(text)];
 	uint16 indices[6 * sizeof(text)];
@@ -772,9 +783,12 @@ ShowRaster(Raster *, uint32 flags)
 	const int vsync = (flags & Raster::FLIPWAITVSYNCH) != 0;
 	if(last != vsync) vglWaitVblankStart((last = vsync) ? GL_TRUE : GL_FALSE);
 	const SceUInt64 from = sceKernelGetProcessTimeWide();
+	REVCS_PHASE(Swap);
 	vglSwapBuffers(GL_FALSE);
-	gVita.swapMs += Ms(from);
+	const auto end = sceKernelGetProcessTimeWide();
+	gVita.swapMs += (end - from) / 1000.0f;
 	gVita.pictures++;
+	revcs::trace::presented(end, end - from, sceDisplayGetVcount());
 	if(gVita.pictures == 1) fprintf(stderr, "vita: first buffer swap complete\n");
 }
 

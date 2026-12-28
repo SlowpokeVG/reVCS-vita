@@ -1,5 +1,6 @@
 // CRoadBlocks (0x3506f0-0x352158)
 #include "types.h"
+#include "../skel/scan_ticks.h"
 #include "roadblocks.h"
 #include "ped.h"
 #include "carctrl.h"
@@ -70,43 +71,45 @@ void CRoadBlocks::GenerateRoadBlocks()
 {
 	CMatrix tmp1, tmp2;	// unused
 
-	int32 frame = CTimer::GetFrameCounter() & 0xF;
-	CVector unused1, unused2;
-	CVector pos;
-	CVector2D dist;
-	CVector unusedPos;	// only assigned
-	CVector playerPos = FindPlayerCoors();
-	unusedPos = playerPos;
-	CVehicle *pPlayerVehicle = FindPlayerVehicle();
-	int32 first = frame * NUMROADBLOCKS;
-	int32 end = (frame + 1) * NUMROADBLOCKS;
-	first /= 16;
-	end /= 16;
-	int32 last = NumRoadBlocks < end ? NumRoadBlocks : end;
-	for(int32 nRoadblockNode = first; nRoadblockNode < last; nRoadblockNode++){
-		int32 node = RoadBlockNodes[nRoadblockNode];
-		CPathNode *pNode = &gpThePaths->m_pathNodes[node];
-		pos.x = pNode->GetX();
-		pos.y = pNode->GetY();
-		dist = CVector2D(pos.x - playerPos.x, pos.y - playerPos.y);
-		if(dist.MagnitudeSqr() < SQR(ROADBLOCKDIST)){
-			if(!InOrOut[nRoadblockNode]){
-				InOrOut[nRoadblockNode] = true;
-				if(pPlayerVehicle && (CGeneral::GetRandomNumber() & 100) < CWorld::Players[CWorld::PlayerInFocus].m_pPed->m_Wanted.m_RoadblockDensity)
-					CreateRoadBlockAtNode(node);
-			}
-		}else
-			InOrOut[nRoadblockNode] = false;
-	}
+	for(ScanTicks scan; scan.any(); scan.next()){
+		int32 frame = scan.current() & 0xF;
+		CVector unused1, unused2;
+		CVector pos;
+		CVector2D dist;
+		CVector unusedPos;	// only assigned
+		CVector playerPos = FindPlayerCoors();
+		unusedPos = playerPos;
+		CVehicle *pPlayerVehicle = FindPlayerVehicle();
+		int32 first = frame * NUMROADBLOCKS;
+		int32 end = (frame + 1) * NUMROADBLOCKS;
+		first /= 16;
+		end /= 16;
+		int32 last = NumRoadBlocks < end ? NumRoadBlocks : end;
+		for(int32 nRoadblockNode = first; nRoadblockNode < last; nRoadblockNode++){
+			int32 node = RoadBlockNodes[nRoadblockNode];
+			CPathNode *pNode = &gpThePaths->m_pathNodes[node];
+			pos.x = pNode->GetX();
+			pos.y = pNode->GetY();
+			dist = CVector2D(pos.x - playerPos.x, pos.y - playerPos.y);
+			if(dist.MagnitudeSqr() < SQR(ROADBLOCKDIST)){
+				if(!InOrOut[nRoadblockNode]){
+					InOrOut[nRoadblockNode] = true;
+					if(pPlayerVehicle && (CGeneral::GetRandomNumber() & 100) < CWorld::Players[CWorld::PlayerInFocus].m_pPed->m_Wanted.m_RoadblockDensity)
+						CreateRoadBlockAtNode(node);
+				}
+			}else
+				InOrOut[nRoadblockNode] = false;
+		}
 
-	int32 i = CTimer::GetFrameCounter() & 0xF;
-	if(aScriptRoadBlocks[i].m_bInUse){
-		CVector mid;
-		mid = (aScriptRoadBlocks[i].m_vInf + aScriptRoadBlocks[i].m_vSup) * 0.5f;
-		float distSqr = (mid - FindPlayerCoors()).MagnitudeSqr();
-		if(distSqr < SQR(170.0f)){
-			CreateRoadBlockBetween2Points(aScriptRoadBlocks[i].m_vInf, aScriptRoadBlocks[i].m_vSup);
-			aScriptRoadBlocks[i].m_bInUse = false;
+		int32 i = frame;
+		if(aScriptRoadBlocks[i].m_bInUse){
+			CVector mid;
+			mid = (aScriptRoadBlocks[i].m_vInf + aScriptRoadBlocks[i].m_vSup) * 0.5f;
+			float distSqr = (mid - FindPlayerCoors()).MagnitudeSqr();
+			if(distSqr < SQR(170.0f)){
+				CreateRoadBlockBetween2Points(aScriptRoadBlocks[i].m_vInf, aScriptRoadBlocks[i].m_vSup);
+				aScriptRoadBlocks[i].m_bInUse = false;
+			}
 		}
 	}
 }

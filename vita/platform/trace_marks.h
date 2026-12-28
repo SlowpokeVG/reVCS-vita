@@ -1,0 +1,58 @@
+// Included from both GNU C++98 game code and the C++17 platform. The game
+// thread owns the phase, the trace worker only reads it. No clock per scope.
+#pragma once
+#define REVCS_PHASES(X) \
+ X(Other) X(Game) X(Input) X(Scripts) X(Streaming) X(Population) X(Effects) \
+ X(World) X(Animation) X(Peds) X(Vehicles) X(Physics) X(Collision) X(Raycast) \
+ X(Camera) X(Audio) X(BuildScene) X(Visibility) X(City) X(Entities) X(Water) \
+ X(Hud) X(ReplayLink) X(CityJoin) X(ReplayDraw) X(Present) X(Limiter) \
+ X(Swap) X(DiscWait) X(SoundRPC) X(Texture) X(Shader) X(Submit) X(Sleep)
+
+// All experiments are selected once before GameMain and remain immutable.
+// The counters are owned by the game thread and published at the next swap.
+#define REVCS_EXPERIMENTS(X) \
+ X(LazyBones, lazyBones) X(AnimCache, animCache) X(RandomRate, randomRate) \
+ X(ParticleRate, particleRate) X(PedPush, pedPush) X(AiTicks, aiTicks) X(SoftAlpha, softAlpha) \
+ X(TrimSprites, trimSprites) X(Scale75, scale75) X(DrawTimers, drawTimers) \
+ X(AudioFlex, audioFlex) X(TraceFlex, traceFlex) X(SyncDisc, syncDisc) X(AudioOne, audioOne) \
+ X(ScriptArgs, scriptArgs)
+
+namespace revcs { namespace trace {
+#define REVCS_OPTION(id, field) id,
+enum Experiment { REVCS_EXPERIMENTS(REVCS_OPTION) ExperimentCount };
+#undef REVCS_OPTION
+extern bool experiments[ExperimentCount];
+extern unsigned hits[ExperimentCount];
+inline bool enabled(Experiment id) { return experiments[id]; }
+inline void hit(Experiment id) { ++hits[id]; }
+#define REVCS_ENUM(name) name,
+enum Phase { REVCS_PHASES(REVCS_ENUM) PhaseCount };
+#undef REVCS_ENUM
+extern unsigned current;
+inline unsigned phase() { return __atomic_load_n(&current, __ATOMIC_RELAXED); }
+inline void setPhase(unsigned id) { __atomic_store_n(&current, id, __ATOMIC_RELAXED); }
+struct Scope {
+	unsigned previous;
+	explicit Scope(Phase id) : previous(phase()) { setPhase(id); }
+	~Scope() { setPhase(previous); }
+};
+enum Stage { TimeGame, TimeScene, TimeEffects, TimeLink, TimeReplay, StageCount };
+struct StageTimer {
+	Stage stage;
+	unsigned long long start;
+	StageTimer(Stage which);
+	~StageTimer();
+};
+void tick();
+struct Stops {
+	unsigned reads, disc, sound, models, textures;
+};
+Stops readStops();
+void resetStops();
+} }
+
+#define REVCS_JOIN_I(x,y) x##y
+#define REVCS_JOIN(x,y) REVCS_JOIN_I(x,y)
+#define REVCS_PHASE(name) ::revcs::trace::Scope REVCS_JOIN(tracePhase_,__LINE__)(::revcs::trace::name)
+#define REVCS_PHASE_SET(name) ::revcs::trace::setPhase(::revcs::trace::name)
+#define REVCS_TIME(name) ::revcs::trace::StageTimer REVCS_JOIN(traceTime_,__LINE__)(::revcs::trace::Time##name)

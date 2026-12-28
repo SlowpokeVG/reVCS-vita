@@ -1,6 +1,7 @@
 // CParticle (0x1cc6a8-0x1d0368) and CParticle::HandleShootableBirdsStuff (0x2a7518)
 #include "types.h"
 #include "particle.h"
+#include "particle_rate.h"
 #include "coronas.h"
 #include "particleobject.h"
 #include "camera.h"
@@ -871,7 +872,7 @@ void CParticle::Update()
 			|| CClock::ms_nGameClockMinutes == 30
 			|| CClock::ms_nGameClockMinutes == 45 ) )
 	{
-		AddParticle(PARTICLE_CAR_SPLASH,
+		ParticleEmitter().add(PARTICLE_CAR_SPLASH,
 					CVector(557.029f, -4.0f, 151.464f),
 					CVector(0.0f, 0.0f, 2.5f),
 					NULL,

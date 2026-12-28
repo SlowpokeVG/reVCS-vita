@@ -12,12 +12,20 @@
 #include <time.h>
 #include "winfiles.h"
 #include "skel.h"
+#include "phase.h"
 #ifdef __vita__
 #include <errno.h>
 #include "disc_cache.h"
 #endif
 
 sStops gStops;
+#ifdef REVCS_TRACE
+revcs::trace::Stops revcs::trace::readStops()
+{
+	return {gStops.numReads, (unsigned)gStops.disc, (unsigned)gStops.sound,
+		(unsigned)gStops.models, (unsigned)gStops.textures};
+}
+#endif
 uint64 StopClock() { timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint64)t.tv_sec * 1000000 + t.tv_nsec / 1000; }
 
 enum { SECTOR = 2048, MAX_FILES = 512, MAX_CHANNELS = 16 };
@@ -291,6 +299,9 @@ UseReader()
 	if(state < 0){
 		const char *slow = getenv(GAME_ENV "DISCSLOW");
 		state = gRealTime;
+#ifdef REVCS_TRACE
+		if(revcs::trace::enabled(revcs::trace::SyncDisc)) state = 0;
+#endif
 		gSlow = slow ? atoi(slow) : 0;
 #ifdef __vita__
 		if(state){
@@ -465,6 +476,10 @@ DiscUpdate()
 			CheckMemory(r);
 			const uint64 from = StopClock();
 			if(gSlow > 0 && gRealTime) usleep(gSlow * 1000);
+			REVCS_PHASE(DiscWait);
+#ifdef REVCS_TRACE
+			if(revcs::trace::enabled(revcs::trace::SyncDisc)) revcs::trace::hit(revcs::trace::SyncDisc);
+#endif
 			ReadSectors(r.sector, r.buffer, Bytes(r));
 			gStops.disc += StopClock() - from;
 		}
@@ -508,6 +523,7 @@ DiscRpc(uint32 function, const void *send, void *receive)
 		const uint64 from = StopClock();
 		const bool wait = UseReader() && gChannels[r->channel].busy;
 		while(gChannels[r->channel].busy){
+			REVCS_PHASE(DiscWait);
 			if(wait) ReaderDone(2000);
 			PlatformAdvance(gEnd > gNow ? gEnd - gNow : 1);
 		}

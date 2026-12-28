@@ -12,6 +12,7 @@
 #include "coronas.h"
 #include "render.h"
 #include "display.h"
+#include "../skel/phase.h"
 
 extern bool4 gbLighting;
 inline void SetLighting(bool on) { gbLighting = on; }
@@ -84,6 +85,7 @@ CMattRenderer::RenderBoatMasks()
 void
 CMattRenderer::RenderWater()
 {
+	REVCS_PHASE(Water);
 	if(TheCamera.GetScreenFadeStatus() == FADE_NONE)
 		return;
 	if(TheCamera.GetScreenFadeStatus() == FADE_IN && TheCamera.m_fFLOATingFade > 240.0f)
@@ -107,6 +109,7 @@ CMattRenderer::RenderWater()
 void
 CMattRenderer::Render()
 {
+	REVCS_PHASE(Visibility);
 	CWorld::AdvanceCurrentScanCode();
 	m_numFrames++;
 	ResetRenderStates();
@@ -114,12 +117,16 @@ CMattRenderer::Render()
 	cWorldStream::Instance()->SetViewMatrix();
 	cWorldStream::Instance()->ClearForFrame();
 	CRenderer::ConstructRenderList();
+	REVCS_PHASE_SET(City);
 	cWorldStream::Instance()->Render(0);
+	REVCS_PHASE_SET(Entities);
 	ResetRenderStates();
 	SetLighting(true);
 	CRenderer::PreRender();
 	CCoronas::RenderReflections();
+	REVCS_PHASE_SET(City);
 	cWorldStream::Instance()->Render(1);
+	REVCS_PHASE_SET(Entities);
 	CRenderer::RenderRoads();
 	CRenderer::RenderEverythingBarRoads();
 	CRenderer::RenderFadingInEntities();

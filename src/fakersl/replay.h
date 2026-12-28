@@ -24,6 +24,17 @@ void NextPicture();
 void PrepareNextSector();		// WorldModels.cpp
 
 // CityPages.cpp: the models of the city at their places, all in one system of coordinates
+#ifdef REVCS_TRACE
+#include <stdlib.h>
+inline bool CityBatching()
+{
+	// Immutable for the whole run. Never change the interpretation of a recorded draw.
+	static const bool enabled = !getenv(GAME_ENV "TRACE_CITY") || getenv(GAME_ENV "TRACE_CITY")[0] != '0';
+	return enabled;
+}
+#else
+inline bool CityBatching() { return true; }
+#endif
 struct sCityPlace { int32 page; uint32 first; const uint16 *indices; uint32 *tick, slot, version; };	// page -1: not there. first: is added to the indices of the mesh. tick: when it was drawn last. slot, version: for CityIsThere
 void CityStartTick();
 bool CityFindPlace(sCityPlace *out, gfx::Mesh *mesh, const cVuMatrix &world, const CVuVector &offset);

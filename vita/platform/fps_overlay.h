@@ -23,8 +23,8 @@ public:
 };
 
 // Same 2x, white-on-black cells as the main Vita overlay. Only store one row.
-inline constexpr char characters[] = " FPS0123456789";
-constexpr int width = 128, height = 16, cellWidth = 6, cellHeight = 9, scale = 2;
+inline constexpr char characters[] = " FPS0123456789TDWM.EROK";
+constexpr int width = 256, height = 16, cellWidth = 6, cellHeight = 9, scale = 2;
 
 inline void makeAtlas(std::uint32_t *pixels)
 {

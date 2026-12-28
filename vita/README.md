@@ -1,4 +1,4 @@
-# reVCS on the PS Vita (development build 0.10)
+# reVCS on the PS Vita (0.10-trace)
 
 Vita port of [Polarrrris/reVCS](https://github.com/Polarrrris/reVCS), based on the
 American PS2 release SLUS-21590. The Vita changes are applied directly to this
@@ -17,15 +17,14 @@ Original author credits and licensing notices remain in the [root README](../REA
 | `build.py` | ARM compilation, PS2 float transformations and VPK packaging |
 | `tests/` | Host checks and executable ARM regressions |
 | `VERSION`, `APP_VERSION` | Release version and Vita package upgrade version |
-| `RELEASE_NOTES.md` | Notes used by GitHub Releases |
+| `trace_report.py` | Offline analysis and comparisons of trace runs |
 
-## Development build 0.10
+## Diagnostic build 0.10-trace
 
 [Optimization notes](OPTIMIZATION.md) cover the changes adapted from the PSP
 port, the timing model, reproducible tests and console comparison procedure.
-Direct mesh submission and frame timing corrections default to on. Use
-`VCS_GL_DIRECT=0` or `VCS_FPS_FIX=0` in `ux0:data/reVCS/env.txt` to isolate
-them. The FPS overlay has a separate switch.
+See [TRACE.md](TRACE.md) for the launcher, experimental paths, log folders and
+report. Saved menu choices take precedence over env.txt for the core options.
 
 ## Build and check
 
@@ -51,42 +50,25 @@ revision of this repository's `prebuilt/vita-gcc15.2` branch; see
 the dependency cache.
 
 The VPK and matching ELF are in `build-vita/`; `package.py` collects the VPK,
-ELF, linker map, dependency/commit manifest and SHA256SUMS into `dist/`.
+ELF, linker map, dependency/commit manifest and SHA256SUMS into `dist/trace/`.
 Always keep the exact ELF that belongs to a reported console crash.
 The checks execute host and ARM code using synthetic data; they do not emulate
 GPU rasterization or prove full console gameplay.
 
-## GitHub Actions and releases
+## GitHub Actions
 
-[The Vita VPK workflow](../.github/workflows/vita.yml) builds branch pushes and
-pull requests. It also accepts a manual build via **Actions → Vita VPK → Run
-workflow** once the workflow is present on the repository's default branch.
-Build artifacts are retained for 30 days. Only a version tag publishes a release:
-
-1. Update `vita/VERSION` and `vita/RELEASE_NOTES.md`. Increment `vita/APP_VERSION`
-   (Vita format `NN.NN`) so an installed package can be upgraded.
-2. Commit and push the changes. When ready to publish, create and push a
-   new tag matching `v` followed by the contents of `vita/VERSION`. Keep
-   existing release tags unchanged.
-3. The workflow requires the tag to match `vita/VERSION`, builds from scratch,
-   runs the host/ARM regressions, and publishes a prerelease containing VPK,
-   ELF, map, build manifest and checksums.
-
-The build has read-only repository access. The separate release job gets
-`contents: write` and uses GitHub's built-in token; no PAT or signing secret is
-needed. On a newly created fork, GitHub may require its owner to enable Actions
-before the first run. Publishing stops if a release with the same tag already
-exists, to avoid replacing previously downloaded binaries.
-The inherited Linux/Windows workflow is available manually and does not publish
-releases, so desktop packaging cannot compete with the Vita release for a tag.
+The [trace workflow](../.github/workflows/vita.yml) builds pushes to `trace`
+and accepts manual dispatch. It has read-only repository access and keeps the
+VPK, matching ELF, map, reader, guide and checksums as artifacts for 30 days.
+Releases belong to the ordinary branch.
 
 ## On the console
 
 - `ux0:data/reVCS/disc/`: all files of the American PS2 disc (the folder with `SYSTEM.CNF` and `MAIN.SCM` in it).
 - `libshacccg.suprx` has to be installed, as for the PSP port.
-- Logs: `ux0:data/reVCS/log.txt` and `errors.txt`. The first lines of `errors.txt` name the version; `rate:` and `work:` lines come every ten seconds.
+- Logs for each run go to `ux0:data/reVCS/logs/<run>/` (`log.txt`, `errors.txt`, `trace.bin`). The first lines of `errors.txt` name the version; `rate:` and `work:` lines come every ten seconds.
 - `ux0:data/reVCS/env.txt`: lines `VCS_NAME=value` for any switch of reVCS. `VCS_SCALE=0` / `1` / `2`: the picture at half, three quarters, full size.
-- FPS is on by default in the upper left. It counts pictures sent to the screen over the past second, including interpolation. Set `VCS_FPS=0` in `env.txt` to hide it. The existing rate log is independent.
+- FPS is on by default in the upper left. It counts pictures sent to the screen over the past second, including interpolation. Use Overlay in the startup menu to hide it. The existing rate log is independent.
 - L2 / R2: the upper left / right third of the screen; L3 / R3: the lower ones. SELECT + START for two seconds ends the program.
 
 ## State

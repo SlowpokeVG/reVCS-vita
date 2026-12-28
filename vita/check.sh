@@ -16,3 +16,9 @@ python3 vita/tests/render_direct_arm.py "$elf"
 python3 vita/tests/audio_arm.py "$elf"
 python3 vita/tests/game_cpu_arm.py "$elf"
 python3 vita/tests/events_arm.py "$elf"
+python3 vita/tests/trace_host.py
+python3 vita/tests/fps_experiments.py
+python3 vita/tests/animations_arm.py "$elf"
+python3 vita/tests/trace_report.py
+python3 vita/tests/trace_arm.py "$elf"
+python3 vita/tests/script_arm.py "$elf"

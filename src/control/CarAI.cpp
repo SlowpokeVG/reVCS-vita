@@ -1,5 +1,6 @@
 // CarAI.cpp: CCarAI. Functions in address order (0x29A1C0 ... 0x29CB64)
 #include "carai.h"
+#include "../skel/scan_ticks.h"
 #include "carctrl.h"
 #include "vehicle.h"
 #include "ped.h"
@@ -79,7 +80,7 @@ void CCarAI::UpdateCarAI(CVehicle *pVehicle)
 	case STATUS_PLAYER_DISABLED:
 		break;
 	case STATUS_SIMPLE:
-		if((pVehicle->m_randomSeed & 63) == (CTimer::GetFrameCounter() & 63)){
+		if(ScanTicks().matches(64, pVehicle->m_randomSeed & 63)){
 			CColPoint point;
 			CEntity *entity;
 			if(!CWorld::ProcessVerticalLine(pVehicle->GetPosition(), -2.0f, point, entity, true, false, false, false, true, false, nil))
@@ -208,7 +209,7 @@ void CCarAI::UpdateCarAI(CVehicle *pVehicle)
 					TellOccupantsToLeaveCar(pVehicle);
 					pVehicle->bParking = false;
 				}
-			}else if(distance > FindSwitchDistanceFarNormalVehicle(pVehicle) && !pVehicle->AutoPilot.GetIgnorePathfinding() && (CTimer::GetFrameCounter() & 7) == 0){
+			}else if(distance > FindSwitchDistanceFarNormalVehicle(pVehicle) && !pVehicle->AutoPilot.GetIgnorePathfinding() && ScanTicks().matches(8, 0)){
 				pVehicle->AutoPilot.SetTempAction(TEMPACT_NONE);
 				if(CCarCtrl::JoinCarWithRoadSystemGotoCoors(pVehicle, pVehicle->AutoPilot.GetDestinationCoors(), true))
 					pVehicle->AutoPilot.SetCarMission(MISSION_GOTOCOORDS_STRAIGHT);
@@ -227,7 +228,7 @@ void CCarAI::UpdateCarAI(CVehicle *pVehicle)
 					TellOccupantsToLeaveCar(pVehicle);
 					pVehicle->bParking = false;
 				}
-			}else if(distance > FindSwitchDistanceFarNormalVehicle(pVehicle) && !pVehicle->AutoPilot.GetIgnorePathfinding() && (CTimer::GetFrameCounter() & 7) == 0){
+			}else if(distance > FindSwitchDistanceFarNormalVehicle(pVehicle) && !pVehicle->AutoPilot.GetIgnorePathfinding() && ScanTicks().matches(8, 0)){
 				pVehicle->AutoPilot.SetTempAction(TEMPACT_NONE);
 				if(CCarCtrl::JoinCarWithRoadSystemGotoCoors(pVehicle, pVehicle->AutoPilot.GetDestinationCoors(), true))
 					pVehicle->AutoPilot.SetCarMission(MISSION_GOTO_COORDS_STRAIGHT_ACCURATE);

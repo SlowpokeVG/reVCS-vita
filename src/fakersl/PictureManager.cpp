@@ -6,6 +6,7 @@
 #include "../extras/settings.h"
 #include "gameside.h"
 #include "replay.h"
+#include "../skel/phase.h"
 
 enum { CLEAR_DEPTH = 1, CLEAR_COLOUR = 2 };
 enum { CAUSE_VBLANK = 2, CAUSE_VBLANK_END = 3 };
@@ -154,13 +155,21 @@ PictureSize(int32 scale, gfx::Word *width, gfx::Word *height, gfx::Word *shownWi
 	}
 	*shownWidth = w;
 	*shownHeight = h;
+#ifdef REVCS_TRACE
+	// Override the render target only. Keep saved graphics preferences intact.
+	if(revcs::trace::enabled(revcs::trace::Scale75)){
+		scale = SCALE_THREE_QUARTERS;
+		revcs::trace::hit(revcs::trace::Scale75);
+	}else
+#endif
+	if(SettingPs2(SETTING_PS2RESOLUTION)){
+		*width = FAKERSL_PICTURE_WIDTH;
+		*height = FAKERSL_PICTURE_HEIGHT;
+		return true;
+	}
 	switch(scale){
 	case SCALE_HALF: w = w / 2 & ~1; h = h / 2 & ~1; break;
 	case SCALE_THREE_QUARTERS: w = w * 3 / 4 & ~1; h = h * 3 / 4 & ~1; break;
-	}
-	if(SettingPs2(SETTING_PS2RESOLUTION)){
-		w = FAKERSL_PICTURE_WIDTH;
-		h = FAKERSL_PICTURE_HEIGHT;
 	}
 	*width = w;
 	*height = h;
@@ -204,6 +213,7 @@ FollowWindow()
 void
 ShowPicture(int32 part)
 {
+	REVCS_PHASE(Present);
 	gfx::Surface *drawn = GetPicture(gScreen.drawnPage), *shown = GetPicture(0);
 	if(gfx::ShowSurface(drawn, shown)) drawn = shown;
 	else CopyToShownPicture(drawn, shown);

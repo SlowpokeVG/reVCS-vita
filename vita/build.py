@@ -7,7 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 R, W, VERSION = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2]), sys.argv[3]
-EXTRA = sys.argv[4:]
+EXTRA = sys.argv[4:] + ['-DREVCS_TRACE', '-iquote', HERE + '/platform']
 SDK = os.environ['VITASDK']
 GL, ZLIB = os.environ['REVCS_VITAGL'], os.environ['REVCS_ZLIB']
 BIN = SDK + '/bin/arm-vita-eabi-'
@@ -65,7 +65,9 @@ for f in own: add(R + '/src/' + f, abi + new + exact + names + forced + librw + 
 sound = abi + ['-std=gnu++17', '-O3', '-DGAME_ENV="VCS_"', '-iquote', R + '/src/leeds', '-iquote', R + '/src/skel', '-iquote', R + '/src/skel/audio', '-I' + R + '/src/skel', '-DO_CLOEXEC=0', '-DLCS_PC', '-DGTA_VCS']
 for f in sorted(glob.glob(R + '/src/skel/audio/*.cpp')): add(f, sound)
 V = HERE + '/platform/'
-add(V + 'skel_vita.cpp', new + abi + ['-DREVCS_VITA_VERSION="%s"' % VERSION] + sound[len(abi):] + librw + vita + ['-iquote', R + '/src/rw'], 'vita_skel')
+revision = subprocess.check_output(['git', 'rev-parse', '--short=12', 'HEAD'], cwd=R, text=True).strip()
+for f in ('skel_vita', 'trace_menu', 'trace_vita'):
+	add(V + f + '.cpp', new + abi + ['-DREVCS_VITA_VERSION="%s"' % VERSION, '-DREVCS_REVISION="%s"' % revision] + sound[len(abi):] + librw + vita + ['-iquote', R + '/src/rw'], 'vita_' + f)
 for f in ('gl3_vita', 'shaders_vita'): add(V + f + '.cpp', new + abi + ['-O2'] + librw + vita + ['-iquote', R + '/src/rw', '-iquote', R + '/src/fakersl', '-DGAME_ENV="VCS_"'], 'vita_' + f)
 rw = R + '/vendor/librw/src/'
 for f in sorted(glob.glob(rw + '*.cpp') + glob.glob(rw + 'd3d/*.cpp') + glob.glob(rw + 'ps2/*.cpp') + [rw + 'gl/gl3.cpp', rw + 'gl/wdgl.cpp', rw + 'lodepng/lodepng.cpp']):
@@ -167,7 +169,7 @@ run('vita-make-fself', '-c', W + '/reVCS.velf', W + '/eboot.bin')
 app_version = open(HERE + '/APP_VERSION').read().strip()
 if not re.fullmatch(r'[0-9]{2}\.[0-9]{2}', app_version):
 	sys.exit('vita/APP_VERSION must have the Vita package format NN.NN')
-run('vita-mksfoex', '-s', 'TITLE_ID=REVCS0001', '-s', 'APP_VER=' + app_version, '-d', 'ATTRIBUTE2=12', 'reVCS ' + VERSION, W + '/param.sfo')
+run('vita-mksfoex', '-s', 'TITLE_ID=REVCS0002', '-s', 'APP_VER=' + app_version, '-d', 'ATTRIBUTE2=12', 'reVCS TRACE ' + VERSION, W + '/param.sfo')
 art = HERE + '/sce_sys/'
 vpk = W + '/reVCS-vita-%s.vpk' % VERSION
 if os.path.exists(vpk): os.remove(vpk)

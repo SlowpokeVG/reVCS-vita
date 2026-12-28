@@ -1,10 +1,14 @@
-# reVCS-vita
+# reVCS-vita TRACE
+
+This branch builds a separate diagnostic app, `REVCS0002`. Use
+[the capture guide](vita/TRACE.md) for the startup menu, touch marks,
+test routes and the PC report. The regular port stays on [main](https://github.com/SlowpokeVG/reVCS-vita/tree/main).
 
 Experimental PlayStation Vita port of [Polarrrris/reVCS](https://github.com/Polarrrris/reVCS),
 using the PS2 game data (SLUS-21590). Vita port changes are in `src/` and `vita/`.
 FPS is enabled by default.
 
-- [Vita setup, build and release instructions](vita/README.md)
+- [Vita setup and trace build instructions](vita/README.md)
 - [VPK releases](https://github.com/SlowpokeVG/reVCS-vita/releases)
 - [Vita VPK workflow](https://github.com/SlowpokeVG/reVCS-vita/actions/workflows/vita.yml)
 - [0.10 development build, PSP optimization coverage and A/B checks](vita/OPTIMIZATION.md)

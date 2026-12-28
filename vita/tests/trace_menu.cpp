@@ -1,0 +1,161 @@
+// Run the launcher itself against a mock display and a stream of pad samples.
+#include <cassert>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <cstdint>
+#include <filesystem>
+#include <vector>
+
+using SceUID = int;
+enum { SCE_CTRL_START=1, SCE_CTRL_TRIANGLE=2, SCE_CTRL_UP=4, SCE_CTRL_DOWN=8,
+       SCE_CTRL_CROSS=16, SCE_CTRL_CIRCLE=32, SCE_CTRL_LEFT=64, SCE_CTRL_RIGHT=128,
+       SCE_CTRL_LTRIGGER=256, SCE_CTRL_RTRIGGER=512 };
+enum { SCE_CTRL_MODE_DIGITAL, SCE_DISPLAY_PIXELFORMAT_A8B8G8R8,
+       SCE_DISPLAY_SETBUF_NEXTFRAME, SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_RW };
+struct SceDisplayFrameBuf { unsigned size, pitch, width, height, pixelformat; void *base; };
+struct SceCtrlData { unsigned buttons; };
+
+static std::vector<unsigned> input;
+static std::vector<std::uint32_t> memory;
+static void *displayed;
+static unsigned shown;
+static int fail;
+
+static int sceKernelAllocMemBlock(const char *, int, unsigned bytes, void *)
+{
+	assert(memory.empty());
+	if(fail == 1) return -1;
+	memory.resize(bytes / 4);
+	return 9;
+}
+
+static int sceKernelGetMemBlockBase(int id, void **base)
+{
+	assert(id == 9);
+	*base = memory.data();
+	return fail == 2 ? -1 : 0;
+}
+
+static void sceKernelFreeMemBlock(int id)
+{
+	assert(id == 9 && !displayed && !memory.empty());
+	memory.clear();
+}
+
+static int sceDisplaySetFrameBuf(SceDisplayFrameBuf *frame, int)
+{
+	if(frame){
+		if(fail == 3) return -1;
+		assert(frame->base != displayed && frame->pitch == 960 && frame->height == 544);
+		assert(static_cast<std::uint32_t *>(frame->base) + 960*544 <= memory.data() + memory.size());
+		shown++;
+	}
+	displayed = frame ? frame->base : nullptr;
+	return 0;
+}
+
+static int sceDisplayWaitVblankStart() { return 0; }
+static void sceCtrlSetSamplingMode(int) {}
+static int sceCtrlPeekBufferPositive(int, SceCtrlData *pad, int)
+{
+	if(input.empty()) return -1;
+	pad->buttons = input.front();
+	input.erase(input.begin());
+	return 1;
+}
+
+#define REVCS_VITA_VERSION "0.10-trace"
+#include "../platform/trace_menu.cpp"
+
+int main()
+{
+	using namespace revcs::trace;
+	namespace fs = std::filesystem;
+	char root[] = "/tmp/revcs-launch-XXXXXX";
+	auto old = fs::current_path();
+	assert(mkdtemp(root));
+	fs::current_path(root);
+	fs::create_directories(REVCS_ROOT);
+	for(auto &row : core) if(row.variable) unsetenv(row.variable);
+	for(auto &section : sections) for(auto &row : section){
+		assert(strlen(row.label) <= 38 && strlen(row.hint) <= 57);
+	}
+
+	const Options defaults{};
+	const char *expected = "direct:1 timing:1 city:1 overlay:1 scriptArgs:0 sample:1 lazyBones:0 animCache:0 "
+		"randomRate:0 particleRate:0 pedPush:0 aiTicks:0 softAlpha:0 trimSprites:0 scale75:0 "
+		"drawTimers:0 audioFlex:0 traceFlex:0 syncDisc:0 audioOne:0";
+	char text[384], shortText[8];
+	const int size = describeOptions(text, sizeof(text), defaults);
+	assert(size == (int)strlen(expected) && !strcmp(text, expected));
+	assert(describeOptions(nullptr, 0, defaults) == size);
+	assert(describeOptions(shortText, sizeof(shortText), defaults) == size && !strcmp(shortText, "direct:"));
+
+	// Ignore the first button held from LiveArea, wrap and toggle once per press.
+	setenv("VCS_GL_DIRECT", "0", 1);
+	Options current;
+	current.timing = false;
+	input = {SCE_CTRL_CROSS, SCE_CTRL_CROSS, 0, SCE_CTRL_UP, SCE_CTRL_CROSS,
+	         SCE_CTRL_CROSS, SCE_CTRL_DOWN, 0, SCE_CTRL_DOWN, 0, SCE_CTRL_DOWN,
+	         SCE_CTRL_RIGHT, SCE_CTRL_START};
+	launchMenu(current);
+	assert(input.empty() && shown == 7 && memory.empty());
+	assert(!current.direct && !current.timing && !current.city && current.overlay && !current.sample);
+	for(auto &row : core){
+		if(!row.variable) continue;
+		assert(!strcmp(getenv(row.variable), current.*row.field ? "1" : "0"));
+		setenv(row.variable, "1", 1);
+	}
+	assert(fs::exists(path));
+
+	// A failed launcher must leave stored values intact and release its display.
+	for(fail = 1; fail <= 4; fail++){
+		Options restored;
+		launchMenu(restored);
+		assert(memory.empty() && !displayed);
+		for(auto &section : sections) for(auto &row : section)
+			assert(restored.*row.field == current.*row.field);
+	}
+	fail = 0;
+	// Switch pages, wrap through gameplay's sixth option and try to turn
+	// on a disabled experiment. Each page retains its own cursor.
+	const unsigned L = SCE_CTRL_LTRIGGER, R = SCE_CTRL_RTRIGGER, X = SCE_CTRL_CROSS;
+	const unsigned up = SCE_CTRL_UP, down = SCE_CTRL_DOWN;
+	input = {0, R, up, X, R, down, X, L, X, SCE_CTRL_START};
+	launchMenu(current);
+	assert(!current.timing && !current.aiTicks && current.trimSprites);
+	input = {0, down, X, R, up, X, up, X, up, X, up, X, SCE_CTRL_START};
+	launchMenu(current);
+	assert(current.timing && current.aiTicks && current.randomRate && current.particleRate && current.pedPush);
+	input = {0, down, X, SCE_CTRL_START};
+	launchMenu(current);
+	assert(!current.aiTicks && !current.randomRate && !current.particleRate && !current.pedPush);
+
+	// Switching audio affinity in either direction clears the other choice.
+	input = {0, L, X, up, X, SCE_CTRL_START};
+	launchMenu(current);
+	assert(!current.audioFlex && current.audioOne && current.trimSprites);
+	input = {0, L, X, SCE_CTRL_START};
+	launchMenu(current);
+	assert(current.audioFlex && !current.audioOne);
+	input = {0, L, SCE_CTRL_TRIANGLE, SCE_CTRL_START};
+	launchMenu(current);
+	for(auto &section : sections) for(auto &row : section)
+		assert(current.*row.field == defaults.*row.field);
+	for(auto &row : core) if(row.variable) assert(!strcmp(getenv(row.variable), "1"));
+
+	FILE *f = fopen(path, "w");
+	assert(f);
+	fputs("direct=0\r\nsample=1x\ncity=\nunknown=0\ntiming=0\naiTicks=1\naudioOne=1\naudioFlex=1\n", f);
+	fclose(f);
+	setenv("VCS_TRACE_SAMPLE", "0", 1);
+	input = {0, SCE_CTRL_START};
+	launchMenu(current);
+	assert(!current.direct && current.city && !current.sample);
+	assert(!current.aiTicks && current.audioOne && !current.audioFlex);
+	fs::current_path(old);
+	fs::remove_all(root);
+	puts("Trace menu: four pages, dependencies, header, persistence, env, reset, display and fallback OK");
+	return 0;
+}

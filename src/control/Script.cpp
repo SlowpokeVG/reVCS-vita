@@ -2,6 +2,7 @@
 // one method each; the table that leads to them is in scripttable.h
 #include "commands.h"
 #include "script.h"
+#include "../skel/phase.h"
 #include "world.h"
 #include "pools.h"
 #include "timer.h"
@@ -476,6 +477,27 @@ bool CStuckCarCheck::HasCarBeenStuckForAWhile(int32 id, CRunningScript *script)
 	return false;
 }
 
+#ifdef REVCS_TRACE
+// SCR-1. The tag is already decoded. Avoid rewinding and re-reading it
+// for scalar operands. Array indices still use the checked interpreter.
+static inline int32 *ScalarArgument(CRunningScript *script, int32 type, uint32 *ip)
+{
+	if(!revcs::trace::enabled(revcs::trace::ScriptArgs)) return nil;
+	int32 *result;
+	if(type >= ARGUMENT_LOCAL && type < ARGUMENT_LOCAL_ARRAY)
+		result = &script->m_anLocalVariables[script->m_nLocalsPointer + type - ARGUMENT_LOCAL];
+	else if(type >= ARGUMENT_GLOBAL && type < ARGUMENT_GLOBAL_ARRAY){
+		const uint32 index = ((type - ARGUMENT_GLOBAL) << 8) + CTheScripts::Read1UByteFromScript(ip);
+		result = (int32*)&CTheScripts::ScriptSpace[index * 4];
+	}else if(type >= ARGUMENT_TIMER && type < ARGUMENT_LOCAL)
+		result = &script->m_anLocalVariables[LOCAL_TIMERS_START + type - ARGUMENT_TIMER];
+	else
+		return nil;
+	revcs::trace::hit(revcs::trace::ScriptArgs);
+	return result;
+}
+#endif
+
 int32 CRunningScript::CollectParameters(uint32 *pIp, int count, int32 *params)
 {
 	while(count--){
@@ -517,6 +539,12 @@ int32 CRunningScript::CollectParameters(uint32 *pIp, int count, int32 *params)
 			*pIp += strlen((char*)&CTheScripts::ScriptSpace[*pIp]) + 1;
 			break;
 		default:
+#ifdef REVCS_TRACE
+			if(int32 *scalar = ScalarArgument(this, type, pIp)){
+				*params = *scalar;
+				break;
+			}
+#endif
 			*pIp = ip;
 			*params = *GetPointerToScriptVariable(pIp, 0);
 			break;
@@ -555,6 +583,9 @@ int32 CRunningScript::CollectNextParameterWithoutIncreasingPC(uint32 ip)
 	case ARGUMENT_FLOAT:
 		return CTheScripts::Read4BytesFromScript(&ip);
 	}
+#ifdef REVCS_TRACE
+	if(int32 *scalar = ScalarArgument(this, type, &ip)) return *scalar;
+#endif
 	ip = start;
 	return *GetPointerToScriptVariable(&ip, 0);
 }

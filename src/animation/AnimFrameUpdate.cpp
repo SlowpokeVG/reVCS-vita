@@ -1,6 +1,7 @@
 // RslAnimBlendElementGroupUpdateAnimations and the callbacks that write the blended key frames into the nodes (0x13FA48-0x1415A8).
 // Shape after animation/FrameUpdate.cpp and RpAnimBlend.cpp of reVC, code from LCS
 #include "animblend.h"
+#include "../skel/phase.h"
 
 CAnimBlendElementGroupData *gpAnimBlendElementGroup = nil;	// 0x3CF930
 
@@ -12,6 +13,46 @@ void NodeUpdateCallBackSkinned(AnimBlendNodeData *node, void *arg);
 void NodeUpdateCallBackNonSkinned(AnimBlendNodeData *node, void *arg);
 void NodeUpdateCallBackOffscreen(AnimBlendNodeData *node, void *arg);
 void RslAnimBlendNodeUpdateKeyframes(AnimBlendNodeData *nodes, AnimBlendUpdateData *updateData, int32 numNodes);
+
+template<bool Cached>
+static void BlendSkinned(AnimBlendNodeData *node, void *arg);
+
+#ifdef REVCS_TRACE
+// ANM-1. A visible callback advances each animation cursor exactly once.
+// Keep the same scalar callbacks (including mirrored tracks and root motion).
+// Only look ahead in tracks whose allocation covers the entire skeleton.
+static void
+WalkSkinned(CAnimBlendElementGroupData *data, AnimBlendUpdateData *update)
+{
+	const int32 n = data->numNodes;
+	for(CAnimBlendNode **a = update->nodes; *a; ++a){
+		CAnimBlendAssociation *owner = (*a)->association;
+		if(!owner || owner->nodes != *a || owner->numNodes < n){
+			data->ForAllNodes(NodeUpdateCallBackSkinned, update);
+			return;
+		}
+	}
+	revcs::trace::hit(revcs::trace::AnimCache);
+	for(int32 i = 0; i < n; ++i){
+		if(i + 1 < n){
+			__builtin_prefetch(data->nodes[i + 1].hanimFrame);
+			for(CAnimBlendNode **a = update->nodes; *a; ++a){
+				CAnimBlendNode *node = *a;
+				const bool mirror = node->association->IsMirrored();
+				if(i + 3 < n) __builtin_prefetch(node + 3);
+				if(i + 2 < n) __builtin_prefetch(mirror ? node[2].mirroredSequence : node[2].sequence);
+				CAnimBlendSequence *seq = mirror ? node[1].mirroredSequence : node[1].sequence;
+				if(seq && seq->keyFrames && node[1].frameA >= 0){
+					const int32 bytes = seq->numFrames * (seq->HasTranslation() ? sizeof(KeyFrameTrans) : sizeof(KeyFrame));
+					if(node[1].frameA < bytes)
+						__builtin_prefetch((const uint8*)seq->keyFrames + node[1].frameA);
+				}
+			}
+		}
+		BlendSkinned<true>(&data->nodes[i], update);
+	}
+}
+#endif
 
 void
 RslAnimBlendElementGroupUpdateAnimations(RslElementGroup *group, float timeDelta, bool update)
@@ -56,13 +97,28 @@ RslAnimBlendElementGroupUpdateAnimations(RslElementGroup *group, float timeDelta
 	if(update){
 		if(offscreen)
 			RslAnimBlendNodeUpdateKeyframes(nodes, &updateData, numNodes);
-		if(IsElementGroupSkinned(group))
-			data->ForAllNodes(NodeUpdateCallBackSkinned, &updateData);
-		else
+		if(IsElementGroupSkinned(group)){
+#ifdef REVCS_TRACE
+			if(revcs::trace::enabled(revcs::trace::AnimCache))
+				WalkSkinned(data, &updateData);
+			else
+#endif
+				data->ForAllNodes(NodeUpdateCallBackSkinned, &updateData);
+		}else
 			data->ForAllNodes(NodeUpdateCallBackNonSkinned, &updateData);
 		data->nodes->flag &= ~AnimBlendNodeData::OFFSCREEN;
 	}else{
-		data->ForAllNodes(NodeUpdateCallBackOffscreen, &updateData);
+#ifdef REVCS_TRACE
+		if(revcs::trace::enabled(revcs::trace::AnimCache)){
+			// No cursor advancement for skipped bones. Some rigs have more than one root.
+			revcs::trace::hit(revcs::trace::AnimCache);
+			if(data->velocity2d)
+				for(int32 j = 0; j < numNodes; ++j)
+					if(nodes[j].flag & AnimBlendNodeData::VELOCITY_EXTRACTION)
+						NodeUpdateCallBackWithVelocityExtractionSkinned(&nodes[j], &updateData);
+		}else
+#endif
+			data->ForAllNodes(NodeUpdateCallBackOffscreen, &updateData);
 		data->nodes->flag |= AnimBlendNodeData::OFFSCREEN;
 	}
 
@@ -113,6 +169,13 @@ RslAnimBlendNodeUpdateKeyframes(AnimBlendNodeData *nodes, AnimBlendUpdateData *u
 void
 NodeUpdateCallBackSkinned(AnimBlendNodeData *node, void *arg)
 {
+	BlendSkinned<false>(node, arg);
+}
+
+template<bool Cached>
+static void
+BlendSkinned(AnimBlendNodeData *node, void *arg)
+{
 	AnimBlendUpdateData *updateData = (AnimBlendUpdateData*)arg;
 
 	if(node->flag & AnimBlendNodeData::VELOCITY_EXTRACTION && gpAnimBlendElementGroup->velocity2d){
@@ -134,13 +197,19 @@ NodeUpdateCallBackSkinned(AnimBlendNodeData *node, void *arg)
 
 	if(updateData->nodes[0]){
 		for(anim = updateData->nodes; *anim; anim++){
-			if((*anim)->GetSequence()){
-				(*anim)->Update(vec, q, 1.0f - totalBlend);
+			// Update advances keyframes only. In the trace walk keep the selected
+			// sequence for this node; CheckPointer is empty in PedMisc2.cpp.
+			CAnimBlendNode *track = *anim;
+			CAnimBlendSequence *seq = Cached
+				? (track->association->IsMirrored() ? track->mirroredSequence : track->sequence)
+				: track->GetSequence();
+			if(seq){
+				track->Update(vec, q, 1.0f - totalBlend);
 				if(DotProduct(rot, q) < 0.0f)
 					rot -= q;
 				else
 					rot += q;
-				if((*anim)->GetSequence()->type & CAnimBlendSequence::KF_TRANS){
+				if((Cached ? seq : (*anim)->GetSequence())->type & CAnimBlendSequence::KF_TRANS){
 					hasTranslation = true;
 					pos += vec;
 				}

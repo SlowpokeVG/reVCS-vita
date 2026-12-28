@@ -14,6 +14,7 @@
 #include "pathfind.h"
 #include "eventlist.h"
 #include "particle.h"
+#include "particle_rate.h"
 #include "surface.h"
 #include "handling.h"
 #include "waterlevel.h"
@@ -1740,7 +1741,7 @@ CAutomobile::ProcessBuoyancy()
 						CGeneral::GetRandomNumberInRange(0.0f, 10.0f),
 						CGeneral::GetRandomNumberInRange(0.0f, 90.0f), 1, 0);
 
-					CParticle::AddParticle(PARTICLE_RUBBER_SMOKE,
+					ParticleEmitter().add(PARTICLE_RUBBER_SMOKE,
 						pos + GetPosition(), -0.6f*vSpeed, 0, size, smokeCol, 0, 0, 0, 0);
 
 					if(CTimer::TickMatches(0xF))
@@ -2669,15 +2670,15 @@ CAutomobile::ProcessControl()
 		fireDir.x = 0.0f;
 		fireDir.y = 0.0f;
 		fireDir.z = CGeneral::GetRandomNumberInRange(2.25f*0.005f, 2.25f*0.04f);
-		CParticle::AddParticle(PARTICLE_CARFLAME, coors, fireDir, nil, 0.63f);
+		ParticleEmitter().add(PARTICLE_CARFLAME, coors, fireDir, nil, 0.63f);
 
 		CVector smokePos = coors;
 		smokePos.x += CGeneral::GetRandomNumberInRange(-0.5625f, 0.5625f);
 		smokePos.y += CGeneral::GetRandomNumberInRange(-0.5625f, 0.5625f);
 		smokePos.z += CGeneral::GetRandomNumberInRange(0.5625f, 2.25f);
-		CParticle::AddParticle(PARTICLE_CARFLAME_SMOKE, smokePos, CVector(0.0f, 0.0f, 0.0f));
+		ParticleEmitter().add(PARTICLE_CARFLAME_SMOKE, smokePos, CVector(0.0f, 0.0f, 0.0f));
 
-		CParticle::AddParticle(PARTICLE_ENGINE_SMOKE2, damagePos, CVector(0.0f, 0.0f, 0.0f), nil, 0.5f);
+		ParticleEmitter().add(PARTICLE_ENGINE_SMOKE2, damagePos, CVector(0.0f, 0.0f, 0.0f), nil, 0.5f);
 
 		// Blow up car after 5 seconds
 		m_fFireBlowUpTimer += CTimer::GetTimeStepInMilliseconds();
@@ -2925,17 +2926,17 @@ CAutomobile::PreRender()
 		for(int32 i = 0; i < 4; i++){
 			switch(m_aWheelState[i]){
 			case WHEEL_STATE_SPINNING:
-				CParticle::AddParticle(PARTICLE_RUBBER_SMOKE,
+				ParticleEmitter().add(PARTICLE_RUBBER_SMOKE,
 					m_aWheelColPoints[i].GetPoint() + CVector(0.0f, 0.0f, 0.05f),
 					CVector(0.0f, 0.0f, 0.0f), nil, 0.1f);
 				break;
 			case WHEEL_STATE_SKIDDING:
-				CParticle::AddParticle(PARTICLE_RUBBER_SMOKE,
+				ParticleEmitter().add(PARTICLE_RUBBER_SMOKE,
 					m_aWheelColPoints[i].GetPoint() + CVector(0.0f, 0.0f, 0.05f),
 					CVector(0.0f, 0.0f, 0.0f), nil, 0.1f);
 				break;
 			case WHEEL_STATE_FIXED:
-				CParticle::AddParticle(PARTICLE_RUBBER_SMOKE,
+				ParticleEmitter().add(PARTICLE_RUBBER_SMOKE,
 					m_aWheelColPoints[i].GetPoint() + CVector(0.0f, 0.0f, 0.05f),
 					CVector(0.0f, 0.0f, 0.0f), nil, 0.1f);
 				break;
@@ -2989,16 +2990,16 @@ CAutomobile::PreRender()
 				switch(m_aWheelState[i]){
 				case WHEEL_STATE_SPINNING:
 					if(AddWheelDirtAndWater(m_aWheelColPoints[i], drawParticles)){
-						CParticle::AddParticle(PARTICLE_BURNINGRUBBER_SMOKE,
+						ParticleEmitter().add(PARTICLE_BURNINGRUBBER_SMOKE,
 							m_aWheelColPoints[i].GetPoint() + CVector(0.0f, 0.0f, 0.25f),
 							CVector(0.0f, 0.0f, 0.0f));
 
-						CParticle::AddParticle(PARTICLE_BURNINGRUBBER_SMOKE,
+						ParticleEmitter().add(PARTICLE_BURNINGRUBBER_SMOKE,
 							m_aWheelColPoints[i].GetPoint() + CVector(0.0f, 0.0f, 0.25f),
 							CVector(0.0f, 0.0f, 0.05f));
 					}
 
-					CParticle::AddParticle(PARTICLE_RUBBER_SMOKE,
+					ParticleEmitter().add(PARTICLE_RUBBER_SMOKE,
 						m_aWheelColPoints[i].GetPoint() + CVector(0.0f, 0.0f, 0.25f),
 						CVector(0.0f, 0.0f, 0.0f));
 
@@ -3015,7 +3016,7 @@ CAutomobile::PreRender()
 						if(5.0f < AbsRef(fwdSpeed)){
 							AddWheelDirtAndWater(m_aWheelColPoints[i], drawParticles);
 
-							CParticle::AddParticle(PARTICLE_RUBBER_SMOKE,
+							ParticleEmitter().add(PARTICLE_RUBBER_SMOKE,
 								m_aWheelColPoints[i].GetPoint() + CVector(0.0f, 0.0f, 0.25f),
 								CVector(0.0f, 0.0f, 0.0f));
 						}
@@ -3031,7 +3032,7 @@ CAutomobile::PreRender()
 					if(5.0f < AbsRef(fwdSpeed)){
 						AddWheelDirtAndWater(m_aWheelColPoints[i], drawParticles);
 
-						CParticle::AddParticle(PARTICLE_RUBBER_SMOKE,
+						ParticleEmitter().add(PARTICLE_RUBBER_SMOKE,
 							m_aWheelColPoints[i].GetPoint() + CVector(0.0f, 0.0f, 0.25f),
 							CVector(0.0f, 0.0f, 0.0f));
 					}
@@ -3070,13 +3071,13 @@ CAutomobile::PreRender()
 							frictionSpeed += 0.05f*GetRight();
 							sparkPos += 0.15f*GetRight();
 						}
-						CParticle::AddParticle(PARTICLE_SPARK_SMALL, m_aWheelColPoints[i].GetPoint(), 0.25f*frictionSpeed);
+						ParticleEmitter().add(PARTICLE_SPARK_SMALL, m_aWheelColPoints[i].GetPoint(), 0.25f*frictionSpeed);
 
 						if(speedSq > 0.04f)
-							CParticle::AddParticle(PARTICLE_SPARK_SMALL, m_aWheelColPoints[i].GetPoint(), 0.25f*frictionSpeed);
+							ParticleEmitter().add(PARTICLE_SPARK_SMALL, m_aWheelColPoints[i].GetPoint(), 0.25f*frictionSpeed);
 						if(speedSq > 0.16f){
-							CParticle::AddParticle(PARTICLE_SPARK_SMALL, m_aWheelColPoints[i].GetPoint(), 0.25f*frictionSpeed);
-							CParticle::AddParticle(PARTICLE_SPARK_SMALL, m_aWheelColPoints[i].GetPoint(), 0.25f*frictionSpeed);
+							ParticleEmitter().add(PARTICLE_SPARK_SMALL, m_aWheelColPoints[i].GetPoint(), 0.25f*frictionSpeed);
+							ParticleEmitter().add(PARTICLE_SPARK_SMALL, m_aWheelColPoints[i].GetPoint(), 0.25f*frictionSpeed);
 						}
 					}
 				}
@@ -3098,7 +3099,7 @@ CAutomobile::PreRender()
 		if(m_aSuspensionSpringRatioPrev[CARWHEEL_REAR_LEFT] < 1.0f && m_aWheelColPoints[CARWHEEL_REAR_LEFT].GetSurfaceB() != SURFACE_WATER)
 		switch(m_aWheelState[CARWHEEL_REAR_LEFT]){
 		case WHEEL_STATE_SPINNING:
-			CParticle::AddParticle(PARTICLE_RUBBER_SMOKE,
+			ParticleEmitter().add(PARTICLE_RUBBER_SMOKE,
 				m_aWheelColPoints[CARWHEEL_REAR_LEFT].GetPoint() + CVector(0.0f, 0.0f, 0.25f) + offset,
 				CVector(0.0f, 0.0f, 0.0f));
 
@@ -3109,7 +3110,7 @@ CAutomobile::PreRender()
 					(eSkidmarkType)m_aWheelSkidmarkType[CARWHEEL_REAR_LEFT], &m_aWheelSkidmarkBloody[CARWHEEL_REAR_LEFT]);
 			break;
 		case WHEEL_STATE_SKIDDING:
-			CParticle::AddParticle(PARTICLE_RUBBER_SMOKE,
+			ParticleEmitter().add(PARTICLE_RUBBER_SMOKE,
 				m_aWheelColPoints[CARWHEEL_REAR_LEFT].GetPoint() + CVector(0.0f, 0.0f, 0.25f) + offset,
 				CVector(0.0f, 0.0f, 0.0f));
 
@@ -3120,7 +3121,7 @@ CAutomobile::PreRender()
 					(eSkidmarkType)m_aWheelSkidmarkType[CARWHEEL_REAR_LEFT], &m_aWheelSkidmarkBloody[CARWHEEL_REAR_LEFT]);
 			break;
 		case WHEEL_STATE_FIXED:
-			CParticle::AddParticle(PARTICLE_RUBBER_SMOKE,
+			ParticleEmitter().add(PARTICLE_RUBBER_SMOKE,
 				m_aWheelColPoints[CARWHEEL_REAR_LEFT].GetPoint() + CVector(0.0f, 0.0f, 0.25f) + offset,
 				CVector(0.0f, 0.0f, 0.0f));
 
@@ -3135,7 +3136,7 @@ CAutomobile::PreRender()
 		if(m_aSuspensionSpringRatioPrev[CARWHEEL_REAR_RIGHT] < 1.0f && m_aWheelColPoints[CARWHEEL_REAR_RIGHT].GetSurfaceB() != SURFACE_WATER)
 		switch(m_aWheelState[CARWHEEL_REAR_RIGHT]){
 		case WHEEL_STATE_SPINNING:
-			CParticle::AddParticle(PARTICLE_RUBBER_SMOKE,
+			ParticleEmitter().add(PARTICLE_RUBBER_SMOKE,
 				m_aWheelColPoints[CARWHEEL_REAR_RIGHT].GetPoint() + CVector(0.0f, 0.0f, 0.25f) + offset,
 				CVector(0.0f, 0.0f, 0.0f));
 
@@ -3146,7 +3147,7 @@ CAutomobile::PreRender()
 					(eSkidmarkType)m_aWheelSkidmarkType[CARWHEEL_REAR_RIGHT], &m_aWheelSkidmarkBloody[CARWHEEL_REAR_RIGHT]);
 			break;
 		case WHEEL_STATE_SKIDDING:
-			CParticle::AddParticle(PARTICLE_RUBBER_SMOKE,
+			ParticleEmitter().add(PARTICLE_RUBBER_SMOKE,
 				m_aWheelColPoints[CARWHEEL_REAR_RIGHT].GetPoint() + CVector(0.0f, 0.0f, 0.25f) + offset,
 				CVector(0.0f, 0.0f, 0.0f));
 
@@ -3157,7 +3158,7 @@ CAutomobile::PreRender()
 					(eSkidmarkType)m_aWheelSkidmarkType[CARWHEEL_REAR_RIGHT], &m_aWheelSkidmarkBloody[CARWHEEL_REAR_RIGHT]);
 			break;
 		case WHEEL_STATE_FIXED:
-			CParticle::AddParticle(PARTICLE_RUBBER_SMOKE,
+			ParticleEmitter().add(PARTICLE_RUBBER_SMOKE,
 				m_aWheelColPoints[CARWHEEL_REAR_RIGHT].GetPoint() + CVector(0.0f, 0.0f, 0.25f) + offset,
 				CVector(0.0f, 0.0f, 0.0f));
 
@@ -3235,16 +3236,16 @@ CAutomobile::PreRender()
 			float gas = m_fGasPedal;
 			float fumes = (gas + 1.1f)*CGeneral::GetRandomNumberInRange(1.0f, 3.0f);
 			if(fumes > fumesLimit){
-				CParticle::AddParticle(PARTICLE_EXHAUST_FUMES, pos1, dir1);
+				ParticleEmitter().add(PARTICLE_EXHAUST_FUMES, pos1, dir1);
 				if(pHandling->ModelFlags & HANDLING_DBL_EXHAUST)
-					CParticle::AddParticle(PARTICLE_EXHAUST_FUMES, pos2, dir2);
+					ParticleEmitter().add(PARTICLE_EXHAUST_FUMES, pos2, dir2);
 
 				static float extraFumesLimit = 0.5f;
 				if(m_fGasPedal > extraFumesLimit && m_nCurrentGear < 3){
 					if(CGeneral::GetRandomNumber() & 1)
-						CParticle::AddParticle(PARTICLE_EXHAUST_FUMES, pos1, dir1);
+						ParticleEmitter().add(PARTICLE_EXHAUST_FUMES, pos1, dir1);
 					else if(pHandling->ModelFlags & HANDLING_DBL_EXHAUST)
-						CParticle::AddParticle(PARTICLE_EXHAUST_FUMES, pos2, dir2);
+						ParticleEmitter().add(PARTICLE_EXHAUST_FUMES, pos2, dir2);
 				}
 			}
 		}
@@ -4407,7 +4408,7 @@ CAutomobile::AddWheelDirtAndWater(CColPoint &colpoint, uint32 belowEffectSpeed)
 		for(int32 i = 0; i < 4; i++){
 			float size = CGeneral::GetRandomNumberInRange(0.02f, 0.1f);
 			dir.z = CGeneral::GetRandomNumberInRange(0.03f, 0.06f);
-			CParticle::AddParticle(PARTICLE_WHEEL_DIRT, pos, dir, 0, size, colour);
+			ParticleEmitter().add(PARTICLE_WHEEL_DIRT, pos, dir, 0, size, colour);
 		}
 		return 0;
 	}
@@ -4420,7 +4421,7 @@ CAutomobile::AddWheelDirtAndWater(CColPoint &colpoint, uint32 belowEffectSpeed)
 		for(int32 i = 0; i < 4; i++){
 			float size = CGeneral::GetRandomNumberInRange(0.04f, 0.09f);
 			dir.z = CGeneral::GetRandomNumberInRange(0.03f, 0.06f);
-			CParticle::AddParticle(PARTICLE_WHEEL_DIRT, pos, dir, 0, size, colour);
+			ParticleEmitter().add(PARTICLE_WHEEL_DIRT, pos, dir, 0, size, colour);
 		}
 		return 1;
 	}
@@ -4433,7 +4434,7 @@ CAutomobile::AddWheelDirtAndWater(CColPoint &colpoint, uint32 belowEffectSpeed)
 		for(int32 i = 0; i < 4; i++){
 			float size = CGeneral::GetRandomNumberInRange(0.02f, 0.06f);
 			dir.z = CGeneral::GetRandomNumberInRange(0.03f, 0.06f);
-			CParticle::AddParticle(PARTICLE_WHEEL_DIRT, pos, dir, 0, size, colour);
+			ParticleEmitter().add(PARTICLE_WHEEL_DIRT, pos, dir, 0, size, colour);
 		}
 		return 0;
 	}
@@ -4451,7 +4452,7 @@ CAutomobile::AddWheelDirtAndWater(CColPoint &colpoint, uint32 belowEffectSpeed)
 		for(int32 i = 0; i < 1; i++){
 			float size = 2.0f*m_vecMoveSpeed.Magnitude();
 			dir.z = CGeneral::GetRandomNumberInRange(0.02f, 0.055f);
-			CParticle::AddParticle(PARTICLE_SAND, pos, dir, 0, size, colour);
+			ParticleEmitter().add(PARTICLE_SAND, pos, dir, 0, size, colour);
 		}
 		return 0;
 	}

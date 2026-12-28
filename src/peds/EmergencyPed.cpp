@@ -1,5 +1,6 @@
 // EmergencyPed.cpp. Follows Vice City, adapted to the LCS code; state of every function: notes/progress.md
 #include "ped.h"
+#include "../core/fps_experiments.h"
 #include "animation.h"
 #include "modelinfo.h"
 #include "world.h"
@@ -152,7 +153,7 @@ CEmergencyPed::MedicAI()
 				SetObjective(OBJECTIVE_LEAVE_CAR, m_pMyVehicle);
 				Say(SOUND_PED_LEAVE_VEHICLE);
 			} else if (m_pMyVehicle->pDriver == this && GetPedState() == PED_DRIVING
-				&& vehicle->GetAutoPilot()->m_nCarMission == MISSION_NONE && !(CGeneral::GetRandomNumber() & 31)) {
+				&& vehicle->GetAutoPilot()->m_nCarMission == MISSION_NONE && FrameTrials::masked(CGeneral::GetRandomNumber(), 32)) {
 				bool waitUntilMedicEntersCar = false;
 				for (int32 i = 0; i < m_numNearPeds; ++i) {
 					if (m_nearPeds[i]->m_nPedType == PEDTYPE_EMERGENCY) {

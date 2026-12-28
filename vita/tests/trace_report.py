@@ -1,0 +1,85 @@
+#!/usr/bin/env python3
+"""Synthetic native trace v1 captures, including unequal write order and a torn tail."""
+from pathlib import Path
+import struct
+import subprocess
+import sys
+import tempfile
+
+report = Path(__file__).resolve().parents[1] / 'trace_report.py'
+header = (b'REVCS_TRACE 1\nversion=0.10-trace\noptions=direct:1 timing:1 city:1 overlay:1 sample:1 lazyBones:1 drawTimers:1\n'
+          b'phases=Other,Game,ReplayDraw\nmetrics=lazyBones,drawTimers,glIssueUs\nrun=A\n\n')
+na = 0xffffffff
+
+
+def frame(us, picture, tick, duration):
+    return struct.pack('<IQ22I', 1, us, picture, tick, duration,
+                       9000, 2000, 3000, 99, 81, 5432, 2, 1, 8, 400, 90, 50, 30, 1, picture + 19, 5000, 4500, 700, 350)
+
+
+def capture(interval):
+    # 4 pictures in 2 simulation ticks between two marks, no tick delta
+    # recoverable for the interval immediately after the missing picture.
+    return b''.join([
+        header,
+        struct.pack('<IQI', 2, 5000, 0),
+        struct.pack('<IQI', 2, 20000, 1),
+        struct.pack('<IQI', 2, 22000, 2),
+        struct.pack('<IQI', 2, 24000, 2),
+        struct.pack('<IQI', 2, 130000, 42),
+        struct.pack('<IQ12I', 3, 50000, 50000, 25000, na, 8000, 2000,
+                    10000, 12000, 20000, 2, 0, 0, 50000),
+        struct.pack('<IQ12I', 3, 200000, 150000, 135000, 3000, 32000, 8000,
+                    20000, 38000, na, 7, 1, 1, na),
+        struct.pack('<IQIII', 5, 22000, 2, 55, 1500),
+        struct.pack('<IQIII', 5, 200000, 4, 42, 1000),
+        frame(0, 1, 0, 0),
+        *(frame(n*interval, n+1, n//2, interval) for n in range(1, 5)),
+        frame(200000, 7, 4, 70000),
+        struct.pack('<IQII', 4, 10000, 1, 1),
+        struct.pack('<IQII', 4, 130000, 2, 5),
+    ])
+
+
+def invoke(*args, ok=True):
+    result = subprocess.run([sys.executable, report, *args], capture_output=True, text=True)
+    assert result.returncode == (0 if ok else 2), result
+    assert 'Traceback' not in result.stderr, result.stderr
+    return result.stdout if ok else result.stderr
+
+
+with tempfile.TemporaryDirectory() as tmp:
+    folder = Path(tmp)
+    a = folder / 'trace.bin'
+    b = folder / 'other.bin'
+    a.write_bytes(capture(25000))
+    b.write_bytes(capture(20000))
+    text = invoke(folder)
+    for line in ('6 presents, 5 samples', 'missing pictures between records 1', 'dropped frames at last system record 1',
+                 'FPS 29.41   TPS 20.00', 'game 5.00  scene 4.50  effects 0.70  link 0.35', 'p95 70.00  p99 70.00', '>50 ms 1',
+                 'main 80.00  reader 2.00', 'idle2 40.00', 'audio late/blocks 1/9',
+                 'peak heap KiB 50000', 'unknown #42', 'lazyBones 6  drawTimers 97', 'glIssue 2.50', 'mark 2 at 0.130 s'):
+        assert line in text, text
+
+    text = invoke(a, '--between', '1', '2', '--compare', b, '--frames')
+    for line in ('FPS 40.00   TPS 20.00', 'FPS 50.00   TPS 25.00',
+                 'FPS +10.00  TPS +5.00', 'lazyBones 2  drawTimers 55', 'glIssue 1.50', 'p95 -5.00', '66.67%', '500.00 Hz, longest gap 2.00 ms', 'ReplayDraw', 'all presents'):
+        assert line in text, text
+    assert 'unknown #42' not in text
+    text = invoke(a, '--from', '0.05', '--to', '0.1', '--window', '0.025')
+    assert text.count('presents 1, timed 1') == 2 and 'TPS 0.00' in text and 'TPS 40.00' in text
+    assert 'FPS n/a   TPS n/a' in invoke(a, '--to', '0.001')
+    assert 'missing touch mark' in invoke(a, '--between', '1', '9', ok=False)
+    assert '--window must' in invoke(a, '--window', '0', ok=False)
+    assert 'empty or reversed' in invoke(a, '--from', '2', '--to', '1', ok=False)
+
+    for tail in [b'\x01', struct.pack('<IQ', 1, 300000) + b'\x00'*15]:
+        b.write_bytes(capture(25000) + tail)
+        result = subprocess.run([sys.executable, report, b], capture_output=True, text=True, check=True)
+        assert 'truncated final record' in result.stderr and '6 presents' in result.stdout
+    b.write_bytes(header + struct.pack('<IQ', 17, 1))
+    assert 'unknown trace record' in invoke(b, ok=False)
+    b.write_bytes(b'REVCS_TRACE 2\n')
+    assert 'version 1' in invoke(b, ok=False)
+
+print('Trace report: frame/tick rates, gaps, phase shares, CPU counters, marks, windows, A/B and truncated files OK')

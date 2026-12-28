@@ -21,6 +21,10 @@
 
 #define PLUGIN_ID ID_HANIM
 
+#ifdef REVCS_TRACE
+extern void ReVCSForgetPose(rw::HAnimHierarchy *);
+#endif
+
 namespace rw {
 
 int32 hAnimOffset;
@@ -68,6 +72,9 @@ HAnimHierarchy::create(int32 numNodes, int32 *nodeFlags, int32 *nodeIDs,
 void
 HAnimHierarchy::destroy(void)
 {
+#ifdef REVCS_TRACE
+	ReVCSForgetPose(this);
+#endif
 	this->interpolator->destroy();
 	rwFree(this->matricesUnaligned);
 	rwFree(this->nodeInfo);
