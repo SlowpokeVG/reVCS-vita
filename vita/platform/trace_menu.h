@@ -1,4 +1,5 @@
 #pragma once
+#include "trace_tests.h"
 
 namespace revcs::trace {
 
@@ -8,6 +9,7 @@ struct Options {
 	bool softAlpha = false, trimSprites = false, scale75 = false, drawTimers = false;
 	bool audioFlex = false, traceFlex = false, syncDisc = false, audioOne = false;
 	bool scriptArgs = false;
+	TestSetup test;
 };
 
 // Call after reading env.txt, before starting the game, vitaGL or worker threads.

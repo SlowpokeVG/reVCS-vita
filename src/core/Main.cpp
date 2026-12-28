@@ -1,6 +1,9 @@
 // main.cpp (0x21c238-0x21fb38): the loop of the game and what is drawn in each frame
 #include "game.h"
 #include "../skel/phase.h"
+#ifdef REVCS_TRACE
+#include "trace_game.h"
+#endif
 #include "camera.h"
 #include "clouds.h"
 #include "coronas.h"
@@ -918,7 +921,11 @@ void GameStart()
 	CGame::Initialise("CONFIGS\\GTA_VC.DAT");
 	LoadingScreen("Starting Game", nil, nil, 0);
 	MemoryCardVersionCheck();
-	LookForRecentSave();
+#ifdef REVCS_TRACE
+	// Start from the intro for a repeatable test. No save files are changed.
+	if(!revcs::trace::testIntro())
+#endif
+		LookForRecentSave();
 	if(b_FoundRecentSavedGameWantToLoad)
 		LoadSplash(GetLevelSplashScreen(CGame::currLevel));
 	CTimer::Update();
@@ -926,6 +933,9 @@ restart:
 	unk_1A7D60();
 	while(gbWantToRestart != true && b_FoundRecentSavedGameWantToLoad != true)
 		GameCoreTick();
+#ifdef REVCS_TRACE
+	revcs::trace::cancelTest(); // never carry a pending job into a loaded save
+#endif
 	CPad::ResetCheats();
 	CPad::StopPadsShaking();
 	DMAudio.ChangeMusicMode(3);

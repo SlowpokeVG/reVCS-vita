@@ -22,3 +22,4 @@ python3 vita/tests/animations_arm.py "$elf"
 python3 vita/tests/trace_report.py
 python3 vita/tests/trace_arm.py "$elf"
 python3 vita/tests/script_arm.py "$elf"
+python3 vita/tests/trace_tests_arm.py "$elf"

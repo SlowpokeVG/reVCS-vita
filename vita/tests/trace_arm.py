@@ -9,7 +9,7 @@ from render_direct_arm import Machine, hooks
 
 vita = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(vita))  # Import the actual reader, not tests/trace_report.py.
-from trace_report import Capture, COUNTERS, SAMPLE
+from trace_report import Capture, COUNTERS, SAMPLE, BEGIN, END
 
 TRACE = '_ZN5revcs5trace'
 
@@ -78,7 +78,7 @@ def check(elf):
 
     args = 0x10010000
     # Five core switches plus the drawTimers and traceFlex experiments.
-    cpu.mem_write(args, bytes([1]*5 + [0]*9 + [1, 0, 1, 0, 0]))
+    cpu.mem_write(args, bytes([1]*5 + [0]*9 + [1, 0, 1, 0, 0, 0] + [2, 0, 0, 0]))
     call('8openLogsEv')
     call('5startERKNS0_7OptionsE', args)
     assert files == [folder + '/' + name for name in ('log.txt', 'errors.txt', 'trace.bin')], files
@@ -99,6 +99,7 @@ def check(elf):
     for center in (1, 1, 0):  # Held touch counts just once.
         call('5touchEb', center)
 
+    call('9testEventENS0_9TestEventEjj', BEGIN, 900, 30000)
     # Replay clears gStops for its periodic text log between two presents.
     # A trace frame must include both the old tail and the new head.
     m.put(sym['gStops'], '4QI', 110, 220, 330, 440, 2)
@@ -115,6 +116,7 @@ def check(elf):
     now += 20000
     call('4tickEv')
     present(3)
+    call('9testEventENS0_9TestEventEjj', END, 1500, 50000)
     call('5touchEb', 1)
     assert len(data) == header_size  # The game thread only queued records.
 
@@ -152,7 +154,7 @@ def check(elf):
     # AAPCS leaves r3 unused to align the 64-bit time on the stack.
     label = args + 256
     n = call('7overlayEPcjjy', label, 64, 50, 0, now & 0xffffffff, now >> 32)
-    assert 0 < n < 64 and cpu.mem_read(label, n).strip() == b'FPS 50 F 4 T 2.0 M 2'
+    assert 0 < n < 64 and cpu.mem_read(label, n).strip() == b'FPS 50 F 4 T 2.0 M 2 WAIT'
     call('4stopEv')
     call('4stopEv')
     assert closed == [22, 22, 9] and iteration == 2
@@ -164,9 +166,11 @@ def check(elf):
     assert run.header['version'] == version and run.header['commit']
     options = dict(field.split(':') for field in run.header['options'].split())
     assert options['drawTimers'] == options['traceFlex'] == '1' and options['syncDisc'] == '0'
+    assert (options['place'], options['heading'], options['preset'], options['trigger']) == (
+        'haiti', '135', 'explosion', 'frame900')
     assert [run.phases[i] for i in run.samples] == ['Game', 'Game']
     assert list(run.times[SAMPLE]) == [60000, 1060000]
-    assert run.marks == [(20000, 1, 1), (60000, 2, 3)]
+    assert run.marks == [(20000, 1, 1), (20000, BEGIN, 1), (60000, END, 3), (60000, 2, 3)]
     first, middle, last = run.frames
     assert first.picture == first.tick == first.shaders == 1 and first.frame == 0
     assert middle == (40000, 2, 1, 20000, 5000, 2500, 501, 100, 72, 600, 3, 0,
@@ -177,7 +181,7 @@ def check(elf):
         dict(drawTimers=1, traceFlex=1, directSetupUs=16, directIssueUs=25),
         dict(drawTimers=1, glSetupUs=35, glIssueUs=77)]
     assert run.system == [(1060000, 1000000, 4200, 1700, 1800, 2200, 1000, 2000, 3000, 0, 0, 0, 8152)]
-    print('ARM trace to desktop reader: 3 presents, 2 ticks, 2 marks, stages, metrics, overlay and CPU snapshot OK')
+    print('ARM trace to desktop reader: 3 presents, 2 ticks, touch and test marks, stages, metrics, overlay and CPU snapshot OK')
 
 
 if __name__ == '__main__':

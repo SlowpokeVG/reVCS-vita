@@ -36,10 +36,34 @@ static inline bool IsSameCarMission(int32 missionA, int32 missionB)
 }
 
 
+// Shared by CREATE_CAR and the trace launcher's non-mission test cars.
+void PlaceScriptCar(CRunningScript *script, CVehicle *pCar, float x, float y, float z)
+{
+	z = GetGroundZ(x, y, z);
+	z += pCar->GetDistanceFromCentreOfMassToBaseOfModel();
+	CVector pos(x, y, z);
+	pCar->SetPosition(pos);
+	CTheScripts::ClearSpaceForMissionEntity(pos, pCar, script);
+	pCar->SetStatus(STATUS_ABANDONED);
+	pCar->bIsLocked = true;
+	CCarCtrl::JoinCarWithRoadSystem(pCar);
+	pCar->GetAutoPilot()->SetCarMission(MISSION_NONE);
+	pCar->GetAutoPilot()->SetTempAction(TEMPACT_NONE);
+	pCar->GetAutoPilot()->SetDrivingStyle(DRIVINGSTYLE_STOP_FOR_CARS);
+	pCar->GetAutoPilot()->SetCruiseSpeed(9);
+	pCar->GetAutoPilot()->m_fMaxTrafficSpeed = 9.0f;
+	pCar->GetAutoPilot()->m_aRoute[0].m_nLane = pCar->GetAutoPilot()->m_aRoute[1].m_nLane = pCar->GetAutoPilot()->m_aRoute[2].m_nLane = pCar->GetAutoPilot()->m_aRoute[3].m_nLane = 0;
+	pCar->bEngineOn = false;
+	pCar->m_nZoneLevel = gpTheZones->GetLevelFromPosition(&pos);
+	pCar->bHasBeenOwnedByPlayer = true;
+	if(script && script->m_bIsMissionScript)
+		pCar->bIsStaticWaitingForCollision = true;
+	CWorld::Add(pCar);
+}
+
 // 48 CREATE_CAR
 int32 CRunningScript::CommandCreateCar(int32 command)
 {
-	CVector pos;
 	float x, y, z;
 	CollectParameters(&m_nIp, 4);
 	if(CModelInfo::IsBoatModel(ScriptParams[0])){
@@ -86,26 +110,7 @@ int32 CRunningScript::CommandCreateCar(int32 command)
 		x = GET_FLOAT_PARAM(1);
 		y = GET_FLOAT_PARAM(2);
 		z = GET_FLOAT_PARAM(3);
-		z = GetGroundZ(x, y, z);
-		z += pCar->GetDistanceFromCentreOfMassToBaseOfModel();
-		pos = CVector(x, y, z);
-		pCar->SetPosition(pos);
-		CTheScripts::ClearSpaceForMissionEntity(pos, pCar, this);
-		pCar->SetStatus(STATUS_ABANDONED);
-		pCar->bIsLocked = true;
-		CCarCtrl::JoinCarWithRoadSystem(pCar);
-		pCar->GetAutoPilot()->SetCarMission(MISSION_NONE);
-		pCar->GetAutoPilot()->SetTempAction(TEMPACT_NONE);
-		pCar->GetAutoPilot()->SetDrivingStyle(DRIVINGSTYLE_STOP_FOR_CARS);
-		pCar->GetAutoPilot()->SetCruiseSpeed(9);
-		pCar->GetAutoPilot()->m_fMaxTrafficSpeed = 9.0f;
-		pCar->GetAutoPilot()->m_aRoute[0].m_nLane = pCar->GetAutoPilot()->m_aRoute[1].m_nLane = pCar->GetAutoPilot()->m_aRoute[2].m_nLane = pCar->GetAutoPilot()->m_aRoute[3].m_nLane = 0;
-		pCar->bEngineOn = false;
-		pCar->m_nZoneLevel = gpTheZones->GetLevelFromPosition(&pos);
-		pCar->bHasBeenOwnedByPlayer = true;
-		if(m_bIsMissionScript)
-			pCar->bIsStaticWaitingForCollision = true;
-		CWorld::Add(pCar);
+		PlaceScriptCar(this, pCar, x, y, z);
 		ScriptParams[0] = CPools::GetVehiclePool()->GetIndex(pCar);
 		StoreParameters(&m_nIp, 1);
 	}

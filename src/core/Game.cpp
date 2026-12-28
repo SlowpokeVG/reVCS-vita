@@ -1,6 +1,9 @@
 // Game.cpp: start, restart and the frame of the game
 #include "game.h"
 #include "../skel/phase.h"
+#ifdef REVCS_TRACE
+#include "trace_game.h"
+#endif
 #include "accident.h"
 #include "colstore.h"
 #include "camera.h"
@@ -464,6 +467,10 @@ CGame::Process()
 
 	REVCS_PHASE_SET(Input);
 	CPad::UpdatePads();
+#ifdef REVCS_TRACE
+	if(revcs::trace::testIntro() && !CTimer::GetIsPaused() && !cMenu::Instance()->IsActive())
+		revcs::trace::skipIntro();
+#endif
 	if(cVolatileRam::msInstance.m_lockWanted == true && !cVolatileRam::msInstance.m_locked)
 		cVolatileRam::msInstance.Lock(false);
 	REVCS_PHASE_SET(Game);
@@ -502,6 +509,10 @@ CGame::Process()
 		CWeather::Update();
 	REVCS_PHASE_SET(Scripts);
 	CTheScripts::Process();
+#ifdef REVCS_TRACE
+	if(!gbWantToRestart && !b_FoundRecentSavedGameWantToLoad)
+		revcs::trace::processTest();
+#endif
 	REVCS_PHASE_SET(Game);
 	if(!gbGameRestarted){
 		CScriptPaths::Update();

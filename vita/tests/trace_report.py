@@ -17,7 +17,11 @@ def frame(us, picture, tick, duration):
                        9000, 2000, 3000, 99, 81, 5432, 2, 1, 8, 400, 90, 50, 30, 1, picture + 19, 5000, 4500, 700, 350)
 
 
-def capture(interval):
+def capture(interval, test_result=None):
+    marks = [(10000, 1, 1), (130000, 2, 5)]
+    if test_result:
+        for i, us in [(1, 9000), (2, 10000), (3, 70000), (test_result, 130000)]:
+            marks.append((us, 0x80000000 + i, 1))
     # 4 pictures in 2 simulation ticks between two marks, no tick delta
     # recoverable for the interval immediately after the missing picture.
     return b''.join([
@@ -36,8 +40,7 @@ def capture(interval):
         frame(0, 1, 0, 0),
         *(frame(n*interval, n+1, n//2, interval) for n in range(1, 5)),
         frame(200000, 7, 4, 70000),
-        struct.pack('<IQII', 4, 10000, 1, 1),
-        struct.pack('<IQII', 4, 130000, 2, 5),
+        *(struct.pack('<IQII', 4, *mark) for mark in sorted(marks)),
     ])
 
 
@@ -73,6 +76,18 @@ with tempfile.TemporaryDirectory() as tmp:
     assert '--window must' in invoke(a, '--window', '0', ok=False)
     assert 'empty or reversed' in invoke(a, '--from', '2', '--to', '1', ok=False)
 
+    assert 'incomplete test' in invoke(a, '--test', ok=False)
+    a.write_bytes(capture(25000, 6))
+    b.write_bytes(capture(20000, 6))
+    text = invoke(a, '--test', '--compare', b)
+    for line in ('test arrival at 0.009', 'test begin at 0.010', 'test blast 1 at 0.070',
+                 'test end at 0.130', 'mark 2 at 0.130', 'FPS +10.00  TPS +5.00'):
+        assert line in text, text
+    assert 'FPS +10.00' in invoke(a, '--between', '1', '2', '--compare', b)
+    assert '--test cannot' in invoke(a, '--test', '--between', '1', '2', ok=False)
+    b.write_bytes(capture(25000, 7))
+    assert 'test cancelled' in invoke(b, '--test', ok=False)
+
     for tail in [b'\x01', struct.pack('<IQ', 1, 300000) + b'\x00'*15]:
         b.write_bytes(capture(25000) + tail)
         result = subprocess.run([sys.executable, report, b], capture_output=True, text=True, check=True)
@@ -82,4 +97,4 @@ with tempfile.TemporaryDirectory() as tmp:
     b.write_bytes(b'REVCS_TRACE 2\n')
     assert 'version 1' in invoke(b, ok=False)
 
-print('Trace report: frame/tick rates, gaps, phase shares, CPU counters, marks, windows, A/B and truncated files OK')
+print('Trace report: frame/tick rates, gaps, phase shares, CPU counters, touch marks, test windows, A/B and truncated files OK')

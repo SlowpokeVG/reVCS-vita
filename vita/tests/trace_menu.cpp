@@ -10,7 +10,7 @@
 using SceUID = int;
 enum { SCE_CTRL_START=1, SCE_CTRL_TRIANGLE=2, SCE_CTRL_UP=4, SCE_CTRL_DOWN=8,
        SCE_CTRL_CROSS=16, SCE_CTRL_CIRCLE=32, SCE_CTRL_LEFT=64, SCE_CTRL_RIGHT=128,
-       SCE_CTRL_LTRIGGER=256, SCE_CTRL_RTRIGGER=512 };
+       SCE_CTRL_LTRIGGER=256, SCE_CTRL_RTRIGGER=512, SCE_CTRL_SQUARE=1024 };
 enum { SCE_CTRL_MODE_DIGITAL, SCE_DISPLAY_PIXELFORMAT_A8B8G8R8,
        SCE_DISPLAY_SETBUF_NEXTFRAME, SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_RW };
 struct SceDisplayFrameBuf { unsigned size, pitch, width, height, pixelformat; void *base; };
@@ -65,7 +65,7 @@ static int sceCtrlPeekBufferPositive(int, SceCtrlData *pad, int)
 	return 1;
 }
 
-#define REVCS_VITA_VERSION "0.10-trace"
+#define REVCS_VITA_VERSION "0.11-trace"
 #include "../platform/trace_menu.cpp"
 
 int main()
@@ -133,10 +133,10 @@ int main()
 	assert(!current.aiTicks && !current.randomRate && !current.particleRate && !current.pedPush);
 
 	// Switching audio affinity in either direction clears the other choice.
-	input = {0, L, X, up, X, SCE_CTRL_START};
+	input = {0, L, 0, L, X, up, X, SCE_CTRL_START};
 	launchMenu(current);
 	assert(!current.audioFlex && current.audioOne && current.trimSprites);
-	input = {0, L, X, SCE_CTRL_START};
+	input = {0, L, 0, L, X, SCE_CTRL_START};
 	launchMenu(current);
 	assert(current.audioFlex && !current.audioOne);
 	input = {0, L, SCE_CTRL_TRIANGLE, SCE_CTRL_START};
@@ -145,17 +145,64 @@ int main()
 		assert(current.*row.field == defaults.*row.field);
 	for(auto &row : core) if(row.variable) assert(!strcmp(getenv(row.variable), "1"));
 
+	// Tests is one L press from Core. Choose Rain, then select an independent
+	// place, heading and trigger. Explosions pin the correct location.
+	const unsigned left = SCE_CTRL_LEFT, right = SCE_CTRL_RIGHT;
+	input = {0, L, X, down, right, down, left, down, left, SCE_CTRL_START};
+	launchMenu(current);
+	assert(current.test.place == 3 && current.test.preset == 1);
+	assert(current.test.degrees() == 315 && triggers[current.test.trigger].delayMs == 0);
+	Options pinned;
+	input = {0, L, right, down, left, down, right, SCE_CTRL_START};
+	launchMenu(pinned);
+	assert(pinned.test.place == 3 && pinned.test.preset == 2 && pinned.test.degrees() == 135);
+	assert(&pinned.test.destination() == &places[Haiti]);
+	const auto actual = describeOptions(text, sizeof(text), pinned);
+	assert(actual == int(strlen(text)) && actual == describeOptions(nullptr, 0, pinned));
+	assert(strstr(text, " place:haiti heading:135 preset:explosion trigger:tap"));
+	assert(describeOptions(shortText, sizeof(shortText), pinned) == actual);
+	fail = 3;
+	Options fallback;
+	launchMenu(fallback);
+	assert(!fallback.test.active());
+	fail = 0;
+	input = {0, L, left, SCE_CTRL_START};
+	Options resumed;
+	launchMenu(resumed);
+	assert(resumed.test.place == 3 && resumed.test.preset == 1 && resumed.test.degrees() == -1);
+	input = {0, X, L, SCE_CTRL_SQUARE, SCE_CTRL_START};
+	launchMenu(resumed);
+	assert(!resumed.direct && !resumed.test.active() && !resumed.test.trigger && !resumed.test.heading);
+	input = {0, L, SCE_CTRL_TRIANGLE, SCE_CTRL_START};
+	launchMenu(current);
+	assert(!current.test.active() && !current.test.trigger && !current.test.heading);
+	TestSetup t;
+	for(auto &p : places){
+		assert(&t.destination() == &p && t.degrees() == p.heading);
+		assert(strlen(p.label) <= 22);
+		changeTest(t, PlaceRow, false);
+	}
+	assert(!t.active());
+	for(auto &preset : presets){
+		assert(&presets[t.preset] == &preset);
+		assert(strlen(preset.hint) <= 68 && strlen(preset.label) <= 22);
+		if(preset.cars) assert(preset.cars <= 3 && preset.fixedPlace);
+		changeTest(t, PresetRow, false);
+	}
+	assert(!t.active());
 	FILE *f = fopen(path, "w");
 	assert(f);
 	fputs("direct=0\r\nsample=1x\ncity=\nunknown=0\ntiming=0\naiTicks=1\naudioOne=1\naudioFlex=1\n", f);
+	fputs("place=not_a_key\npreset=999\ntrigger=5s5\nheading=-45\n", f);
 	fclose(f);
 	setenv("VCS_TRACE_SAMPLE", "0", 1);
 	input = {0, SCE_CTRL_START};
 	launchMenu(current);
 	assert(!current.direct && current.city && !current.sample);
+	assert(!current.test.active() && !current.test.heading && !current.test.trigger);
 	assert(!current.aiTicks && current.audioOne && !current.audioFlex);
 	fs::current_path(old);
 	fs::remove_all(root);
-	puts("Trace menu: four pages, dependencies, header, persistence, env, reset, display and fallback OK");
+	puts("Trace menu: five pages, test presets, overrides, dependencies, header, persistence, env, reset, display and fallback OK");
 	return 0;
 }

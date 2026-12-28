@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Read native reVCS Vita trace.bin captures. No SDK or game data required.
 
+    python3 vita/trace_report.py logs/run --test --compare logs/run_b
     python3 vita/trace_report.py logs/run --from 30 --to 90 --window 10
     python3 vita/trace_report.py logs/run --between 1 2 --compare logs/run_b
 
@@ -27,6 +28,11 @@ Frame = namedtuple('Frame', 'us picture tick frame replay swap sleep draws direc
 System = namedtuple('System', 'us period main reader audio trace idle0 idle1 idle2 '
                               'blocks late drops heap')
 Mark = namedtuple('Mark', 'us number picture')
+# Same Mark payload as v1 touch records. The high bit reserves an independent
+# sequence, so M1/M2 remain comparable to runs without a test preset.
+ARRIVAL, BEGIN, BLAST1, BLAST2, BLAST3, END, CANCEL = range(0x80000001, 0x80000008)
+TEST_EVENTS = {ARRIVAL: 'arrival', BEGIN: 'begin', BLAST1: 'blast 1', BLAST2: 'blast 2',
+               BLAST3: 'blast 3', END: 'end', CANCEL: 'cancelled'}
 
 
 def read_header(f):
@@ -102,11 +108,19 @@ class Capture:
               f'{len(self.system)} system periods, missing pictures between records {gaps}, '
               f'dropped frames at last system record {drops}')
         for mark in self.marks:
-            print(f'  mark {mark.number} at {mark.us/SECOND:.3f} s, last picture {mark.picture}')
+            label = 'test ' + TEST_EVENTS[mark.number] if mark.number in TEST_EVENTS else f'mark {mark.number}'
+            print(f'  {label} at {mark.us/SECOND:.3f} s, last picture {mark.picture}')
 
     def windows(self, args):
         start, stop = args.start, args.stop
-        if args.between:
+        if args.test:
+            events = {m.number: m.us for m in self.marks}
+            if CANCEL in events:
+                raise ValueError(f'{self.path}: test cancelled, see log.txt')
+            if not (BEGIN in events and END in events):
+                raise ValueError(f'{self.path}: incomplete test, expected begin and end events')
+            start, stop = events[BEGIN], events[END]
+        elif args.between:
             marks = {m.number: m.us for m in self.marks}
             for n in args.between:
                 if n not in marks:
@@ -238,9 +252,12 @@ def main():
     parser.add_argument('--to', dest='stop', type=seconds, metavar='S', help='exclude times at or after S seconds')
     parser.add_argument('--between', nargs=2, type=int, metavar=('M', 'N'),
                         help='use touch marks [M,N) in each capture instead of --from/--to')
+    parser.add_argument('--test', action='store_true', help='select the automatic test interval in each run')
     parser.add_argument('--window', type=seconds, metavar='S', help='report every S seconds')
     parser.add_argument('--frames', action='store_true', help='print every present instead of the slowest five')
     args = parser.parse_args()
+    if args.test and (args.between or args.start is not None or args.stop is not None):
+        parser.error('--test cannot be used with --between, --from or --to')
     if args.between and (args.start is not None or args.stop is not None):
         parser.error('--between cannot be used with --from or --to')
     if args.window == 0:

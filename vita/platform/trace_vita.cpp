@@ -252,6 +252,7 @@ void start(const Options &options)
 	game = sceKernelGetThreadId();
 	epoch = sceKernelGetProcessTimeWide();
 	sampling = options.sample;
+	configureTest(options.test);
 	#define REVCS_CONFIG(id, field) experiments[id] = options.field;
 	REVCS_EXPERIMENTS(REVCS_CONFIG)
 #undef REVCS_CONFIG
@@ -354,6 +355,7 @@ void presented(Time end, unsigned swapUs, unsigned vblank)
 void touch(bool center)
 {
 	static bool held;
+	if(center && !held) testTouch();
 	if(center && !held && worker >= 0 && !failed.load(std::memory_order_relaxed)){
 		const Time now = sceKernelGetProcessTimeWide();
 		const unsigned mark[] = {++marks, rw::gl3::gVita.pictures};
@@ -364,11 +366,22 @@ void touch(bool center)
 	held = center;
 }
 
+void testEvent(TestEvent event, unsigned frame, unsigned gameMs)
+{
+	const Time now = sceKernelGetProcessTimeWide();
+	const unsigned mark[] = {unsigned(event), rw::gl3::gVita.pictures};
+	if(worker >= 0 && !failed.load(std::memory_order_relaxed)) publish(Mark, now, mark);
+	constexpr const char *names[] = {"arrive", "begin", "blast1", "blast2", "blast3", "end", "cancel"};
+	printf("test: %s at %llu ms picture %u game frame %u game time %u ms\n",
+	       names[event - Arrived], (now - epoch) / 1000, mark[1], frame, gameMs);
+	if(event == Arrived || event == EndTest || event == CancelTest) fflush(stdout);
+}
+
 int overlay(char *text, unsigned capacity, unsigned fps, Time now)
 {
 	const auto &v = rw::gl3::gVita;
-	return snprintf(text, capacity, " FPS %u F %u T %u.%u M %u%s ", fps, v.pictures + 1,
-		unsigned((now - epoch) / 1000000), unsigned((now - epoch) / 100000 % 10), marks,
+	return snprintf(text, capacity, " FPS %u F %u T %u.%u M %u%s%s ", fps, v.pictures + 1,
+		unsigned((now - epoch) / 1000000), unsigned((now - epoch) / 100000 % 10), marks, testStatus(),
 		failed.load(std::memory_order_relaxed) ? " ERR" : (dropped.load(std::memory_order_relaxed) ? " DROP" : ""));
 }
 }
