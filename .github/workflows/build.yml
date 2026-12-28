@@ -1,12 +1,8 @@
-name: build
+name: Upstream PC packages (manual)
 
-# Builds the Linux and the Windows package after every change, as files of the run. A tag v... makes a release with them,
-# one with a - (v1.0-test1) a pre-release that asks for reports.
+# Keep upstream desktop packaging available on demand. Vita tags and releases
+# are owned by vita.yml in this fork.
 on:
-  push:
-    branches: [main]
-    tags: ["v*"]
-    paths-ignore: ["**.md"]
   workflow_dispatch:
 
 permissions:
@@ -35,24 +31,3 @@ jobs:
             reVCS*-linux-x86_64.tar.gz
             reVCS*-windows-x86_64.zip
           if-no-files-found: error
-
-  release:
-    if: github.ref_type == 'tag'
-    needs: package
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          path: packages
-          merge-multiple: true
-      - env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          case $GITHUB_REF_NAME in
-            *-*) cat package/TESTING.md package/NOTES.md > notes.md; kind=--prerelease ;;
-            *) cp package/NOTES.md notes.md; kind=--latest ;;
-          esac
-          gh release create "$GITHUB_REF_NAME" packages/* --verify-tag $kind --title "reVCS $GITHUB_REF_NAME" --notes-file notes.md

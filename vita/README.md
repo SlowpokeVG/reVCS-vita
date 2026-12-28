@@ -68,6 +68,8 @@ The build has read-only repository access. The separate release job gets
 needed. On a newly created fork, GitHub may require its owner to enable Actions
 before the first run. Publishing stops if a release with the same tag already
 exists, to avoid replacing previously downloaded binaries.
+The inherited Linux/Windows workflow is available manually and does not publish
+releases, so desktop packaging cannot compete with the Vita release for a tag.
 
 ## On the console
 
