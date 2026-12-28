@@ -6,6 +6,10 @@
 #undef NULL	// from the headers of the C library
 #include "types.h"
 #include "window.h"
+#ifdef __vita__
+#include <stdio.h>	// stdout and stderr are macros there
+#undef NULL
+#endif
 #ifdef LCS_LIBRW	// the headers of the C library come with librw
 #include <string.h>
 #else
@@ -18,7 +22,7 @@ extern "C" {
 #define vsnprintf __mingw_vsnprintf
 #define vfprintf __mingw_vfprintf
 #define vsscanf __mingw_vsscanf
-#else
+#elif !defined(__vita__)
 	extern struct _IO_FILE *stdout, *stderr;
 #endif
 	int fflush(struct _IO_FILE *);

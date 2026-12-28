@@ -40,7 +40,7 @@ EndsWith(const char *name, const char *end)
 static void
 SyncDirectoryOf(const char *path)	// the names in it are on the disk
 {
-#ifndef _WIN32	// there RenameOver has seen to it
+#if !defined(_WIN32) && !defined(__vita__)	// there RenameOver has seen to it
 	char dir[1024];
 	snprintf(dir, sizeof(dir), "%s", path);
 	if(char *p = strrchr(dir, '/')) *p = 0;

@@ -1,4 +1,23 @@
-# reVCS
+# reVCS-vita
+
+Experimental PlayStation Vita port of [Polarrrris/reVCS](https://github.com/Polarrrris/reVCS),
+using the PS2 game data (SLUS-21590). Vita port changes are in `src/` and `vita/`.
+FPS is enabled by default.
+
+- [Vita setup, build and release instructions](vita/README.md)
+- [VPK releases](https://github.com/SlowpokeVG/reVCS-vita/releases)
+- [Vita VPK workflow](https://github.com/SlowpokeVG/reVCS-vita/actions/workflows/vita.yml)
+- [Renderer investigation and test evidence](vita/RENDERER_DEBUG.md)
+
+Bring your own extracted game files to `ux0:data/reVCS/disc/` and install
+`libshacccg.suprx` on the console. No game assets are distributed here. The port
+is experimental; ARM tests do not replace console gameplay verification.
+
+The Vita implementation and fixes through 0.9 were transferred from
+[SlowpokeVG/LanceVanceDance](https://github.com/SlowpokeVG/LanceVanceDance/tree/efff00fdc0e09a5f6b410f99737e29a0e74417e3/revcs-vita).
+The original reVCS description, PC build instructions and credits follow.
+
+## Upstream reVCS
 
 GTA: Vice City Stories, decompiled from the PlayStation 2 version to C++, running natively on Windows and Linux (x86-64, and ARM64 handhelds) with a Vulkan renderer.
 

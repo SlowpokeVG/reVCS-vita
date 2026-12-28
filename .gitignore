@@ -8,5 +8,8 @@ saves/
 __pycache__/
 /data/
 /vendor/SDL2/
+/.vita-deps/
+/.vita-tests/
+/dist/
 *.tar.gz
 reVCS*-windows-x86_64.zip

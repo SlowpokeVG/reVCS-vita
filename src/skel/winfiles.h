@@ -25,6 +25,13 @@ inline int mkdir(const char *path, int) { return _mkdir(path); }
 inline int fsync(int file) { return _commit(file); }
 #define lstat stat
 inline int RenameOver(const char *from, const char *to) { return MoveFileExA(from, to, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) ? 0 : -1; }	// rename does not replace there
+#elif defined(__vita__)
+#include <stdio.h>
+#include <unistd.h>
+#ifndef O_CLOEXEC
+#define O_CLOEXEC 0
+#endif
+inline int RenameOver(const char *from, const char *to) { unlink(to); return rename(from, to); }	// rename does not replace there
 #else
 #define RenameOver rename
 #endif

@@ -21,6 +21,15 @@ CTheZones::Update()
 			pos = player->m_pRemoteVehicle->GetPosition();
 		else
 			pos = FindPlayerCoors();
+#ifdef __vita__
+		// Report the first out-of-bounds position without writing to a stack buffer.
+		static bool reported;
+		if(!reported && TotalNumberOfMapZones && !PointLiesWithinZone(&pos, &MapZoneArray[0])){
+			extern void PlatformLog(const char *, ...);
+			PlatformLog("zones: player outside map bounds at (%g, %g, %g)\n", pos.x, pos.y, pos.z);
+			reported = true;
+		}
+#endif
 		m_CurrLevel = GetLevelFromPosition(&pos);
 	}
 }
@@ -97,9 +106,6 @@ CTheZones::FindNextZoneByLabelAndReturnIndex(char *name, eZoneType type)
 eLevelName
 CTheZones::GetLevelFromPosition(const CVector *v)
 {
-	char tmp[100];
-	if(!PointLiesWithinZone(v, &MapZoneArray[0]))
-		sprintf(tmp, "x = %.3f y = %.3f z= %.3f\n", v->x, v->y, v->z);
 	uint16 i = 1;
 	eLevelName level = LEVEL_GENERIC;
 	if(v->z <= -100.0f)
@@ -142,9 +148,6 @@ CTheZones::GetCollisionLevelFromPosition(const CVector *v)
 CZone*
 CTheZones::FindNavigationZoneForPosition(const CVector *v)
 {
-	char tmp[100];
-	if(!PointLiesWithinZone(v, &NavigationZoneArray[0]))
-		sprintf(tmp, "x = %.3f y = %.3f z= %.3f\n", v->x, v->y, v->z);
 	CZone *zone = &NavigationZoneArray[0];
 	for(uint16 i = 1; i < TotalNumberOfNavigationZones; i++)
 		if(PointLiesWithinZone(v, &NavigationZoneArray[i])){
@@ -157,9 +160,6 @@ CTheZones::FindNavigationZoneForPosition(const CVector *v)
 CZone*
 CTheZones::FindInformationZoneForPosition(const CVector *v)
 {
-	char tmp[100];
-	if(!PointLiesWithinZone(v, &InfoZoneArray[0]))
-		sprintf(tmp, "x = %.3f y = %.3f z= %.3f\n", v->x, v->y, v->z);
 	CZone *zone = &InfoZoneArray[0];
 	for(uint16 i = 1; i < TotalNumberOfInfoZones; i++)
 		if(PointLiesWithinZone(v, &InfoZoneArray[i])){

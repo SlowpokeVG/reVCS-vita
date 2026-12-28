@@ -1,0 +1,22 @@
+{
+  "sdk": {
+    "url": "https://raw.githubusercontent.com/SlowpokeVG/LanceVanceDance/e857064bcf8d01740cefb903370ee5597bb2ce11/vitasdk-linux-x64.tar.xz",
+    "parts": [".part-00", ".part-01"],
+    "sha256": "ad4aa344381b0ed1ab6fd93e02e11b6f41b6e67a74ee601cc221a516800458dc",
+    "provenance": "SlowpokeVG/LanceVanceDance e857064bcf8d01740cefb903370ee5597bb2ce11, prebuilt"
+  },
+  "vitagl": {
+    "repository": "https://github.com/Rinnegatamante/vitaGL.git",
+    "commit": "a226645aa83088ec6824b3e2c695c9bdf5b51217",
+    "patch": "vitagl-direct.patch",
+    "make_options": ["HAVE_SHADER_CACHE=1"]
+  },
+  "zlib": {
+    "repository": "https://github.com/madler/zlib.git",
+    "commit": "51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf"
+  },
+  "host_libzip": {
+    "url": "https://deb.debian.org/debian/pool/main/libz/libzip/libzip4_1.7.3-1+b1_amd64.deb",
+    "sha256": "b43b67f12312c36e2375d4070975bd63a16597e2980e20a5baccc2404cb8ce79"
+  }
+}

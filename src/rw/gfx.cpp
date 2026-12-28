@@ -11,6 +11,9 @@
 #include "gfx.h"
 #include "shaders.h"
 #include "pipelines.inc"	// pipeShaders, pipeDefaults
+#ifdef __vita__
+#include "gl3_vita.h"
+#endif
 using namespace rw;
 
 unsigned long long WindowClock();	// SdlWindow.cpp
@@ -252,6 +255,10 @@ ResetState()	// for draws that do not come from the game
 	SetRenderState(STENCILENABLE, 0);
 	SetRenderState(FOGENABLE, 0);
 	gl3::setAlphaReplace(0);
+#ifdef __vita__
+	gl3::VitaScissor(0, 0, 0, 0);
+	gl3::VitaSubtract(false);
+#endif
 }
 
 static void
@@ -282,6 +289,18 @@ DrawCopy(Raster *source, float mode, int filter, float x = 1.0f, float y = 1.0f,
 }
 
 // LCS_DRAWLIST=n: every draw of picture n in the log: what, shader (stages, short one), triangles, passes, and which part of the state is another one than before
+#ifdef __vita__	// the part of the target that the game draws to: the card cuts off the rest, not the shader
+static void
+SetScissor(const State &st)
+{
+	const Surface *t = st.target;
+	const int x0 = (int)(st.scissor & 0x7FF), x1 = (int)(st.scissor >> 16 & 0x7FF), y0 = (int)(st.scissor >> 32 & 0x7FF), y1 = (int)(st.scissor >> 48 & 0x7FF);
+	if(x0 == 0 && y0 == 0 && x1 >= (int)t->width - 1 && y1 >= (int)t->height - 1){ gl3::VitaScissor(0, 0, 0, 0); return; }
+	const int left = (int)(x0 * t->scaleX), top = (int)(y0 * t->scaleY), right = (int)ceilf((x1 + 1) * t->scaleX), bottom = (int)ceilf((y1 + 1) * t->scaleY);
+	gl3::VitaScissor(left, top, right > left ? right - left : 1, bottom > top ? bottom - top : 1);
+}
+#endif
+
 static void
 ListDraw(const char *what, const State &st, const void *mesh, Word stages, int how, Word numIndices, int pass)
 {
@@ -360,6 +379,7 @@ struct Prepared {
 	int numPasses;
 	bool blend, replaceAlpha, destAlpha;
 	uint32 source, dest;
+	bool subtract;		// Vita: the card subtracts, picture - source
 	bool zTest, wantOne;
 	Raster *raster;		// of the texture
 	bool linear;		// the card filters
@@ -443,6 +463,9 @@ Prepare(const State &st, bool cut, float nearZ, float farZ, Prepared *p, bool ex
 		else if(a == 1 && b == 2 && d == 0){ p->blend = true; p->source = BLENDONE; p->dest = BLENDSRCALPHA; f[7][0] = inAlpha; }
 		else if(a == 1 && b == 0 && d == 0){ p->blend = true; p->source = BLENDINVSRCALPHA; p->dest = BLENDSRCALPHA; f[7][0] = inAlpha; }
 		else if(a == 1 && b == 2 && d == 1){ p->blend = true; p->source = BLENDDESTCOLOR; p->dest = BLENDONE; f[7][0] = 3; }
+#ifdef __vita__
+		else if(a == 2 && b == 0 && d == 1){ p->blend = true; p->source = BLENDONE; p->dest = BLENDONE; f[7][0] = 1; p->subtract = true; }
+#endif
 		else if(a == 2 && b == 1 && d == 1){ p->blend = true; p->source = BLENDZERO; p->dest = BLENDINVSRCALPHA; f[7][0] = inAlpha; }
 		else NotSupported("ALPHA", (Word)st.alpha & 0xFF);
 	}
@@ -507,6 +530,14 @@ Prepare(const State &st, bool cut, float nearZ, float farZ, Prepared *p, bool ex
 		SetTarget(target);
 		SetRenderStatePtr(TEXTURERASTER, raster);
 		SetRenderState(TEXTUREFILTER, rw::Texture::NEAREST);
+#ifdef __vita__
+		SetScissor(st);
+		if(textured){	// the complete shader reads the texture once as well, so the card has to know the nearest thing
+			SetRenderState(TEXTUREFILTER, BITS(st.tex1, 5, 1) ? rw::Texture::LINEAR : rw::Texture::NEAREST);
+			SetRenderState(rw::TEXTUREADDRESSU, f[1][2] == 0.0f ? rw::Texture::WRAP : rw::Texture::CLAMP);
+			SetRenderState(rw::TEXTUREADDRESSV, f[1][3] == 0.0f ? rw::Texture::WRAP : rw::Texture::CLAMP);
+		}
+#endif
 	}
 	// More pixels than the game knows: nobody compares them with those of the GS. The card filters by itself, one read in place of eight, and finer
 	Word mag = BITS(st.tex1, 5, 1), min = BITS(st.tex1, 6, 3);
@@ -545,6 +576,9 @@ SetPass(Prepared *p, int i)
 	gl3::setAlphaReplace(pass.colour && p->replaceAlpha);
 	if(pass.colour) SetBlend(p->blend, p->source, p->dest);
 	else SetBlend(true, BLENDZERO, BLENDONE);
+#ifdef __vita__
+	gl3::VitaSubtract(pass.colour && p->subtract);
+#endif
 	SetRenderState(STENCILENABLE, p->destAlpha);
 	if(p->destAlpha){
 		SetRenderState(STENCILFUNCTION, STENCILEQUAL);
@@ -571,7 +605,9 @@ SimplePass(const State &st, const Prepared &p, int i, float (*out)[4] = nil)	// 
 	const Pass &pass = p.passes[i];
 	int how = 0;
 	if(!gSimple || p.before || pass.split != 0.0f || f[7][0] == 3.0f) return -1;
+#ifndef __vita__	// there the card cuts off
 	if(f[8][0] > 0.0f || f[8][1] > 0.0f || f[8][2] < target->width - 1 || f[8][3] < target->height - 1) return -1;
+#endif
 	float s[4][4];
 	memset(s, 0, sizeof(s));
 	const float fixed = f[7][3] / 128.0f;
@@ -619,7 +655,21 @@ SimplePass(const State &st, const Prepared &p, int i, float (*out)[4] = nil)	// 
 // (trails, glow) it adds up from picture to picture. These few draws blend in the shader, with a copy of the target. Their triangles do not lie over each other
 // The bloom of VCS (PictureEffects.cpp) subtracts a colour from the picture, (0 - source) * FIX + picture; the card has no blending for it, so that is done here too
 static bool Subtracts(const State &state) { return (state.prim & 0x40) && (state.alpha & 0x3) == 2 && (state.alpha >> 2 & 0x3) == 0; }
+#ifdef __vita__
+static bool ExactBlending(const State &state) { return false; }
+static void
+SetCompletePlace(const Prepared &p)	// SimplePass gave up: u_place for the complete shader, whose vertex program is the short one
+{
+	float place[4] = { 1.0f, 1.0f, 0.0f, 0.0f };
+	if(p.raster){
+		place[0] = p.pixel[1][0] / p.raster->width; place[1] = p.pixel[1][1] / p.raster->height;
+		place[2] = -p.pixel[11][2] / p.raster->width; place[3] = -p.pixel[11][3] / p.raster->height;
+	}
+	gl3::setUniform(u_place, place);
+}
+#else
 static bool ExactBlending(const State &state) { return ((!gSimple && state.textureSurface != nil) || Subtracts(state)) && (state.frame >> 32 & 0xFFFFFF) == 0; }
+#endif
 
 static gl3::Shader *GetSimpleScreenShader(int how);
 static gl3::Shader *GetFlatShader();
@@ -744,6 +794,9 @@ DrawScreenNow(const State &given, Primitive primitive, const ScreenVertex *verti
 			int how = SimplePass(state, p, i);
 			gCounters.complete += how < 0;
 			if(how < 0) gl3::setUniform(u_pixel, p.pixel);
+#ifdef __vita__
+			if(how < 0) SetCompletePlace(p);
+#endif
 			gl3::im2dOverrideShader = how < 0 ? (p.before ? gExactShader : gScreenShader) : IsFlat(how, vertices, numVertices) ? GetFlatShader() : GetSimpleScreenShader(how);
 			ListDraw("screen", state, nil, 0, how, numIndices, i);
 			if(getenv(GAME_ENV "DRAWLIST") && gPicture == (Word)atoi(getenv(GAME_ENV "DRAWLIST")) && primitive >= TRIANGLES){
@@ -1383,6 +1436,9 @@ DrawMeshNow(const State &state, Word stages, const Constants &c, Mesh *mesh, gl3
 				how |= SIMPLE_SHINE;
 			}
 			if(how < 0) gl3::setUniform(u_pixel, p.pixel);
+#ifdef __vita__
+			if(how < 0) SetCompletePlace(p);
+#endif
 			if((shader = GetMeshShader(shine ? stages | STAGE_REFLECTION : stages, how)) == nil) return false;
 			ListDraw("mesh", state, mesh, stages, how, inst->numIndex, i);
 			shader->use();
@@ -1499,7 +1555,7 @@ struct Look {
 	State state;
 	Raster *raster;
 	uint32 wrapU, wrapV, source, dest;
-	bool full, solid, writeAlpha, blend, replaceAlpha, zTest;
+	bool full, solid, writeAlpha, blend, subtract, replaceAlpha, zTest;
 	float place[4];
 	int numPasses;
 	struct { gl3::Shader *shader, *world; bool depth; float simple[4][4]; } passes[2];
@@ -1609,7 +1665,7 @@ MakeLook(const State &given, Word stages, const Constants &c, const Mesh *mesh, 
 	Look l;
 	memset((void*)&l, 0, sizeof(l));
 	l.state = st; l.raster = p.raster; l.wrapU = p.wrapU; l.wrapV = p.wrapV; l.source = p.source; l.dest = p.dest;
-	l.full = full; l.solid = IsDepthSolid(st); l.writeAlpha = st.frame >> 56 != 0xFF; l.blend = p.blend; l.replaceAlpha = p.replaceAlpha; l.zTest = p.zTest;
+	l.full = full; l.solid = IsDepthSolid(st); l.writeAlpha = st.frame >> 56 != 0xFF; l.blend = p.blend; l.subtract = p.subtract; l.replaceAlpha = p.replaceAlpha; l.zTest = p.zTest;
 	memcpy(l.place, p.place, sizeof(l.place));
 	l.numPasses = p.numPasses;
 	for(int i = 0; i < p.numPasses; i++){
@@ -1674,6 +1730,10 @@ DrawLook(int number, const float *toScreen, const float (*rows)[4], Mesh *mesh, 
 			SetRenderState(rw::TEXTUREADDRESSV, l.wrapV);
 		}
 		SetBlend(l.blend, l.source, l.dest);
+#ifdef __vita__
+		gl3::VitaSubtract(l.subtract);
+		SetScissor(l.state);
+#endif
 		if(last == nil || last->zTest != l.zTest) SetRenderState(ZTESTENABLE, l.zTest);
 		if(last == nil || last->replaceAlpha != l.replaceAlpha) gl3::setAlphaReplace(l.replaceAlpha);
 		if(last == nil){
@@ -1820,7 +1880,11 @@ Init(const InitParams &given)
 	u_shine = gl3::registerUniform("u_shine", gl3::UNIFORM_VEC4, 3);
 	gSimple = params.simple;
 	gScreenShader = MakeShader("", gScreenVertexSource, gFragmentSource);
+#ifdef __vita__
+	gExactShader = gScreenShader;	// not used
+#else
 	gExactShader = MakeShader("#define EXACT\n", gScreenVertexSource, gFragmentSource);
+#endif
 	gCopyShader = MakeShader("", gCopyVertexSource, gCopyFragmentSource);
 	gl3::setPS2Effects(params.effects);
 	if(!gl3::openPS2Effects()) return false;
@@ -1911,6 +1975,9 @@ EndFrame(Surface *picture, bool vsync)
 		SetRenderStatePtr(TEXTURERASTER, picture->raster);
 		SetBlend(false, 0, 0);
 		DrawCopy(picture->raster, 2, gOutput.sharp ? rw::Texture::NEAREST : rw::Texture::LINEAR, x, y);
+#ifdef __vita__
+		gl3::VitaDrawFPS(gCopyShader);
+#endif
 	}
 	gWindowCamera->endUpdate();
 	gWindowCamera->showRaster(vsync ? Raster::FLIPWAITVSYNCH : 0);

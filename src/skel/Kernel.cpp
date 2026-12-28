@@ -24,6 +24,9 @@ void PlatformFail(const char *format, ...) { fflush(stdout); fprintf(stderr, "PL
 bool
 IsOurMemory(const void *p, uint32 size)
 {
+#ifdef __vita__	// the program, its heaps and its stacks are blocks of their own, all of them above this
+	return (size_t)p >= 0x81000000 && (size_t)p + size >= (size_t)p;
+#endif
 	size_t a = (size_t)p, here = (size_t)__builtin_frame_address(0);
 	if(a >= (size_t)__executable_start && a + size <= (size_t)_end && a + size >= a)
 		return true;
@@ -260,9 +263,13 @@ asm(FREE_SECTION "\t.globl gProgramEnd, gStackEnd\n\t.balign 1024\n\t.skip " FRE
 // LCS_BIGHEAP=1: 32 MB for the streaming, so that nothing has to be thrown out. For tests: what the 32-bit and the 64-bit program throw out differs, because the blocks have other sizes
 void *PlatformStreamingMemory(uint32 *size)
 {
+#ifdef __vita__
+	return nil;
+#else
 	static uint8 memory[0x2000000] __attribute__((aligned(64)));
 	*size = sizeof(memory);
 	return getenv(GAME_ENV "BIGHEAP") ? memory : nil;
+#endif
 }
 
 // Called by what pc/pending.py puts in the place of functions that are not written yet

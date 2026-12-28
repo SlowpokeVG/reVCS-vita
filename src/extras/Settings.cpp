@@ -57,7 +57,7 @@ Write()
 	bool good = true;
 	for(const sSetting &s : gSettings) good &= fprintf(f, "%s %d%s\n", s.name, s.fixed ? s.file : s.value, s.chosen ? " chosen" : "") > 0;
 	good &= fclose(f) == 0;
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__vita__)
 	if(good) remove(gPath);	// rename does not replace
 #endif
 	if(good) rename(temporary, gPath);

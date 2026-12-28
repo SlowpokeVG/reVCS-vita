@@ -697,6 +697,11 @@ void setLoadingScreenMsg(int32 msg) { gLoadingScreenMsg = msg; }
 // the tables call it CMenuManager::MessageScreen. text1: not nil = with the bar; text2 is not read; final: 11 steps instead of 18
 void LoadingScreen(const char *text1, const char *text2, const char *splash, int32 final)
 {
+#ifdef __vita__
+	extern void PlatformLog(const char *, ...);
+	if(const char *stage = text2 ? text2 : text1)
+		PlatformLog("load: %s\n", stage);
+#endif
 	uint8 unused[0xA0];	// takes room in the original
 	CSprite2d *splashSprite = LoadSplash(splash);
 	if(RslGlobal.quit)

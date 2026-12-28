@@ -218,6 +218,9 @@ void PlatformExit(int32 code) { CoverageExit(); TraceExit(); SoundExit(); Window
 void PlatformExit(int32 code) { TraceExit(); SoundExit(); WindowExit(); fflush(stdout); _exit(code); }
 #endif /* GTA_VCS */
 
+#ifdef __vita__
+#define main GameMain	// skel_vita.cpp
+#endif
 int
 main(int argc, char **argv)
 {

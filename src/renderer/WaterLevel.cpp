@@ -367,6 +367,23 @@ CWaterLevel::RenderWater()
 	if(!CGame::CanSeeWaterFromCurrArea())
 		return;
 
+	// Water sectors cover a finite map. Conversion of an extreme float to
+	// an integer sector index can wrap and address outside aWaterBlockList.
+	CVector cameraPosition = TheCamera.GetPosition();
+	if(!(cameraPosition.x > -10000.0f && cameraPosition.x < 10000.0f &&
+	     cameraPosition.y > -10000.0f && cameraPosition.y < 10000.0f)){
+#ifdef __vita__
+		static bool reported;
+		if(!reported){
+			extern void PlatformLog(const char *, ...);
+			PlatformLog("water: camera outside map at (%g, %g, %g)\n",
+			            cameraPosition.x, cameraPosition.y, cameraPosition.z);
+			reported = true;
+		}
+#endif
+		return;
+	}
+
 	UpdateTextureOffsets();
 
 	uint8 red = pTimeCycle->m_fCurrentWaterRed;
@@ -386,8 +403,8 @@ CWaterLevel::RenderWater()
 	float fHugeSectorMaxRenderDist = _GetWaterDrawDist();
 	float fHugeSectorMaxRenderDistSqr = SQR(fHugeSectorMaxRenderDist);
 
-	float fCamX = TheCamera.GetPosition().x;
-	float fCamY = TheCamera.GetPosition().y;
+	float fCamX = cameraPosition.x;
+	float fCamY = cameraPosition.y;
 
 	int32 nStartX = WATER_TO_HUGE_SECTOR(fCamX - fHugeSectorMaxRenderDist + WATER_OFFSET + WATER_OFFSET_X);
 	int32 nEndX   = WATER_TO_HUGE_SECTOR(fCamX + fHugeSectorMaxRenderDist + WATER_OFFSET + WATER_OFFSET_X) + 1.0f;

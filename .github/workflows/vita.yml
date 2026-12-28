@@ -1,0 +1,99 @@
+name: Vita VPK
+
+on:
+  push:
+    branches: [main, 'codex/**']
+    tags: ['v[0-9]*']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vita-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Validate version
+        id: version
+        env:
+          BUILD_REF: ${{ github.ref }}
+        run: |
+          version=$(cat vita/VERSION)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]
+          if [[ "$BUILD_REF" == refs/tags/* ]]; then
+            [[ "$BUILD_REF" == "refs/tags/v$version" ]] || { echo 'Tag must match vita/VERSION'; exit 1; }
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Install host tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential curl git xz-utils xxd python3-venv libyaml-0-2
+          python3 -m venv .vita-tests
+          .vita-tests/bin/pip install --disable-pip-version-check -r vita/tests/requirements.txt
+      - name: Cache pinned dependencies
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: .vita-deps
+          key: vita-deps-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('vita/toolchain/**') }}
+      - name: Build VPK from source
+        env:
+          JOBS: '4'
+        run: bash vita/build.sh
+      - name: Run host and ARM regressions
+        run: |
+          source .vita-tests/bin/activate
+          bash vita/check.sh
+      - name: Package release files
+        run: python3 vita/package.py
+      - name: Upload build
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: reVCS-vita-${{ steps.version.outputs.version }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 30
+      - name: Upload diagnostics on failure
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: vita-build-diagnostics
+          path: .vita-deps/vitagl-build.log
+          if-no-files-found: ignore
+
+  release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: reVCS-vita-${{ needs.build.outputs.version }}
+          path: dist
+      - name: Publish tested VPK and matching symbols
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+          RELEASE_VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          (cd dist && sha256sum --check SHA256SUMS)
+          gh release create "$RELEASE_TAG" dist/* --verify-tag --prerelease --latest=false \
+            --title "reVCS Vita $RELEASE_VERSION" --notes-file vita/RELEASE_NOTES.md

@@ -16,7 +16,13 @@ class CMatrix { public:
 	CReference *m_pFirstReference;	// 0x44 ok (RegisterReference); of a CDummy: the list of its entries
 	// 0x48: flags of the matrix (bit 0) and, without a gap, those of the entity (order as in the Vice City class CEntity), so the
 	// original must have declared them in the same class. Numbers = bits of the 64-bit word at 0x48.
+#ifdef __vita__
+	// ARM aligns a uint64 bitfield to 8. The chunk loader puts CMatrix
+	// immediately after the 4-byte vptr. Keep both flag words 32-bit.
+	uint32 m_hasRslMatrix : 1;
+#else
 	uint64 m_hasRslMatrix : 1;	// bit 0: are we the owner? ok
+#endif
 	uint32 m_type : 3;		// bit 1 ok
 	uint32 m_status : 5;		// bit 4 ok
 	bool bUsesCollision : 1;	// bit 9

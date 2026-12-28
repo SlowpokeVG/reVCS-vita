@@ -1,0 +1,29 @@
+# Pinned Vita toolchain
+
+`bootstrap.sh` prepares private dependencies under `.vita-deps/`. It verifies
+download checksums and checks out exact source commits from `lock.json`.
+Set `VITA_DEPS_DIR` to put that cache elsewhere. The generated `env.sh` activates
+it without replacing another SDK or changing system libraries.
+
+The SDK archive is the GCC 15.2 / binutils 2.42 toolchain already used for the
+0.9 console package. Its SHA256 is
+`ad4aa344381b0ed1ab6fd93e02e11b6f41b6e67a74ee601cc221a516800458dc`.
+It was originally published in
+[LanceVanceDance's prebuilt revision](https://github.com/SlowpokeVG/LanceVanceDance/tree/e857064bcf8d01740cefb903370ee5597bb2ce11)
+as two Git-sized parts. Bootstrap downloads those pinned parts and verifies
+the reconstructed archive before extracting it. No LanceVanceDance checkout
+is required. Sources and build recipes are documented in
+[tools/toolchain](https://github.com/SlowpokeVG/LanceVanceDance/tree/efff00fdc0e09a5f6b410f99737e29a0e74417e3/tools/toolchain).
+The archive includes VitaSDK headers, public import libraries, pthread,
+math-neon, vitaShaRK, and SceShaccCgExt needed by the port. It contains no game
+data. Runtime `libshacccg.suprx` must already be installed on the user's console.
+
+vitaGL is rebuilt from `a226645aa83088ec6824b3e2c695c9bdf5b51217` with
+`HAVE_SHADER_CACHE=1` and the imported `vitagl-direct.patch`; the bundled older
+`libvitaGL.a` in the SDK is not linked. zlib is built from its pinned 1.3.1 source.
+The ARM tests depend on this vitaGL layout, so update and rerun them if changing
+the library revision or build flags.
+
+Linux x86-64 with glibc 2.38 or newer is required. CI uses Ubuntu 24.04. The
+SDK packer's `libzip.so.4` is extracted from a checksum-verified Debian package
+into the dependency directory; no system library is replaced.

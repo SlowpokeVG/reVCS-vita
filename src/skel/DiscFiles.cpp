@@ -12,6 +12,10 @@
 #include <time.h>
 #include "winfiles.h"
 #include "skel.h"
+#ifdef __vita__
+#include <errno.h>
+#include "disc_cache.h"
+#endif
 
 sStops gStops;
 uint64 StopClock() { timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint64)t.tv_sec * 1000000 + t.tv_nsec / 1000; }
@@ -106,17 +110,51 @@ AddDirectory(const char *first, const char *second, const char *name)	// one of 
 
 void DiscInit(const char *directory, const char *second) { AddDirectory(directory, second, ""); PlatformLog("disc: %d files, %u sectors\n", gNumFiles, gNextLsn); }
 
-const char *
-DiscPath(const char *name)
+static int32
+DiscIndex(const char *name)
 {
 	for(int32 i = 0; i < gNumFiles; i++)
 		if(!gFiles[i].directory && strcasecmp(gFiles[i].name, name) == 0)
-			return gFiles[i].path;
-	return nil;
+			return i;
+	return -1;
 }
 
+const char *
+DiscPath(const char *name)
+{
+	int32 i = DiscIndex(name);
+	return i < 0 ? nil : gFiles[i].path;
+}
+
+#ifdef __vita__
+// Audio registers hundreds of files at startup. Keep disc indices as handles
+// and open files only when the mixer needs the bytes (under the sound lock).
+int32
+VitaAudioOpen(const char *name, uint32 *size)
+{
+	int32 i = DiscIndex(name);
+	if(i >= 0) *size = gFiles[i].size;
+	return i;
+}
+
+int32
+VitaAudioRead(int32 file, uint32 offset, void *buffer, uint32 bytes)
+{
+	static VitaReadCache<4> audio;
+	if(file < 0 || file >= gNumFiles || gFiles[file].directory) return 0;
+	const char *path = gFiles[file].path;
+	int fd = audio.get(path);
+	if(fd < 0){
+		PlatformLog("audio: cannot open %s (errno %d)\n", path, errno);
+		return 0;
+	}
+	ssize_t n = pread(fd, buffer, bytes, offset);
+	return n < 0 ? 0 : n;
+}
+#endif
+
 static sFile &
-FileAt(uint32 lsn, uint32 bytes)	// opened
+FileAt(uint32 lsn, uint32 bytes, bool background = false)	// opened
 {
 	for(int32 i = 0; i < gNumFiles; i++){
 		sFile &f = gFiles[i];
@@ -125,8 +163,18 @@ FileAt(uint32 lsn, uint32 bytes)	// opened
 			continue;
 		if(lsn + (bytes + SECTOR - 1) / SECTOR > f.lsn + sectors)
 			PlatformLog("disc: read of sector %u, %u bytes goes over the end of %s\n", lsn - f.lsn, bytes, f.name);
+#ifdef __vita__
+		// Begin copies this fd into gReader. Only the next Begin, after
+		// completion, may evict it. Immediate reads use a separate cache.
+		static VitaReadCache<8> streaming;
+		static VitaReadCache<2> immediate;
+		f.fd = background ? streaming.get(f.path) : immediate.get(f.path);
+		if(f.fd < 0)
+			PlatformFail("cannot open %s (errno %d)", f.path, errno);
+#else
 		if(f.fd < 0 && (f.fd = open(f.path, O_RDONLY)) < 0)
 			PlatformFail("cannot open %s", f.path);
+#endif
 		return f;
 	}
 	PlatformFail("disc: no file at sector %u", lsn);
@@ -157,10 +205,14 @@ ReadSectors(uint32 lsn, uint8 *out, uint32 bytes)
 // For tests LCS_DISCSLOW=N: every read takes N ms more, and it is reported when somebody writes into the memory that is waiting for the data
 static struct {
 	pthread_mutex_t mutex; pthread_cond_t start, end;
-	bool running, wanted, done;
+	bool running, wanted; volatile bool done;
 	int fd; off_t offset; uint8 *out; uint32 bytes, before, time;	// time: of this read, microseconds
 } gReader = { PTHREAD_MUTEX_INITIALIZER, PTHREAD_COND_INITIALIZER, PTHREAD_COND_INITIALIZER, false, false, false, -1, 0, nil, 0, 0, 0 };
 static int32 gSlow;
+#ifdef __vita__
+int VitaSemaphore(); void VitaSignal(int); void VitaWait(int, unsigned int us); bool VitaStartReader(void *(*)(void*));	// skel_vita.cpp
+static int gReadStart, gReadEnd;
+#endif
 
 static uint32
 Sum(const uint8 *p, uint32 bytes)
@@ -173,6 +225,17 @@ Sum(const uint8 *p, uint32 bytes)
 static void *
 ReaderThread(void *)
 {
+#ifdef __vita__
+	while(true){
+		VitaWait(gReadStart, 0);
+		const uint64 begin = StopClock();
+		ReadFrom(gReader.fd, gReader.offset, gReader.out, gReader.bytes);
+		gReader.time = StopClock() - begin;
+		__sync_synchronize();
+		gReader.done = true;
+		VitaSignal(gReadEnd);
+	}
+#endif
 	pthread_mutex_lock(&gReader.mutex);
 	while(true){
 		while(!gReader.wanted)
@@ -202,6 +265,13 @@ UseReader()
 		const char *slow = getenv(GAME_ENV "DISCSLOW");
 		state = gRealTime;
 		gSlow = slow ? atoi(slow) : 0;
+#ifdef __vita__
+		if(state){
+			gReadStart = VitaSemaphore(); gReadEnd = VitaSemaphore();
+			if(!VitaStartReader(ReaderThread)){ PlatformLog("disc: no thread, the game waits for each read\n"); state = 0; }
+		}
+		return state != 0;
+#endif
 		pthread_t thread;
 		if(state && pthread_create(&thread, nil, ReaderThread, nil) != 0){
 			PlatformLog("disc: no thread, the game waits for each read\n");
@@ -214,6 +284,12 @@ UseReader()
 static bool
 ReaderDone(uint32 wait)	// at most so many microseconds
 {
+#ifdef __vita__
+	if(!gReader.done && wait) VitaWait(gReadEnd, wait);
+	const bool ready = gReader.done;
+	__sync_synchronize();
+	return ready;
+#endif
 	pthread_mutex_lock(&gReader.mutex);
 	if(!gReader.done && wait){
 		timespec t;
@@ -323,7 +399,10 @@ Begin()
 	if(UseReader()){
 		const uint32 bytes = Bytes(r);
 		CheckMemory(r);
-		const sFile &f = FileAt(r.sector, bytes);
+		const sFile &f = FileAt(r.sector, bytes, true);
+#ifdef __vita__
+		VitaWait(gReadEnd, 1);	// what nobody waited for
+#endif
 		pthread_mutex_lock(&gReader.mutex);
 		gReader.fd = f.fd; gReader.offset = (off_t)(r.sector - f.lsn) * SECTOR; gReader.out = r.buffer; gReader.bytes = bytes;
 		if(gSlow > 0) gReader.before = Sum(r.buffer, bytes);
@@ -331,6 +410,10 @@ Begin()
 		gReader.wanted = true;
 		pthread_cond_signal(&gReader.start);
 		pthread_mutex_unlock(&gReader.mutex);
+#ifdef __vita__
+		__sync_synchronize();
+		VitaSignal(gReadStart);
+#endif
 	}
 }
 bool DiscBusy() { return gActive >= 0; }

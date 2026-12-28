@@ -1,0 +1,929 @@
+// The gl3 platform of librw as reVCS uses it (the interface of its Vulkan backend: RW_GL3 + RW_VULKAN), on vitaGL.
+// Only what gfx.cpp and fakersl call: textures, pictures that are drawn to, meshes, shaders with named uniforms, states, the end of a frame.
+// Threads: everything here runs on the thread of the game.
+#include <rw.h>
+#undef glUniform1fv
+#undef glUniform2fv
+#undef glUniform3fv
+#undef glUniform4fv
+#undef glUniformMatrix4fv
+#undef glUniform1iv
+#undef glUniform2iv
+#undef glUniform3iv
+#undef glUniform4iv
+#undef glUniform1i
+#undef glUniform1f
+#undef glUniform4f
+#undef glUniform4i
+#include <vitaGL.h>
+#include <psp2/kernel/sysmem.h>
+#include <psp2/kernel/processmgr.h>
+#include <psp2/io/stat.h>
+#include <string>
+#include <vector>
+#include <algorithm>
+#include <string.h>
+#include "gl3_vita.h"
+#include "paths.h"
+#include "fps_overlay.h"
+
+namespace rw {
+namespace gl3 {
+
+sVitaCounters gVita;
+float32 pipelineTime;
+const char *shaderDecl = "";
+Shader *im2dOverrideShader, *currentShader;
+UniformRegistry uniformRegistry;
+int32 nativeRasterOffset;
+
+enum { SCREEN_WIDTH = 960, SCREEN_HEIGHT = 544 };
+static float Ms(SceUInt64 from) { return (sceKernelGetProcessTimeWide() - from) / 1000.0f; }
+
+const char *vkCacheDir() { return REVCS_ROOT "/shaders"; }
+
+// ----- uniforms: values by name, every shader takes over what has changed since it was used last
+int32
+findUniform(const char *name)
+{
+	for(int32 i = 0; i < uniformRegistry.numUniforms; i++)
+		if(strcmp(uniformRegistry.uniforms[i].name, name) == 0) return i;
+	return -1;
+}
+
+int32
+registerUniform(const char *name, UniformType type, int32 num)
+{
+	int32 i = findUniform(name);
+	if(i >= 0) return i;
+	if(uniformRegistry.numUniforms >= MAX_UNIFORMS) return -1;
+	Uniform &u = uniformRegistry.uniforms[i = uniformRegistry.numUniforms++];
+	u.name = strdup(name);
+	u.type = type; u.num = num; u.serialNum = 1;
+	u.data = calloc(num, type == UNIFORM_MAT4 ? 64 : 16);
+	return i;
+}
+
+void
+setUniform(int32 id, void *data)
+{
+	if(id < 0) return;
+	Uniform &u = uniformRegistry.uniforms[id];
+	const size_t size = u.num * (u.type == UNIFORM_MAT4 ? 64 : 16);
+	if(memcmp(u.data, data, size) == 0) return;
+	memcpy(u.data, data, size);
+	u.serialNum++;
+}
+void flushUniforms() {}
+int32 registerBlock(const char *) { return -1; }
+int32 findBlock(const char *) { return -1; }
+
+struct VkShaderData {
+	struct sPlace { GLint at, atVertex; int32 rows, rowsVertex; uint32 serial; } places[MAX_UNIFORMS];
+	int32 numPlaces;	// registered when the places were looked up
+	GLint flip;
+	float flipNow;
+	uint32 attributes;	// mask of the locations that the vertex program reads
+	bool second;		// it has tex1
+};
+
+static const char *const gAttributes[] = { "in_pos", "in_uv", "in_colour", "in_normal", "in_weights", "in_bones" };
+enum { NUM_ATTRIBUTES = 6 };
+
+static GLuint
+Compile(GLenum stage, const std::string &source)
+{
+	const GLuint s = glCreateShader(stage);
+	const char *text = source.c_str();
+	glShaderSource(s, 1, &text, nullptr);
+	glCompileShader(s);
+	GLint ok = 0;
+	glGetShaderiv(s, GL_COMPILE_STATUS, &ok);
+	if(ok) return s;
+	static char log[2048];
+	log[0] = 0;
+	glGetShaderInfoLog(s, sizeof(log) - 1, nullptr, log);
+	fprintf(stderr, "SHADER does not compile: %s\n----- source\n%s\n-----\n", log, text);
+	fflush(stderr);
+	glDeleteShader(s);
+	return 0;
+}
+
+static std::string Join(const char **parts) { std::string all; for(; *parts; parts++) all += *parts; return all; }
+
+Shader *
+Shader::create(const char **vsrc, const char **fsrc)
+{
+	const SceUInt64 from = sceKernelGetProcessTimeWide();
+	const std::string v = Join(vsrc), f = Join(fsrc);
+	const GLuint vs = Compile(GL_VERTEX_SHADER, v);
+	const GLuint fs = vs ? Compile(GL_FRAGMENT_SHADER, f) : 0;
+	if(vs == 0 || fs == 0) return nil;
+	const GLuint program = glCreateProgram();
+	glAttachShader(program, vs);
+	glAttachShader(program, fs);
+	for(int i = 0; i < NUM_ATTRIBUTES; i++) glBindAttribLocation(program, i, gAttributes[i]);
+	glLinkProgram(program);
+	GLint ok = 0;
+	glGetProgramiv(program, GL_LINK_STATUS, &ok);
+	if(!ok){ fprintf(stderr, "SHADER does not link\n%s\n-----\n%s\n", v.c_str(), f.c_str()); return nil; }
+	Shader *s = new Shader;
+	memset((void*)s, 0, sizeof(*s));
+	s->program = program;
+	s->vk = new VkShaderData;
+	memset(s->vk, 0, sizeof(*s->vk));
+	for(int i = 0; i < NUM_ATTRIBUTES; i++)
+		if(glGetAttribLocation(program, gAttributes[i]) == i) s->vk->attributes |= 1 << i;
+	glUseProgram(program);
+	currentShader = nil;
+	GLint at = glGetUniformLocation(program, "tex0");
+	if(at != -1) glUniform1i(at, 0);
+	at = glGetUniformLocation(program, "tex1");
+	if(at != -1){ glUniform1i(at, 1); s->vk->second = true; }
+	s->vk->flip = glGetUniformLocation(program, "u_flip");
+	s->vk->flipNow = 0.0f;
+	gVita.shaders++;
+	const float ms = Ms(from);
+	gVita.shaderMs += ms;
+	pipelineTime += ms;
+	return s;
+}
+
+void
+Shader::destroy()
+{
+	if(currentShader == this) currentShader = nil;
+	glDeleteProgram(program);
+	delete vk;
+	delete this;
+}
+
+static int32
+RowsOf(GLuint program, const char *name)	// as the compiler has kept them: glUniform4fv does not look whether there are so many
+{
+	GLint n = 0;
+	glGetProgramiv(program, GL_ACTIVE_UNIFORMS, &n);
+	for(GLint i = 0; i < n; i++){
+		char found[64];
+		GLint size = 0; GLenum type; GLsizei length;
+		glGetActiveUniform(program, i, sizeof(found), &length, &size, &type, found);
+		if(char *p = strchr(found, '[')) *p = 0;
+		if(strcmp(found, name) == 0) return size > 0 ? size : 1;
+	}
+	return 0;
+}
+
+// This vitaGL build encodes locations as negated pointers, not array indices.
+// A valid location can have either sign; only -1 means absent.
+static bool HasPlace(GLint at) { return at != -1; }
+
+static void
+FlushTo(Shader *s, float flip)
+{
+	VkShaderData *d = s->vk;
+	for(; d->numPlaces < uniformRegistry.numUniforms; d->numPlaces++){
+		const char *name = uniformRegistry.uniforms[d->numPlaces].name;
+		const std::string vertex = std::string(name) + "V";	// a uniform that both programs read has this name in the one of the vertices
+		auto &p = d->places[d->numPlaces];
+		p.at = glGetUniformLocation(s->program, name);
+		p.atVertex = glGetUniformLocation(s->program, vertex.c_str());
+		p.rows = HasPlace(p.at) ? RowsOf(s->program, name) : 0;
+		p.rowsVertex = HasPlace(p.atVertex) ? RowsOf(s->program, vertex.c_str()) : 0;
+		p.serial = 0;
+	}
+	for(int32 i = 0; i < d->numPlaces; i++){
+		auto &p = d->places[i];
+		const Uniform &u = uniformRegistry.uniforms[i];
+		if((p.rows | p.rowsVertex) == 0 || p.serial == u.serialNum) continue;
+		p.serial = u.serialNum;
+		const int32 rows = u.num * (u.type == UNIFORM_MAT4 ? 4 : 1);
+		if(p.rows) glUniform4fv(p.at, std::min(p.rows, rows), (const float*)u.data);
+		if(p.rowsVertex) glUniform4fv(p.atVertex, std::min(p.rowsVertex, rows), (const float*)u.data);
+	}
+	if(HasPlace(d->flip) && d->flipNow != flip){
+		d->flipNow = flip;
+		glUniform1f(d->flip, flip);
+	}
+}
+
+void Shader::use() { if(currentShader != this){ currentShader = this; glUseProgram(program); } }
+
+// ----- rasters. Gl3Raster::texid and fbo; a depth buffer belongs to the FBO in vitaGL, a raster for it holds nothing
+static GLuint gDepth;	// says only that an FBO has a depth buffer with stencil
+static Raster *gCurrent[2];	// on the two texture units
+struct sTextureState { uint8 filter, u, v; };
+static sTextureState gWanted[2];
+static GLuint gBound[2];
+
+static bool IsPicture(const Raster *r) { return r->type == Raster::CAMERATEXTURE; }
+
+static void
+BindForChange(GLuint id)
+{
+	glActiveTexture(GL_TEXTURE0);
+	glBindTexture(GL_TEXTURE_2D, id);
+	gBound[0] = id;
+}
+
+Raster *
+rasterCreate(Raster *raster)
+{
+	Gl3Raster *n = GETGL3RASTEREXT(raster);
+	raster->originalWidth = raster->width; raster->originalHeight = raster->height;
+	raster->depth = raster->depth ? raster->depth : 32;
+	raster->stride = raster->originalStride = raster->width * 4;
+	n->numLevels = 1;
+	if(raster->width == 0 || raster->height == 0 || raster->flags & Raster::DONTALLOCATE) return raster;
+	switch(raster->type){
+	case Raster::NORMAL:
+	case Raster::TEXTURE:
+		if(raster->format & Raster::MIPMAP) n->numLevels = Raster::calculateNumLevels(raster->width, raster->height);
+		glGenTextures(1, (GLuint*)&n->texid);
+		break;
+	case Raster::CAMERATEXTURE: {
+		glGenTextures(1, (GLuint*)&n->texid);
+		BindForChange(n->texid);
+		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, raster->width, raster->height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+		n->filterMode = Texture::LINEAR; n->addressU = n->addressV = Texture::CLAMP;
+		if(gDepth == 0){
+			glGenRenderbuffers(1, &gDepth);
+			glBindRenderbuffer(GL_RENDERBUFFER, gDepth);
+			glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, raster->width, raster->height);
+		}
+		glGenFramebuffers(1, (GLuint*)&n->fbo);
+		glBindFramebuffer(GL_FRAMEBUFFER, n->fbo);
+		glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, n->texid, 0);
+		glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, gDepth);
+		// CopyOf/MarkAlpha and effects leave a target and then resume drawing it.
+		// This vitaGL build discards tile depth/stencil at scene boundaries by
+		// default. Retain both across GXM scenes, including lazy allocation.
+		vglSetFramebufferStoreLoadMode(n->fbo, GL_TRUE, GL_TRUE);
+		gVita.targetNow = ~0u;
+		break;
+	}
+	}
+	return raster;
+}
+
+uint8 *
+rasterLock(Raster *raster, int32 level, int32 mode)
+{
+	Gl3Raster *n = GETGL3RASTEREXT(raster);
+	const int32 w = std::max(raster->originalWidth >> level, 1), h = std::max(raster->originalHeight >> level, 1);
+	if(raster->pixels) return nil;
+	raster->pixels = (uint8*)malloc(w * h * 4);
+	if(raster->pixels == nil) return nil;
+	if(mode & Raster::LOCKREAD && !(mode & Raster::LOCKNOFETCH) && level == 0 && n->texid){
+		glFinish();
+		BindForChange(n->texid);
+		const uint8 *from = (const uint8*)vglGetTexDataPointer(GL_TEXTURE_2D);
+		const int32 stride = ((w + 7) & ~7) * 4;	// of a linear texture
+		if(from) for(int32 y = 0; y < h; y++) memcpy(raster->pixels + y * w * 4, from + y * stride, w * 4);
+	}
+	raster->width = w; raster->height = h; raster->stride = w * 4;
+	raster->privateFlags = mode;
+	return raster->pixels;
+}
+
+void
+rasterUnlock(Raster *raster, int32 level)
+{
+	Gl3Raster *n = GETGL3RASTEREXT(raster);
+	if(raster->privateFlags & Raster::LOCKWRITE && level == 0 && n->texid && raster->pixels){	// the smaller levels: made by vitaGL out of this one
+		BindForChange(n->texid);
+		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, raster->width, raster->height, 0, GL_RGBA, GL_UNSIGNED_BYTE, raster->pixels);
+		if(n->numLevels > 1) glGenerateMipmap(GL_TEXTURE_2D);
+		n->filterMode = 0xFF;	// the parameters are set when it is used
+		if(!n->hasAlpha){ n->hasAlpha = true; gVita.textures++; gVita.textureBytes += raster->width * raster->height * 4 * (n->numLevels > 1 ? 4 : 3) / 3; }
+	}
+	free(raster->pixels);
+	raster->pixels = nil;
+	raster->width = raster->originalWidth; raster->height = raster->originalHeight; raster->stride = raster->originalStride;
+	raster->privateFlags = 0;
+}
+
+int32 rasterNumLevels(Raster *raster) { return GETGL3RASTEREXT(raster)->numLevels; }
+bool32 imageFindRasterFormat(Image *img, int32 type, int32 *w, int32 *h, int32 *d, int32 *f) { *w = img->width; *h = img->height; *d = 32; *f = type | Raster::C8888; return 1; }
+bool32 rasterFromImage(Raster *, Image *) { return 0; }
+Image *rasterToImage(Raster *) { return nil; }
+Texture *readNativeTexture(Stream *) { return nil; }
+void writeNativeTexture(Texture *, Stream *) {}
+uint32 getSizeNativeTexture(Texture *) { return 0; }
+
+static void *CreateNative(void *object, int32 offset, int32) { memset(PLUGINOFFSET(Gl3Raster, object, offset), 0, sizeof(Gl3Raster)); return object; }
+static void *CopyNative(void *to, void *, int32 offset, int32) { memset(PLUGINOFFSET(Gl3Raster, to, offset), 0, sizeof(Gl3Raster)); return to; }
+static void *
+DestroyNative(void *object, int32 offset, int32)
+{
+	Raster *raster = (Raster*)object;
+	Gl3Raster *n = PLUGINOFFSET(Gl3Raster, object, offset);
+	for(int i = 0; i < 2; i++){
+		if(gCurrent[i] == raster) gCurrent[i] = nil;
+		if(gBound[i] == n->texid) gBound[i] = 0;
+	}
+	if(n->fbo){
+		if(gVita.targetNow == n->fbo){ glBindFramebuffer(GL_FRAMEBUFFER, 0); gVita.targetNow = 0; }
+		glDeleteFramebuffers(1, (GLuint*)&n->fbo);
+	}
+	if(n->texid) glDeleteTextures(1, (GLuint*)&n->texid);
+	if(n->hasAlpha){ gVita.textures--; gVita.textureBytes -= raster->originalWidth * raster->originalHeight * 4 * (n->numLevels > 1 ? 4 : 3) / 3; }
+	n->texid = n->fbo = 0;
+	return object;
+}
+void registerNativeRaster() { nativeRasterOffset = Raster::registerPlugin(sizeof(Gl3Raster), ID_RASTERGL3, CreateNative, DestroyNative, CopyNative); }
+
+// ----- states: kept here, given to vitaGL before a draw when they are others
+static uint32 gState[64];	// RenderState
+static bool gBlend, gAlphaReplace, gSubtract;
+static struct { int32 x, y, w, h; bool on; } gScissor;
+static bool gDirty = true;
+
+void setAlphaBlend(bool32 on) { if(gBlend != (on != 0)){ gBlend = on != 0; gDirty = true; } }
+bool32 getAlphaBlend() { return gBlend; }
+void setAlphaReplace(bool32 on) { if(gAlphaReplace != (on != 0)){ gAlphaReplace = on != 0; gDirty = true; } }
+bool32 getAlphaTest() { return 0; }
+void VitaSubtract(bool on) { if(gSubtract != on){ gSubtract = on; gDirty = true; } }
+void
+VitaScissor(int32 x, int32 y, int32 w, int32 h)	// w 0: none
+{
+	const bool on = w > 0;
+	if(on == gScissor.on && (!on || (x == gScissor.x && y == gScissor.y && w == gScissor.w && h == gScissor.h))) return;
+	gScissor.on = on; gScissor.x = x; gScissor.y = y; gScissor.w = w; gScissor.h = h;
+	if(on){ glEnable(GL_SCISSOR_TEST); glScissor(x, y, w, h); }	// the first line of a picture is the lowest one of GL, see u_flip
+	else glDisable(GL_SCISSOR_TEST);
+}
+
+void
+setTexture(int32 unit, Texture *t)
+{
+	if(unit < 0 || unit > 1) return;
+	gCurrent[unit] = t ? t->raster : nil;
+	if(t){ gWanted[unit].filter = t->filterAddressing & 0xFF; gWanted[unit].u = t->filterAddressing >> 8 & 0xF; gWanted[unit].v = t->filterAddressing >> 12 & 0xF; }
+}
+
+static void
+SetState(int32 state, void *value)
+{
+	const uint32 v = (uint32)(uintptr)value;
+	switch(state){
+	case TEXTURERASTER: gCurrent[0] = (Raster*)value; return;
+	case TEXTUREFILTER: gWanted[0].filter = v; return;
+	case TEXTUREADDRESS: gWanted[0].u = gWanted[0].v = v; return;
+	case TEXTUREADDRESSU: gWanted[0].u = v; return;
+	case TEXTUREADDRESSV: gWanted[0].v = v; return;
+	}
+	if(state >= 0 && state < 64 && gState[state] != v){ gState[state] = v; gDirty = true; }
+}
+
+static void *
+GetState(int32 state)
+{
+	switch(state){
+	case TEXTURERASTER: return gCurrent[0];
+	case TEXTUREFILTER: return (void*)(uintptr)gWanted[0].filter;
+	case TEXTUREADDRESS: return (void*)(uintptr)(gWanted[0].u == gWanted[0].v ? gWanted[0].u : 0);
+	case TEXTUREADDRESSU: return (void*)(uintptr)gWanted[0].u;
+	case TEXTUREADDRESSV: return (void*)(uintptr)gWanted[0].v;
+	}
+	return state >= 0 && state < 64 ? (void*)(uintptr)gState[state] : nil;
+}
+
+static GLenum
+Factor(uint32 f)
+{
+	switch(f){
+	case BLENDZERO: return GL_ZERO;
+	case BLENDSRCCOLOR: return GL_SRC_COLOR;
+	case BLENDINVSRCCOLOR: return GL_ONE_MINUS_SRC_COLOR;
+	case BLENDSRCALPHA: return GL_SRC_ALPHA;
+	case BLENDINVSRCALPHA: return GL_ONE_MINUS_SRC_ALPHA;
+	case BLENDDESTALPHA: return GL_DST_ALPHA;
+	case BLENDINVDESTALPHA: return GL_ONE_MINUS_DST_ALPHA;
+	case BLENDDESTCOLOR: return GL_DST_COLOR;
+	case BLENDINVDESTCOLOR: return GL_ONE_MINUS_DST_COLOR;
+	}
+	return GL_ONE;
+}
+static GLenum StencilOperation(uint32 o) { return o == STENCILZERO ? GL_ZERO : o == STENCILREPLACE ? GL_REPLACE : o == STENCILINCSAT ? GL_INCR : o == STENCILDECSAT ? GL_DECR : GL_KEEP; }
+static GLenum StencilTest(uint32 f) { return f == STENCILEQUAL ? GL_EQUAL : f == STENCILNOTEQUAL ? GL_NOTEQUAL : f == STENCILNEVER ? GL_NEVER : GL_ALWAYS; }
+
+static void
+ApplyStates()
+{
+	if(!gDirty) return;
+	gDirty = false;
+	if(gBlend || gSubtract){
+		const GLenum s = Factor(gState[SRCBLEND]), d = Factor(gState[DESTBLEND]);
+		glEnable(GL_BLEND);
+		glBlendEquationSeparate(gSubtract ? GL_FUNC_REVERSE_SUBTRACT : GL_FUNC_ADD, GL_FUNC_ADD);
+		if(gAlphaReplace) glBlendFuncSeparate(s, d, GL_ONE, GL_ZERO);
+		else glBlendFuncSeparate(s, d, s, d);
+	}else
+		glDisable(GL_BLEND);
+	const bool test = gState[ZTESTENABLE] != 0, write = gState[ZWRITEENABLE] != 0;
+	if(test || write){	// GL writes no depth without a test
+		glEnable(GL_DEPTH_TEST);
+		glDepthFunc(test ? GL_LEQUAL : GL_ALWAYS);
+	}else
+		glDisable(GL_DEPTH_TEST);
+	glDepthMask(write ? GL_TRUE : GL_FALSE);
+	if(gState[STENCILENABLE]){
+		glEnable(GL_STENCIL_TEST);
+		glStencilFunc(StencilTest(gState[STENCILFUNCTION]), gState[STENCILFUNCTIONREF], gState[STENCILFUNCTIONMASK]);
+		glStencilMask(gState[STENCILFUNCTIONWRITEMASK]);
+		glStencilOp(StencilOperation(gState[STENCILFAIL]), StencilOperation(gState[STENCILZFAIL]), StencilOperation(gState[STENCILPASS]));
+	}else
+		glDisable(GL_STENCIL_TEST);
+}
+
+static GLenum Wrap(uint32 a) { return a == Texture::WRAP ? GL_REPEAT : a == Texture::MIRROR ? GL_MIRRORED_REPEAT : GL_CLAMP_TO_EDGE; }
+
+static void
+ApplyTexture(int unit)
+{
+	Raster *r = gCurrent[unit];
+	if(r == nil) return;
+	Gl3Raster *n = GETGL3RASTEREXT(r);
+	const sTextureState &w = gWanted[unit];
+	const bool other = n->filterMode != w.filter || n->addressU != w.u || n->addressV != w.v;
+	if(gBound[unit] == n->texid && !other) return;
+	glActiveTexture(GL_TEXTURE0 + unit);
+	if(gBound[unit] != n->texid) glBindTexture(GL_TEXTURE_2D, gBound[unit] = n->texid);
+	if(other){
+		const bool nearest = w.filter <= Texture::NEAREST || w.filter == Texture::MIPNEAREST;
+		const bool levels = n->numLevels > 1 && w.filter > Texture::LINEAR;
+		if(n->filterMode != w.filter){
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, levels ? (nearest ? GL_NEAREST_MIPMAP_NEAREST : GL_LINEAR_MIPMAP_NEAREST) : nearest ? GL_NEAREST : GL_LINEAR);
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, nearest ? GL_NEAREST : GL_LINEAR);
+		}
+		if(n->addressU != w.u || n->filterMode == 0xFF) glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, Wrap(w.u));
+		if(n->addressV != w.v || n->filterMode == 0xFF) glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, Wrap(w.v));
+		n->filterMode = w.filter; n->addressU = w.u; n->addressV = w.v;
+	}
+}
+
+// ----- vertices
+static uint32 gEnabled;		// mask of the attributes that vitaGL has on
+static const void *gInput;	// the mesh whose pointers are set, for the shader below
+static uint32 gInputMask;
+
+static GLenum TypeOf(int32 t) { return t; }	// ATTRIBTYPE_... are the numbers of GL
+
+static void
+SetPointers(const AttribDesc *a, int32 num, const uint8 *base, uint32 wanted)
+{
+	uint32 mask = 0;
+	for(int32 i = 0; i < num; i++){
+		if(!(wanted >> a[i].index & 1)) continue;
+		mask |= 1 << a[i].index;
+		glVertexAttribPointer(a[i].index, a[i].size, TypeOf(a[i].type), a[i].normalized ? GL_TRUE : GL_FALSE, a[i].stride, base + a[i].offset);
+	}
+	for(int i = 0; i < NUM_ATTRIBUTES; i++){
+		const uint32 bit = 1 << i;
+		if((mask ^ gEnabled) & bit){ if(mask & bit) glEnableVertexAttribArray(i); else glDisableVertexAttribArray(i); }
+	}
+	gEnabled = mask;
+}
+
+static bool
+Ready()	// everything but the vertices
+{
+	if(currentShader == nil) return false;
+	ApplyStates();
+	ApplyTexture(0);
+	if(currentShader->vk->second) ApplyTexture(1);
+	FlushTo(currentShader, gVita.targetNow == 0 ? 1.0f : -1.0f);	// the first line of a texture is at v = 0, that of the screen at the top
+	gVita.draws++;
+	return true;
+}
+
+void setAttribPointers(AttribDesc *, int32) {}
+void disableAttribPointers(AttribDesc *, int32) {}
+static InstanceDataHeader *gMesh;
+void setupVertexInput(InstanceDataHeader *header) { gMesh = header; }
+void teardownVertexInput(InstanceDataHeader *) {}
+
+static void
+BindMesh(InstanceDataHeader *vertices, uint32 indices)
+{
+	const uint32 mask = currentShader->vk->attributes;
+	if(gInput != vertices || gInputMask != mask){
+		glBindBuffer(GL_ARRAY_BUFFER, vertices->vbo);
+		SetPointers(vertices->attribDesc, vertices->numAttribs, nullptr, mask);
+		gInput = vertices; gInputMask = mask;
+	}
+	glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, indices);
+}
+
+void
+drawInst_simple(InstanceDataHeader *header, InstanceData *inst)
+{
+	if(!Ready()) return;
+	BindMesh(header, header->ibo);
+	glDrawElements(header->primType, inst->numIndex, GL_UNSIGNED_SHORT, (const void*)(uintptr)inst->offset);
+	gVita.indices += inst->numIndex;
+}
+void drawInst_GSemu(InstanceDataHeader *header, InstanceData *inst) { drawInst_simple(header, inst); }
+void drawInst(InstanceDataHeader *header, InstanceData *inst) { drawInst_simple(header, inst); }
+
+void
+drawInstIndexedBy(InstanceDataHeader *header, InstanceDataHeader *indices, uint32 first, uint32 num)
+{
+	if(!Ready()) return;
+	BindMesh(header, indices->ibo);
+	glDrawElements(GL_TRIANGLES, num, GL_UNSIGNED_SHORT, (const void*)(uintptr)(first * 2));
+	gVita.indices += num;
+}
+
+void
+im2DRenderIndexedPrimitiveCustom(PrimitiveType type, AttribDesc *attribs, int32 numAttribs, void *vertices, int32 numVertices, void *indices, int32 numIndices)
+{
+	static const GLenum modes[] = { GL_TRIANGLES, GL_LINES, GL_LINE_STRIP, GL_TRIANGLES, GL_TRIANGLE_STRIP, GL_TRIANGLE_FAN };	// PRIMTYPE...
+	if(im2dOverrideShader == nil || numIndices <= 0) return;
+	im2dOverrideShader->use();
+	if(!Ready()) return;
+	glBindBuffer(GL_ARRAY_BUFFER, 0);
+	glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+	SetPointers(attribs, numAttribs, (const uint8*)vertices, currentShader->vk->attributes);
+	gInput = nil;
+	glDrawElements(type <= PRIMTYPETRIFAN ? modes[type] : GL_TRIANGLES, numIndices, GL_UNSIGNED_SHORT, indices);
+	gVita.indices += numIndices;
+}
+
+// Called immediately after DrawCopy on the screen. Reuse its shader, u_copy
+// and depth/blend state, and go through the same raster and attribute caches.
+static Raster *gFPSAtlas;
+
+void
+VitaDrawFPS(Shader *copyShader)
+{
+	namespace fps = revcs::fps;
+	static const bool enabled = []{
+		const char *setting = getenv("VCS_FPS");
+		return !setting || strcmp(setting, "0") != 0;
+	}();
+	if(!enabled) return;
+
+	if(!gFPSAtlas){
+		gFPSAtlas = Raster::create(fps::width, fps::height, 32, Raster::TEXTURE | Raster::C8888);
+		if(!gFPSAtlas) return;
+		uint8 *pixels = gFPSAtlas->lock(0, Raster::LOCKWRITE | Raster::LOCKNOFETCH);
+		if(!pixels){
+			gFPSAtlas->destroy();
+			gFPSAtlas = nil;
+			return;
+		}
+		fps::makeAtlas((uint32*)pixels);
+		gFPSAtlas->unlock(0);
+	}
+
+	static fps::Counter counter;
+	char text[12];
+	const int length = snprintf(text, sizeof(text), " FPS %u ", counter.present(sceKernelGetProcessTimeWide()));
+	if(length <= 0 || length >= (int)sizeof(text)) return;
+	fps::Vertex vertices[4 * sizeof(text)];
+	uint16 indices[6 * sizeof(text)];
+	for(int i = 0; i < length; ++i){
+		fps::quad(vertices + 4*i, text[i], i, SCREEN_WIDTH, SCREEN_HEIGHT);
+		static const uint16 order[] = {0, 1, 2, 2, 1, 3};
+		for(int j = 0; j < 6; ++j) indices[6*i+j] = 4*i + order[j];
+	}
+
+	void *source = GetRenderStatePtr(TEXTURERASTER);
+	const uint32 filter = GetRenderState(TEXTUREFILTER);
+	SetRenderStatePtr(TEXTURERASTER, gFPSAtlas);
+	SetRenderState(TEXTUREFILTER, Texture::NEAREST);
+	AttribDesc a = {0, ATTRIBTYPE_FLOAT, 0, 4, sizeof(fps::Vertex), 0};
+	im2dOverrideShader = copyShader;
+	im2DRenderIndexedPrimitiveCustom(PRIMTYPETRILIST, &a, 1, vertices, 4 * length, indices, 6 * length);
+	im2dOverrideShader = nil;
+	SetRenderStatePtr(TEXTURERASTER, source);
+	SetRenderState(TEXTUREFILTER, filter);
+}
+
+static GLuint
+MakeBuffer(GLenum target, uint32 size, const void *data)
+{
+	if(size == 0) return 0;
+	GLuint b = 0;
+	glGenBuffers(1, &b);
+	glBindBuffer(target, b);
+	glBufferData(target, size, data, GL_STATIC_DRAW);
+	return b;
+}
+
+InstanceDataHeader *
+createInstanceData(PrimitiveType type, AttribDesc *attribs, int32 numAttribs, const void *vertices, int32 numVertices, const uint16 *indices, int32 numIndices)
+{
+	InstanceDataHeader *h = rwNewT(InstanceDataHeader, 1, MEMDUR_EVENT | ID_GEOMETRY);
+	memset((void*)h, 0, sizeof(*h));
+	h->platform = PLATFORM_GL3;
+	h->numMeshes = 1;
+	h->primType = type == PRIMTYPETRISTRIP ? GL_TRIANGLE_STRIP : GL_TRIANGLES;
+	h->totalNumVertex = numVertices; h->totalNumIndex = numIndices;
+	h->numAttribs = numAttribs;
+	h->attribDesc = rwNewT(AttribDesc, numAttribs, MEMDUR_EVENT | ID_GEOMETRY);
+	memcpy(h->attribDesc, attribs, numAttribs * sizeof(AttribDesc));
+	h->inst = rwNewT(InstanceData, 1, MEMDUR_EVENT | ID_GEOMETRY);
+	memset(h->inst, 0, sizeof(InstanceData));
+	h->inst->numIndex = numIndices; h->inst->numVertices = numVertices;
+	h->vbo = MakeBuffer(GL_ARRAY_BUFFER, numVertices * attribs[0].stride, vertices);
+	h->ibo = MakeBuffer(GL_ELEMENT_ARRAY_BUFFER, numIndices * 2, indices);
+	gInput = nil;
+	gVita.meshes++;
+	gVita.meshBytes += numVertices * attribs[0].stride + numIndices * 2;
+	return h;
+}
+
+void
+destroyInstanceData(InstanceDataHeader *h)
+{
+	if(gInput == h) gInput = nil;
+	if(gMesh == h) gMesh = nil;
+	gVita.meshes--;
+	gVita.meshBytes -= h->totalNumVertex * h->attribDesc[0].stride + h->totalNumIndex * 2;
+	if(h->vbo) glDeleteBuffers(1, (GLuint*)&h->vbo);
+	if(h->ibo) glDeleteBuffers(1, (GLuint*)&h->ibo);
+	rwFree(h->attribDesc);
+	rwFree(h->inst);
+	rwFree(h);
+}
+
+// A city page contains many models. Mapping GL_WRITE_ONLY in this vitaGL
+// build can replace recently used storage without copying the other models.
+// SubData preserves the prefix/suffix and retains old storage for queued draws.
+static void
+Update(GLuint buffer, uint32 offset, uint32 size, const void *data)
+{
+	if(buffer == 0 || size == 0) return;
+	glNamedBufferSubData(buffer, offset, size, data);
+}
+void updateInstanceVertices(InstanceDataHeader *h, uint32 offset, uint32 size, const void *data) { Update(h->vbo, offset, size, data); }
+void updateInstanceIndices(InstanceDataHeader *h, uint32 offset, uint32 size, const uint16 *data) { Update(h->ibo, offset, size, data); }
+
+// ----- device
+static void
+SetTarget(Raster *r)
+{
+	const GLuint fbo = r && IsPicture(r) ? GETGL3RASTEREXT(r)->fbo : 0;
+	if(gVita.targetNow == fbo) return;
+	gVita.targetNow = fbo;
+	gVita.targets++;
+	glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+	glViewport(0, 0, fbo ? r->originalWidth : SCREEN_WIDTH, fbo ? r->originalHeight : SCREEN_HEIGHT);
+	gCurrent[1] = nil;
+}
+
+static void BeginUpdate(Camera *c) { SetTarget(c->frameBuffer); VitaScissor(0, 0, 0, 0); }
+static void EndUpdate(Camera *) {}
+
+static void
+ClearCamera(Camera *c, RGBA *colour, uint32 mode)
+{
+	SetTarget(c->frameBuffer);
+	VitaScissor(0, 0, 0, 0);
+	GLbitfield mask = 0;
+	if(mode & Camera::CLEARIMAGE){ glClearColor(colour->red / 255.0f, colour->green / 255.0f, colour->blue / 255.0f, colour->alpha / 255.0f); mask |= GL_COLOR_BUFFER_BIT; }
+	if(mode & Camera::CLEARZ){ glEnable(GL_DEPTH_TEST); glDepthMask(GL_TRUE); glClearDepthf(1.0f); mask |= GL_DEPTH_BUFFER_BIT; }
+	if(mode & Camera::CLEARSTENCIL){ glStencilMask(0xFF); glClearStencil(0); mask |= GL_STENCIL_BUFFER_BIT; }
+	gDirty = true;
+	if(mask) glClear(mask);
+}
+
+static void
+ShowRaster(Raster *, uint32 flags)
+{
+	static int last = -1;
+	const int vsync = (flags & Raster::FLIPWAITVSYNCH) != 0;
+	if(last != vsync) vglWaitVblankStart((last = vsync) ? GL_TRUE : GL_FALSE);
+	const SceUInt64 from = sceKernelGetProcessTimeWide();
+	vglSwapBuffers(GL_FALSE);
+	gVita.swapMs += Ms(from);
+	gVita.pictures++;
+	if(gVita.pictures == 1) fprintf(stderr, "vita: first buffer swap complete\n");
+}
+
+static int DeviceCall(DeviceReq request, void *, int32);
+Device renderdevice = {
+	0.0f, 1.0f, BeginUpdate, EndUpdate, ClearCamera, ShowRaster, null::rasterRenderFast, SetState, GetState,
+	null::im2DRenderLine, null::im2DRenderTriangle, null::im2DRenderPrimitive, null::im2DRenderIndexedPrimitive,
+	null::im3DTransform, null::im3DRenderPrimitive, null::im3DRenderIndexedPrimitive, null::im3DEnd, DeviceCall
+};
+
+static bool
+OpenVitaGL()
+{
+	sceIoMkdir(REVCS_ROOT "/shaders", 0777);
+	SceKernelFreeMemorySizeInfo free;
+	memset(&free, 0, sizeof(free));
+	free.size = sizeof(free);
+	sceKernelGetFreeMemorySize(&free);
+	const int MB = 1024 * 1024;	// as the port of the PSP version (0.79): 16 MB of the graphics memory go to sceGxmInitialize before the pools are made
+	const int ram = std::clamp(free.size_user - 24 * MB, 4 * MB, 64 * MB);
+	const int cdram = std::max((free.size_cdram - 20 * MB) & ~(256 * 1024 - 1), 16 * MB);
+	const int phycont = std::clamp(free.size_phycont - 2 * MB, 0, 16 * MB);
+	printf("vita: free user %d KB, cdram %d KB, phycont %d KB; vitaGL gets %d, %d, %d KB\n", free.size_user / 1024, free.size_cdram / 1024, free.size_phycont / 1024, ram / 1024, cdram / 1024, phycont / 1024);
+	vglSetCircularPoolSize(12 * MB);	// the draws on the screen (im2D): letters, particles, shadows
+	vglSetVertexBufferSize(8 * MB);
+	vglSetFragmentBufferSize(2 * MB);
+	vglSetVDMBufferSize(512 * 1024);
+	vglSetShaderCachePath(REVCS_ROOT "/shaders");
+	const GLboolean simple = vglInitWithCustomSizes(0, SCREEN_WIDTH, SCREEN_HEIGHT, ram, cdram, phycont, 0, SCE_GXM_MULTISAMPLE_NONE);
+	printf("vita: vitaGL started (%d)\n", simple);
+	fflush(stdout);
+	glDisable(GL_CULL_FACE);
+	gState[SRCBLEND] = BLENDONE; gState[DESTBLEND] = BLENDZERO;
+	gState[STENCILFUNCTION] = STENCILALWAYS; gState[STENCILFUNCTIONMASK] = gState[STENCILFUNCTIONWRITEMASK] = 0xFF;
+	gState[CULLMODE] = CULLNONE;
+	gWanted[0].filter = gWanted[1].filter = Texture::LINEAR;
+	gWanted[0].u = gWanted[0].v = gWanted[1].u = gWanted[1].v = Texture::CLAMP;
+	return true;
+}
+
+static int
+DeviceCall(DeviceReq request, void *arg, int32 n)
+{
+	switch(request){
+	case DEVICEOPEN: return OpenVitaGL();
+	case DEVICEGETNUMSUBSYSTEMS: return 1;
+	case DEVICEGETSUBSSYSTEMINFO: strcpy(((SubSystemInfo*)arg)->name, "vitaGL"); return 1;
+	case DEVICEGETMAXMULTISAMPLINGLEVELS:
+	case DEVICEGETMULTISAMPLINGLEVELS:
+	case DEVICEGETNUMVIDEOMODES: return 1;
+	case DEVICEGETVIDEOMODEINFO: { VideoMode *m = (VideoMode*)arg; m->width = SCREEN_WIDTH; m->height = SCREEN_HEIGHT; m->depth = 32; m->flags = VIDEOMODEEXCLUSIVE; return 1; }
+	case DEVICEGETCURRENTSUBSYSTEM:
+	case DEVICEGETCURRENTVIDEOMODE: return 0;
+	default: return 1;
+	}
+}
+
+// ----- pipelines of librw for whole atomics: fakersl has its own (ModelPipeline.cpp), these only have to exist
+void ObjPipeline::init() { this->rw::ObjPipeline::init(PLATFORM_GL3); instanceCB = nil; uninstanceCB = nil; renderCB = nil; }
+ObjPipeline *ObjPipeline::create() { ObjPipeline *p = rwNewT(ObjPipeline, 1, MEMDUR_GLOBAL); p->init(); return p; }
+ObjPipeline *makeDefaultPipeline() { return ObjPipeline::create(); }
+ObjPipeline *makeSkinPipeline() { return ObjPipeline::create(); }
+ObjPipeline *makeMatFXPipeline() { return ObjPipeline::create(); }
+static void *SkinOpen(void *o, int32, int32) { skinGlobals.pipelines[PLATFORM_GL3] = makeSkinPipeline(); return o; }
+static void *MatFXOpen(void *o, int32, int32) { matFXGlobals.pipelines[PLATFORM_GL3] = makeMatFXPipeline(); return o; }
+static void *Nothing(void *o, int32, int32) { return o; }
+void initSkin() { Driver::registerPlugin(PLATFORM_GL3, 0, ID_SKIN, SkinOpen, Nothing); }
+void initMatFX() { Driver::registerPlugin(PLATFORM_GL3, 0, ID_MATFX, MatFXOpen, Nothing); }
+void *destroyNativeData(void *object, int32, int32) { return object; }	// the mesh of a geometry goes with gfx::DestroyMesh
+bool vkAstcDirect() { return false; }
+bool vkAstcTakesDxt() { return false; }
+int32 vkLosslessTextures;
+Gl3Caps gl3Caps;	// all 0: no DXT, so librw unpacks
+void allocateDXT(Raster *, int32, int32, bool32) { fprintf(stderr, "vita: a DXT raster was asked for\n"); }
+uint64 vkAstcHash(uint64 h, const void *, size_t) { return h; }
+Raster *vkAstcFromSource(uint64) { return nil; }
+void vkAstcNoteSource(uint64, Raster *, int32, int32) {}
+
+// ----- the way from the finished picture to the screen: gfx.cpp does it itself (EndFrame); flicker filter and 16 bit colours are not there
+static PS2Options gOptions;
+void setPS2Options(const PS2Options *o) { gOptions = *o; }
+void getPS2Options(PS2Options *o) { *o = gOptions; }
+void setPS2OutputOnly(bool32) {}
+void setPipelineList(const char *const *, int32) {}
+
+// ----- the effects of the PS2 over the finished picture: vkps2fx.cpp of librw has the same sums for the other cards
+static const char *gWholeVertex =
+"attribute vec4 in_pos;\n"
+"varying vec2 v_uv;\n"
+"uniform float u_flip;\n"
+"void main() {\n"
+"	gl_Position = vec4(in_pos.x, in_pos.y * u_flip, 0.0, 1.0);\n"
+"	v_uv = in_pos.zw;\n"
+"}\n";
+static const char *gBloomFragment =	// seven reads, as on the other cards
+"varying vec2 v_uv;\n"
+"uniform vec4 u_ps2Bloom[3];\n"
+"uniform sampler2D tex0;\n"
+"void main() {\n"
+"	float along = v_uv.x - u_ps2Bloom[2].z;\n"
+"	vec3 limit = vec3(u_ps2Bloom[2].y, u_ps2Bloom[2].y, u_ps2Bloom[2].y) / 255.0;\n"
+"	vec3 zero = vec3(0.0, 0.0, 0.0);\n"
+"	vec3 sum = max(texture2D(tex0, v_uv + u_ps2Bloom[0].xy).rgb - limit, zero);\n"
+"	sum += max(texture2D(tex0, v_uv + mix(u_ps2Bloom[0].zw, u_ps2Bloom[0].xy, along)).rgb - limit, zero);\n"
+"	sum += max(texture2D(tex0, v_uv + u_ps2Bloom[0].zw).rgb - limit, zero);\n"
+"	sum += max(texture2D(tex0, v_uv + mix(u_ps2Bloom[1].xy, u_ps2Bloom[0].zw, along)).rgb - limit, zero);\n"
+"	sum += max(texture2D(tex0, v_uv + u_ps2Bloom[1].xy).rgb - limit, zero);\n"
+"	sum += max(texture2D(tex0, v_uv + mix(u_ps2Bloom[1].zw, u_ps2Bloom[1].xy, along)).rgb - limit, zero);\n"
+"	sum += max(texture2D(tex0, v_uv + u_ps2Bloom[1].zw).rgb - limit, zero);\n"
+"	gl_FragColor = vec4(sum * u_ps2Bloom[2].x, 1.0);\n"
+"}\n";
+static const char *gFinalFragment =
+"varying vec2 v_uv;\n"
+"uniform vec4 u_ps2Final[5];\n"
+"#ifdef ADDED\n"
+"uniform vec4 u_ps2Added[1];\n"
+"#endif\n"
+"uniform sampler2D tex0;\n"
+"uniform sampler2D tex1;\n"
+"void main() {\n"
+"	vec3 plain = floor(texture2D(tex0, v_uv).rgb * 255.0 + 0.5);\n"
+"	vec3 c = plain;\n"
+"	vec3 layer = floor(texture2D(tex0, v_uv - u_ps2Final[0].xy).rgb * 255.0 * u_ps2Final[3].rgb + 0.002);\n"
+"	c += floor((layer - c) * u_ps2Final[0].z + 0.002);\n"
+"	layer = floor(texture2D(tex0, v_uv - u_ps2Final[1].xy).rgb * 255.0 * u_ps2Final[3].rgb + 0.002);\n"
+"	c += floor((layer - c) * u_ps2Final[1].z + 0.002);\n"
+"	layer = floor(texture2D(tex0, v_uv - u_ps2Final[2].xy).rgb * 255.0 * u_ps2Final[3].rgb + 0.002);\n"
+"	c += floor((layer - c) * u_ps2Final[2].z + 0.002);\n"
+"#ifdef ADDED\n"
+"	c = min(c + floor(plain * u_ps2Added[0].rgb + 0.002), vec3(255.0, 255.0, 255.0));\n"
+"#endif\n"
+"	c += floor((floor(texture2D(tex1, v_uv).rgb * 255.0 * u_ps2Final[4].rgb + 0.002) - c) * u_ps2Final[4].a + 0.002);\n"
+"	gl_FragColor = vec4(c / 255.0, 0.0);\n"
+"}\n";
+
+static uint32 gEffects = PS2FX_ALL;
+static Shader *gBloomShader, *gFinalShader, *gAddedShader;
+static int32 u_ps2Bloom, u_ps2Final, u_ps2Added;
+void setPS2Effects(uint32 wanted) { gEffects = wanted & PS2FX_ALL; }
+uint32 getPS2Effects() { return gEffects; }
+
+static Shader *
+WholeShader(const char *fragment, const char *defines)
+{
+	const char *vs[] = { gWholeVertex, nil }, *fs[] = { defines, fragment, nil };
+	return Shader::create(vs, fs);
+}
+
+bool32
+openPS2Effects()
+{
+	u_ps2Bloom = registerUniform("u_ps2Bloom", UNIFORM_VEC4, 3);
+	u_ps2Final = registerUniform("u_ps2Final", UNIFORM_VEC4, 5);
+	u_ps2Added = registerUniform("u_ps2Added", UNIFORM_VEC4, 1);
+	gBloomShader = WholeShader(gBloomFragment, "");
+	gFinalShader = WholeShader(gFinalFragment, "");
+	gAddedShader = WholeShader(gFinalFragment, "#define ADDED\n");
+	return gBloomShader && gFinalShader && gAddedShader;
+}
+void closePS2Effects()
+{
+	if(gFPSAtlas){ gFPSAtlas->destroy(); gFPSAtlas = nil; }
+	gBloomShader = gFinalShader = gAddedShader = nil;
+}
+
+static void
+DrawWhole(Raster *source, uint8 filter, Shader *shader)
+{
+	static float32 vertices[4][4] = { { -1, 1, 0, 0 }, { 1, 1, 1, 0 }, { -1, -1, 0, 1 }, { 1, -1, 1, 1 } };
+	static uint16 indices[6] = { 0, 1, 2, 2, 1, 3 };
+	static const int32 states[] = { STENCILENABLE, ZTESTENABLE, ZWRITEENABLE };
+	AttribDesc a = { 0, ATTRIBTYPE_FLOAT, 0, 4, sizeof(vertices[0]), 0 };
+	void *before[3];
+	Raster *raster = gCurrent[0];
+	const sTextureState wanted = gWanted[0];
+	Shader *shaderBefore = im2dOverrideShader;
+	for(int i = 0; i < 3; i++){ before[i] = GetState(states[i]); SetState(states[i], nil); }
+	gCurrent[0] = source;
+	gWanted[0].filter = filter; gWanted[0].u = gWanted[0].v = Texture::CLAMP;
+	setAlphaBlend(0);
+	im2dOverrideShader = shader;
+	im2DRenderIndexedPrimitiveCustom(PRIMTYPETRILIST, &a, 1, vertices, 4, indices, 6);
+	im2dOverrideShader = shaderBefore;
+	gCurrent[0] = raster; gWanted[0] = wanted;
+	for(int i = 0; i < 3; i++) SetState(states[i], before[i]);
+}
+
+void
+drawPS2Bloom(Raster *source, const PS2Bloom *b)
+{
+	if(gBloomShader == nil) return;
+	const float32 HALF = 1.0f / 64.0f;
+	float32 u[3][4];
+	memset(u, 0, sizeof(u));
+	for(int32 i = 0; i < 4; i++){
+		u[i >> 1][(i & 1) * 2] = (b->moves[i][0] + HALF) / source->width;
+		u[i >> 1][(i & 1) * 2 + 1] = (b->moves[i][1] + HALF) / source->height;
+	}
+	u[2][0] = b->brightness; u[2][1] = b->limit; u[2][2] = 0.5f / b->width;
+	setUniform(u_ps2Bloom, u);
+	DrawWhole(source, Texture::NEAREST, gBloomShader);
+}
+
+void
+drawPS2Final(Raster *picture, Raster *before, const PS2Final *f)
+{
+	if(gFinalShader == nil) return;
+	float32 u[5][4];
+	memset(u, 0, sizeof(u));
+	for(int32 i = 0; i < f->numLayers && i < PS2Final::MAXLAYERS; i++){ u[i][0] = f->layers[i].x; u[i][1] = f->layers[i].y; u[i][2] = f->layers[i].factor; }
+	memcpy(u[3], f->colour, sizeof(f->colour));
+	if(before){ memcpy(u[4], f->trailColour, sizeof(f->trailColour)); u[4][3] = f->trailFactor; }
+	setUniform(u_ps2Final, u);
+	const bool added = f->addedColour[0] != 0.0f || f->addedColour[1] != 0.0f || f->addedColour[2] != 0.0f;
+	if(added){ float32 c[4] = { f->addedColour[0], f->addedColour[1], f->addedColour[2], 0.0f }; setUniform(u_ps2Added, c); }
+	gCurrent[1] = before ? before : picture;
+	gWanted[1].filter = Texture::LINEAR; gWanted[1].u = gWanted[1].v = Texture::CLAMP;
+	DrawWhole(picture, Texture::LINEAR, added ? gAddedShader : gFinalShader);
+	gCurrent[1] = nil;
+}
+
+}
+}

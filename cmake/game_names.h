@@ -1,6 +1,10 @@
 // Forced in front of every file of the game (CMakeLists.txt). The game has its own operator new (its heap) and its own versions of some functions of the C library
 // (platform layer: rounding). Without other names the linker would give them to SDL, librw, glslang and the drivers of the graphics card as well.
 #pragma once
+#ifdef __vita__	// newlib: FILE is this structure, and the table of ctype.h has the name of the one in pc/pending.cpp
+#define _IO_FILE __sFILE
+#define _ctype_ Game_ctype_
+#endif
 #ifdef _WIN32	// first of all: later <new> would switch it to functions of its own, which cannot get other names
 #define __CRT__NO_INLINE	// powf in its math.h is (float)pow(x, y), not the function of src/libm
 #undef __USE_MINGW_ANSI_STDIO

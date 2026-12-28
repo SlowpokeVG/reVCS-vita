@@ -38,6 +38,10 @@ int32 CRunningScript::CommandCreatePlayer(int32 command)
 	z = GetGroundZ(x, y, z);
 	z += CWorld::Players[index].m_pPed->GetDistanceFromCentreOfMassToBaseOfModel();
 	CWorld::Players[index].m_pPed->SetPosition(x, y, z);
+#ifdef __vita__
+	extern void PlatformLog(const char *, ...);
+	PlatformLog("script %.8s: player %d spawn at (%g, %g, %g)\n", m_abScriptName, index, x, y, z);
+#endif
 	CTheScripts::ClearSpaceForMissionEntity(CVector(x, y, z), CWorld::Players[index].m_pPed, this);
 	CPlayerPed::ReactivatePlayerPed(index);
 	ScriptParams[0] = CPools::GetPedPool()->GetIndex(CWorld::Players[index].m_pPed);
