@@ -9,7 +9,7 @@ struct Options {
 	bool randomRate = true, particleRate = true, pedPush = true, aiTicks = true;
 	bool softAlpha = false, trimSprites = false, scale75 = false, drawTimers = false;
 	bool audioFlex = false, traceFlex = false, syncDisc = false, audioOne = false;
-	bool scriptArgs = false, cityMerge = false;
+	bool scriptArgs = false, cityMerge = false, skipReplaySetup = false;
 	TestSetup test;
 };
 

@@ -7,6 +7,9 @@
 #include "gameside.h"
 #include "replay.h"
 #include "../skel/phase.h"
+#ifdef REVCS_TRACE
+#include <stdio.h>
+#endif
 
 enum { CLEAR_DEPTH = 1, CLEAR_COLOUR = 2 };
 enum { CAUSE_VBLANK = 2, CAUSE_VBLANK_END = 3 };
@@ -155,13 +158,6 @@ PictureSize(int32 scale, gfx::Word *width, gfx::Word *height, gfx::Word *shownWi
 	}
 	*shownWidth = w;
 	*shownHeight = h;
-#ifdef REVCS_TRACE
-	// Override the render target only. Keep saved graphics preferences intact.
-	if(revcs::trace::enabled(revcs::trace::Scale75)){
-		scale = SCALE_THREE_QUARTERS;
-		revcs::trace::hit(revcs::trace::Scale75);
-	}else
-#endif
 	if(SettingPs2(SETTING_PS2RESOLUTION)){
 		*width = FAKERSL_PICTURE_WIDTH;
 		*height = FAKERSL_PICTURE_HEIGHT;
@@ -176,11 +172,22 @@ PictureSize(int32 scale, gfx::Word *width, gfx::Word *height, gfx::Word *shownWi
 	return true;
 }
 
+#ifdef REVCS_TRACE
+static void ApplyTraceScale(gfx::Word &w, gfx::Word &h)
+{
+	w = w * 3 / 4 & ~1u;
+	h = h * 3 / 4 & ~1u;
+}
+#endif
+
 void
 GetPictureSize(int32 scale, uint32 *width, uint32 *height)
 {
 	gfx::Word w = FAKERSL_PICTURE_WIDTH, h = FAKERSL_PICTURE_HEIGHT, shownWidth, shownHeight;
 	PictureSize(scale, &w, &h, &shownWidth, &shownHeight);
+#ifdef REVCS_TRACE
+	if(revcs::trace::enabled(revcs::trace::Scale75)) ApplyTraceScale(w, h);
+#endif
 	*width = w;
 	*height = h;
 }
@@ -189,8 +196,18 @@ GetPictureSize(int32 scale, uint32 *width, uint32 *height)
 static void
 FollowWindow()
 {
-	gfx::Word w, h, shownWidth, shownHeight;
-	if(!PictureSize(GetSetting(SETTING_SCALE), &w, &h, &shownWidth, &shownHeight))
+	gfx::Word w = FAKERSL_PICTURE_WIDTH, h = FAKERSL_PICTURE_HEIGHT, shownWidth, shownHeight;
+	const bool hasWindowSize = PictureSize(GetSetting(SETTING_SCALE), &w, &h, &shownWidth, &shownHeight);
+#ifdef REVCS_TRACE
+	if(revcs::trace::enabled(revcs::trace::Scale75)){
+		ApplyTraceScale(w, h);
+		revcs::trace::hit(revcs::trace::Scale75);
+	}
+	// The Vita has no SDL window. Size its existing internal raster
+	// independently of the final fullscreen blit and aspect ratio.
+	if(!hasWindowSize) SetPictureRaster(w, h);
+#endif
+	if(!hasWindowSize)
 		return;
 	gfx::Output o;
 	memset(&o, 0, sizeof(o));
@@ -229,6 +246,19 @@ NextPicture()
 		gfx::SetEffects(effects = WantedEffects());
 	FollowWindow();
 	gfx::Surface *drawn = GetPicture(gScreen.drawnPage);
+#ifdef REVCS_TRACE
+	if(drawn){
+		static gfx::Word lastWidth, lastHeight;
+		gfx::Word w, h;
+		gfx::GetRasterSize(drawn, &w, &h);
+		if(w != lastWidth || h != lastHeight){
+			printf("trace: scene raster %ux%u (logical %dx%d, scale75=%d)\n", w, h,
+			       gScreen.width, gScreen.height, revcs::trace::enabled(revcs::trace::Scale75));
+			lastWidth = w;
+			lastHeight = h;
+		}
+	}
+#endif
 	ResetGsContexts(gScreen.drawnPage, gScreen.depthPage);
 	BeginRecording();
 	SubmitClear(drawn, (gScreen.clear & CLEAR_COLOUR) != 0, (gScreen.clear & CLEAR_DEPTH) != 0);

@@ -73,8 +73,10 @@ bool newFolder()
 // All fields on disk are LE words. Encode the 64-bit clock as two words to
 // avoid padding between the record tag and the timestamp on ARM.
 enum Kind : unsigned { Frame = 1, Sample, System, Mark, Counters };
+constexpr unsigned maxPayloadWords = ExperimentCount + 6; // counters and HUD metrics
+static_assert(maxPayloadWords >= 22); // frame payload
 struct Record {
-	unsigned words[3 + 22];
+	unsigned words[3 + maxPayloadWords];
 	unsigned length;
 	void set(Kind type, Time now, const unsigned *values, unsigned count)
 	{
@@ -94,7 +96,7 @@ std::atomic<unsigned> head{}, tail{};
 template<unsigned N>
 bool publish(Kind type, Time now, const unsigned (&values)[N])
 {
-	static_assert(N <= 22);
+	static_assert(N <= maxPayloadWords);
 	const unsigned put = head.load(std::memory_order_relaxed);
 	if(put - tail.load(std::memory_order_acquire) >= capacity){
 		dropped.fetch_add(1, std::memory_order_relaxed);

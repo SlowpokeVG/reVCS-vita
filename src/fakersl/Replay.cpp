@@ -1307,6 +1307,14 @@ RebaseCityIndices(uint16 *to, const uint16 *from, uint32 num, uint32 base)	// fo
 }
 
 #ifdef REVCS_TRACE
+bool SkipCityReplaySetup()
+{
+	if(gRecording || !revcs::trace::enabled(revcs::trace::SkipReplaySetup))
+		return false;
+	revcs::trace::hit(revcs::trace::SkipReplaySetup);
+	return true;
+}
+
 bool DirectCityPassEnabled()
 {
 	return !gRecording && revcs::trace::enabled(revcs::trace::CityMerge) && CityBatching() && gfx::IsSimple();

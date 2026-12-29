@@ -487,6 +487,12 @@ sWorldStrips::Start(const sModelStrip *strip, uint32 part, sResource *texture)	/
 	const sShaderStages stages = GetShaderStages(GetCurrentShader());
 	if(stages.environment)
 		return;
+#ifdef REVCS_TRACE
+	// The immediate draw below loads these constants itself. A recording still
+	// needs them here, even when it only produces a single picture.
+	if(SkipCityReplaySetup())
+		return;
+#endif
 	gfx::Constants constants;
 	FillConstants(&constants, stages);
 	if(!StartCity(&start, MakeGfxState(0, GetPrimitiveBits(0)), stages.bits & ~gfx::STAGE_FADE, constants))

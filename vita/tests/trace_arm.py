@@ -77,8 +77,8 @@ def check(elf):
         hook(name, 1, lambda ident: closed.append(ident))
 
     args = 0x10010000
-    # Enable the first five core switches, drawTimers, traceFlex and cityMerge.
-    cpu.mem_write(args, bytes([1]*5 + [0]*9 + [1, 0, 1, 0, 0, 0, 1] + [2, 0, 0, 0]))
+    # Enable the first five core switches, drawTimers, traceFlex and both city experiments.
+    cpu.mem_write(args, bytes([1]*5 + [0]*9 + [1, 0, 1, 0, 0, 0, 1, 1] + [2, 0, 0, 0]))
     call('8openLogsEv')
     call('5startERKNS0_7OptionsE', args)
     assert files == [folder + '/' + name for name in ('log.txt', 'errors.txt', 'trace.bin')], files
@@ -174,7 +174,7 @@ def check(elf):
     assert run.header['functions'].split('|')[-2:] == ['PrepareDirectCity', 'FlushDirectCity']
     assert run.header['functions'].split('|')[run.phases.index('Scripts')] == 'CTheScripts::Process'
     options = dict(field.split(':') for field in run.header['options'].split())
-    assert options['drawTimers'] == options['traceFlex'] == options['cityMerge'] == '1' and options['syncDisc'] == '0'
+    assert options['drawTimers'] == options['traceFlex'] == options['cityMerge'] == options['skipReplaySetup'] == '1' and options['syncDisc'] == '0'
     assert (options['place'], options['heading'], options['preset'], options['trigger']) == (
         'haiti', '135', 'explosion', 'frame900')
     assert [run.phases[i] for i in run.samples] == ['Game', 'Game']

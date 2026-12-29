@@ -47,6 +47,7 @@ constexpr Row graphics[] = {
 	{&Options::scale75, "scale75", nullptr, "3/4 RESOLUTION", "GPU TEST ONLY. A SMALLER IMAGE MAY LOOK BLURRY"},
 	{&Options::drawTimers, "drawTimers", nullptr, "GL DRAW TIMERS", "TIME INDIVIDUAL MESH DRAWS. THIS LOWERS FPS"},
 	{&Options::cityMerge, "cityMerge", nullptr, "MERGE CITY DRAWS", "GROUP COMPATIBLE CITY GEOMETRY. TEST IN LITTLE HAITI", &Options::city},
+	{&Options::skipReplaySetup, "skipReplaySetup", nullptr, "SKIP REPLAY SETUP", "SKIP UNUSED REPLAY PREPARATION ON DIRECT CITY DRAWS"},
 };
 constexpr Row threads[] = {
 	{&Options::audioFlex, "audioFlex", nullptr, "FLEXIBLE AUDIO", "ALLOW AUDIO ON CORE 1 OR 2. CANCELS THE CORE 1 LOCK"},

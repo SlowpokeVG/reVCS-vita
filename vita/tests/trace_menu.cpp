@@ -73,7 +73,7 @@ static int sceCtrlPeekBufferPositive(int, SceCtrlData *pad, int)
 	return 1;
 }
 
-#define REVCS_VITA_VERSION "0.14-trace"
+#define REVCS_VITA_VERSION "0.15-trace"
 #include "../platform/trace_menu.cpp"
 
 int main()
@@ -93,7 +93,7 @@ int main()
 	const Options defaults{};
 	const char *expected = "direct:1 timing:1 city:1 overlay:1 scriptArgs:0 sample:1 lazyBones:0 animCache:0 "
 		"randomRate:1 particleRate:1 pedPush:1 aiTicks:1 softAlpha:0 trimSprites:0 scale75:0 "
-		"drawTimers:0 cityMerge:0 audioFlex:0 traceFlex:0 syncDisc:0 audioOne:0";
+		"drawTimers:0 cityMerge:0 skipReplaySetup:0 audioFlex:0 traceFlex:0 syncDisc:0 audioOne:0";
 	char text[384], shortText[8];
 	const int size = describeOptions(text, sizeof(text), defaults);
 	assert(size == (int)strlen(expected) && !strcmp(text, expected));
@@ -153,21 +153,21 @@ int main()
 		assert(current.*row.field == defaults.*row.field);
 	for(auto &row : core) if(row.variable) assert(!strcmp(getenv(row.variable), "1"));
 
-	// Select the last Graphics row, relaunch with saved options, then
+	// Select both direct-city options, relaunch with saved options, then
 	// restore the baseline before selecting an automatic test.
-	input = {0, R, 0, R, up, X, SCE_CTRL_START};
+	input = {0, R, 0, R, up, X, up, X, SCE_CTRL_START};
 	launchMenu(current);
-	assert(current.cityMerge);
+	assert(current.cityMerge && current.skipReplaySetup);
 	Options saved;
 	input = {0, SCE_CTRL_START};
 	launchMenu(saved);
-	assert(saved.cityMerge);
-	input = {0, down, 0, down, X, R, 0, R, up, X, SCE_CTRL_START};
+	assert(saved.cityMerge && saved.skipReplaySetup);
+	input = {0, down, 0, down, X, R, 0, R, up, 0, up, X, SCE_CTRL_START};
 	launchMenu(current);
 	assert(!current.city && !current.cityMerge);
 	input = {0, SCE_CTRL_TRIANGLE, SCE_CTRL_START};
 	launchMenu(current);
-	assert(!current.cityMerge);
+	assert(!current.cityMerge && !current.skipReplaySetup);
 
 	// Tests is one L press from Core. Choose Rain, then select an independent
 	// place, heading and trigger. Explosions pin the correct location.

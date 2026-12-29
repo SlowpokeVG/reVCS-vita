@@ -24,7 +24,7 @@
  X(ParticleRate, particleRate) X(PedPush, pedPush) X(AiTicks, aiTicks) X(SoftAlpha, softAlpha) \
  X(TrimSprites, trimSprites) X(Scale75, scale75) X(DrawTimers, drawTimers) \
  X(AudioFlex, audioFlex) X(TraceFlex, traceFlex) X(SyncDisc, syncDisc) X(AudioOne, audioOne) \
- X(ScriptArgs, scriptArgs) X(CityMerge, cityMerge)
+ X(ScriptArgs, scriptArgs) X(CityMerge, cityMerge) X(SkipReplaySetup, skipReplaySetup)
 
 namespace revcs { namespace trace {
 #define REVCS_OPTION(id, field) id,
