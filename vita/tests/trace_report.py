@@ -83,9 +83,17 @@ with tempfile.TemporaryDirectory() as tmp:
 
     text = invoke(a, '--between', '1', '2', '--compare', b, '--frames')
     for line in ('FPS 40.00   TPS 20.00', 'FPS 50.00   TPS 25.00',
-                 'FPS +10.00  TPS +5.00', 'lazyBones 2  drawTimers 55', 'glIssue 1.50', 'p95 -5.00', '66.67%', '500.00 Hz, longest gap 2.00 ms', 'ReplayDraw', 'all presents'):
+                 'FPS +10.00  TPS +5.00', 'lazyBones 2  drawTimers 55', 'glIssue 1.50', 'p95 -5.00', 'draws/present +0.00', '66.67%', '500.00 Hz, longest gap 2.00 ms', 'ReplayDraw', 'all presents'):
         assert line in text, text
     assert 'unknown #42' not in text
+    merged = folder / 'merged.bin'
+    merged.write_bytes(capture(25000).replace(
+        b'glIssueUs\n', b'glIssueUs,cityMerge\n').replace(
+        struct.pack('<IQIII', 5, 22000, 2, 55, 1500),
+        struct.pack('<IQ4I', 5, 22000, 2, 55, 1500, 12)).replace(
+        struct.pack('<IQIII', 5, 200000, 4, 42, 1000),
+        struct.pack('<IQ4I', 5, 200000, 4, 42, 1000, 20)))
+    assert 'city draws folded per present   3.00' in invoke(merged, '--between', '1', '2')
     text = invoke(a, '--from', '0.05', '--to', '0.1', '--window', '0.025')
     assert text.count('presents 1, timed 1') == 2 and 'TPS 0.00' in text and 'TPS 40.00' in text
     assert 'FPS n/a   TPS n/a' in invoke(a, '--to', '0.001')

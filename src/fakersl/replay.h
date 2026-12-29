@@ -26,6 +26,12 @@ void PrepareNextSector();		// WorldModels.cpp
 // CityPages.cpp: the models of the city at their places, all in one system of coordinates
 #ifdef REVCS_TRACE
 #include <stdlib.h>
+bool DirectCityPassEnabled();
+void DirectCityStartTick();
+extern bool gDirectCityModel;
+void SetDirectCityModel(bool enabled);
+void FlushDirectCity();
+void DrawDirectCityStrip(gfx::Mesh *mesh, uint32 part, bool allowMerge);
 inline bool CityBatching()
 {
 	// Immutable for the whole run. Never change the interpretation of a recorded draw.
@@ -36,6 +42,10 @@ inline bool CityBatching()
 inline bool CityBatching() { return true; }
 #endif
 struct sCityPlace { int32 page; uint32 first; const uint16 *indices; uint32 *tick, slot, version; };	// page -1: not there. first: is added to the indices of the mesh. tick: when it was drawn last. slot, version: for CityIsThere
+#ifdef REVCS_TRACE
+bool CityFindDirectPlace(sCityPlace *out, gfx::Mesh *mesh, const cVuMatrix &world, const CVuVector &offset);
+#endif
+uint16 *RebaseCityIndices(uint16 *to, const uint16 *from, uint32 num, uint32 base);
 void CityStartTick();
 bool CityFindPlace(sCityPlace *out, gfx::Mesh *mesh, const cVuMatrix &world, const CVuVector &offset);
 void CityPrepare();		// for another sector now

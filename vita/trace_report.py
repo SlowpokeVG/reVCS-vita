@@ -190,10 +190,11 @@ def frame_report(run, first, last, verbose):
         print('  mean ms per present   ' + '  '.join(
             f'{key} {sum(getattr(f, key) for f in measured)/len(measured)/1000:.2f}'
             for key in ('game', 'scene', 'effects', 'link', 'replay', 'swap', 'sleep', 'disc', 'sound', 'models', 'textures')))
-        print('  mean per present   ' + '  '.join(
-            f'{key} {sum(getattr(f, key) for f in measured)/len(measured):.1f}'
-            for key in ('draws', 'direct', 'indices', 'targets', 'reads'))
-            + f'   new shaders (total) {sum(f.shaders for f in measured)}')
+        means = {key: sum(getattr(f, key) for f in measured) / len(measured)
+                 for key in ('draws', 'direct', 'indices', 'targets', 'reads')}
+        print('  mean per present   ' + '  '.join(f'{key} {avg:.1f}' for key, avg in means.items())
+              + f'   new shaders (total) {sum(f.shaders for f in measured)}')
+        stats['draws/present'] = means['draws']
     if rows and (durations or verbose):
         print('  ' + ('all' if verbose else 'slowest') + ' presents (times in ms)')
         print('  sec pic tick mark vblank frame game scene effects link replay swap sleep draws direct indices targets '
@@ -208,7 +209,8 @@ def frame_report(run, first, last, verbose):
 
 def report(run, label, start, stop, verbose):
     print(f'\n{label}  [{start/SECOND:.6f}, {stop/SECOND:.6f}) s')
-    stats = frame_report(run, *run.bounds(FRAME, start, stop), verbose)
+    first, last = run.bounds(FRAME, start, stop)
+    stats = frame_report(run, first, last, verbose)
     system_report(run.system[slice(*run.bounds(SYSTEM, start, stop))])
     if run.metrics[0]:
         a, b = run.bounds(COUNTERS, start, stop)
@@ -221,6 +223,9 @@ def report(run, label, start, stop, verbose):
                   and (v or k + ':1' in enabled)]
         if counts:
             print('  experiment hits   ' + '  '.join(counts))
+        if 'cityMerge' in totals and first < last:
+            stats['cityMerge/present'] = totals['cityMerge'] / (last - first)
+            print(f'  city draws folded per present   {stats["cityMerge/present"]:.2f}')
         if totals.get('drawTimers'):
             print('  mesh submission totals (ms)   ' + '  '.join(
                 f'{k[:-2]} {v/1000:.2f}' for k, v in totals.items() if k != 'hudUs' and k.endswith('Us')))

@@ -81,9 +81,36 @@ static float DistanceSqr(const float *a, const float *b) { float x = a[0] - b[0]
 static std::vector<gfx::Mesh*> gOldMeshes;
 static std::vector<gfx::Texture*> gOldTextures;
 static std::vector<gfx::Surface*> gOldSurfaces;
-void LaterDestroyMesh(gfx::Mesh *mesh) { if(mesh == nil) return; if(gRecording) gOldMeshes.push_back(mesh); else{ CityForgetModel(mesh); gfx::DestroyMesh(mesh); } }
-void LaterDestroyTexture(gfx::Texture *texture) { if(texture == nil) return; if(gRecording) gOldTextures.push_back(texture); else gfx::DestroyTexture(texture); }
-void LaterDestroySurface(gfx::Surface *surface) { if(surface == nil) return; if(gRecording) gOldSurfaces.push_back(surface); else gfx::DestroySurface(surface); }
+void LaterDestroyMesh(gfx::Mesh *mesh)
+{
+	if(mesh == nil) return;
+#ifdef REVCS_TRACE
+	FlushDirectCity();
+#endif
+	if(gRecording) gOldMeshes.push_back(mesh);
+	else{
+		CityForgetModel(mesh);
+		gfx::DestroyMesh(mesh);
+	}
+}
+void LaterDestroyTexture(gfx::Texture *texture)
+{
+	if(texture == nil) return;
+#ifdef REVCS_TRACE
+	FlushDirectCity();
+#endif
+	if(gRecording) gOldTextures.push_back(texture);
+	else gfx::DestroyTexture(texture);
+}
+void LaterDestroySurface(gfx::Surface *surface)
+{
+	if(surface == nil) return;
+#ifdef REVCS_TRACE
+	FlushDirectCity();
+#endif
+	if(gRecording) gOldSurfaces.push_back(surface);
+	else gfx::DestroySurface(surface);
+}
 
 static uintptr gThing, gKey;
 static bool gMoves;
@@ -1167,8 +1194,6 @@ AddItem(int32 look, int32 place, int32 constants, int32 view, int32 page, bool f
 	gItems.back().joined = number;
 }
 
-static uint16 *AddIndices(uint16 *to, const uint16 *from, uint32 num, uint32 base);
-
 static void
 JoinCity()
 {
@@ -1259,14 +1284,14 @@ JoinCity()
 		if(i + 2 < gItems.size()) __builtin_prefetch(gItems[i + 2].indices, 0, 0);
 #endif
 		sJoined &j = gJoined[gItems[i].joined];
-		AddIndices(&indices[j.first + j.num], gItems[i].indices, gItems[i].num, gItems[i].base);
+		RebaseCityIndices(&indices[j.first + j.num], gItems[i].indices, gItems[i].num, gItems[i].base);
 		j.num += gItems[i].num;
 	}
 	gfx::SetWorldIndices(&indices[0], num);
 }
 
-static uint16*
-AddIndices(uint16 *to, const uint16 *from, uint32 num, uint32 base)	// four at a time: a sum never needs more than 16 bits
+uint16*
+RebaseCityIndices(uint16 *to, const uint16 *from, uint32 num, uint32 base)	// four at a time: a sum never needs more than 16 bits
 {
 	const uint64 all = (uint64)base * 0x0001000100010001ull;
 	uint32 i = 0;
@@ -1280,6 +1305,14 @@ AddIndices(uint16 *to, const uint16 *from, uint32 num, uint32 base)	// four at a
 		to[i] = from[i] + base;
 	return to + num;
 }
+
+#ifdef REVCS_TRACE
+bool DirectCityPassEnabled()
+{
+	return !gRecording && revcs::trace::enabled(revcs::trace::CityMerge) && CityBatching() && gfx::IsSimple();
+}
+
+#endif
 
 static void
 Replay(float a)
@@ -1366,6 +1399,10 @@ BeginRecording()
 	std::swap(gNew, gOld);
 	gNew->Clear();
 	gfx::StartLooks();
+	gRecording = SettingHighRate() && (gRealTime || TestParts() > 0);
+#ifdef REVCS_TRACE
+	DirectCityStartTick();
+#endif
 	CityStartTick();
 	gRun.any = false;
 	if(gKept.size() > 4096)	// those of sectors that are gone
@@ -1376,7 +1413,6 @@ BeginRecording()
 	gNumWaiting = 0;
 	gFlare = 0.0f;
 	memset(gProjected, 0, sizeof(gProjected));
-	gRecording = SettingHighRate() && (gRealTime || TestParts() > 0);
 	gReplaying = gRecording && (gRealTime || TestParts() > 1);
 }
 

@@ -21,6 +21,14 @@ static std::vector<std::uint32_t> memory;
 static void *displayed;
 static unsigned shown;
 static int fail;
+static unsigned powerTicks;
+enum { SCE_KERNEL_POWER_TICK_DEFAULT = 0 };
+static int sceKernelPowerTick(int type)
+{
+	assert(type == SCE_KERNEL_POWER_TICK_DEFAULT);
+	++powerTicks;
+	return 0;
+}
 
 static int sceKernelAllocMemBlock(const char *, int, unsigned bytes, void *)
 {
@@ -65,7 +73,7 @@ static int sceCtrlPeekBufferPositive(int, SceCtrlData *pad, int)
 	return 1;
 }
 
-#define REVCS_VITA_VERSION "0.13-trace"
+#define REVCS_VITA_VERSION "0.14-trace"
 #include "../platform/trace_menu.cpp"
 
 int main()
@@ -85,7 +93,7 @@ int main()
 	const Options defaults{};
 	const char *expected = "direct:1 timing:1 city:1 overlay:1 scriptArgs:0 sample:1 lazyBones:0 animCache:0 "
 		"randomRate:1 particleRate:1 pedPush:1 aiTicks:1 softAlpha:0 trimSprites:0 scale75:0 "
-		"drawTimers:0 audioFlex:0 traceFlex:0 syncDisc:0 audioOne:0";
+		"drawTimers:0 cityMerge:0 audioFlex:0 traceFlex:0 syncDisc:0 audioOne:0";
 	char text[384], shortText[8];
 	const int size = describeOptions(text, sizeof(text), defaults);
 	assert(size == (int)strlen(expected) && !strcmp(text, expected));
@@ -144,6 +152,22 @@ int main()
 	for(auto &section : sections) for(auto &row : section)
 		assert(current.*row.field == defaults.*row.field);
 	for(auto &row : core) if(row.variable) assert(!strcmp(getenv(row.variable), "1"));
+
+	// Select the last Graphics row, relaunch with saved options, then
+	// restore the baseline before selecting an automatic test.
+	input = {0, R, 0, R, up, X, SCE_CTRL_START};
+	launchMenu(current);
+	assert(current.cityMerge);
+	Options saved;
+	input = {0, SCE_CTRL_START};
+	launchMenu(saved);
+	assert(saved.cityMerge);
+	input = {0, down, 0, down, X, R, 0, R, up, X, SCE_CTRL_START};
+	launchMenu(current);
+	assert(!current.city && !current.cityMerge);
+	input = {0, SCE_CTRL_TRIANGLE, SCE_CTRL_START};
+	launchMenu(current);
+	assert(!current.cityMerge);
 
 	// Tests is one L press from Core. Choose Rain, then select an independent
 	// place, heading and trigger. Explosions pin the correct location.
@@ -235,6 +259,12 @@ int main()
 	assert(!current.direct && current.city && !current.sample);
 	assert(!current.test.active() && !current.test.heading && !current.test.trigger);
 	assert(!current.aiTicks && current.audioOne && !current.audioFlex);
+	// Keep an unchanged launcher awake on vblanks 1, 61 and 121.
+	const unsigned ticksBefore = powerTicks, shownBefore = shown;
+	input.assign(120, 0u);
+	input.push_back(SCE_CTRL_START);
+	launchMenu(current);
+	assert(shown == shownBefore + 1 && powerTicks == ticksBefore + 3);
 	fs::current_path(old);
 	fs::remove_all(root);
 	puts("Trace menu: five pages, test presets, overrides, dependencies, header, persistence, env, reset, display and fallback OK");

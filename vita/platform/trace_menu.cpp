@@ -12,6 +12,7 @@
 #include <psp2/ctrl.h>
 #include <psp2/display.h>
 #include <psp2/kernel/sysmem.h>
+#include <psp2/kernel/processmgr.h>
 #endif
 
 namespace revcs::trace {
@@ -20,7 +21,8 @@ namespace {
 struct Row {
 	bool Options::*field;
 	const char *key, *variable, *label, *hint;
-	bool needsTiming = false;
+	bool Options::*prerequisite = nullptr;
+	bool available(const Options &options) const { return !prerequisite || options.*prerequisite; }
 };
 
 constexpr Row core[] = {
@@ -34,16 +36,17 @@ constexpr Row core[] = {
 constexpr Row gameplay[] = {
 	{&Options::lazyBones, "lazyBones", nullptr, "LAZY BONES", "DEFER UNUSED POSES. CHECK FOR STIFF OR TWISTED LIMBS"},
 	{&Options::animCache, "animCache", nullptr, "ANIMATION CACHE", "WALK ANIMATIONS DIRECTLY. CHECK BLENDING AND CUTSCENES"},
-	{&Options::randomRate, "randomRate", nullptr, "RANDOM EVENT RATE", "TIME RANDOM EVENTS BY GAME CLOCK. WATCH THE WEATHER", true},
-	{&Options::particleRate, "particleRate", nullptr, "PARTICLE RATE", "EMIT PARTICLES BY GAME TIME. CHECK SMOKE AND SPRAY", true},
-	{&Options::pedPush, "pedPush", nullptr, "PED PUSH", "ADJUST VEHICLE PUSH FORCE AT HIGH TICK RATES", true},
-	{&Options::aiTicks, "aiTicks", nullptr, "AI TICKS", "SCHEDULE TRAFFIC, PEDESTRIANS AND ROADBLOCKS BY TICK", true},
+	{&Options::randomRate, "randomRate", nullptr, "RANDOM EVENT RATE", "TIME RANDOM EVENTS BY GAME CLOCK. WATCH THE WEATHER", &Options::timing},
+	{&Options::particleRate, "particleRate", nullptr, "PARTICLE RATE", "EMIT PARTICLES BY GAME TIME. CHECK SMOKE AND SPRAY", &Options::timing},
+	{&Options::pedPush, "pedPush", nullptr, "PED PUSH", "ADJUST VEHICLE PUSH FORCE AT HIGH TICK RATES", &Options::timing},
+	{&Options::aiTicks, "aiTicks", nullptr, "AI TICKS", "SCHEDULE TRAFFIC, PEDESTRIANS AND ROADBLOCKS BY TICK", &Options::timing},
 };
 constexpr Row graphics[] = {
 	{&Options::softAlpha, "softAlpha", nullptr, "SOFT ALPHA", "KEEP FAINT 2D PIXELS. CHECK TEXT EDGES AND THE HUD"},
 	{&Options::trimSprites, "trimSprites", nullptr, "TRIM SPRITES", "CROP EMPTY SPRITE EDGES. WATCH FOR CLIPPED ICONS"},
 	{&Options::scale75, "scale75", nullptr, "3/4 RESOLUTION", "GPU TEST ONLY. A SMALLER IMAGE MAY LOOK BLURRY"},
 	{&Options::drawTimers, "drawTimers", nullptr, "GL DRAW TIMERS", "TIME INDIVIDUAL MESH DRAWS. THIS LOWERS FPS"},
+	{&Options::cityMerge, "cityMerge", nullptr, "MERGE CITY DRAWS", "GROUP COMPATIBLE CITY GEOMETRY. TEST IN LITTLE HAITI", &Options::city},
 };
 constexpr Row threads[] = {
 	{&Options::audioFlex, "audioFlex", nullptr, "FLEXIBLE AUDIO", "ALLOW AUDIO ON CORE 1 OR 2. CANCELS THE CORE 1 LOCK"},
@@ -135,15 +138,15 @@ void changeTest(TestSetup &t, unsigned row, bool left)
 
 void normalize(Options &options)
 {
-	if(!options.timing)
-		for(auto &row : gameplay)
-			if(row.needsTiming) options.*row.field = false;
+	for(auto &section : sections)
+		for(auto &row : section)
+			if(!row.available(options)) options.*row.field = false;
 	if(options.audioOne) options.audioFlex = false;
 }
 
 void toggle(Options &options, const Row &row)
 {
-	if(row.needsTiming && !options.timing) return;
+	if(!row.available(options)) return;
 	bool &value = options.*row.field;
 	value = !value;
 	if(row.field == &Options::audioFlex && value) options.audioOne = false;
@@ -338,8 +341,9 @@ struct Canvas {
 				text(52, y + step/2 - 11, ">", amber, 3);
 			}
 			text(88, y + step/2 - 22, row.label, i == cursor ? amber : white, 3);
-			if(row.needsTiming && !options.timing)
-				text(88, y + step/2 + 6, "NEEDS FPS FIX ON THE CORE PAGE", amber);
+			if(!row.available(options))
+				text(88, y + step/2 + 6, row.prerequisite == &Options::city ?
+				     "NEEDS CITY BATCHING ON THE CORE PAGE" : "NEEDS FPS FIX ON THE CORE PAGE", amber);
 			else text(88, y + step/2 + 6, row.hint, dim);
 			if(on != defaults.*row.field) rect(786, y + step/2 - 4, 8, 8, amber);
 			const Color state = on ? mint : dim;
@@ -356,6 +360,7 @@ bool choose(Options &options, Color *pixels)
 	SceCtrlData pad{};
 	unsigned previous = ~0u; // ignore buttons held while leaving LiveArea
 	unsigned selected = 0, cursors[sectionsCount]{}, missed = 0, back = 0;
+	unsigned powerTickIn = 0;
 	bool dirty = true;
 	for(;;){
 		if(dirty){
@@ -372,6 +377,12 @@ bool choose(Options &options, Color *pixels)
 			dirty = false;
 		}
 		if(sceDisplayWaitVblankStart() < 0) return false;
+		// The idle launcher redraws only on input. This loop runs every vblank.
+		if(powerTickIn == 0){
+			sceKernelPowerTick(SCE_KERNEL_POWER_TICK_DEFAULT);
+			powerTickIn = 60;
+		}
+		--powerTickIn;
 		if(sceCtrlPeekBufferPositive(0, &pad, 1) <= 0){
 			if(++missed >= 120) return false;
 			continue;

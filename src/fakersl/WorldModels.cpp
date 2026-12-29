@@ -151,7 +151,7 @@ JoinVertices(std::vector<gfx::PlainVertex> *vertices, std::vector<uint16> *indic
 	indices->swap(left);
 }
 
-void CityKeepModel(gfx::Mesh *mesh, std::vector<gfx::PlainVertex> &vertices, std::vector<uint16> &indices);	// CityPages.cpp
+void CityKeepModel(gfx::Mesh *mesh, std::vector<gfx::PlainVertex> &vertices, std::vector<uint16> &indices, bool hasDecal);	// CityPages.cpp
 
 
 // textures: the data of the one of each strip, nil: none
@@ -220,8 +220,13 @@ MakeModel(const sModelData *model, const void *const *textures)
 	if(all.indices.empty())
 		return nil;
 	gfx::Mesh *mesh = gfx::CreateMesh(&vertices[0], vertices.size(), &all.indices[0], all.indices.size(), &parts[0], parts.size());
-	if(CityBatching())
-		CityKeepModel(mesh, vertices, all.indices);
+	if(CityBatching()){
+		bool hasDecal = false;
+#ifdef REVCS_TRACE
+		for(int32 i = 0; i < num; i++) hasDecal |= strip[i].decal != 0;
+#endif
+		CityKeepModel(mesh, vertices, all.indices, hasDecal);
+	}
 	return mesh;
 }
 
@@ -492,10 +497,16 @@ sWorldStrips::Start(const sModelStrip *strip, uint32 part, sResource *texture)	/
 }
 
 void
-sWorldStrips::Draw(uint32 part)
+sWorldStrips::Draw(uint32 part, bool allowMerge)
 {
-	if(mesh && !done)
-		DrawMeshPart(mesh, part);
+	if(mesh && !done){
+#ifdef REVCS_TRACE
+		if(gDirectCityModel)
+			DrawDirectCityStrip(mesh, part, allowMerge);
+		else
+#endif
+			DrawMeshPart(mesh, part);
+	}
 	done = false;
 }
 

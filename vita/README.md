@@ -1,4 +1,4 @@
-# reVCS on the PS Vita (0.13-trace)
+# reVCS on the PS Vita (0.14-trace)
 
 Vita port of [Polarrrris/reVCS](https://github.com/Polarrrris/reVCS), based on the
 American PS2 release SLUS-21590. The Vita changes are applied directly to this
@@ -19,7 +19,11 @@ Original author credits and licensing notices remain in the [root README](../REA
 | `VERSION`, `APP_VERSION` | Release version and Vita package upgrade version |
 | `trace_report.py` | Offline analysis and comparisons of trace runs |
 
-## Diagnostic build 0.13-trace
+## Diagnostic build 0.14-trace
+
+Graphics → Merge City Draws enables the direct renderer's experiment for
+opaque static buildings and roads. It defaults to off. The console and
+display stay awake during idle gameplay and in the trace launcher.
 
 [0.13 FPS fixes](FPS_FIXES.md) documents jump measurements against PSP
 Recomp, the scaled game clock and a console comparison procedure.

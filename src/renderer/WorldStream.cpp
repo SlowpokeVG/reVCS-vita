@@ -1303,6 +1303,16 @@ void cWorldStream::Render(int32 pass)
 				SetupPass(i);
 			sInstance *end = m_current->sectors[0]->passes[i + 1];
 			if(i < 6){
+#if defined(REVCS_TRACE) && defined(LCS_LIBRW)
+				if(i < 5 && DirectCityPassEnabled()){
+					for(; inst != end; inst++){
+						if(inst->hidden) continue;
+						SetDirectCityModel(!inst->matrix && inst->GetId() >= WORLDSTREAM_NUM_ANIMATED);
+						RenderIfVisible(inst);
+					}
+					SetDirectCityModel(false);
+				}else
+#endif
 				for(; inst != end; inst++)
 					if(!inst->hidden)
 						RenderIfVisible(inst);
@@ -1522,7 +1532,7 @@ bool cWorldStream::RenderModel(sModelData *model, bool clip)
 			SetDecal(true);
 		}
 #ifdef LCS_LIBRW
-		strips.Draw(strip - model->strips);
+		strips.Draw(strip - model->strips, !strip->decal);
 #else
 		DrawStrip(data, strip->size >> 4);
 #endif

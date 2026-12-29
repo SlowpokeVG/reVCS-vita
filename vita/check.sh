@@ -14,7 +14,9 @@ python3 vita/tests/flight_arm.py "$elf"
 python3 vita/tests/vehicle.py
 python3 vita/tests/float_abi_arm.py
 python3 vita/tests/startup_arm.py "$elf"
+python3 vita/tests/power_arm.py "$elf"
 python3 vita/tests/render_buffers_arm.py "$elf"
+python3 vita/tests/city_indices_arm.py "$elf"
 python3 vita/tests/render_depth_arm.py "$elf"
 python3 vita/tests/render_direct_arm.py "$elf"
 python3 vita/tests/audio_arm.py "$elf"

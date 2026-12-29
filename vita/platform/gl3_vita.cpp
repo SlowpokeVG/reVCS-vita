@@ -743,6 +743,72 @@ Update(GLuint buffer, uint32 offset, uint32 size, const void *data)
 void updateInstanceVertices(InstanceDataHeader *h, uint32 offset, uint32 size, const void *data) { Update(h->vbo, offset, size, data); }
 void updateInstanceIndices(InstanceDataHeader *h, uint32 offset, uint32 size, const uint16 *data) { Update(h->ibo, offset, size, data); }
 
+#ifdef REVCS_TRACE
+// Keep the dynamic direct-city draws separate from the renderer's persistent
+// Replay buckets. vitaGL retains stores for four presents. A slot is appended
+// to within one present and cannot be reused until the fifth completed swap.
+enum { CitySlots = 5, CityIndicesPerSlot = 192 * 1024 };
+static InstanceDataHeader gCityIndices[CitySlots];
+static unsigned gCitySlot, gCityUsed;
+static bool gCityAllocationFailed;
+
+InstanceDataHeader *
+VitaAppendCityIndices(const uint16 *indices, unsigned count, unsigned &first)
+{
+	if(!indices || !count || count > CityIndicesPerSlot - gCityUsed) return nil;
+	InstanceDataHeader &slot = gCityIndices[gCitySlot];
+	const unsigned slotBytes = CityIndicesPerSlot * sizeof(uint16);
+	if(!slot.ibo){
+		if(gCityAllocationFailed) return nil;
+		glGenBuffers(1, &slot.ibo);
+		if(!slot.ibo){
+			gCityAllocationFailed = true;
+			return nil;
+		}
+		glNamedBufferData(slot.ibo, slotBytes, nil, GL_STATIC_DRAW);
+	}
+	// WRITE without INVALIDATE maps existing storage in the pinned vitaGL.
+	// SubData would copy the entire store when earlier draws still use it.
+	void *dst = glMapNamedBufferRange(slot.ibo, gCityUsed * sizeof(uint16), count * sizeof(uint16), GL_MAP_WRITE_BIT);
+	if(!dst){
+		if(!slot.totalNumIndex){
+			glDeleteBuffers(1, &slot.ibo);
+			slot.ibo = 0;
+			gCityAllocationFailed = true;
+		}
+		return nil;
+	}
+	if(!slot.totalNumIndex){
+		slot.totalNumIndex = CityIndicesPerSlot;
+		gVita.meshBytes += slotBytes;
+		gVita.meshes++;
+	}
+	memcpy(dst, indices, count * sizeof(uint16));
+	glUnmapNamedBuffer(slot.ibo);
+	first = gCityUsed;
+	gCityUsed += count;
+	return &slot;
+}
+
+static void
+CloseCityIndices()
+{
+	// Unmapping clears vitaGL's last-use flag even if a later draw was
+	// skipped. Finish pending draws before retiring the persistent arenas.
+	bool finished = false;
+	for(auto &slot : gCityIndices){
+		if(!slot.ibo) continue;
+		if(!finished){ glFinish(); finished = true; }
+		glDeleteBuffers(1, &slot.ibo);
+		gVita.meshBytes -= slot.totalNumIndex * sizeof(uint16);
+		gVita.meshes--;
+		slot = {};
+	}
+	gCitySlot = gCityUsed = 0;
+	gCityAllocationFailed = false;
+}
+#endif
+
 // ----- device
 static void
 SetTarget(Raster *r)
@@ -781,6 +847,10 @@ ShowRaster(Raster *, uint32 flags)
 	const SceUInt64 from = sceKernelGetProcessTimeWide();
 	REVCS_PHASE(Swap);
 	vglSwapBuffers(GL_FALSE);
+#ifdef REVCS_TRACE
+	gCitySlot = (gCitySlot + 1) % CitySlots;
+	gCityUsed = 0;
+#endif
 	const auto end = sceKernelGetProcessTimeWide();
 	gVita.swapMs += (end - from) / 1000.0f;
 	gVita.pictures++;
@@ -831,6 +901,9 @@ DeviceCall(DeviceReq request, void *arg, int32 n)
 {
 	switch(request){
 	case DEVICEOPEN: return OpenVitaGL();
+#ifdef REVCS_TRACE
+	case DEVICECLOSE: CloseCityIndices(); return 1;
+#endif
 	case DEVICEGETNUMSUBSYSTEMS: return 1;
 	case DEVICEGETSUBSSYSTEMINFO: strcpy(((SubSystemInfo*)arg)->name, "vitaGL"); return 1;
 	case DEVICEGETMAXMULTISAMPLINGLEVELS:

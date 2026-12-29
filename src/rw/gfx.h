@@ -112,6 +112,10 @@ Range GetRange(State *state, Word stages, const Constants &constants, Mesh *mesh
 bool JoinRange(Range *range, const Range &next);	// false: not possible
 // The state of a draw of the city, worked out once and kept until its texture goes. -1: not possible, DrawMesh has to do it. The colour of the fog is not part of it
 int MakeLook(const State &state, Word stages, const Constants &constants, const Mesh *mesh, bool full);
+#ifdef REVCS_TRACE
+bool IsSingleOpaqueCityLook(int look);
+void InvalidateCityUniforms(); // direct batches reuse matrix and constant storage between flushes
+#endif
 void StartLooks();	// before the first MakeLook of a tick
 // The parts of a mesh remember their look, as reVC prepares its models when they are loaded. base: number of what the parts of a model have in common, all but the texture; -1: not possible
 int FindBase(const State &state, Word stages, const Constants &constants);
@@ -124,6 +128,9 @@ void DrawLook(int look, const float *toScreen, const float (*rows)[4], Mesh *mes
 Mesh *CreateWorldPage(Word numVertices);
 void SetWorldVertices(Mesh *page, Word first, const WorldVertex *vertices, Word num);
 void SetWorldIndices(const Half *indices, Word num);	// for the draws after it, until the next call; those of the four calls before stay whole
+#ifdef REVCS_TRACE
+bool SetDirectWorldIndices(const Half *indices, Word num); // false: use the original mesh draws
+#endif
 Word LooksVersion();	// another one: some looks or bases are gone
 void DrawLookOfPage(int look, const float *toScreen, const float (*rows)[4], Mesh *page, Word first, Word num);
 

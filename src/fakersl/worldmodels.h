@@ -16,7 +16,7 @@ struct sWorldStrips {		// the strips of a model that is being drawn
 	sWorldStrips(gfx::Mesh *m);
 	bool DrawKept(const sModelStrip *strip, uint32 part, sResource *texture);	// true: nothing more to do for its state
 	void Start(const sModelStrip *strip, uint32 part, sResource *texture);
-	void Draw(uint32 part);
+	void Draw(uint32 part, bool allowMerge);
 };
 struct sWorldInstance {		// lives as long as the model is being drawn
 	sInstance *instance;	// nil: has a matrix from outside

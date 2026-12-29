@@ -1609,6 +1609,8 @@ static Word gLookSerial, gLooksVersion;
 Word LooksVersion() { return gLooksVersion; }
 static Mesh *gIndexBuffers[5];	// of the joined city: the card may still draw with those of the ticks before
 static int gIndexBuffer;
+static Mesh *gWorldIndices;
+static Word gWorldFirstIndex;
 
 struct Base { State state; float alphas[4]; Word stages; };
 static std::vector<Base> gBases;
@@ -1635,6 +1637,16 @@ ForgetLooks(const Texture *texture)
 		gFreeLooks.push_back(i);
 	}
 }
+
+#ifdef REVCS_TRACE
+bool IsSingleOpaqueCityLook(int number)
+{
+	if(number < 0) return false;
+	const Look &l = gLooks[number];
+	return l.solid && l.numPasses == 1 && l.zTest && l.passes[0].depth && !l.blend;
+}
+void InvalidateCityUniforms() { gLastLook = -1; }
+#endif
 
 void
 StartLooks()
@@ -1801,7 +1813,7 @@ DrawLook(int number, const float *toScreen, const float (*rows)[4], Mesh *mesh, 
 			(page ? l.passes[i].world : l.passes[i].shader)->use();
 		}
 		ListDraw(l.solid ? "city" : "city-mixed", l.state, mesh, 1, 1, numIndices, i);
-		if(page) gl3::drawInstIndexedBy(mesh, gIndexBuffers[gIndexBuffer], firstIndex, numIndices);
+		if(page) gl3::drawInstIndexedBy(mesh, gWorldIndices, gWorldFirstIndex + firstIndex, numIndices);
 		else gl3::drawInst_simple(mesh, &inst);
 		gCounters.draws++;
 	}
@@ -1834,7 +1846,24 @@ SetWorldIndices(const Half *indices, Word num)
 		m = gl3::createInstanceData(PRIMTYPETRILIST, &a, 1, nil, 1, nil, (num + num / 4 + 0x7FFF) & ~0x7FFFu);
 	}
 	gl3::updateInstanceIndices(m, 0, num * sizeof(Half), indices);
+	gWorldIndices = m;
+	gWorldFirstIndex = 0;
 }
+
+#ifdef REVCS_TRACE
+bool
+SetDirectWorldIndices(const Half *indices, Word num)
+{
+#ifdef __vita__
+	Mesh *buffer = gl3::VitaAppendCityIndices(indices, num, gWorldFirstIndex);
+	if(buffer){
+		gWorldIndices = buffer;
+		return true;
+	}
+#endif
+	return false;
+}
+#endif
 
 // The game draws a part that reflects twice, the second time with what the car reflects added. Is that the second one of the part that waits?
 // Not for glass: the alpha that stays in the picture is the one of the reflection. Where two faces lie at the same depth the reflection is added once, as in reVC

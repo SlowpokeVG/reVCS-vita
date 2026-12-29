@@ -84,6 +84,8 @@ inline constexpr const char *phaseFunctions[] = {
 	"ReplayWorld",              // WorldReplay
 	"ReplayScreen",             // ScreenReplay
 	"TRACE HUD",                // TraceHUD
+	"PrepareDirectCity",        // DirectCityPrep
+	"FlushDirectCity",          // DirectCityFlush
 };
 static_assert(sizeof(phaseFunctions) / sizeof(*phaseFunctions) == PhaseCount);
 static_assert([] {

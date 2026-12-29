@@ -10,6 +10,10 @@ struct sVitaCounters {	// for the line in the log once in a while
 	unsigned screenDraws;
 };
 extern sVitaCounters gVita;
+#ifdef REVCS_TRACE
+struct InstanceDataHeader;
+InstanceDataHeader *VitaAppendCityIndices(const unsigned short *indices, unsigned count, unsigned &first);
+#endif
 struct Shader;
 void VitaDrawFPS(Shader *copyShader);
 void VitaScissor(int x, int y, int w, int h);	// in pixels of the target from its upper left corner; w 0: none
