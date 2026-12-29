@@ -159,6 +159,25 @@ int main()
 		assert(CTimer::GetTickAmount(1) == CTimer::GetTickCount());
 	}
 
+	// Cross the same rounding boundaries as PSP Recomp frame_begin.
+	// In particular, converting a step back to bus cycles before carrying
+	// its fractional ms introduces single-ms errors on this sequence.
+	CTimer::Initialise();
+	double clock = 0.5, ticksPSP = 0.5;
+	for(unsigned batch = 0; batch < 9; ++batch){
+		const unsigned hz[] = {15, 20, 30, 40, 50, 60};
+		CTimer::SetTimeScale(batch < 7 ? 1.0f : batch == 7 ? 0.5f : 0.25f);
+		for(unsigned i = 0; i < 1200; ++i){
+			Advance(1000 * CYCLES_PER_MS / hz[batch < 6 ? batch : i % 6]);
+			const float step = CTimer::GetTimeStep();
+			clock += 33.0 * ((double)step / 1.6683f);
+			ticksPSP += step * (1.0f / 1.6683f);
+			assert(CTimer::GetTimeInMilliseconds() == (uint32)clock);
+			assert(CTimer::GetTickCounter() == (uint32)ticksPSP);
+			assert(CTimer::GetTickAmount(1) == CTimer::GetTickCount());
+		}
+	}
+
 	// A 120 Hz frame must not advance the simulation by a minimum of 10 ms.
 	CTimer::Initialise();
 	Advance(CYCLES_PER_VBLANK/2);
