@@ -1,4 +1,4 @@
-# reVCS on the PS Vita (development build 0.13)
+# reVCS on the PS Vita (development build 0.14)
 
 Vita port of [Polarrrris/reVCS](https://github.com/Polarrrris/reVCS), based on the
 American PS2 release SLUS-21590. The Vita changes are applied directly to this
@@ -19,7 +19,10 @@ Original author credits and licensing notices remain in the [root README](../REA
 | `VERSION`, `APP_VERSION` | Release version and Vita package upgrade version |
 | `RELEASE_NOTES.md` | Notes used by GitHub Releases |
 
-## Development build 0.13
+## Development build 0.14
+
+The Vita keeps its display lit and game running during idle scenes and menus.
+The power button still puts the console to sleep.
 
 [0.13 FPS fixes](FPS_FIXES.md) documents jump measurements against PSP
 Recomp, the scaled game clock and a console comparison procedure.

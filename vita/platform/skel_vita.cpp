@@ -141,7 +141,8 @@ WindowPicture()
 		lastVblank = vblank;
 	}
 	if(!pictures || vblank - lastPowerTick >= 60){
-		sceKernelPowerTick(SCE_KERNEL_POWER_TICK_DISABLE_AUTO_SUSPEND);
+		// Reset screen dim/off and automatic suspend while the game presents.
+		sceKernelPowerTick(SCE_KERNEL_POWER_TICK_DEFAULT);
 		lastPowerTick = vblank;
 	}
 	if(++pictures % 300 == 0) fflush(stdout);
