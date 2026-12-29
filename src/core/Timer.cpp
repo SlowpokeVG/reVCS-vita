@@ -18,18 +18,22 @@ uint32 CTimer::ms_nTickCount = 1, CTimer::ms_nTickOffset, CTimer::ms_nTickMillis
 // unscaled clocks still measure the actual duration of a Vita picture.
 static const uint32 PSP_TICK_US = 2 * 16683;
 static const float PSP_STEP = PSP_TICK_US / 20000.0f;
-static const uint32 TICK_CYCLES = (PSP_TICK_US * CYCLES_PER_MS + 500) / 1000;
-static uint32 gameFraction, unclippedFraction, pauseFraction, tickFraction;
-static uint32 tickStartPhase, tickCycles = TICK_CYCLES;
+// Keep the scaled float tick directly in fixed point. 28 fractional bits
+// represent every normal step from the 0.1 floor to the two-tick ceiling.
+// Converting it back to whole bus cycles first shifts event boundaries.
+static const uint32 TICK_UNITS = 1u << 28;
+static double gameFraction;
+static uint32 unclippedFraction, pauseFraction, tickFraction;
+static uint32 tickStartPhase, tickUnits = TICK_UNITS;
 
 // Integer ramps: the difference between the rounded totals at the ends
 // of this tick. All consumers see the same amount without per-object state.
 uint32 CTimer::GetTickAmount(uint32 step)
 {
-	if(tickCycles == TICK_CYCLES)
+	if(tickUnits == TICK_UNITS)
 		return step;
-	const uint64 phase = ((uint64)tickStartPhase * step + TICK_CYCLES / 2) % TICK_CYCLES;
-	return (uint32)((phase + (uint64)tickCycles * step) / TICK_CYCLES);
+	const uint64 phase = ((uint64)tickStartPhase * step + TICK_UNITS / 2) % TICK_UNITS;
+	return (uint32)((phase + (uint64)tickUnits * step) / TICK_UNITS);
 }
 
 static uint32 Milliseconds(uint32 cycles, uint32 &fraction)
@@ -103,10 +107,10 @@ void CTimer::Initialise()
 	ms_nTickCount = 1;
 	ms_nTickOffset = 0;
 	ms_nTickMilliseconds = 20;
-	gameFraction = TICK_CYCLES / 2;
+	gameFraction = 0.5;
 	unclippedFraction = pauseFraction = 0;
-	tickFraction = TICK_CYCLES / 2;	// round cumulative ticks to nearest
-	tickCycles = TICK_CYCLES;
+	tickFraction = TICK_UNITS / 2;	// round cumulative ticks to nearest
+	tickUnits = TICK_UNITS;
 #endif
 	if(!m_sbInstalledVBlankCounter){
 		AddVBlankCallback(VBlankCounter, nil);
@@ -197,7 +201,7 @@ void CTimer::Update()
 	}
 #ifdef __vita__
 	ms_fTickScale = 1.0f;
-	tickCycles = TICK_CYCLES;
+	tickUnits = TICK_UNITS;
 	ms_nTickCount = 1;
 	ms_fTickStep = ms_fTimeStep;
 	ms_nTickMilliseconds = (uint32)(ms_fTimeStep * 20.0f);
@@ -206,12 +210,13 @@ void CTimer::Update()
 			// Use the final scaled and clipped physics step including the
 			// short-frame floor. Distribute whole game ms independently
 			// of the number of frames presented or collision substeps.
-			ms_fTickScale = ms_fTimeStep / PSP_STEP;
-			tickCycles = ms_fTickScale == 1.0f ? TICK_CYCLES :
-				(uint32)(ms_fTimeStep * (20.0f * CYCLES_PER_MILLISECOND) + 0.5);
-			gameFraction += 33 * tickCycles;
-			ms_nTickMilliseconds = gameFraction / TICK_CYCLES;
-			gameFraction %= TICK_CYCLES;
+			ms_fTickScale = ms_fTimeStep * (1.0f / PSP_STEP);
+			tickUnits = (uint32)(ms_fTickScale * TICK_UNITS);
+			// PSP Recomp computes game ms from the step at double
+			// precision independently of its single-precision tick scale.
+			gameFraction += 33.0 * ((double)ms_fTimeStep / PSP_STEP);
+			ms_nTickMilliseconds = (uint32)gameFraction;
+			gameFraction -= ms_nTickMilliseconds;
 			m_snTimeInMilliseconds += ms_nTickMilliseconds;
 		}else{
 			// Frozen photo and pause keep menus and sound advancing.
@@ -219,12 +224,12 @@ void CTimer::Update()
 			const float raw = MinF(elapsed * (30.0f / (1000 * CYCLES_PER_MILLISECOND)), 2.0f);
 			// A backend with no delta must not produce an invalid divisor.
 			if(raw > 0.0f) ms_fTickScale = raw;
-			tickCycles = (uint32)(TICK_CYCLES * raw + 0.5);
+			tickUnits = (uint32)(TICK_UNITS * raw);
 		}
-		tickStartPhase = (tickFraction + (TICK_CYCLES + 1) / 2) % TICK_CYCLES;
-		tickFraction += tickCycles;
-		ms_nTickCount = tickFraction / TICK_CYCLES;
-		tickFraction %= TICK_CYCLES;
+		tickStartPhase = (tickFraction + TICK_UNITS / 2) % TICK_UNITS;
+		tickFraction += tickUnits;
+		ms_nTickCount = tickFraction / TICK_UNITS;
+		tickFraction %= TICK_UNITS;
 		ms_nTickOffset += ms_nTickCount - 1;
 	}
 #endif
