@@ -26,7 +26,7 @@ struct Semaphore {
 	bool open;
 };
 static std::array<Semaphore, 4> semaphores;
-static bool allowCore2 = true;
+static bool allowCore2 = true, allowRenderPriority = true;
 static int failSema = -1;
 
 static int sceKernelCreateSema(const char *, unsigned, int count, int limit, const void *)
@@ -107,7 +107,7 @@ static int sceKernelChangeThreadCpuAffinityMask(int, unsigned mask)
 static int sceKernelChangeThreadPriority(int, int priority)
 {
 	assert(core == 2 && priority == 142);
-	return 0;
+	return allowRenderPriority ? 0 : -1;
 }
 static unsigned long long sceKernelGetProcessTimeWide()
 {
@@ -200,6 +200,9 @@ int main()
 	allowCore2 = false;
 	assert(!gpu::start() && gpu::call([]{return core;}) == 0);
 	allowCore2 = true;
+	allowRenderPriority = false;
+	assert(!gpu::start() && gpu::call([]{return core;}) == 0);
+	allowRenderPriority = true;
 	assert(gpu::start());
 	assert(gpu::call([]{return core;}) == 2);
 	gpu::stop();

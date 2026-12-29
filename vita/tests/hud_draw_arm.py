@@ -16,7 +16,9 @@ def check(path):
     phase = sym[trace + '7currentE']
     counters = sym[gl + '5gVitaE']
     shader, atlas = 0x10080000, 0x10090000
-    m.put(shader + 16, 'I', shader + 128)
+    data = shader + 128
+    m.put(shader + 16, 'I', data)
+    m.put(data + 64 * 24 + 8, 'i4xI', -1, 1)  # no flip uniform, position attribute
     m.put(sym[gl + '13currentShaderE'], 'I', shader)
     m.put(sym[gl + 'L9gFPSAtlasE'], 'I', atlas)
     m.put(phase, 'I', 25)  # Present
@@ -45,8 +47,8 @@ def check(path):
     hook('_ZN2rw14GetRenderStateEi', 0, lambda: 3)
     for name in ('_ZN2rw17SetRenderStatePtrEiPv', '_ZN2rw14SetRenderStateEij'):
         hook(name, 2, lambda _, value: states.append(value))
-    for name in ('glBindBuffer', gl+'L11ApplyStatesEv', gl+'L12ApplyTextureEi',
-                 gl+'L7FlushToEPNS0_6ShaderEf', gl+'L11SetPointersEPKNS0_10AttribDescEiPKhj'):
+    for name in ('glBindBuffer', 'glEnable', 'glDisable', 'glDepthMask', 'glDepthFunc',
+                 'glVertexAttribPointer', 'glEnableVertexAttribArray', 'glDisableVertexAttribArray'):
         hook(name, 0, lambda: 0)
     hook('glDrawElements', 4, draw)
 

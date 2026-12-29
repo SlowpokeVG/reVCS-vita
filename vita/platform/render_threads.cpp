@@ -138,7 +138,7 @@ Slot slots[slotCount];
 
 pthread_t thread;
 SceUID work = -1, space = -1, barrier = -1;
-std::atomic<bool> exiting{}, pinned{};
+std::atomic<bool> exiting{}, configured{};
 std::atomic<unsigned> published{}, consumed{}, signalled{};
 std::atomic<unsigned> workUs{};
 unsigned next, used, acknowledged, waitUs;
@@ -148,9 +148,10 @@ unsigned fp;
 
 void *worker(void *)
 {
-	const bool ok = sceKernelChangeThreadCpuAffinityMask(0, SCE_KERNEL_CPU_MASK_USER_2) >= 0;
-	if(ok) sceKernelChangeThreadPriority(0, 142); // below the audio mixer
-	pinned.store(ok, std::memory_order_release);
+	// Leave the audio mixer above the render worker on CPU2.
+	const bool ok = sceKernelChangeThreadCpuAffinityMask(0, SCE_KERNEL_CPU_MASK_USER_2) >= 0 &&
+	                sceKernelChangeThreadPriority(0, 142) >= 0;
+	configured.store(ok, std::memory_order_release);
 	give(barrier);
 	if(!ok) return nullptr;
 	for(unsigned read = 0;; read++){
@@ -204,7 +205,7 @@ bool start()
 			pthread_attr_destroy(&attributes);
 			if(created){
 				take(barrier);
-				if(pinned.load(std::memory_order_acquire)){
+				if(configured.load(std::memory_order_acquire)){
 					running = true;
 					fprintf(stderr, "render: vitaGL worker on CPU2\n");
 					return true;
