@@ -959,6 +959,9 @@ restart:
 void RenderScene()
 {
 	REVCS_TIME(Scene);
+#ifdef REVCS_TRACE
+	cWorldStream::Instance()->PrepareCityVisibility();
+#endif
 	CClouds::Render();
 	DoRslRenderHorizon();
 	MattRenderScene();

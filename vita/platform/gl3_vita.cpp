@@ -58,15 +58,28 @@ int32 nativeRasterOffset;
 enum { SCREEN_WIDTH = 960, SCREEN_HEIGHT = 544 };
 static float Ms(SceUInt64 from) { return (sceKernelGetProcessTimeWide() - from) / 1000.0f; }
 
+static struct {
+	unsigned capacity[3], free[3];
+} memoryPools;
+static bool memoryPoolsRequested;
+
+static void ReadMemoryPools()
+{
+	const vglMemType pools[] = { VGL_MEM_RAM, VGL_MEM_VRAM, VGL_MEM_PHYCONT };
+	for(unsigned i = 0; i < 3; ++i){
+		memoryPools.capacity[i] = vglMemTotal(pools[i]);
+		memoryPools.free[i] = memoryPools.capacity[i] ? vglMemFree(pools[i]) : 0;
+	}
+}
+
 void VitaMemoryPools(unsigned (&capacity)[3], unsigned (&free)[3])
 {
-	gpu::call([&]{
-		const vglMemType pools[] = { VGL_MEM_RAM, VGL_MEM_VRAM, VGL_MEM_PHYCONT };
-		for(unsigned i = 0; i < 3; ++i){
-			capacity[i] = vglMemTotal(pools[i]);
-			free[i] = capacity[i] ? vglMemFree(pools[i]) : 0;
-		}
-	});
+	// In threaded mode the next present refreshes this cache while the game
+	// is already waiting for the GL owner. HUD polling adds no queue barrier.
+	if(gpu::active()) memoryPoolsRequested = true;
+	else ReadMemoryPools();
+	memcpy(capacity, memoryPools.capacity, sizeof(capacity));
+	memcpy(free, memoryPools.free, sizeof(free));
 }
 
 const char *vkCacheDir() { return REVCS_ROOT "/shaders"; }
@@ -663,21 +676,96 @@ drawInstIndexedBy(InstanceDataHeader *header, InstanceDataHeader *indices, uint3
 	DrawMesh(header, indices->ibo, GL_TRIANGLES, first * 2, num);
 }
 
+static bool
+QueueImmediate(GLenum mode, const AttribDesc *attribs, int32 numAttribs, const void *vertices, int32 numVertices,
+               const uint16 *indices, int32 numIndices)
+{
+	// Reserve space for the command and alignment inside a 32 KiB packet.
+	constexpr unsigned maxBytes = 24 * 1024;
+	const unsigned wanted = currentShader->vk->attributes;
+	if(numAttribs <= 0 || numAttribs > NUM_ATTRIBUTES || numVertices <= 0 || numIndices <= 0 ||
+	   !attribs || !vertices || !indices || !(wanted & 1) || attribs[0].index != 0 || attribs[0].offset != 0)
+		return false;
+	const unsigned stride = attribs[0].stride;
+	if(!stride || stride > maxBytes || unsigned(numVertices) > maxBytes) return false;
+	const unsigned vertexBytes = stride * unsigned(numVertices);
+	if(vertexBytes > maxBytes) return false;
+	const unsigned indexOffset = (vertexBytes + 1u) & ~1u;
+	if(unsigned(numIndices) > (maxBytes - indexOffset) / sizeof(*indices)) return false;
+
+	struct Command {
+		GLenum mode;
+		unsigned numIndices, indexOffset, numAttribs, enabled, changed;
+		AttribDesc attribs[NUM_ATTRIBUTES];
+		void operator()(const void *payload) const
+		{
+			const auto *vertices = static_cast<const uint8 *>(payload);
+			glBindBuffer(GL_ARRAY_BUFFER, 0);
+			glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+			for(unsigned i = 0; i < numAttribs; ++i){
+				const auto &a = attribs[i];
+				glVertexAttribPointer(a.index, a.size, TypeOf(a.type), a.normalized ? GL_TRUE : GL_FALSE, a.stride, vertices + a.offset);
+			}
+			for(int i = 0; i < NUM_ATTRIBUTES; ++i){
+				const unsigned bit = 1u << i;
+				if(changed & bit){
+					if(enabled & bit) glEnableVertexAttribArray(i);
+					else glDisableVertexAttribArray(i);
+				}
+			}
+			glDrawElements(mode, numIndices, GL_UNSIGNED_SHORT, vertices + indexOffset);
+		}
+	} draw{mode, unsigned(numIndices), indexOffset, 0, 0, 0, {}};
+	for(int32 i = 0; i < numAttribs; ++i){
+		const auto &a = attribs[i];
+		if(a.index >= NUM_ATTRIBUTES) return false;
+		const unsigned bit = 1u << a.index;
+		if(!(wanted & bit)) continue;
+		// The game's screen draws are interleaved F32 or U8 attributes.
+		if(a.stride != stride || a.offset >= stride || a.size < 1 || a.size > 4 ||
+		   (a.type != ATTRIBTYPE_FLOAT && a.type != ATTRIBTYPE_UBYTE) ||
+		   unsigned(a.size) * (a.type == ATTRIBTYPE_FLOAT ? 4 : 1) > stride - a.offset)
+			return false;
+		draw.attribs[draw.numAttribs++] = a;
+		draw.enabled |= bit;
+	}
+	if(draw.enabled != wanted) return false;
+	if(std::any_of(indices, indices + numIndices, [=](uint16 index){ return index >= unsigned(numVertices); }))
+		return false;
+	draw.changed = draw.enabled ^ gEnabled;
+	// This vitaGL build copies client arrays and U16 indices into its own
+	// mapped storage during glDrawElements. The packet can retire afterwards.
+	const unsigned indexBytes = unsigned(numIndices) * sizeof(*indices);
+	gpu::postWithData(draw, indexOffset + indexBytes, [&](char *payload){
+		memcpy(payload, vertices, vertexBytes);
+		memcpy(payload + indexOffset, indices, indexBytes);
+	});
+	gEnabled = draw.enabled;
+	return true;
+}
+
 static void
 DrawImmediate(Shader *shader, PrimitiveType type, AttribDesc *attribs, int32 numAttribs,
-              void *vertices, void *indices, int32 numIndices, bool gameDraw)
+              const void *vertices, int32 numVertices, const void *indices, int32 numIndices, bool gameDraw)
 {
 	static const GLenum modes[] = { GL_TRIANGLES, GL_LINES, GL_LINE_STRIP, GL_TRIANGLES, GL_TRIANGLE_STRIP, GL_TRIANGLE_FAN };	// PRIMTYPE...
 	shader->use();
 	if(!Ready(gameDraw)) return;
-	QueueGL<glBindBuffer>(GL_ARRAY_BUFFER, 0);
-	QueueGL<glBindBuffer>(GL_ELEMENT_ARRAY_BUFFER, 0);
-	SetPointers(attribs, numAttribs, (const uint8*)vertices, currentShader->vk->attributes);
+	const GLenum mode = type <= PRIMTYPETRIFAN ? modes[type] : GL_TRIANGLES;
+	const bool threaded = gpu::active();
+	const bool queued = threaded && QueueImmediate(mode, attribs, numAttribs, vertices, numVertices,
+	                                              static_cast<const uint16 *>(indices), numIndices);
+	if(!queued){
+		QueueGL<glBindBuffer>(GL_ARRAY_BUFFER, 0);
+		QueueGL<glBindBuffer>(GL_ELEMENT_ARRAY_BUFFER, 0);
+		SetPointers(attribs, numAttribs, (const uint8*)vertices, currentShader->vk->attributes);
+		gpu::call([&]{ glDrawElements(mode, numIndices, GL_UNSIGNED_SHORT, indices); });
+	}
 	gInput = nil;
-	gpu::call([&]{
-		glDrawElements(type <= PRIMTYPETRIFAN ? modes[type] : GL_TRIANGLES, numIndices, GL_UNSIGNED_SHORT, indices);
-	});
-	if(gameDraw) gVita.indices += numIndices;
+	if(gameDraw){
+		gVita.indices += numIndices;
+		if(threaded) gpu::countImmediate(queued);
+	}
 }
 
 void
@@ -685,7 +773,7 @@ im2DRenderIndexedPrimitiveCustom(PrimitiveType type, AttribDesc *attribs, int32 
 {
 	if(im2dOverrideShader == nil || numIndices <= 0) return;
 	REVCS_PHASE(Submit);
-	DrawImmediate(im2dOverrideShader, type, attribs, numAttribs, vertices, indices, numIndices, true);
+	DrawImmediate(im2dOverrideShader, type, attribs, numAttribs, vertices, numVertices, indices, numIndices, true);
 }
 
 // Called immediately after DrawCopy on the screen. Reuse its shader, u_copy
@@ -718,7 +806,7 @@ VitaDrawFPS(Shader *copyShader)
 	SetRenderStatePtr(TEXTURERASTER, gFPSAtlas);
 	SetRenderState(TEXTUREFILTER, Texture::NEAREST);
 	AttribDesc a = {0, ATTRIBTYPE_FLOAT, 0, 4, sizeof(fps::Vertex), 0};
-	DrawImmediate(copyShader, PRIMTYPETRILIST, &a, 1, batch.vertices, batch.indices, 6*batch.count, false);
+	DrawImmediate(copyShader, PRIMTYPETRILIST, &a, 1, batch.vertices, 4*batch.count, batch.indices, 6*batch.count, false);
 	SetRenderStatePtr(TEXTURERASTER, source);
 	SetRenderState(TEXTUREFILTER, filter);
 	revcs::trace::hudCost(sceKernelGetProcessTimeWide() - now);
@@ -891,6 +979,8 @@ ShowRaster(Raster *, uint32 flags)
 {
 	static int last = -1;
 	const int vsync = (flags & Raster::FLIPWAITVSYNCH) != 0;
+	const bool refreshPools = memoryPoolsRequested;
+	memoryPoolsRequested = false;
 	REVCS_PHASE(Swap);
 	SceUInt64 from, end;
 	gpu::call([&]{
@@ -898,6 +988,7 @@ ShowRaster(Raster *, uint32 flags)
 		from = sceKernelGetProcessTimeWide();
 		vglSwapBuffers(GL_FALSE);
 		end = sceKernelGetProcessTimeWide();
+		if(refreshPools) ReadMemoryPools();
 	});
 	if(gpu::active()) revcs::trace::hit(revcs::trace::RenderWorker);
 #ifdef REVCS_TRACE
@@ -931,13 +1022,16 @@ OpenVitaGL()
 	const int phycont = std::clamp(free.size_phycont - 2 * MB, 0, 16 * MB);
 	printf("vita: free user %d KB, cdram %d KB, phycont %d KB; vitaGL gets %d, %d, %d KB\n", free.size_user / 1024, free.size_cdram / 1024, free.size_phycont / 1024, ram / 1024, cdram / 1024, phycont / 1024);
 	if(revcs::trace::enabled(revcs::trace::RenderWorker)) gpu::start();
+	const bool threaded = gpu::active();
 	const GLboolean simple = gpu::call([&]{
 		vglSetCircularPoolSize(12 * MB);	// the draws on the screen (im2D): letters, particles, shadows
 		vglSetVertexBufferSize(8 * MB);
 		vglSetFragmentBufferSize(2 * MB);
 		vglSetVDMBufferSize(512 * 1024);
 		vglSetShaderCachePath(REVCS_ROOT "/shaders");
-		return vglInitWithCustomSizes(0, SCREEN_WIDTH, SCREEN_HEIGHT, ram, cdram, phycont, 0, SCE_GXM_MULTISAMPLE_NONE);
+		const GLboolean simple = vglInitWithCustomSizes(0, SCREEN_WIDTH, SCREEN_HEIGHT, ram, cdram, phycont, 0, SCE_GXM_MULTISAMPLE_NONE);
+		if(threaded) ReadMemoryPools();
+		return simple;
 	});
 	if(const char *value = getenv("VCS_GL_DIRECT")) gDirect = atoi(value) != 0;
 	printf("vita: vitaGL started (%d), direct meshes %d\n", simple, gDirect);

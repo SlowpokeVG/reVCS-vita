@@ -219,7 +219,8 @@ def report(run, label, start, stop, verbose):
         for row in run.counters[a:b]:
             for name, n in zip(run.metrics, row):
                 totals[name] += n
-        worker_counts = ('waterJobs', 'waterLate', 'cityJobs', 'cityLate')
+        worker_counts = ('waterJobs', 'waterLate', 'cityJobs', 'cityLate',
+                         'renderBarriers', 'renderImmediateQueued', 'renderImmediateSync')
         counts = [f'{k} {v}' for k, v in totals.items() if k not in ('hudPage', *worker_counts) and not k.endswith('Us')
                   and (v or k + ':1' in enabled)]
         if counts:
@@ -243,6 +244,14 @@ def report(run, label, start, stop, verbose):
                 print(f'  GPU submission   threaded presents {totals["renderWorker"]}'
                       f'   worker {stats["renderWork/present"]:.2f} ms/present'
                       f'   game wait {stats["renderWait/present"]:.2f} ms/present')
+                if 'renderBarrierUs' in totals:
+                    duration = (last - first) * 1000
+                    barriers = totals['renderBarrierUs']
+                    full = max(0, totals['renderWaitUs'] - barriers)
+                    print(f'  GPU queue   barrier {barriers/duration:.2f} ms/present ({totals["renderBarriers"]} waits)'
+                          f'   full queue {full/duration:.2f} ms/present')
+                    print(f'  Immediate draws   queued {totals["renderImmediateQueued"]}'
+                          f'   synchronous {totals["renderImmediateSync"]}')
         if 'hudPage' in totals and 'hudUs' in totals:
             page, cost = run.metrics.index('hudPage'), run.metrics.index('hudUs')
             pages = ('hidden', 'compact', 'graph', 'cpu', 'gpu', 'memory', 'hot', 'world')

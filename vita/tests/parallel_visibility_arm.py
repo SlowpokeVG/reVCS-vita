@@ -114,7 +114,10 @@ def water(path):
         baseline = draw(False)
         option(m, 'ParallelWater', True)
         before = hits(m, 'ParallelWater')
-        m.call(symbol(m, 'CWaterLevel20PrepareFarVisibility'))
+        prepare = symbol(m, 'CWaterLevel20PrepareFarVisibility')
+        m.call(prepare, 0)
+        assert 0 not in pending
+        m.call(prepare, 1)
         assert 0 in pending
         assert draw(True) == baseline and hits(m, 'ParallelWater') == before and late[-1] == 0
         execute(0)

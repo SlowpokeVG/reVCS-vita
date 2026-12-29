@@ -121,24 +121,26 @@ ReadPad(unsigned vblank)
 		{ SCE_CTRL_UP, SKELPAD_UP }, { SCE_CTRL_RIGHT, SKELPAD_RIGHT }, { SCE_CTRL_DOWN, SKELPAD_DOWN }, { SCE_CTRL_LEFT, SKELPAD_LEFT } };
 	SceCtrlData c;
 	memset(&c, 0, sizeof(c));
-	if(sceCtrlPeekBufferPositive(0, &c, 1) <= 0) return;
-	sPadState pad = { 0, c.lx, c.ly, c.rx, c.ry };
-	for(auto &b : buttons) if(c.buttons & b.vita) pad.buttons |= b.pad;
+	sPadState pad = { 0, 128, 128, 128, 128 };
+	if(sceCtrlPeekBufferPositive(0, &c, 1) > 0){
+		pad = { 0, c.lx, c.ly, c.rx, c.ry };
+		for(auto &b : buttons) if(c.buttons & b.vita) pad.buttons |= b.pad;
+	}
 	// what the Vita has no buttons for lies in the corners of the screen: above L2 and R2, below L3 and R3. 1920 x 1088
 	SceTouchData touch;
 	memset(&touch, 0, sizeof(touch));
-	bool center = false;
 	if(hud.buttons(pad.buttons, vblank)) revcs::trace::mark();
 	if(sceTouchPeek(SCE_TOUCH_PORT_FRONT, &touch, 1) > 0){
-		for(unsigned int i = 0; i < touch.reportNum && i < SCE_TOUCH_MAX_REPORT; i++){
-			const int x = touch.report[i].x, y = touch.report[i].y;
-			if(x < 640) pad.buttons |= y < 544 ? SKELPAD_L2 : SKELPAD_L3;
-			else if(x >= 1280) pad.buttons |= y < 544 ? SKELPAD_R2 : SKELPAD_R3;
-			else center = true;
-		}
-		if(hud.tap(touch.reportNum, center)){
-			if(touch.report[0].y >= 816) revcs::trace::toggleHud();
-			else revcs::trace::tap();
+		using Input = revcs::trace::HudInput;
+		static_assert(Input::MaxTouches == SCE_TOUCH_MAX_REPORT);
+		Input::Touch points[Input::MaxTouches];
+		const unsigned count = touch.reportNum < Input::MaxTouches ? touch.reportNum : Input::MaxTouches;
+		for(unsigned i = 0; i < count; ++i)
+			points[i] = {touch.report[i].id, touch.report[i].x, touch.report[i].y};
+		switch(hud.touch(points, count, pad.buttons)){
+		case Input::NextPage: revcs::trace::tap(); break;
+		case Input::TogglePage: revcs::trace::toggleHud(); break;
+		case Input::NoTap: break;
 		}
 	}
 	gPad = pad;

@@ -161,6 +161,29 @@ int main()
 	}
 	assert(waterValue == 9001 && cityValue == 123);
 
+	// Client geometry and indices come from separate transient buffers. The
+	// producer may reuse both while the worker still has the draw queued.
+	std::array<float, 4> vertices{1.0f, 2.0f, 3.0f, 4.0f};
+	std::array<unsigned short, 3> indices{2, 3, 1};
+	bool drew = false;
+	gpu::postWithData([&drew](const void *payload){
+		std::array<float, 4> verts;
+		std::array<unsigned short, 3> elements;
+		std::memcpy(verts.data(), payload, sizeof(verts));
+		std::memcpy(elements.data(), static_cast<const char *>(payload) + sizeof(verts), sizeof(elements));
+		assert((verts == std::array<float, 4>{1.0f, 2.0f, 3.0f, 4.0f}));
+		assert((elements == std::array<unsigned short, 3>{2, 3, 1}));
+		drew = true;
+	}, sizeof(vertices) + sizeof(indices), [&](char *payload){
+		std::memcpy(payload, vertices.data(), sizeof(vertices));
+		std::memcpy(payload + sizeof(vertices), indices.data(), sizeof(indices));
+	});
+	gpu::countImmediate(true);
+	vertices.fill(0.0f);
+	indices.fill(0);
+	gpu::call([&]{ assert(drew); });
+	gpu::countImmediate(false);
+
 	// Wrap the two slots repeatedly, preserving GL state and copied uniform
 	// bytes even when the producer overwrites its source immediately.
 	unsigned commands = 0, submitted = 0;
@@ -185,7 +208,10 @@ int main()
 	const auto stats = render::takeStats();
 	assert(stats.waterJobs == 1 && stats.cityJobs == 1 && stats.waterLate == 1 && stats.cityLate == 0);
 	assert(stats.renderWorkUs > 0 && stats.renderWaitUs > 0);
-	assert(render::takeStats().cityJobs == 0);
+	assert(stats.renderWaitUs >= stats.renderBarrierUs && stats.renderBarriers > 1);
+	assert(stats.renderImmediateQueued == 1 && stats.renderImmediateSync == 1);
+	const auto cleared = render::takeStats();
+	assert(cleared.cityJobs == 0 && cleared.renderBarriers == 0 && cleared.renderImmediateQueued == 0);
 
 	gpu::post([&]{ ++commands; });
 	gpu::stop();

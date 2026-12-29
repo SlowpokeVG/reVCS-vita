@@ -15,6 +15,7 @@ void *reserve(void (*execute)(const void *), unsigned bytes);
 void flush();
 void wait();
 void signal();
+void countImmediate(bool queued);
 
 template<class Task>
 void post(Task task)
@@ -28,21 +29,28 @@ void post(Task task)
 	new (reserve(execute, sizeof(Task))) Task(task);
 }
 
-template<class Task>
-void postCopy(Task task, const void *data, unsigned bytes)
+// When active, fill the packet's private payload before it can be published.
+template<class Task, class Fill>
+void postWithData(Task task, unsigned bytes, Fill fill)
 {
 	static_assert(std::is_trivially_copyable_v<Task> && alignof(Task) <= 8);
 	constexpr unsigned offset = (sizeof(Task) + 7u) & ~7u;
-	if(!active()){
-		task(data);
-		return;
-	}
 	const auto execute = [](const void *memory){
 		(*static_cast<const Task *>(memory))(static_cast<const char *>(memory) + offset);
 	};
 	void *memory = reserve(execute, offset + bytes);
 	new (memory) Task(task);
-	std::memcpy(static_cast<char *>(memory) + offset, data, bytes);
+	fill(static_cast<char *>(memory) + offset);
+}
+
+template<class Task>
+void postCopy(Task task, const void *data, unsigned bytes)
+{
+	if(!active()){
+		task(data);
+		return;
+	}
+	postWithData(task, bytes, [&](void *dest){ std::memcpy(dest, data, bytes); });
 }
 
 template<class Task>

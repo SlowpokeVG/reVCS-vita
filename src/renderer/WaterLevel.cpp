@@ -513,11 +513,11 @@ bool DrawPreparedFarWater(float x, float y, float range)
 }
 }
 
-void CWaterLevel::PrepareFarVisibility()
+void CWaterLevel::PrepareFarVisibility(bool onScreen)
 {
 	using namespace revcs::render;
 	farRequested = false;
-	if(!revcs::trace::enabled(revcs::trace::ParallelWater) || !msWaterModel[3] ||
+	if(!onScreen || !revcs::trace::enabled(revcs::trace::ParallelWater) || !msWaterModel[3] ||
 	   !CGame::CanSeeWaterFromCurrArea() || !reusable(WaterJob)) return;
 	const CVector camera = TheCamera.GetPosition();
 	if(!(camera.x > -10000.0f && camera.x < 10000.0f &&

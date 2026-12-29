@@ -74,7 +74,7 @@ bool newFolder()
 // All fields on disk are LE words. Encode the 64-bit clock as two words to
 // avoid padding between the record tag and the timestamp on ARM.
 enum Kind : unsigned { Frame = 1, Sample, System, Mark, Counters };
-static_assert(sizeof(render::Stats) == 8 * sizeof(unsigned));
+static_assert(sizeof(render::Stats) == 12 * sizeof(unsigned));
 constexpr unsigned maxPayloadWords = ExperimentCount + 6 + sizeof(render::Stats) / sizeof(unsigned);
 static_assert(maxPayloadWords >= 22); // frame payload
 struct Record {
@@ -315,7 +315,8 @@ void start(const Options &options)
 #define REVCS_COUNTER(id, field) #field ","
 		constexpr char metrics[] = REVCS_EXPERIMENTS(REVCS_COUNTER)
 			"directSetupUs,directIssueUs,glSetupUs,glIssueUs,hudUs,hudPage,"
-			"waterJobs,waterLate,cityJobs,cityLate,waterPrepUs,cityPrepUs,renderWorkUs,renderWaitUs";
+			"waterJobs,waterLate,cityJobs,cityLate,waterPrepUs,cityPrepUs,renderWorkUs,renderWaitUs,"
+			"renderBarrierUs,renderBarriers,renderImmediateQueued,renderImmediateSync";
 #undef REVCS_COUNTER
 		char names[PhaseCount * 24 + 1];
 		char *p = names;
@@ -412,7 +413,7 @@ void presented(Time end, unsigned swapUs, unsigned vblank)
 		const auto work = render::takeStats();
 		memcpy(metrics + ExperimentCount + 6, &work, sizeof(work));
 		any |= work.waterJobs || work.waterLate || work.cityJobs || work.cityLate ||
-		       work.waterPrepUs || work.cityPrepUs || work.renderWorkUs || work.renderWaitUs;
+		       work.waterPrepUs || work.cityPrepUs || work.renderWorkUs || work.renderWaitUs || work.renderBarriers;
 	}
 	if(any || hudPage){
 		memcpy(metrics + ExperimentCount, drawUs, sizeof(drawUs));

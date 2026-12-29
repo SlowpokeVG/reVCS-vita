@@ -3,6 +3,7 @@
 #include <cassert>
 #include <cmath>
 #include <cstdlib>
+#include <initializer_list>
 
 using namespace revcs::trace;
 using namespace revcs::trace::hud;
@@ -11,9 +12,27 @@ using namespace revcs::fps;
 static void input()
 {
 	HudInput h;
-	assert(h.tap(1, true) && !h.tap(1, true) && !h.tap(0, false));
-	assert(!h.tap(1, false) && !h.tap(1, true) && !h.tap(0, false));
-	assert(!h.tap(2, true) && !h.tap(1, true) && !h.tap(0, false));
+	unsigned short touchButtons;
+	const auto touch = [&](std::initializer_list<HudInput::Touch> points){
+		touchButtons = 0;
+		return h.touch(points.begin(), points.size(), touchButtons);
+	};
+	assert(touch({{1, 1200, 300}}) == HudInput::NextPage && touchButtons == 0);
+	assert(touch({{1, 1400, 300}}) == HudInput::NoTap && touchButtons == 0);
+	assert(touch({{1, 600, 300}}) == HudInput::NoTap && touchButtons == 0);
+	assert(touch({}) == HudInput::NoTap && touchButtons == 0);
+	assert(touch({{1, 1400, 300}}) == HudInput::NoTap && touchButtons == SKELPAD_R2);
+	assert(touch({{1, 1410, 340}}) == HudInput::NoTap && touchButtons == SKELPAD_R2);
+	assert(touch({{1, 1410, 590}, {2, 600, 300}}) == HudInput::NoTap && touchButtons == SKELPAD_L2);
+	assert(touch({{2, 600, 300}, {1, 1410, 340}}) == HudInput::NoTap && touchButtons == SKELPAD_L2);
+	assert(touch({{2, 900, 960}}) == HudInput::NoTap && touchButtons == 0);
+	assert(touch({}) == HudInput::NoTap && touchButtons == 0);
+	assert(touch({{2, 900, 960}, {4, 800, 300}}) == HudInput::NoTap && touchButtons == 0);
+	assert(touch({{2, 900, 960}}) == HudInput::NoTap && touchButtons == 0);
+	assert(touch({}) == HudInput::NoTap && touchButtons == 0);
+	assert(touch({{2, 900, 960}}) == HudInput::TogglePage && touchButtons == 0);
+	assert(touch({}) == HudInput::NoTap && touchButtons == 0);
+	assert(touch({{3, -1, 300}}) == HudInput::NoTap && touchButtons == 0);
 	unsigned vb = 100;
 	auto press = [&](unsigned short before, unsigned after, bool mark = false){
 		assert(h.buttons(before,vb++) == mark);

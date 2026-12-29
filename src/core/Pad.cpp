@@ -1217,6 +1217,14 @@ int16 CPad::GetAnalogueUpDown()
 	}
 	return 0;
 }
+// The Vita's wide analog sampling exposes center drift. Require an
+// intentional move for the L1 + stick vehicle camera controls.
+#ifdef __vita__
+static const int16 VehicleLookThreshold = 24;
+#else
+static const int16 VehicleLookThreshold = 10;
+#endif
+
 bool CPad::GetLookLeft()
 {
 	if(ArePlayerControlsDisabled())
@@ -1238,7 +1246,7 @@ bool CPad::GetLookLeft()
 	case 2:
 	case 3:
 		if(NewState.LeftShoulder1)
-			return GetLeftStickX() < -10;
+			return GetLeftStickX() < -VehicleLookThreshold;
 		return false;
 	}
 	return false;
@@ -1264,7 +1272,7 @@ bool CPad::GetLookRight()
 	case 2:
 	case 3:
 		if(NewState.LeftShoulder1)
-			return GetLeftStickX() > 10;
+			return GetLeftStickX() > VehicleLookThreshold;
 		return false;
 	}
 	return false;
@@ -1293,7 +1301,7 @@ bool CPad::GetLookBehindForCar()
 			return left && right;
 		}
 		if(NewState.LeftShoulder1 && Abs(GetLeftStickX()) < 30)
-			return GetLeftStickY() > 10;
+			return GetLeftStickY() > VehicleLookThreshold;
 		return false;
 	}
 	}

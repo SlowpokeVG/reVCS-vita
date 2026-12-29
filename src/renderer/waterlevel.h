@@ -130,7 +130,7 @@ class CWaterLevel { public:
 	static uint8 WavesCalculatedThisFrame;
 
 #ifdef REVCS_TRACE
-	static void PrepareFarVisibility();
+	static void PrepareFarVisibility(bool onScreen);
 #endif
 	static void CreateWavyElement();
 	static bool GetWaterLevel(float fX, float fY, float fZ, float *pfOutLevel, bool bDontCheckZ);

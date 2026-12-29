@@ -18,6 +18,9 @@
 #include "waterlevel.h"
 #include "ZoneCull.h"
 #include "preferences.h"
+#ifdef REVCS_TRACE
+#include "../skel/window.h"
+#endif
 
 inline int32 ModelIndexOf(const CEntity *entity) { return entity->GetModelIndex(); }	// name ours
 #define PLAYER (CWorld::Players[CWorld::PlayerInFocus].m_pPed)
@@ -690,7 +693,8 @@ void CCam::Process()
 				if(((CVehicle*)CamTargetEntity)->GetVehicleAppearance() == VEHICLE_APPEARANCE_PLANE)
 					bIsPlane = CamTargetEntity->GetModelIndex() != 198;	// only this one can look left and right
 			}
-			if(CPad::GetPad(0)->GetLookBehindForCar()){
+			CPad *pad = CPad::GetPad(0);
+			if(pad->GetLookBehindForCar()){
 				LookBehind();
 				if(DirectionWasLooking != LOOKING_BEHIND)
 					TheCamera.m_bJust_Switched = true;
@@ -699,15 +703,27 @@ void CCam::Process()
 				if(DirectionWasLooking != LOOKING_FORWARD)
 					TheCamera.m_bJust_Switched = true;
 				DirectionWasLooking = LOOKING_FORWARD;
-			}else if(CPad::GetPad(0)->GetLookLeft()){
+			}else if(pad->GetLookLeft()){
 				LookRight(false);
 				if(DirectionWasLooking != LOOKING_LEFT)
 					TheCamera.m_bJust_Switched = true;
 				DirectionWasLooking = LOOKING_LEFT;
-			}else if(CPad::GetPad(0)->GetLookRight()){
+			}else if(pad->GetLookRight()){
 				LookRight(true);
-				if(DirectionWasLooking != LOOKING_RIGHT)
+				if(DirectionWasLooking != LOOKING_RIGHT){
 					TheCamera.m_bJust_Switched = true;
+#ifdef REVCS_TRACE
+					static uint32 lastRightLook;
+					const uint32 now = CTimer::GetTimeInMilliseconds();
+					if(!lastRightLook || now - lastRightLook >= 1000){
+						lastRightLook = now;
+						PlatformLog("camera: look-right time=%u mode=%d vehicle=%d stick=%d,%d L1=%d R2=%d\n",
+						            now, pad->Mode, CamTargetEntity->GetModelIndex(),
+						            pad->GetLeftStickX(), pad->GetLeftStickY(),
+						            pad->NewState.LeftShoulder1, pad->NewState.RightShoulder2);
+					}
+#endif
+				}
 				DirectionWasLooking = LOOKING_RIGHT;
 			}else{
 				if(DirectionWasLooking != LOOKING_FORWARD)

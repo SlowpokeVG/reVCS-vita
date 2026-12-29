@@ -179,8 +179,9 @@ def check(elf):
     assert options['drawTimers'] == options['traceFlex'] == options['cityMerge'] == options['skipReplaySetup'] == '1' and options['syncDisc'] == '0'
     assert options['uniformMatrixCache'] == options['waveNoiseCache'] == '1'
     assert options['parallelWater'] == options['parallelCity'] == options['renderWorker'] == '1'
-    assert run.metrics[-8:] == ['waterJobs', 'waterLate', 'cityJobs', 'cityLate',
-                               'waterPrepUs', 'cityPrepUs', 'renderWorkUs', 'renderWaitUs']
+    assert run.metrics[-12:] == ['waterJobs', 'waterLate', 'cityJobs', 'cityLate',
+                                'waterPrepUs', 'cityPrepUs', 'renderWorkUs', 'renderWaitUs',
+                                'renderBarrierUs', 'renderBarriers', 'renderImmediateQueued', 'renderImmediateSync']
     assert (options['place'], options['heading'], options['preset'], options['trigger']) == (
         'haiti', '135', 'explosion', 'frame900')
     assert [run.phases[i] for i in run.samples] == ['Game', 'Game']

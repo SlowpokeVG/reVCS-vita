@@ -81,19 +81,18 @@ CMattRenderer::RenderBoatMasks()
 	}
 }
 
-// not behind a black screen
+static bool WaterOnScreen()
+{
+	const int32 fade = TheCamera.GetScreenFadeStatus();
+	return fade != FADE_NONE && !(fade == FADE_IN && TheCamera.m_fFLOATingFade > 240.0f);
+}
+
 void
 CMattRenderer::RenderWater()
 {
 	REVCS_PHASE(Water);
-	if(TheCamera.GetScreenFadeStatus() == FADE_NONE)
-		return;
-	if(TheCamera.GetScreenFadeStatus() == FADE_IN && TheCamera.m_fFLOATingFade > 240.0f)
-		return;
+	if(!WaterOnScreen()) return;
 	gbLighting = false;
-#ifdef REVCS_TRACE
-	CWaterLevel::PrepareFarVisibility();
-#endif
 	RenderBoatMasks();
 	StartWater();
 	CWaterLevel::RenderTransparentWater();
@@ -119,12 +118,14 @@ CMattRenderer::Render()
 	CRenderer::ClearLists();
 	cWorldStream::Instance()->SetViewMatrix();
 	cWorldStream::Instance()->ClearForFrame();
-#ifdef REVCS_TRACE
-	cWorldStream::Instance()->PrepareCityVisibility();
-#endif
 	CRenderer::ConstructRenderList();
 	REVCS_PHASE_SET(City);
 	cWorldStream::Instance()->Render(0);
+#ifdef REVCS_TRACE
+	// The city has had its first chance to use CPU1. Give far water the
+	// rest of the opaque scene before its results are needed.
+	CWaterLevel::PrepareFarVisibility(WaterOnScreen());
+#endif
 	REVCS_PHASE_SET(PreRender);
 	ResetRenderStates();
 	SetLighting(true);

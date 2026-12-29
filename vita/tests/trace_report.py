@@ -107,6 +107,15 @@ with tempfile.TemporaryDirectory() as tmp:
     assert 'city visibility   jobs 2  used 2  fallback 0' in out, out
     assert 'threaded presents 4   worker 6.00 ms/present   game wait 2.00 ms/present' in out, out
     assert 'renderWork 24.00' not in out and 'glIssue 1.50' in out, out
+    workers.write_bytes(workers.read_bytes().replace(
+        b'renderWaitUs\n', b'renderWaitUs,renderBarrierUs,renderBarriers,renderImmediateQueued,renderImmediateSync\n').replace(
+        struct.pack('<IQ14I', 5, 22000, 2, 55, 1500, 1, 2, 4, 2, 1, 2, 0, 4000, 2000, 24000, 8000),
+        struct.pack('<IQ18I', 5, 22000, 2, 55, 1500, 1, 2, 4, 2, 1, 2, 0, 4000, 2000, 24000, 8000, 5000, 7, 28, 3)).replace(
+        struct.pack('<IQ14I', 5, 200000, 4, 42, 1000, *([0]*11)),
+        struct.pack('<IQ18I', 5, 200000, 4, 42, 1000, *([0]*15))))
+    out = invoke(workers, '--between', '1', '2')
+    assert 'barrier 1.25 ms/present (7 waits)   full queue 0.75 ms/present' in out, out
+    assert 'Immediate draws   queued 28   synchronous 3' in out and 'renderImmediateQueued' not in out, out
     text = invoke(a, '--from', '0.05', '--to', '0.1', '--window', '0.025')
     assert text.count('presents 1, timed 1') == 2 and 'TPS 0.00' in text and 'TPS 40.00' in text
     assert 'FPS n/a   TPS n/a' in invoke(a, '--to', '0.001')

@@ -141,7 +141,10 @@ SceUID work = -1, space = -1, barrier = -1;
 std::atomic<bool> exiting{}, configured{};
 std::atomic<unsigned> published{}, consumed{}, signalled{};
 std::atomic<unsigned> workUs{};
-unsigned next, used, acknowledged, waitUs;
+unsigned next, used, acknowledged;
+struct SubmissionStats {
+	unsigned capacityUs, barrierUs, barriers, immediateQueued, immediateSync;
+} stats;
 bool editing;
 bool signalOnComplete; // GPU worker only
 unsigned fp;
@@ -194,7 +197,8 @@ bool start()
 	space = sceKernelCreateSema("reVCS GPU space", 0, slotCount, slotCount, nullptr);
 	barrier = sceKernelCreateSema("reVCS GPU barrier", 0, 0, 1, nullptr);
 	if(work >= 0 && space >= 0 && barrier >= 0){
-		next = used = acknowledged = waitUs = 0;
+		next = used = acknowledged = 0;
+		stats = {};
 		editing = false;
 		published = consumed = signalled = workUs = 0;
 		exiting = false;
@@ -242,7 +246,7 @@ void *reserve(void (*execute)(const void *), unsigned bytes)
 			trace::Scope phase(trace::phase() == trace::TraceHUD ? trace::TraceHUD : trace::RenderQueueWait);
 			const Clock from = sceKernelGetProcessTimeWide();
 			take(space);
-			waitUs += since(from);
+			stats.capacityUs += since(from);
 		}
 		// Pair with the consumer before reusing its packet, including at wraparound.
 		if(next - consumed.load(std::memory_order_acquire) >= slotCount) std::abort();
@@ -267,7 +271,8 @@ void wait()
 	const Clock from = sceKernelGetProcessTimeWide();
 	take(barrier);
 	if(signalled.load(std::memory_order_acquire) != ++acknowledged) std::abort();
-	waitUs += since(from);
+	stats.barrierUs += since(from);
+	++stats.barriers;
 }
 
 void stop()
@@ -281,12 +286,20 @@ void stop()
 	cleanup();
 }
 
-unsigned takeWork() { return workUs.exchange(0, std::memory_order_relaxed); }
-unsigned takeWait()
+void countImmediate(bool queued)
 {
-	const unsigned time = waitUs;
-	waitUs = 0;
-	return time;
+	++(queued ? stats.immediateQueued : stats.immediateSync);
+}
+
+void takeStats(render::Stats &result)
+{
+	result.renderWorkUs = workUs.exchange(0, std::memory_order_relaxed);
+	result.renderWaitUs = stats.capacityUs + stats.barrierUs;
+	result.renderBarrierUs = stats.barrierUs;
+	result.renderBarriers = stats.barriers;
+	result.renderImmediateQueued = stats.immediateQueued;
+	result.renderImmediateSync = stats.immediateSync;
+	stats = {};
 }
 }
 
@@ -295,7 +308,8 @@ Stats takeStats()
 {
 	Stats stats{jobs[WaterJob].submitted, jobs[WaterJob].missed, jobs[CityJob].submitted, jobs[CityJob].missed,
 	            jobs[WaterJob].time.exchange(0, std::memory_order_relaxed),
-	            jobs[CityJob].time.exchange(0, std::memory_order_relaxed), gpu::takeWork(), gpu::takeWait()};
+	            jobs[CityJob].time.exchange(0, std::memory_order_relaxed), 0, 0, 0, 0, 0, 0};
+	gpu::takeStats(stats);
 	for(auto &job : jobs) job.submitted = job.missed = 0;
 	return stats;
 }

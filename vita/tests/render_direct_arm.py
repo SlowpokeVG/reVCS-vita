@@ -27,6 +27,27 @@ def hooks(m):
     return hook
 
 
+def record_queue(m, hook):
+    commands = []
+
+    def reserve(execute, size):
+        address = 0x10090000 + len(commands) * 512
+        assert 0 < size <= 512
+        commands.append((execute, address))
+        return address
+
+    hook('_ZN5revcs3gpu7reserveEPFvPKvEj', 2, reserve)
+    m.put(m.symbols['_ZN5revcs3gpu7runningE'], 'B', 1)
+
+    def play():
+        for execute, address in commands:
+            m.symbols['queuedCommand'] = execute
+            m.call('queuedCommand', address)
+        commands.clear()
+
+    return play
+
+
 def check(path):
     m = Machine(path)
     cpu, sym = m.cpu, m.symbols
@@ -176,21 +197,11 @@ def packets(path):
     assert calls[5:] == [('direct', 42, 41, 9, 12)], calls
     print('mesh submission: VBO, alternate IBO, layout reuse, GL fallback and return OK')
 
-    queued = []
-    queue = 0x10090000
-
-    def reserve(execute, size):
-        address = queue + len(queued) * 256
-        assert 0 < size <= 256
-        queued.append((execute, address))
-        return address
-
+    play = record_queue(m, hook)
     cpu = m.cpu
-    hook('_ZN5revcs3gpu7reserveEPFvPKvEj', 2, reserve)
     hook('sceClibMemcpy', 3, lambda dst, src, size: cpu.mem_write(dst, bytes(cpu.mem_read(src, size))) or dst)
     hook('glUniform4fv', 3, lambda loc, rows, src:
          calls.append(('uniform', loc, struct.unpack('<%df' % (rows * 4), cpu.mem_read(src, rows * 16)))))
-    m.put(m.symbols['_ZN5revcs3gpu7runningE'], 'B', 1)
     values = 0x10080000
     registry = m.symbols[gl + '15uniformRegistryE']
     m.put(registry, '6I', 1, 0, 1, 1, 1, values)
@@ -211,14 +222,68 @@ def packets(path):
     m.put(values, '4f', -1.0, -1.0, -1.0, -1.0)
     for addr in (mesh + 40, mesh + 44, index + 40, part, part + 24):
         m.put(addr, 'I', 0)
-    for execute, address in queued:
-        m.symbols['queuedCommand'] = execute
-        m.call('queuedCommand', address)
+    play()
     assert calls == [('uniform', 55, first), ('direct', 42, 41, 9, 12),
                      ('uniform', 55, second), ('GL', 4, 60, 0x1403, 26)], calls
     print('queued mesh submission: uniform bytes, handles and draw order survive producer reuse')
 
 
+def immediate(path):
+    m = Machine(path)
+    hook, sym, cpu = hooks(m), m.symbols, m.cpu
+    gl = '_ZN2rw3gl3'
+    shader, data, attr, vertices, indices = [0x10020000 + 4096 * i for i in range(5)]
+    m.put(sym[gl + '13currentShaderE'], 'I', shader)
+    m.put(sym[gl + '18im2dOverrideShaderE'], 'I', shader)
+    m.put(shader, 'I12xI', 7, data)
+    m.put(data + 64 * 24 + 8, 'i4xI', -1, 3)
+    m.put(attr, '12I', 0, 0x1406, 0, 2, 16, 0, 1, 0x1406, 0, 2, 16, 8)
+    source = struct.pack('<12f', *range(12))
+    faces = struct.pack('<3H', 0, 2, 1)
+    cpu.mem_write(vertices, source)
+    cpu.mem_write(indices, faces)
+
+    commands, arrays, waits = [], {}, []
+
+    def draw(mode, count, kind, elements):
+        assert (mode, count, kind) == (4, 3, 0x1403)
+        assert arrays[1] == arrays[0] + 8
+        commands.append(('draw', bytes(cpu.mem_read(arrays[0], len(source))), bytes(cpu.mem_read(elements, len(faces)))))
+
+    for name in ('glEnable', 'glDisable', 'glDepthMask', 'glDepthFunc'):
+        hook(name, 0, lambda: 0)
+    hook('sceClibMemset', 3, lambda dst, v, size: cpu.mem_write(dst, bytes([v & 255]) * size) or dst)
+    hook('sceClibMemcpy', 3, lambda dst, src, size: cpu.mem_write(dst, bytes(cpu.mem_read(src, size))) or dst)
+    hook('glBindBuffer', 2, lambda target, value: commands.append(('bind', target, value)))
+    hook('glVertexAttribPointer', 6, lambda at, n, typ, norm, stride, ptr: arrays.update({at: ptr}))
+    hook('glEnableVertexAttribArray', 1, lambda at: commands.append(('enable', at)))
+    hook('glDrawElements', 4, draw)
+    hook('_ZN5revcs3gpu4waitEv', 0, lambda: waits.append(True))
+
+    submit = gl + '32im2DRenderIndexedPrimitiveCustomENS_13PrimitiveTypeEPNS0_10AttribDescEiPviS4_i'
+    args = (3, attr, 2, vertices, 3, indices, 3)
+    m.call(submit, *args)
+    assert commands == [('bind', 0x8892, 0), ('bind', 0x8893, 0), ('enable', 0), ('enable', 1),
+                        ('draw', source, faces)], commands
+
+    play = record_queue(m, hook)
+    commands.clear()
+    m.call(submit, *args)
+    assert not waits and not commands, 'small client draw must not wait for the worker'
+    cpu.mem_write(attr, bytes(48))
+    cpu.mem_write(vertices, bytes(len(source)))
+    cpu.mem_write(indices, bytes(len(faces)))
+    play()
+    assert commands == [('bind', 0x8892, 0), ('bind', 0x8893, 0), ('draw', source, faces)], commands
+
+    # Unsupported layout must take the original blocking path.
+    m.put(attr, '12I', 0, 0x1406, 0, 2, 16, 0, 1, 0x1406, 0, 2, 20, 8)
+    m.call(submit, *args)
+    assert len(waits) == 1
+    print('queued immediate draw: copied attributes, vertices and indices; packed fallback waits')
+
+
 if __name__ == '__main__':
     check(sys.argv[1])
     packets(sys.argv[1])
+    immediate(sys.argv[1])
