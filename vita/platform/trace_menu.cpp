@@ -47,7 +47,11 @@ constexpr Row graphics[] = {
 	{&Options::scale75, "scale75", nullptr, "3/4 RESOLUTION", "GPU TEST ONLY. A SMALLER IMAGE MAY LOOK BLURRY"},
 	{&Options::drawTimers, "drawTimers", nullptr, "GL DRAW TIMERS", "TIME INDIVIDUAL MESH DRAWS. THIS LOWERS FPS"},
 	{&Options::cityMerge, "cityMerge", nullptr, "MERGE CITY DRAWS", "GROUP COMPATIBLE CITY GEOMETRY. TEST IN LITTLE HAITI", &Options::city},
+};
+constexpr Row caches[] = {
 	{&Options::skipReplaySetup, "skipReplaySetup", nullptr, "SKIP REPLAY SETUP", "SKIP UNUSED REPLAY PREPARATION ON DIRECT CITY DRAWS"},
+	{&Options::uniformMatrixCache, "uniformMatrixCache", nullptr, "MATRIX CACHE", "REUSE UNCHANGED CAMERA AND MODEL TRANSFORMS"},
+	{&Options::waveNoiseCache, "waveNoiseCache", nullptr, "WAVE NOISE CACHE", "REUSE WAVE NOISE SAMPLES UNTIL THEIR FIELD UPDATES"},
 };
 constexpr Row threads[] = {
 	{&Options::audioFlex, "audioFlex", nullptr, "FLEXIBLE AUDIO", "ALLOW AUDIO ON CORE 1 OR 2. CANCELS THE CORE 1 LOCK"},
@@ -69,7 +73,8 @@ struct Section {
 	const Row *end() const { return items + count; }
 };
 constexpr Section sections[] = {
-	{"CORE", core}, {"GAMEPLAY", gameplay}, {"GRAPHICS", graphics}, {"THREADS", threads}
+	{"CORE", core}, {"GAMEPLAY", gameplay}, {"GRAPHICS", graphics},
+	{"CACHES", caches}, {"THREADS", threads}
 };
 constexpr unsigned testsPage = sizeof(sections) / sizeof(sections[0]);
 constexpr unsigned sectionsCount = testsPage + 1;
@@ -279,8 +284,8 @@ struct Canvas {
 		for(unsigned i = 0; i < sectionsCount; i++){
 			const int x = 96 + tabWidth * i;
 			const bool active = i == selected;
-			char tab[24];
-			const int n = snprintf(tab, sizeof(tab), "%u. %s", i+1, i == testsPage ? "TESTS" : sections[i].title);
+			const char *tab = i == testsPage ? "TESTS" : sections[i].title;
+			const int n = strlen(tab);
 			if(active){
 				rect(x, 60, tabWidth, 38, highlight);
 				rect(x, 95, tabWidth, 3, mint);

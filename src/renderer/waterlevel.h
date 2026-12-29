@@ -53,6 +53,7 @@ class WaterBlock { public:	// 0x90 bytes
 // Noise that moves with time; four values for each point. Names ours
 typedef CVuVector tNoise;
 
+enum { SURFACE_POINTS = 17, SURFACE_STRIPS = 8 };
 class CNoise { public:
 	int32 m_logWidth, m_logHeight;	// 0x00
 	tNoise **m_fields[2];		// 0x08, two random fields: [x][y], the last column and row repeat the first
@@ -64,6 +65,9 @@ class CNoise { public:
 	float (*m_random)();		// 0x30
 	CNoise(int32 logWidth, int32 logHeight, float (*random)(), float period);
 	tNoise Get(float x, float y);
+#ifdef REVCS_TRACE
+	const tNoise *SampleWaveTile(); // (SURFACE_POINTS - 1) squared, both edges repeat
+#endif
 	void Update(float timeStep);
 	void SetPersistence(float period);
 	void GetOctave(tNoise *current, tNoise *next, uint32 octave, float x, float y);	// 0x302C10
@@ -72,7 +76,6 @@ class CNoise { public:
 };
 
 // The moving surface near the camera: one tile of 17 x 17 points that repeats every 32 m. New in VCS (0x11A458..0x11B288), names ours
-enum { SURFACE_POINTS = 17, SURFACE_STRIPS = 8 };
 struct tSurfaceVertex { uint8 u, v; RslV3 normal; float x, y, z; };	// size 0x1C ok
 class CWaterSurface { public:	// size 0x45E0 ok
 	uint8 m_current;	// 0x00

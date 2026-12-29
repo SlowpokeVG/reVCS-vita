@@ -29,6 +29,8 @@ python3 vita/tests/animations_arm.py "$elf"
 python3 vita/tests/trace_report.py
 python3 vita/tests/trace_arm.py "$elf"
 python3 vita/tests/replay_setup_arm.py "$elf"
+python3 vita/tests/uniform_matrix_arm.py "$elf"
+python3 vita/tests/wave_noise_arm.py "$elf"
 python3 vita/tests/hud_resources_arm.py "$elf"
 python3 vita/tests/hud_draw_arm.py "$elf"
 python3 vita/tests/script_arm.py "$elf"

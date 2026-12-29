@@ -1,5 +1,6 @@
 // CWaterLevel (Vice City: renderer/WaterLevel.cpp)
 #include "waterlevel.h"
+#include "../skel/phase.h"
 #include "camera.h"
 #include "render.h"
 #include "timer.h"
@@ -455,46 +456,49 @@ CWaterLevel::RenderWater()
 		}
 	}
 
-	int32 i, j;
-	for(i = 0; i < 26; i++){
-		for(j = 0; j < 5; j++){
-			float fX = i * EXTRAHUGE_SECTOR_SIZE - WATER_OFFSET - 1280.0f;
-			float fY = j * EXTRAHUGE_SECTOR_SIZE - WATER_OFFSET - 1280.0f;
-			{
-				fCentreX = fX + EXTRAHUGE_SECTOR_SIZE/2 - WATER_OFFSET_X;
-				fCentreY = fY + EXTRAHUGE_SECTOR_SIZE/2;
-				fDist = Sqrt(SQR(fCentreX - fCamX) + SQR(fCentreY - fCamY));
-				if(fDist <= fHugeSectorMaxRenderDistSqr)
-					RenderOneFlatExtraHugeWaterPoly(fCentreX - EXTRAHUGE_SECTOR_SIZE/2, fCentreY - EXTRAHUGE_SECTOR_SIZE/2, 0.0f, (RslRGBA&)color);
-			}
-			{
-				fCentreX = fX + EXTRAHUGE_SECTOR_SIZE/2 - WATER_OFFSET_X;
-				fCentreY = -(fY + EXTRAHUGE_SECTOR_SIZE/2);
-				fDist = Sqrt(SQR(fCentreX - fCamX) + SQR(fCentreY - fCamY));
-				if(fDist <= fHugeSectorMaxRenderDistSqr)
-					RenderOneFlatExtraHugeWaterPoly(fCentreX - EXTRAHUGE_SECTOR_SIZE/2, fCentreY - EXTRAHUGE_SECTOR_SIZE/2, 0.0f, (RslRGBA&)color);
+	{
+		REVCS_PHASE(WaterFar);
+		int32 i, j;
+		for(i = 0; i < 26; i++){
+			for(j = 0; j < 5; j++){
+				float fX = i * EXTRAHUGE_SECTOR_SIZE - WATER_OFFSET - 1280.0f;
+				float fY = j * EXTRAHUGE_SECTOR_SIZE - WATER_OFFSET - 1280.0f;
+				{
+					fCentreX = fX + EXTRAHUGE_SECTOR_SIZE/2 - WATER_OFFSET_X;
+					fCentreY = fY + EXTRAHUGE_SECTOR_SIZE/2;
+					fDist = Sqrt(SQR(fCentreX - fCamX) + SQR(fCentreY - fCamY));
+					if(fDist <= fHugeSectorMaxRenderDistSqr)
+						RenderOneFlatExtraHugeWaterPoly(fCentreX - EXTRAHUGE_SECTOR_SIZE/2, fCentreY - EXTRAHUGE_SECTOR_SIZE/2, 0.0f, (RslRGBA&)color);
+				}
+				{
+					fCentreX = fX + EXTRAHUGE_SECTOR_SIZE/2 - WATER_OFFSET_X;
+					fCentreY = -(fY + EXTRAHUGE_SECTOR_SIZE/2);
+					fDist = Sqrt(SQR(fCentreX - fCamX) + SQR(fCentreY - fCamY));
+					if(fDist <= fHugeSectorMaxRenderDistSqr)
+						RenderOneFlatExtraHugeWaterPoly(fCentreX - EXTRAHUGE_SECTOR_SIZE/2, fCentreY - EXTRAHUGE_SECTOR_SIZE/2, 0.0f, (RslRGBA&)color);
+				}
 			}
 		}
-	}
 
-	for(i = 5; i < 21; i++){
-		for(j = 0; j < 5; j++){
-			float fX = j * EXTRAHUGE_SECTOR_SIZE - WATER_OFFSET - 1280.0f;
-			float fY = i * EXTRAHUGE_SECTOR_SIZE - WATER_OFFSET - 1280.0f;
-			{
-				fCentreX = fX + EXTRAHUGE_SECTOR_SIZE/2 - WATER_OFFSET_X;
-				fCentreY = fY + EXTRAHUGE_SECTOR_SIZE/2;
-				fDist = Sqrt(SQR(fCentreX - fCamX) + SQR(fCentreY - fCamY));
-				if(fDist <= fHugeSectorMaxRenderDistSqr)
-					RenderOneFlatExtraHugeWaterPoly(fCentreX - EXTRAHUGE_SECTOR_SIZE/2, fCentreY - EXTRAHUGE_SECTOR_SIZE/2, 0.0f, (RslRGBA&)color);
-			}
-			{
-				float fX2 = -j * EXTRAHUGE_SECTOR_SIZE + WATER_OFFSET + 1280.0f;
-				fCentreX = fX2 - EXTRAHUGE_SECTOR_SIZE/2 - WATER_OFFSET_X;
-				fCentreY = fY + EXTRAHUGE_SECTOR_SIZE/2;
-				fDist = Sqrt(SQR(fCentreX - fCamX) + SQR(fCentreY - fCamY));
-				if(fDist <= fHugeSectorMaxRenderDistSqr)
-					RenderOneFlatExtraHugeWaterPoly(fCentreX - EXTRAHUGE_SECTOR_SIZE/2, fCentreY - EXTRAHUGE_SECTOR_SIZE/2, 0.0f, (RslRGBA&)color);
+		for(i = 5; i < 21; i++){
+			for(j = 0; j < 5; j++){
+				float fX = j * EXTRAHUGE_SECTOR_SIZE - WATER_OFFSET - 1280.0f;
+				float fY = i * EXTRAHUGE_SECTOR_SIZE - WATER_OFFSET - 1280.0f;
+				{
+					fCentreX = fX + EXTRAHUGE_SECTOR_SIZE/2 - WATER_OFFSET_X;
+					fCentreY = fY + EXTRAHUGE_SECTOR_SIZE/2;
+					fDist = Sqrt(SQR(fCentreX - fCamX) + SQR(fCentreY - fCamY));
+					if(fDist <= fHugeSectorMaxRenderDistSqr)
+						RenderOneFlatExtraHugeWaterPoly(fCentreX - EXTRAHUGE_SECTOR_SIZE/2, fCentreY - EXTRAHUGE_SECTOR_SIZE/2, 0.0f, (RslRGBA&)color);
+				}
+				{
+					float fX2 = -j * EXTRAHUGE_SECTOR_SIZE + WATER_OFFSET + 1280.0f;
+					fCentreX = fX2 - EXTRAHUGE_SECTOR_SIZE/2 - WATER_OFFSET_X;
+					fCentreY = fY + EXTRAHUGE_SECTOR_SIZE/2;
+					fDist = Sqrt(SQR(fCentreX - fCamX) + SQR(fCentreY - fCamY));
+					if(fDist <= fHugeSectorMaxRenderDistSqr)
+						RenderOneFlatExtraHugeWaterPoly(fCentreX - EXTRAHUGE_SECTOR_SIZE/2, fCentreY - EXTRAHUGE_SECTOR_SIZE/2, 0.0f, (RslRGBA&)color);
+				}
 			}
 		}
 	}

@@ -7,6 +7,7 @@
 #include "draw.h"
 #include "native.h"
 #include "replay.h"
+#include "../skel/phase.h"
 
 void VuSetPlanes(uint32 program, const cVuMatrix *planes);	// VuMath.cpp: the tests of visibility
 void VuSetMatrix(uint32 program, const cVuMatrix *matrix);
@@ -47,6 +48,17 @@ static RslV2 gGuardBand;
 static float gDepthNear[2] = { 0.01f, 0.01f }, gDepthFar[2] = { 0.99f, 0.99f };	// second value: with offset
 static int32 gDepthOffset, gDepthBits = 24;
 static uint32 gCullingDirty = 7;	// 1 projection, 2 view, 4 world
+#ifdef REVCS_TRACE
+static uint32 gUniformMatrixDirty = 7;	// Culling and shader uniforms consume updates independently.
+#endif
+static void MatrixChanged(uint32 bits)
+{
+	gCullingDirty |= bits;
+#ifdef REVCS_TRACE
+	gUniformMatrixDirty |= bits;
+#endif
+}
+
 static int32 gVisibility;
 static int32 gTextureSpace;
 bool cVertex2D::fine;
@@ -61,6 +73,9 @@ InitDisplay()
 	gDefaultShader->End();
 	gWorldMatrix.SetIdentity();
 	gViewMatrix.SetIdentity();
+#ifdef REVCS_TRACE
+	gUniformMatrixDirty = 7;
+#endif
 	gIdentity.SetIdentity();
 	gTextureMatrix.Set(1.0f, 0.0f, 1.0f, 0.0f);
 	SetPositionRange(1.0f, 1.0f, 1.0f);
@@ -91,7 +106,7 @@ SetWorldMatrix2(CMatrix &matrix)
 		printf("MATRIX not filled: %g %g %g %g from %p\n", gWorldMatrix.right.w, gWorldMatrix.up.w, gWorldMatrix.at.w, gWorldMatrix.pos.w, __builtin_return_address(0));
 #endif
 	gWorldPtr = nil;
-	gCullingDirty |= 4;
+	MatrixChanged(4);
 }
 
 void
@@ -105,7 +120,7 @@ SetClipMatrix(const CMatrix *matrix, const CVector *viewOffset)
 	gWorldMatrix.right.w = gWorldMatrix.up.w = gWorldMatrix.at.w = 0.0f;
 	gWorldMatrix.pos.w = 1.0f;
 	gWorldPtr = nil;
-	gCullingDirty |= 4;
+	MatrixChanged(4);
 }
 
 void
@@ -114,7 +129,7 @@ SetWorldMatrix(const RslMatrix *matrix)
 	if(matrix != gWorldPtr){	// as in the original: the same matrix with other contents is not noticed
 		gWorldPtr = matrix;
 		gWorldMatrix = *(const cVuMatrix*)matrix;
-		gCullingDirty |= 4;
+		MatrixChanged(4);
 	}
 }
 
@@ -142,7 +157,7 @@ SetViewMatrix(const CVuVector *axes, const CVuVector *position)
 	rotation.SetRow(2, axes[1].x, axes[1].y, axes[1].z, 0.0f);
 	rotation.SetRow(3, axes[2].x, axes[2].y, axes[2].z, 0.0f);
 	gViewMatrix = rotation * translation;
-	gCullingDirty |= 2;
+	MatrixChanged(2);
 }
 
 void
@@ -153,7 +168,7 @@ SetProjection(float width, float height, float nearZ, float farZ)
 	gFrustum.nearZ = nearZ;
 	gFrustum.farZ = farZ;
 	gProjectionMatrix.SetProjection(nearZ, farZ, width, height);
-	gCullingDirty |= 1;
+	MatrixChanged(1);
 }
 
 void
@@ -177,7 +192,7 @@ SetViewport(const sDisplayRect *rect, int32 depthBits, float offsetX, float offs
 	gGuardBand.y = rect->h * 0.5f / (y < 2048.0f ? y : 4096.0f - y);
 	SetScissor(0, rect);
 	SetScissor(1, rect);
-	gCullingDirty |= 1;
+	MatrixChanged(1);
 }
 
 static void
@@ -637,13 +652,26 @@ FillConstants(gfx::Constants *c, const sShaderStages &stages)
 	static struct { cVuMatrix viewport, projection, view, world; uint64 offset; } last;
 	static cVuMatrix camera, product;
 	const uint64 offset = GetGsState().context[0].xyoffset;
-	const bool sameCamera = last.offset == offset && memcmp((void*)&last.view, (void*)&gViewMatrix, 64) == 0 &&
-		memcmp((void*)&last.projection, (void*)&gProjectionMatrix, 64) == 0 && memcmp((void*)&last.viewport, (void*)&gViewportMatrix, 64) == 0;
+	bool checkCamera = true, checkWorld = true;
+#ifdef REVCS_TRACE
+	if(revcs::trace::enabled(revcs::trace::UniformMatrixCache)){
+		checkCamera = (gUniformMatrixDirty & 3) != 0;
+		checkWorld = (gUniformMatrixDirty & 4) != 0;
+		gUniformMatrixDirty = 0;
+		if(!checkCamera && !checkWorld && last.offset == offset)
+			revcs::trace::hit(revcs::trace::UniformMatrixCache);
+	}
+#endif
+	// XYOFFSET can come straight from the GS queue. Setter calls can also write
+	// identical matrices, so keep the byte checks for inputs that might have changed.
+	const bool sameCamera = last.offset == offset && (!checkCamera ||
+		(memcmp((void*)&last.view, (void*)&gViewMatrix, 64) == 0 && memcmp((void*)&last.projection, (void*)&gProjectionMatrix, 64) == 0 &&
+		 memcmp((void*)&last.viewport, (void*)&gViewportMatrix, 64) == 0));
 	if(!sameCamera){
 		last.offset = offset; last.view = gViewMatrix; last.projection = gProjectionMatrix; last.viewport = gViewportMatrix;
 		camera = GetPictureMatrix(0) * gViewMatrix;
 	}
-	if(!sameCamera || memcmp((void*)&last.world, (void*)&gWorldMatrix, 64) != 0){
+	if(!sameCamera || (checkWorld && memcmp((void*)&last.world, (void*)&gWorldMatrix, 64) != 0)){
 		last.world = gWorldMatrix;
 		product = camera * gWorldMatrix;
 	}

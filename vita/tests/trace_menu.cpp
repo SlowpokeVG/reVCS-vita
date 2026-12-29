@@ -91,9 +91,10 @@ int main()
 	}
 
 	const Options defaults{};
-	const char *expected = "direct:1 timing:1 city:1 overlay:1 scriptArgs:0 sample:1 lazyBones:0 animCache:0 "
+	const char *expected = "direct:1 timing:1 city:1 overlay:1 scriptArgs:1 sample:1 lazyBones:1 animCache:1 "
 		"randomRate:1 particleRate:1 pedPush:1 aiTicks:1 softAlpha:0 trimSprites:0 scale75:0 "
-		"drawTimers:0 cityMerge:0 skipReplaySetup:0 audioFlex:0 traceFlex:0 syncDisc:0 audioOne:0";
+		"drawTimers:0 cityMerge:0 skipReplaySetup:1 uniformMatrixCache:1 waveNoiseCache:1 "
+		"audioFlex:0 traceFlex:0 syncDisc:0 audioOne:0";
 	char text[384], shortText[8];
 	const int size = describeOptions(text, sizeof(text), defaults);
 	assert(size == (int)strlen(expected) && !strcmp(text, expected));
@@ -153,21 +154,21 @@ int main()
 		assert(current.*row.field == defaults.*row.field);
 	for(auto &row : core) if(row.variable) assert(!strcmp(getenv(row.variable), "1"));
 
-	// Select both direct-city options, relaunch with saved options, then
+	// Change graphics and cache options, relaunch with saved options, then
 	// restore the baseline before selecting an automatic test.
-	input = {0, R, 0, R, up, X, up, X, SCE_CTRL_START};
+	input = {0, R, 0, R, up, X, R, X, down, X, down, X, SCE_CTRL_START};
 	launchMenu(current);
-	assert(current.cityMerge && current.skipReplaySetup);
+	assert(current.cityMerge && !current.skipReplaySetup && !current.uniformMatrixCache && !current.waveNoiseCache);
 	Options saved;
 	input = {0, SCE_CTRL_START};
 	launchMenu(saved);
-	assert(saved.cityMerge && saved.skipReplaySetup);
-	input = {0, down, 0, down, X, R, 0, R, up, 0, up, X, SCE_CTRL_START};
+	assert(saved.cityMerge && !saved.skipReplaySetup && !saved.uniformMatrixCache && !saved.waveNoiseCache);
+	input = {0, down, 0, down, X, R, 0, R, up, X, SCE_CTRL_START};
 	launchMenu(current);
 	assert(!current.city && !current.cityMerge);
 	input = {0, SCE_CTRL_TRIANGLE, SCE_CTRL_START};
 	launchMenu(current);
-	assert(!current.cityMerge && !current.skipReplaySetup);
+	assert(!current.cityMerge && current.skipReplaySetup && current.uniformMatrixCache && current.waveNoiseCache);
 
 	// Tests is one L press from Core. Choose Rain, then select an independent
 	// place, heading and trigger. Explosions pin the correct location.
@@ -250,7 +251,8 @@ int main()
 	assert(!t.active());
 	FILE *f = fopen(path, "w");
 	assert(f);
-	fputs("direct=0\r\nsample=1x\ncity=\nunknown=0\ntiming=0\naiTicks=1\naudioOne=1\naudioFlex=1\n", f);
+	fputs("direct=0\r\nsample=1x\ncity=\nunknown=0\ntiming=0\naiTicks=1\naudioOne=1\naudioFlex=1\n"
+	      "animCache=0\nskipReplaySetup=0\n", f);
 	fputs("place=not_a_key\npreset=999\ntrigger=5s5\nheading=-45\n", f);
 	fclose(f);
 	setenv("VCS_TRACE_SAMPLE", "0", 1);
@@ -259,6 +261,8 @@ int main()
 	assert(!current.direct && current.city && !current.sample);
 	assert(!current.test.active() && !current.test.heading && !current.test.trigger);
 	assert(!current.aiTicks && current.audioOne && !current.audioFlex);
+	assert(current.lazyBones && current.scriptArgs && current.uniformMatrixCache && current.waveNoiseCache);
+	assert(!current.animCache && !current.skipReplaySetup);
 	// Keep an unchanged launcher awake on vblanks 1, 61 and 121.
 	const unsigned ticksBefore = powerTicks, shownBefore = shown;
 	input.assign(120, 0u);
@@ -267,6 +271,6 @@ int main()
 	assert(shown == shownBefore + 1 && powerTicks == ticksBefore + 3);
 	fs::current_path(old);
 	fs::remove_all(root);
-	puts("Trace menu: five pages, test presets, overrides, dependencies, header, persistence, env, reset, display and fallback OK");
+	puts("Trace menu: six pages, test presets, overrides, dependencies, header, persistence, env, reset, display and fallback OK");
 	return 0;
 }

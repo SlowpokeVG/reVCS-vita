@@ -77,15 +77,16 @@ def check(elf):
         hook(name, 1, lambda ident: closed.append(ident))
 
     args = 0x10010000
-    # Enable the first five core switches, drawTimers, traceFlex and both city experiments.
-    cpu.mem_write(args, bytes([1]*5 + [0]*9 + [1, 0, 1, 0, 0, 0, 1, 1] + [2, 0, 0, 0]))
+    # Enable the first five core switches, drawTimers, traceFlex and the draw/cache experiments.
+    cpu.mem_write(args, bytes([1]*5 + [0]*9 + [1, 0, 1, 0, 0, 0, 1, 1, 1, 1] + [2, 0, 0, 0]))
     call('8openLogsEv')
     call('5startERKNS0_7OptionsE', args)
     assert files == [folder + '/' + name for name in ('log.txt', 'errors.txt', 'trace.bin')], files
     assert data.endswith(b'\n\n')
     header_size = len(data)
     metrics = data.decode().split('metrics=', 1)[1].splitlines()[0].split(',')
-    m.put(sym[TRACE + '4hitsE'] + 4 * metrics.index('cityMerge'), 'I', 7)
+    for key, n in [('cityMerge', 7), ('uniformMatrixCache', 34), ('waveNoiseCache', 1)]:
+        m.put(sym[TRACE + '4hitsE'] + 4 * metrics.index(key), 'I', n)
 
     def present(picture):
         gl = sym['_ZN2rw3gl35gVitaE']
@@ -170,11 +171,13 @@ def check(elf):
         path.write_bytes(data)
         run = Capture(path)
     assert run.header['version'] == version and run.header['commit']
-    assert len(run.header['functions'].split('|')) == len(run.phases) == 81
-    assert run.header['functions'].split('|')[-2:] == ['PrepareDirectCity', 'FlushDirectCity']
+    assert len(run.header['functions'].split('|')) == len(run.phases) == 83
+    assert run.header['functions'].split('|')[-4:] == [
+        'PrepareDirectCity', 'FlushDirectCity', 'CalcWaves', 'Far water traversal']
     assert run.header['functions'].split('|')[run.phases.index('Scripts')] == 'CTheScripts::Process'
     options = dict(field.split(':') for field in run.header['options'].split())
     assert options['drawTimers'] == options['traceFlex'] == options['cityMerge'] == options['skipReplaySetup'] == '1' and options['syncDisc'] == '0'
+    assert options['uniformMatrixCache'] == options['waveNoiseCache'] == '1'
     assert (options['place'], options['heading'], options['preset'], options['trigger']) == (
         'haiti', '135', 'explosion', 'frame900')
     assert [run.phases[i] for i in run.samples] == ['Game', 'Game']
@@ -187,7 +190,8 @@ def check(elf):
     assert (last.tick, last.sleep, last.reads, last.disc, last.game, last.replay) == (2, 0, 0, 0, 0, 0)
     assert list(run.times[COUNTERS]) == [20000, 40000]
     assert [{k: v for k, v in zip(run.metrics, row) if v} for row in run.counters] == [
-        dict(drawTimers=1, traceFlex=1, cityMerge=7, directSetupUs=16, directIssueUs=25),
+        dict(drawTimers=1, traceFlex=1, cityMerge=7, uniformMatrixCache=34, waveNoiseCache=1,
+             directSetupUs=16, directIssueUs=25),
         dict(drawTimers=1, glSetupUs=35, glIssueUs=77, hudUs=83, hudPage=2)]
     assert run.system == [(1060000, 1000000, 4200, 1700, 1800, 2200, 1000, 2000, 3000, 0, 0, 0, 8152)]
     print('ARM trace to desktop reader: 3 presents, 2 ticks, button and test marks, stages, metrics, overlay and CPU snapshot OK')

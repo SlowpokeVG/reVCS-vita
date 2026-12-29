@@ -21,7 +21,10 @@ Original author credits and licensing notices remain in the [root README](../REA
 
 ## Diagnostic build 0.15-trace
 
-Graphics → Skip Replay Setup skips unused model setup in the direct city renderer. The 3/4 Resolution switch scales the normal scene raster on the Vita and logs the actual dimensions.
+The Caches page in the current source defaults to Skip Replay Setup, Matrix
+Cache and Wave Noise Cache. Script Arguments, Lazy Bones and Animation Cache
+also default to on. The 3/4 Resolution switch logs the actual scene raster
+dimensions on Vita. Saved menu choices take precedence over the defaults.
 
 Graphics → Merge City Draws enables the direct renderer's experiment for
 opaque static buildings and roads. It defaults to off. The console and

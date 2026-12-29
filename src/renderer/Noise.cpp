@@ -4,6 +4,15 @@
 #include "waterlevel.h"
 
 #include "vumath.h"
+#ifdef REVCS_TRACE
+#include "window.h"
+static const unsigned waveSide = SURFACE_POINTS - 1;
+static struct {
+	const CNoise *owner;
+	unsigned dirty, floatMode;
+	tNoise sums[2][waveSide * waveSide], blended[waveSide * waveSide];
+} waveTile;
+#endif
 float Truncate(float f);	// 0x302E28
 
 CNoise::CNoise(int32 logWidth, int32 logHeight, float (*random)(), float period)
@@ -98,6 +107,45 @@ void CNoise::GetOctave(tNoise *current, tNoise *next, uint32 octave, float x, fl
 	*next = *(const cVuMatrix*)corners * weights;
 }
 
+#ifdef REVCS_TRACE
+// The renderer samples this periodic tile at exact multiples of 1/16. Each
+// random field stays fixed until Generate(field); only the time blend changes.
+const tNoise *
+CNoise::SampleWaveTile()
+{
+	const unsigned mode = FloatMode() & (FLOATS_NORMAL ^ FLOATS_PS2);
+	if(waveTile.owner != this || waveTile.floatMode != mode){
+		waveTile.owner = this;
+		waveTile.floatMode = mode;
+		waveTile.dirty = 3;
+	}
+	if(waveTile.dirty){
+		const tNoise weights(1.0f, 0.5f, 0.25f, 0.0f);
+		for(unsigned x = 0; x < waveSide; ++x)
+			for(unsigned y = 0; y < waveSide; ++y){
+				tNoise octaves[2][3];
+				// GetOctave reads the two fields together, sharing cell weights.
+				for(unsigned k = 0; k < 3; ++k)
+					GetOctave(&octaves[0][k], &octaves[1][k], k, x / (float)waveSide, y / (float)waveSide);
+				for(unsigned field = 0; field < 2; ++field){
+					if(!(waveTile.dirty & (1u << field))) continue;
+					cVuMatrix sum;
+					sum.right = octaves[field][0];
+					sum.up = octaves[field][1];
+					sum.at = octaves[field][2];
+					sum.pos = CVuVector(0.0f, 0.0f, 0.0f, 0.0f);
+					waveTile.sums[field][x * waveSide + y] = sum * weights;
+				}
+			}
+		waveTile.dirty = 0;
+	}
+	const float currentWeight = 1.0f - m_blend;
+	for(unsigned i = 0; i < waveSide * waveSide; ++i)
+		waveTile.blended[i] = waveTile.sums[m_current][i] * currentWeight + waveTile.sums[m_next][i] * m_blend;
+	return waveTile.blended;
+}
+#endif
+
 float Truncate(float f)
 {
 	uint32 i = *(uint32*)&f;
@@ -119,6 +167,9 @@ void CNoise::Generate()
 
 void CNoise::Generate(uint32 field)
 {
+#ifdef REVCS_TRACE
+	if(waveTile.owner == this) waveTile.dirty |= 1u << field;
+#endif
 	uint32 x = 0;
 	do{
 		tNoise *column = m_fields[field][x];

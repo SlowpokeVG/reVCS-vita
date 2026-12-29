@@ -3,6 +3,7 @@
 #include "timer.h"
 #include "animblend.h"
 #include "types.h"
+#include "../skel/phase.h"
 
 #define WATER_TWOPI 6.283f	// 2 * 3.1415, not the TWOPI of the other files
 #define WATER_ANGLE ((CTimer::GetTimeInMilliseconds() & 4095) * (WATER_TWOPI / 4096.0f))
@@ -56,6 +57,7 @@ void CWaterSurface::Suspend() {}
 void
 CWaterSurface::CalcWaves(float wind)
 {
+	REVCS_PHASE(WaterWaves);
 	wind += fWaveWindOffset;
 	if(wind > 1.0f)
 		wind = 1.0f;
@@ -109,6 +111,13 @@ CWaterSurface::CalcWaves(float wind)
 			CWaterLevel::msWavyWaterModel->SetPositionComponent(z, 2);
 		}
 
+#ifdef REVCS_TRACE
+	const tNoise *tile = nil;
+	if(revcs::trace::enabled(revcs::trace::WaveNoiseCache)){
+		tile = gpWaterNoise->SampleWaveTile();
+		revcs::trace::hit(revcs::trace::WaveNoiseCache);
+	}
+#endif
 	float fx = 0.0f;
 	float fStep = 1.0f / 16.0f;
 	vertex = m_vertices[m_current];
@@ -146,7 +155,11 @@ CWaterSurface::CalcWaves(float wind)
 			norm.z = cur->normal.z;
 			norm.w = 1.0f;
 			CWaterLevel::msWavyWaterModel->SelectVertex(i, j);
-			tNoise noise = gpWaterNoise->Get(fx, fy);
+			tNoise noise =
+#ifdef REVCS_TRACE
+				tile ? tile[(i % (SURFACE_POINTS - 1)) * (SURFACE_POINTS - 1) + j % (SURFACE_POINTS - 1)] :
+#endif
+				gpWaterNoise->Get(fx, fy);
 			norm.x += fNoiseNormalScale * noise.x;
 			norm.y += fNoiseNormalScale * noise.y;
 			((CVector&)norm).Normalise();

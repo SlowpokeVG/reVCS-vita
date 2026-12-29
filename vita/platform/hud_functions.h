@@ -86,6 +86,8 @@ inline constexpr const char *phaseFunctions[] = {
 	"TRACE HUD",                // TraceHUD
 	"PrepareDirectCity",        // DirectCityPrep
 	"FlushDirectCity",          // DirectCityFlush
+	"CalcWaves",                // WaterWaves
+	"Far water traversal",      // WaterFar
 };
 static_assert(sizeof(phaseFunctions) / sizeof(*phaseFunctions) == PhaseCount);
 static_assert([] {

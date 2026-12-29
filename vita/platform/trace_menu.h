@@ -5,11 +5,12 @@ namespace revcs::trace {
 
 struct Options {
 	bool direct = true, timing = true, city = true, overlay = true, sample = true;
-	bool lazyBones = false, animCache = false;
+	bool lazyBones = true, animCache = true;
 	bool randomRate = true, particleRate = true, pedPush = true, aiTicks = true;
 	bool softAlpha = false, trimSprites = false, scale75 = false, drawTimers = false;
 	bool audioFlex = false, traceFlex = false, syncDisc = false, audioOne = false;
-	bool scriptArgs = false, cityMerge = false, skipReplaySetup = false;
+	bool scriptArgs = true, cityMerge = false, skipReplaySetup = true;
+	bool waveNoiseCache = true, uniformMatrixCache = true;
 	TestSetup test;
 };
 
