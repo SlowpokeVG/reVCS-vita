@@ -548,6 +548,9 @@ CGame::Process()
 	if(!gbGameRestarted && !gMemoryStickLoadOK)
 		CUserDisplay::Process();
 	CWorld::Process();
+#ifdef REVCS_TRACE
+	revcs::trace::sampleJumps();
+#endif
 	gAccidentManager.Update();
 	CPickups::Update();
 	CGarages::Update();

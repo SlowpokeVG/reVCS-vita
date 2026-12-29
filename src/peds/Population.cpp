@@ -146,10 +146,14 @@ void CPopulation::Update(bool addPeds)
 	unk_2EF9E8();
 	ManagePopulation();
 	RemovePedsIfThePoolGetsFull();
-	if(m_CountDownToPedsAtStart != 0){
-		if(--m_CountDownToPedsAtStart == 0)
-			GeneratePedsAtStartOfGame();
-	}else{
+	// A long update can finish the startup countdown and reach a
+	// regular spawn tick. Recount after each attempt to respect the caps.
+	for(ScanTicks scan; scan.any(); scan.next()){
+		if(m_CountDownToPedsAtStart != 0){
+			if(--m_CountDownToPedsAtStart == 0)
+				GeneratePedsAtStartOfGame();
+			continue;
+		}
 		ms_nTotalCivPeds = ms_nNumCivMale + ms_nNumCivFemale;
 		ms_nTotalGangPeds = ms_nNumGang1 + ms_nNumGang2 + ms_nNumGang3 + ms_nNumGang4 + ms_nNumGang5 + ms_nNumGang6 + ms_nNumGang7 + ms_nNumGang8 + ms_nNumGang9;
 		ms_nTotalPeds = ms_nTotalCivPeds + ms_nTotalGangPeds + ms_nNumCop + ms_nNumEmergency + ms_nNumDummy;
@@ -158,7 +162,7 @@ void CPopulation::Update(bool addPeds)
 			AddToPopulation(TheCamera.GenerationDistMultiplier * GetMinCreationDist(),
 				TheCamera.GenerationDistMultiplier * GetMaxCreationDist(),
 				PedCreationDistMultiplier() * OFFSCREEN_CREATION_DIST - CREATION_RANGE,
-				PedCreationDistMultiplier() * OFFSCREEN_CREATION_DIST);
+				PedCreationDistMultiplier() * OFFSCREEN_CREATION_DIST, scan.current());
 	}
 }
 
@@ -170,7 +174,7 @@ void CPopulation::GeneratePedsAtStartOfGame()
 		ms_nTotalPeds = ms_nTotalCivPeds + ms_nTotalGangPeds + ms_nNumCop + ms_nNumEmergency + ms_nNumDummy;
 		ms_nTotalPeds -= ms_nTotalCarPassengerPeds;
 		// The minimum distance is 10 only at the start of the game
-		AddToPopulation(10.0f, PedCreationDistMultiplier() * MAX_CREATION_DIST, 10.0f, PedCreationDistMultiplier() * MAX_CREATION_DIST);
+		AddToPopulation(10.0f, PedCreationDistMultiplier() * MAX_CREATION_DIST, 10.0f, PedCreationDistMultiplier() * MAX_CREATION_DIST, CTimer::GetTickCounter());
 	}
 }
 
@@ -420,7 +424,7 @@ bool CPopulation::TestSafeForRealObject(CDummyObject *dummy)
 }
 
 // Returns true when a ped was added
-bool CPopulation::AddToPopulation(float minDist, float maxDist, float minDistOffScreen, float maxDistOffScreen)
+bool CPopulation::AddToPopulation(float minDist, float maxDist, float minDistOffScreen, float maxDistOffScreen, uint32 tick)
 {
 	if(cMainMemoryManager::Instance()->GetFreeMemory() < 100*1024)
 		return false;
@@ -534,7 +538,7 @@ bool CPopulation::AddToPopulation(float minDist, float maxDist, float minDistOff
 	int32 node1, node2;
 	float randomPos;
 	bool denser = FindPopulationZone(playerCentreOfWorld, POPZONE_BEACH) || atFair;
-	if(!gpThePaths->GeneratePedCreationCoors(playerCentreOfWorld, denser, minCreationDist, maxDist, minDistOffScreen, maxDistOffScreen, &generatedCoors, &node1, &node2, &randomPos, nil))
+	if(!gpThePaths->GeneratePedCreationCoors(playerCentreOfWorld, denser, minCreationDist, maxDist, minDistOffScreen, maxDistOffScreen, &generatedCoors, &node1, &node2, &randomPos, nil, tick))
 		return false;
 	// The ped appears in another zone than the one the player is in: choose again with its thresholds
 	if(m_AllRandomPedsThisType <= 0 && gpTheZones->FindInformationZoneForPosition(&playerCentreOfWorld) != gpTheZones->FindInformationZoneForPosition(&generatedCoors)){

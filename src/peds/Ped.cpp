@@ -1,6 +1,9 @@
 // Ped.cpp. Follows Vice City, adapted to the LCS code; state of every function: notes/progress.md
 #include "ped.h"
 #include "../skel/phase.h"
+#ifdef REVCS_TRACE
+#include "trace_game.h"
+#endif
 #include "../core/fps_experiments.h"
 #include "pedfight.h"
 #include "animation.h"
@@ -1536,7 +1539,7 @@ CPed::CalculateNewVelocity()
 			bUnk1D8_5 = stopped;
 		}
 	}
-	if(CTimer::GetTimeStep() < 0.5f)
+	if(CTimer::GetTimeStep() < CTimer::StepFloor())
 		m_moved *= 0.5f;
 	else
 		m_moved *= 1.0f / CTimer::GetTimeStep();
@@ -2052,6 +2055,74 @@ WarnPedsAroundFight(CPed *ped)
 	}
 }
 
+// Shared by the ordinary collision and the single missed takeoff contact.
+// Keep the impulse per launch (not per second), including the original mass.
+static void
+#if defined(__vita__)
+__attribute__((noipa))
+#endif
+ApplySlopeReaction(CPed *ped, CVector dir)
+{
+	if(ped->Jumping()){
+		if(ped->m_nWaitTimer > 2000)
+			ped->m_nWaitTimer = 0;
+		else if(ped->m_nWaitTimer < 1000)
+			ped->m_nWaitTimer += CTimer::GetTimeStepInMilliseconds();
+	}
+	dir.z = 0.0f;
+	if(Abs(dir.x) + Abs(dir.y) > 0.0f){
+		dir.Normalise();
+		ped->ApplyMoveForce((ped->Jumping() && ped->m_nWaitTimer < 300 ? -4.0f : 2.0f) * dir);
+	}
+}
+
+#ifdef __vita__
+#include "jump_contact.h"
+
+// Use generation-checked handles outside the fixed PS2 ped layout.
+static JumpContact *LaunchContact(int32 handle)
+{
+	static JumpContact contacts[128]; // pool currently has 70 slots
+	const uint32 slot = (uint32)handle >> 8;
+	return slot < sizeof(contacts)/sizeof(contacts[0]) ? &contacts[slot] : nil;
+}
+
+static __attribute__((noipa)) void RememberLaunchContact(CPed *ped)
+{
+	const int32 handle = CPools::GetPedRef(ped);
+	JumpContact *c = LaunchContact(handle);
+	if(!c) return;
+	c->valid = false;
+	CEntity *surface = ped->m_pDamageEntity;
+	if(!surface || !surface->IsVehicle() || ped->m_fDamageImpulse <= 0.0f) return;
+	const CVector &n = ped->m_vecDamageNormal;
+	c->remember(handle, CPools::GetVehicleRef((CVehicle*)surface), CTimer::GetFrameCounter(),
+	            CTimer::GetTimeInMilliseconds(), n.x, n.y, n.z);
+}
+
+static __attribute__((noipa)) void RestoreLaunchContact(CPed *ped)
+{
+	// Any current contact belongs to the ordinary path below. In particular,
+	// never brake twice or replay vehicle damage, sounds or collision records.
+	if(!ped->bUsesCollision || ped->m_pDamageEntity || ped->m_fDamageImpulse > 0.0f ||
+	   ped->bIsInWater || ped->bIsInTheAir || ped->bIsStuck) return;
+	const int32 handle = CPools::GetPedRef(ped);
+	JumpContact *c = LaunchContact(handle);
+	if(!c || !c->take(handle, CTimer::GetFrameCounter(), CTimer::GetTimeInMilliseconds(),
+	                  ped->GetMoveSpeed().x, ped->GetMoveSpeed().y)) return;
+	CVehicle *surface = CPools::GetVehicle(c->vehicle);
+	if(!surface || (ped->m_pCurrentPhysSurface && ped->m_pCurrentPhysSurface != surface)) return;
+	// This fallback only restores the takeoff brake, never the later push.
+	if(ped->m_nWaitTimer <= 2000 && ped->m_nWaitTimer + CTimer::GetTimeStepInMilliseconds() >= 300) return;
+	ApplySlopeReaction(ped, CVector(c->x, c->y, 0.0f));
+#ifdef REVCS_TRACE
+	printf("jump: restored ramp at frame %u ped %d vehicle %d velocity %.4f %.4f %.4f\n",
+	       CTimer::GetFrameCounter(), handle, c->vehicle, ped->GetMoveSpeed().x,
+	       ped->GetMoveSpeed().y, ped->GetMoveSpeed().z);
+#endif
+}
+#endif
+
 void
 CPed::ProcessControl()
 {
@@ -2211,6 +2282,10 @@ CPed::ProcessControl()
 
 	if (bUsesCollision && ((m_pDamageEntity && m_fDamageImpulse > 0.0f) || (IsPlayer() && bIsStuck))
 		&& GetPedState() != PED_DIE && !GetPedAttractorManager()->IsInQueue(this, m_attractor)) {
+#ifdef __vita__
+		if(CTimer::IsFrameRateFixEnabled() && GetPedState() == PED_JUMP && !bIsInTheAir)
+			RememberLaunchContact(this);
+#endif
 		CEntity *collidingEnt = m_pDamageEntity;
 
 		if (m_panicCounter == 50 && IsPedInControl()) {
@@ -2570,8 +2645,8 @@ CPed::ProcessControl()
 			m_nPedStateTimer++;
 
 			// has hardly moved for some time
-			bool isStuck = (m_nPedStateTimer > 50.0f / (4.0f * Max(0.5f, CTimer::GetTimeStep())) && forceDir.MagnitudeSqr() < m_nPedStateTimer * 0.01f * CTimer::GetTickScale())
-				|| (m_nCollisionRecords > 1 && m_nPedStateTimer > 50.0f / (2.0f * Max(0.5f, CTimer::GetTimeStep()))
+			bool isStuck = (m_nPedStateTimer > 50.0f / (4.0f * Max(CTimer::StepFloor(), CTimer::GetTimeStep())) && forceDir.MagnitudeSqr() < m_nPedStateTimer * 0.01f * CTimer::GetTickScale())
+				|| (m_nCollisionRecords > 1 && m_nPedStateTimer > 50.0f / (2.0f * Max(CTimer::StepFloor(), CTimer::GetTimeStep()))
 				&& Abs(forceDir.z) < m_nPedStateTimer * 0.004f * CTimer::GetTickScale());
 
 			if (isStuck) {
@@ -2631,7 +2706,7 @@ CPed::ProcessControl()
 				}
 			} else {
 				bool isStuckAtBuilding = m_nCollisionRecords == 1 && m_aCollisionRecords[0] && m_aCollisionRecords[0]->IsBuilding()
-					&& m_nPedStateTimer > 50.0f / (2.0f * Max(0.5f, CTimer::GetTimeStep())) && Abs(forceDir.z) < m_nPedStateTimer * 0.004f * CTimer::GetTickScale();
+					&& m_nPedStateTimer > 50.0f / (2.0f * Max(CTimer::StepFloor(), CTimer::GetTimeStep())) && Abs(forceDir.z) < m_nPedStateTimer * 0.004f * CTimer::GetTickScale();
 
 				if (isStuckAtBuilding) {
 					posToCheck.x = -forceDir.y;
@@ -2680,21 +2755,7 @@ CPed::ProcessControl()
 						SetFall(1000, ANIM_STD_HIGHIMPACT_BACK, true);
 					bIsInTheAir = false;
 				} else if (m_vecDamageNormal.z > 0.4f) {
-					if (Jumping()) {
-						if (m_nWaitTimer > 2000)
-							m_nWaitTimer = 0;
-						else if (m_nWaitTimer < 1000)
-							m_nWaitTimer += (uint32)(CTimer::GetTimeStep() * 20.0f);
-					}
-					forceDir = m_vecDamageNormal;
-					forceDir.z = 0.0f;
-					if (Abs(forceDir.x) + Abs(forceDir.y) > 0.0f) {
-						forceDir.Normalise();
-						if (Jumping() && m_nWaitTimer < 300)
-							ApplyMoveForce(-4.0f * forceDir);
-						else
-							ApplyMoveForce(2.0f * forceDir);
-					}
+					ApplySlopeReaction(this, m_vecDamageNormal);
 				}
 			}
 		} else if (m_nPedStateTimer < 1001) {
@@ -4935,7 +4996,7 @@ CPed::PreRender()
 		if(mat)
 			RslMatrixScale(mat, &zero, rslCOMBINEPRECONCAT);
 	}
-	if (bBodyPartJustCameOff && bIsPedDieAnimPlaying && m_bodyPartBleeding != -1 && (CTimer::GetFrameCounter() & 7) > 3) {
+	if (bBodyPartJustCameOff && bIsPedDieAnimPlaying && m_bodyPartBleeding != -1 && (CTimer::GetEventTick() & 7) > 3) {
 		CVector bloodPos(0.0f, 0.0f, 0.0f);
 		CVector bloodDir(0.0f, 0.0f, 0.0f);
 		RslTAnimTree *hier = GetAnimTreeFromSkinElementGroup((RslElementGroup *)m_rslObject);
@@ -7922,7 +7983,7 @@ CPed::LookForInterestingNodes()
 	bool found;
 	int32 numEffects;
 
-	if((m_randomSeed + CTimer::GetFrameCounter()) & 7)
+	if(!CTimer::TickMatches(7, m_randomSeed))
 		return false;
 	if(CTimer::GetTimeInMilliseconds() <= m_chatTimer)
 		return false;
@@ -9226,6 +9287,9 @@ CPed::SetJump()
 		bUnk1D0_58 = false;
 	SetStoredState();
 	SetPedState(PED_JUMP);
+#ifdef __vita__
+	if(CTimer::IsFrameRateFixEnabled()) RememberLaunchContact(this);
+#endif
 	CAnimBlendAssociation *jumpAssoc = AddAnimation((RslElementGroup *)m_rslObject, ASSOCGRP_STD, ANIM_STD_JUMP_LAUNCH);
 	jumpAssoc->SetFinishCallback(FinishLaunchCB, this);
 	unk_1C4 = 0.0f;
@@ -9291,8 +9355,16 @@ CPed::FinishLaunchCB(CAnimBlendAssociation *animAssoc, void *arg)
 		}
 		ped->SetMoveSpeed(moveSpeed);
 	}
+#ifdef __vita__
+	// A running start may already exceed the animation speed. A live
+	// slope contact also brakes that case, independent of the speed write.
+	if(CTimer::IsFrameRateFixEnabled()) RestoreLaunchContact(ped);
+#endif
 	ped->bIsStanding = false;
 	ped->bIsInTheAir = true;
+#ifdef REVCS_TRACE
+	revcs::trace::beginJump(ped);
+#endif
 	animAssoc->blendDelta = -1000.0f;
 	if (!ped->bUnk1D0_58)
 		ped->AddAnimation((RslElementGroup *)ped->m_rslObject, ASSOCGRP_STD, ANIM_STD_JUMP_GLIDE);

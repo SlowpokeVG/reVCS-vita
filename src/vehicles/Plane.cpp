@@ -246,11 +246,11 @@ CPlane::ProcessControl()
 	if(gbHidePlaneTrails)
 		return;
 
-	// Explosion
-	if(m_bHasBeenHit){
-		// BUG: since this is all based on frames, you can skip the explosion processing when you go into the menu
+	// Only replay the crash events, not the flight path or movement.
+	// A long frame may contain both the final flame and a one-shot event.
+	for(uint32 remaining = m_bHasBeenHit ? CTimer::GetTickCount() : 0; remaining; --remaining){
+		const uint32 frm = CTimer::GetTickCounter() - m_nFrameWhenHit - (remaining - 1);
 		if(CEntity::GetModelIndex() == MI_AIRTRAIN){
-			uint32 frm = CTimer::GetFrameCounter() - m_nFrameWhenHit;
 			if(frm == 20){
 				static uint8 nFrameGen;
 
@@ -296,7 +296,6 @@ CPlane::ProcessControl()
 				FlagToDestroyWhenNextProcessed();
 			}
 		}else{
-			uint32 frm = CTimer::GetFrameCounter() - m_nFrameWhenHit;
 			if(frm == 20){
 				static uint8 nFrameGen;
 
@@ -351,7 +350,7 @@ CPlane::ProcessControl()
 	float posFrontX, posFrontY, posFrontZ;
 	float posFront2X, posFront2Y, posFront2Z;
 	// Update plane position and speed
-	if(CEntity::GetModelIndex() == MI_AIRTRAIN || !m_isFarAway || ((CTimer::GetFrameCounter() + m_randomSeed) & 7) == 0)
+	if(CEntity::GetModelIndex() == MI_AIRTRAIN || !m_isFarAway || CTimer::TickMatches(7, m_randomSeed))
 	if(CEntity::GetModelIndex() == MI_AIRTRAIN){
 		position = mspInst->PlanePathPosition[m_nPlaneId];
 		position -= 30.0f;
@@ -697,7 +696,7 @@ CPlane::TestRocketCollision(CVector *rocketPos)
 			CVector dist;
 			dist = *rocketPos - plane->GetPosition();
 			if(dist.MagnitudeSqr() < SQR(5.0f)){
-				plane->m_nFrameWhenHit = CTimer::m_FrameCounter;
+				plane->m_nFrameWhenHit = CTimer::GetTickCounter();
 				plane->m_bHasBeenHit = true;
 				CWorld::Players[CWorld::PlayerInFocus].m_pPed->m_Wanted.RegisterCrime_Immediately(CRIME_DESTROYED_CESSNA,
 					CVector(plane->GetPosition()), i + 1983, false);

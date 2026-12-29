@@ -7,13 +7,27 @@
 struct ParticleEmitter {
 	uint32 count;
 
-	static uint32 ticks() {
+	static bool active() {
 #ifdef REVCS_TRACE
-		if(revcs::trace::enabled(revcs::trace::ParticleRate) && CTimer::IsFrameRateFixEnabled() &&
-		   !CTimer::GetIsPaused())
-			return CTimer::GetTickCount();
+		if(!revcs::trace::enabled(revcs::trace::ParticleRate)) return false;
 #endif
-		return 1;
+		return CTimer::IsFrameRateFixEnabled() && !CTimer::GetIsPaused();
+	}
+	static uint32 ticks() { return active() ? CTimer::GetTickCount() : 1; }
+	static uint32 eventTick() { return active() ? CTimer::GetEventTick() : CTimer::GetFrameCounter(); }
+
+	// Rocket trails cover the distance moved this update. Round the
+	// original per-tick count before scaling and carry the fractional
+	// particle between segments of the same trail.
+	static int32 lineCount(float ratio, float &carry) {
+		const float k = CTimer::GetTickScale();
+		if(!active() || k <= 0.0f || k == 1.0f)
+			return (int32)Max(1.0f, ratio);
+		const int32 perTick = (int32)Clamp(ratio / k, 1.0f, 65536.0f);
+		const float amount = MinF(1024.0f, perTick * k + carry);
+		const int32 count = (int32)amount;
+		carry = amount - count;
+		return count;
 	}
 	ParticleEmitter() : count(ticks()) {}
 
@@ -38,20 +52,17 @@ struct ParticleEmitter {
 	}
 	void add(tParticleType type, const CVector &pos, const CVector &dir, CEntity *entity, float size,
 	         const RslRGBA &color, int32 speed = 0, int32 rotation = 0, int32 frame = 0, int32 life = 0) const {
-#ifdef REVCS_TRACE
 		if(!count){
+#ifdef REVCS_TRACE
 			revcs::trace::hit(revcs::trace::ParticleRate);
+#endif
 			return;
 		}
-#endif
 		CParticle *p = CParticle::AddParticle(type, pos, dir, entity, size, color, speed, rotation, frame, life);
-#ifdef REVCS_TRACE
 		if(count > 1 && p && CParticle::m_pUnusedListHead)
 			copyPreviousTick(*p, mod_ParticleSystemManager.m_aParticles[type]);
-#endif
 	}
 
-#ifdef REVCS_TRACE
 	// The clock caps updates at two ticks. Reuse the initialized record for
 	// the earlier tick, with no second random draw, ground test or recursion.
 	static void copyPreviousTick(const CParticle &p, tParticleSystemData &system) {
@@ -74,7 +85,8 @@ struct ParticleEmitter {
 		q->m_nRotation += p.m_nRotationStep;
 		q->m_pNext = system.m_pParticles;
 		system.m_pParticles = q;
+#ifdef REVCS_TRACE
 		revcs::trace::hit(revcs::trace::ParticleRate);
-	}
 #endif
+	}
 };

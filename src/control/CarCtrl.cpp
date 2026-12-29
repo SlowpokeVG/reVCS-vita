@@ -1,6 +1,7 @@
 // CarCtrl.cpp: CCarCtrl. Functions in address order (0x212938 ... 0x21F7C0)
 #include "carctrl.h"
 #include "../skel/scan_ticks.h"
+#include "../vehicles/vehicle_timing.h"
 #include "vehicle.h"
 #include "heli.h"
 #include "ped.h"
@@ -291,7 +292,7 @@ void CCarCtrl::GenerateOneRandomCar(uint32 tick)
 	bool bPursuit = (carClass == COPS || carClass == COPS_BIKE) && CWorld::Players[CWorld::PlayerInFocus].m_pPed->m_Wanted.m_nWantedLevel > 0;
 	if(!gpThePaths->GenerateCarCreationCoors(vecTargetPos.x, vecTargetPos.y, frontX, frontY, preferredDistance, angleLimit, invertAngleLimitTest,
 		&spawnPosition, &curNodeId, &nextNodeId, &positionBetweenNodes,
-		bPursuit, bWaterPath))
+		bPursuit, bWaterPath, tick))
 		return;
 	bool bBoatGenerated = false;
 	uint8 spawnRate = Min<uint8>(gpThePaths->m_pathNodes[curNodeId].GetSpawnRate(), gpThePaths->m_pathNodes[nextNodeId].GetSpawnRate());
@@ -1082,12 +1083,17 @@ void CCarCtrl::ScanForPedDanger(CVehicle *pVehicle)
 void CCarCtrl::SlowCarOnRailsDownForTrafficAndLights(CVehicle *pVehicle)
 {
 	float maxSpeed;
+	float step = CTimer::GetTimeStep();
 	if(CTrafficLights::ShouldCarStopForLight(pVehicle, false) || CTrafficLights::ShouldCarStopForBridge(pVehicle)){
 		CCarAI::CarHasReasonToStop(pVehicle);
 		maxSpeed = 0.0f;
 	}else{
 		if(!ScanTicks().matches(3, CPools::GetVehicleRef(pVehicle) % 3))	// every car only in one of three frames
 			return;
+		// Unlike a red light, this path runs once every three ticks.
+		// Its speed change is for the selected tick only.
+		if(ScanTicks::active() && CTimer::GetTickScale() > 0.0f)
+			step /= CTimer::GetTickScale();
 		maxSpeed = FindMaximumSpeedForThisCarInTraffic(pVehicle);
 	}
 	float curSpeed = pVehicle->GetAutoPilot()->m_fMaxTrafficSpeed;
@@ -1097,10 +1103,10 @@ void CCarCtrl::SlowCarOnRailsDownForTrafficAndLights(CVehicle *pVehicle)
 				if(curSpeed != 0.0f)
 					pVehicle->GetAutoPilot()->ModifySpeed(0.0f);
 			}else
-				pVehicle->GetAutoPilot()->ModifySpeed(MaxF(maxSpeed, curSpeed - 0.7f * CTimer::GetTimeStep()));
+				pVehicle->GetAutoPilot()->ModifySpeed(MaxF(maxSpeed, curSpeed - 0.7f * step));
 		}
 	}else if(maxSpeed > curSpeed)
-		pVehicle->GetAutoPilot()->ModifySpeed(MinF(maxSpeed, curSpeed + 0.05f * CTimer::GetTimeStep()));
+		pVehicle->GetAutoPilot()->ModifySpeed(MinF(maxSpeed, curSpeed + 0.05f * step));
 }
 
 template<class T> static inline void Normalise2D(T &v)
@@ -2495,7 +2501,7 @@ void CCarCtrl::SteerAICarWithPhysicsTryingToBlockTarget_Stop(CVehicle *pVehicle,
 		}
 	}else{
 		if(FindPlayerVehicle() && FindPlayerVehicle()->GetMoveSpeed().Magnitude() < 0.05f)
-			pVehicle->m_nTimeBlocked += CTimer::GetTimeStep() * 16.666666f;
+			pVehicle->m_nTimeBlocked += VehicleTiming::timerAmount();
 		else
 			pVehicle->m_nTimeBlocked = 0;
 		if(FindPlayerVehicle() == 0 || FindPlayerVehicle()->IsUpsideDown() ||
@@ -2625,7 +2631,7 @@ void CCarCtrl::SteerAIHeliTowardsTargetCoors(CAutomobile *pHeli)
 {
 	CVector up, forward, right;
 	if(pHeli->m_aWheelSpeed[1] < 0.22f)
-		pHeli->m_aWheelSpeed[1] += 0.001f;
+		pHeli->m_aWheelSpeed[1] += 0.001f * CTimer::GetTickScale();
 	if(pHeli->m_aWheelSpeed[1] < 0.15f)
 		return;
 	const CVector &destination = pHeli->GetAutoPilot()->m_vecDestinationCoors;
@@ -3036,7 +3042,7 @@ bool CCarCtrl::GenerateOneEmergencyServicesCar(uint32 mi, CVector vecPos)
 	bool created = false;
 	int16 attempts = 0;
 	while(!created && attempts < 5){
-		if(gpThePaths->GenerateCarCreationCoors(playerPos.x, playerPos.y, 0.707f, 0.707f, REQUEST_ONSCREEN_DISTANCE, -1.0f, true, &spawnPos, &curNode, &nextNode, &posBetweenNodes, false, false)){
+		if(gpThePaths->GenerateCarCreationCoors(playerPos.x, playerPos.y, 0.707f, 0.707f, REQUEST_ONSCREEN_DISTANCE, -1.0f, true, &spawnPos, &curNode, &nextNode, &posBetweenNodes, false, false, CTimer::GetTickCounter())){
 			if(!gpThePaths->m_pathNodes[curNode].bWaterPath){
 				CWorld::FindObjectsKindaColliding(spawnPos, 10.0f, true, colliding, 2, 0, false, true, true, false, false);
 				if(colliding[0] == 0)

@@ -619,9 +619,10 @@ void CParticle::Initialise() {
 
 }
 
-void CParticle::AddParticlesAlongLine(tParticleType type, const CVector &vecStart, const CVector &vecEnd, const CVector &vecDir, float fPower, CEntity *pEntity, float fSize, int32 nRotationSpeed, int32 nRotation, int32 nCurFrame, int32 nLifeSpan) {
+void CParticle::AddParticlesAlongLine(tParticleType type, const CVector &vecStart, const CVector &vecEnd, const CVector &vecDir, float fPower, CEntity *pEntity, float fSize, int32 nRotationSpeed, int32 nRotation, int32 nCurFrame, int32 nLifeSpan, float &carry) {
 	CVector vecStep = vecEnd - vecStart;
-	int32 numParticles = Max(1.0f, vecStep.Magnitude() / fPower);
+	const int32 numParticles = ParticleEmitter::lineCount(vecStep.Magnitude() / fPower, carry);
+	if(numParticles <= 0) return;
 	vecStep *= 1.0f / (float)numParticles;
 
 	for(int32 i = 0; i < numParticles; i++) {

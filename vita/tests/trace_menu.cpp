@@ -65,7 +65,7 @@ static int sceCtrlPeekBufferPositive(int, SceCtrlData *pad, int)
 	return 1;
 }
 
-#define REVCS_VITA_VERSION "0.12-trace"
+#define REVCS_VITA_VERSION "0.13-trace"
 #include "../platform/trace_menu.cpp"
 
 int main()
@@ -84,7 +84,7 @@ int main()
 
 	const Options defaults{};
 	const char *expected = "direct:1 timing:1 city:1 overlay:1 scriptArgs:0 sample:1 lazyBones:0 animCache:0 "
-		"randomRate:0 particleRate:0 pedPush:0 aiTicks:0 softAlpha:0 trimSprites:0 scale75:0 "
+		"randomRate:1 particleRate:1 pedPush:1 aiTicks:1 softAlpha:0 trimSprites:0 scale75:0 "
 		"drawTimers:0 audioFlex:0 traceFlex:0 syncDisc:0 audioOne:0";
 	char text[384], shortText[8];
 	const int size = describeOptions(text, sizeof(text), defaults);

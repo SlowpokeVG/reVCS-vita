@@ -3,6 +3,7 @@
 #include "ped.h"
 #include "world.h"
 #include "timer.h"
+#include "vehicle_timing.h"
 #include "general.h"
 #include "dmaudio.h"
 #include "modelindices.h"
@@ -506,7 +507,7 @@ CBike::ProcessBuoyancy()
 		ApplyMoveForce(impulse);
 		ApplyTurnForce(impulse, point);
 
-		float timeStep = MaxR(CTimer::GetTimeStep(), 0.5f);
+		float timeStep = MaxR(CTimer::GetTimeStep(), CTimer::StepFloor());
 		CVector prevSpeed = GetMoveSpeed();	// not used
 		float impulseRatio = impulse.z / (GRAVITY * m_fMass * timeStep);
 		float waterResistance = Pow(1.0f - 0.05f*impulseRatio, CTimer::GetTimeStep());
@@ -583,7 +584,7 @@ CBike::ProcessControl()
 	bExtraSpeed = false;
 	bRestingOnPhysical = false;
 
-	if(m_nLastHitNetPlayer >= 0 && --m_nLastHitNetPlayerTimer == 0)
+	if(m_nLastHitNetPlayer >= 0 && VehicleTiming::countDown(m_nLastHitNetPlayerTimer))
 		m_nLastHitNetPlayer = -1;
 
 	ProcessCarAlarm();
@@ -1268,8 +1269,7 @@ CBike::ProcessControl()
 					WheelState[BIKEWHEEL_FRONT] = WHEEL_STATE_NORMAL;
 			}else{
 				// Wheel in the air
-				m_aWheelSpeed[BIKEWHEEL_FRONT] *= 0.95f;
-				m_aWheelRotation[BIKEWHEEL_FRONT] += m_aWheelSpeed[BIKEWHEEL_FRONT];
+				VehicleTiming::bikeWheel(m_aWheelSpeed[BIKEWHEEL_FRONT], m_aWheelRotation[BIKEWHEEL_FRONT], 0.0f, true);
 			}
 		}
 
@@ -1339,16 +1339,8 @@ CBike::ProcessControl()
 			// Wheel in the air
 			if(bIsHandbrakeOn)
 				m_aWheelSpeed[BIKEWHEEL_REAR] = 0.0f;
-			else if(acceleration != 0.0f){
-				if(acceleration > 0.0f){
-					if(m_aWheelSpeed[BIKEWHEEL_REAR] < 2.0f)
-						m_aWheelSpeed[BIKEWHEEL_REAR] -= 0.2f;
-				}else{
-					if(m_aWheelSpeed[BIKEWHEEL_REAR] > -2.0f)
-						m_aWheelSpeed[BIKEWHEEL_REAR] += 0.1f;
-				}
-			}
-			m_aWheelRotation[BIKEWHEEL_REAR] += m_aWheelSpeed[BIKEWHEEL_REAR];
+			else
+				VehicleTiming::bikeWheel(m_aWheelSpeed[BIKEWHEEL_REAR], m_aWheelRotation[BIKEWHEEL_REAR], acceleration, false);
 		}
 
 		if(m_doingBurnout && m_aWheelState[BIKEWHEEL_REAR] == WHEEL_STATE_SPINNING){
@@ -1411,8 +1403,7 @@ CBike::ProcessControl()
 					WheelState[BIKEWHEEL_FRONT] = WHEEL_STATE_NORMAL;
 			}else{
 				// Wheel in the air
-				m_aWheelSpeed[BIKEWHEEL_FRONT] *= 0.95f;
-				m_aWheelRotation[BIKEWHEEL_FRONT] += m_aWheelSpeed[BIKEWHEEL_FRONT];
+				VehicleTiming::bikeWheel(m_aWheelSpeed[BIKEWHEEL_FRONT], m_aWheelRotation[BIKEWHEEL_FRONT], 0.0f, true);
 			}
 		}
 
@@ -1433,7 +1424,7 @@ CBike::ProcessControl()
 				initialMoveSpeed = GetMoveSpeed() - initialMoveSpeed;
 				lean = DotProduct(initialMoveSpeed, m_vecAvgSurfaceRight);
 			}
-			lean /= GRAVITY*MaxF(CTimer::GetTimeStep(), 0.5f);
+			lean /= GRAVITY*MaxF(CTimer::GetTimeStep(), CTimer::StepFloor());
 			if(m_wheelStatus[BIKEWHEEL_FRONT] == WHEEL_STATUS_BURST){
 				if(lean > 0.6f*pBikeHandling->fMaxLean)
 					lean = 0.6f*pBikeHandling->fMaxLean;
@@ -1480,12 +1471,12 @@ CBike::ProcessControl()
 		float frontWheelPos = colModel->lines[frontLine].p0.z;
 		if(m_aSuspensionSpringRatio[frontLine] > 0.0f)
 			frontWheelPos -= m_aSuspensionSpringRatio[frontLine]*m_aSuspensionSpringLength[frontLine];
-		m_aWheelPosition[BIKEWHEEL_FRONT] += (frontWheelPos - m_aWheelPosition[BIKEWHEEL_FRONT])*0.75f;
+		m_aWheelPosition[BIKEWHEEL_FRONT] += (frontWheelPos - m_aWheelPosition[BIKEWHEEL_FRONT])*VehicleTiming::blend<750>();
 
 		float rearWheelPos = colModel->lines[rearLine].p0.z;
 		if(m_aSuspensionSpringRatio[rearLine] > 0.0f)
 			rearWheelPos -= m_aSuspensionSpringRatio[rearLine]*m_aSuspensionSpringLength[rearLine];
-		m_aWheelPosition[BIKEWHEEL_REAR] += (rearWheelPos - m_aWheelPosition[BIKEWHEEL_REAR])*0.75f;
+		m_aWheelPosition[BIKEWHEEL_REAR] += (rearWheelPos - m_aWheelPosition[BIKEWHEEL_REAR])*VehicleTiming::blend<750>();
 
 		for(int32 i = 0; i < 2; i++)
 			m_aWheelState[i] = WheelState[i];
@@ -2294,7 +2285,8 @@ CBike::AddDamagedVehicleParticles()
 {
 	if(this == FindPlayerVehicle() && TheCamera.GetLookingForwardFirstPerson())
 		return;
-	if(this != FindPlayerVehicle() && !CTimer::TickMatches(1, m_randomSeed))
+	const uint32 tick = ParticleEmitter::eventTick() + m_randomSeed;
+	if(this != FindPlayerVehicle() && (tick & 1))
 		return;
 	if(m_fHealth < 650.0f){
 	CVector direction = 0.5f*GetMoveSpeed();
@@ -2309,17 +2301,17 @@ CBike::AddDamagedVehicleParticles()
 		// fire, done in ProcessControl
 	}else if(m_fHealth < 320.0f){
 		direction = direction * 0.2f;
-		CParticle::AddParticle(PARTICLE_ENGINE_SMOKE2, damagePos, direction + 0.02f*m_leanMatrix.GetRight());
+		ParticleEmitter().add(PARTICLE_ENGINE_SMOKE2, damagePos, direction + 0.02f*m_leanMatrix.GetRight());
 	}else if(m_fHealth < 390.0f){
-		if(CTimer::TickMatches(1, m_randomSeed))
-			CParticle::AddParticle(PARTICLE_ENGINE_STEAM, damagePos, direction + 0.05f*m_leanMatrix.GetRight());
+		if((tick & 1) == 0)
+			ParticleEmitter().add(PARTICLE_ENGINE_STEAM, damagePos, direction + 0.05f*m_leanMatrix.GetRight());
 		direction = direction * 0.3f;
-		CParticle::AddParticle(PARTICLE_ENGINE_SMOKE, damagePos, direction + 0.04f*m_leanMatrix.GetRight());
+		ParticleEmitter().add(PARTICLE_ENGINE_SMOKE, damagePos, direction + 0.04f*m_leanMatrix.GetRight());
 	}else if(m_fHealth < 460.0f){
-		if(CTimer::TickMatches(1, m_randomSeed))
-			CParticle::AddParticle(PARTICLE_ENGINE_STEAM, damagePos + 0.06f*m_leanMatrix.GetRight(), direction);
+		if((tick & 1) == 0)
+			ParticleEmitter().add(PARTICLE_ENGINE_STEAM, damagePos + 0.06f*m_leanMatrix.GetRight(), direction);
 	}else{
-		int32 rnd = (CTimer::GetTickCounter() + m_randomSeed) & 0xFF;
+		int32 rnd = tick & 0xFF;
 		if(rnd < 10 ||
 		   rnd < 70 && rnd > 25 ||
 		   rnd < 160 && rnd > 100 ||
@@ -2328,10 +2320,10 @@ CBike::AddDamagedVehicleParticles()
 			return;
 		direction.z += 0.05f;
 		if(TheCamera.GetLookDirection() != LOOKING_FORWARD){
-			CParticle::AddParticle(PARTICLE_ENGINE_STEAM, damagePos, direction + 0.08f*m_leanMatrix.GetRight(), nil, 0.1f, 0, 0, 0, 1000);
-		}else if(CTimer::TickMatches(1, m_randomSeed)){
+			ParticleEmitter().add(PARTICLE_ENGINE_STEAM, damagePos, direction + 0.08f*m_leanMatrix.GetRight(), nil, 0.1f, 0, 0, 0, 1000);
+		}else if((tick & 1) == 0){
 			direction = 0.8f*GetMoveSpeed();
-			CParticle::AddParticle(PARTICLE_ENGINE_STEAM, damagePos, direction + 0.07f*m_leanMatrix.GetRight(), nil, 0.1f, 0, 0, 0, 1000);
+			ParticleEmitter().add(PARTICLE_ENGINE_STEAM, damagePos, direction + 0.07f*m_leanMatrix.GetRight(), nil, 0.1f, 0, 0, 0, 1000);
 		}
 	}
 	}
@@ -2584,7 +2576,7 @@ CBike::AddWheelDirtAndWater(CColPoint &colpoint, uint32 belowEffectSpeed)
 	}
 	case SURFACE_SAND:
 	case SURFACE_SAND_BEACH: {
-		if(CTimer::GetTickCounter() & 2)
+		if(ParticleEmitter::eventTick() & 2)
 			return 0;
 		CVector pos = colpoint.point;
 		CVector dir;
@@ -2606,7 +2598,7 @@ CBike::AddWheelDirtAndWater(CColPoint &colpoint, uint32 belowEffectSpeed)
 			CVector sprayPos = pos;
 			sprayPos.z += 0.25f;
 			CVector dir(0.0f, 0.0f, CGeneral::GetRandomNumberInRange(0.005f, 0.04f));
-			CParticle::AddParticle(PARTICLE_WATERSPRAY, sprayPos, dir, 0,
+			ParticleEmitter().add(PARTICLE_WATERSPRAY, sprayPos, dir, 0,
 				CGeneral::GetRandomNumberInRange(0.1f, 0.5f), colour);
 			return 0;
 		}
@@ -2907,7 +2899,7 @@ CBike::PlayCarHorn()
 		return;
 
 	if(m_nCarHornDelay){
-		m_nCarHornDelay--;
+		VehicleTiming::countDown(m_nCarHornDelay);
 		return;
 	}
 

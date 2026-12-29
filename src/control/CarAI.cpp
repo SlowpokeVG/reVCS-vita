@@ -2,6 +2,8 @@
 #include "carai.h"
 #include "../skel/phase.h"
 #include "../skel/scan_ticks.h"
+#include "../vehicles/vehicle_timing.h"
+#include "fps_experiments.h"
 #include "carctrl.h"
 #include "vehicle.h"
 #include "ped.h"
@@ -126,7 +128,7 @@ void CCarAI::UpdateCarAI(CVehicle *pVehicle)
 					}
 				}
 				if(FindPlayerVehicle() && FindPlayerVehicle()->GetMoveSpeed().Magnitude() < 0.05f)
-					pVehicle->m_nTimeBlocked += Quotient(1000.0f, 60.0f) * CTimer::GetTimeStep();
+					pVehicle->m_nTimeBlocked += VehicleTiming::timerAmount();
 				else
 					pVehicle->m_nTimeBlocked = 0;
 				if(!FindPlayerVehicle() || FindPlayerVehicle()->IsUpsideDown() ||
@@ -168,7 +170,7 @@ void CCarAI::UpdateCarAI(CVehicle *pVehicle)
 				}
 			}else{
 				if(FindPlayerVehicle() && FindPlayerVehicle()->GetMoveSpeed().Magnitude() < 0.04f)
-					pVehicle->m_nTimeBlocked += Quotient(1000.0f, 60.0f) * CTimer::GetTimeStep();
+					pVehicle->m_nTimeBlocked += VehicleTiming::timerAmount();
 				else
 					pVehicle->m_nTimeBlocked = 0;
 				if(!FindPlayerVehicle() || FindPlayerVehicle()->IsUpsideDown() ||
@@ -497,7 +499,7 @@ void CCarAI::UpdateCarAI(CVehicle *pVehicle)
 		}
 	}
 	if(pVehicle->m_bSirenOrAlarm){
-		if(((pVehicle->m_randomSeed ^ CGeneral::GetRandomNumber()) & 0xFF) == 0xAD)
+		if(FrameTrials::masked(CGeneral::GetRandomNumber() ^ pVehicle->m_randomSeed, 256, 0xAD))
 			pVehicle->m_nCarHornTimer = 45;
 	}
 	float target = 1.0f;

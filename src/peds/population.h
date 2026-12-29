@@ -17,7 +17,7 @@ class CPopulation { public:
 	static void ConvertToDummyObject(CObject *);
 	static bool TestRoomForDummyObject(CObject *);
 	static bool TestSafeForRealObject(CDummyObject *);
-	static bool AddToPopulation(float, float, float, float);
+	static bool AddToPopulation(float, float, float, float, uint32 tick);
 	static CPed *AddPed(ePedType, uint32, const CVector &, int32, bool);
 	static CPed *AddDeadPedInFrontOfCar(const CVector &, CVehicle *);
 	static void RemovePed(CPed *);

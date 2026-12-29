@@ -23,6 +23,18 @@ struct Run {
 };
 Run run;
 
+// Only launched peds are sampled. Drop a stale handle or a cancelled jump,
+// and write one summary at the first grounded update after collision.
+struct Jump {
+	int handle;
+	unsigned frame, previousMs;
+	CVector start;
+	float firstY, peak, simMs;
+};
+Jump jumps[4];
+unsigned jumpCount;
+
+
 void event(TestEvent id)
 {
 	testEvent(id, CTimer::GetFrameCounter(), CTimer::GetTimeInMilliseconds());
@@ -139,6 +151,44 @@ void capturePoint(unsigned frame)
 }
 } // namespace
 
+void beginJump(CPed *ped)
+{
+	const int handle = CPools::GetPedRef(ped);
+	if(handle < 0) return;
+	unsigned i = 0;
+	while(i < jumpCount && jumps[i].handle != handle) ++i;
+	if(i == sizeof(jumps)/sizeof(*jumps)) return;
+	if(i == jumpCount) ++jumpCount;
+	jumps[i] = {handle, CTimer::GetFrameCounter(), CTimer::GetPreviousTimeInMilliseconds(),
+	            ped->GetPosition(), 0.0f, 0.0f, 0.0f};
+}
+
+void sampleJumps()
+{
+	for(unsigned i = 0; i < jumpCount; ){
+		Jump &j = jumps[i];
+		CPed *ped = CPools::GetPed(j.handle);
+		const unsigned frames = CTimer::GetFrameCounter() - j.frame + 1;
+		if(ped && frames <= 600 && !ped->bIsInWater && !ped->m_attachedTo){
+			const CVector delta = ped->GetPosition() - j.start;
+			if(frames == 1) j.firstY = ped->GetMoveSpeed().y;
+			if(delta.z > j.peak) j.peak = delta.z;
+			j.simMs += CTimer::GetTimeStepInMillisecondsF();
+			if(!ped->bIsStanding && (ped->bIsInTheAir || ped->bIsLanding)){
+				++i;
+				continue;
+			}
+			if(ped->bIsStanding)
+				printf("jump: ped=%d player=%d fix=%d frame=%u steps=%u simMs=%.1f gameMs=%u firstVy=%.4f start=%.3f,%.3f,%.3f delta=%.3f,%.3f,%.3f xy=%.3f peak=%.3f\n",
+				       j.handle, int(ped->IsPlayer()), int(CTimer::IsFrameRateFixEnabled()), j.frame, frames,
+				       j.simMs, CTimer::GetTimeInMilliseconds() - j.previousMs,
+				       j.firstY, j.start.x, j.start.y, j.start.z, delta.x, delta.y, delta.z,
+				       delta.Magnitude2D(), j.peak);
+		}
+		jumps[i] = jumps[--jumpCount];
+	}
+}
+
 void configureTest(const TestSetup &setup)
 {
 	run = {};
@@ -161,6 +211,7 @@ void skipIntro()
 
 void cancelTest()
 {
+	jumpCount = 0;
 	run.capture = false;
 	if(run.step == Step::Off || run.step == Step::Done || run.step == Step::Cancelled) return;
 	for(int handle : run.cars)

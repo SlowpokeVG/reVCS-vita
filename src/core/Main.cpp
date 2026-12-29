@@ -529,7 +529,7 @@ void DrawLoadingText()
 		}
 	}
 	if(!gbLoadingTextVisible && gLoadingTextAlpha != 0.0f){
-		gLoadingTextAlpha -= 32.0f;
+		gLoadingTextAlpha -= 32.0f * CTimer::GetTickScale();
 		if(gLoadingTextAlpha < 0.0f)
 			gLoadingTextAlpha = 0.0f;
 	}

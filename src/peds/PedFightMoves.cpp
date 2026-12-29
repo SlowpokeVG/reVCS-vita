@@ -343,7 +343,7 @@ float cPedFight::GetProgress(CPed *ped)
 			break;
 	if(!assoc){
 		if(!m_assoc)
-			return (CTimer::GetFrameCounter() % 31) / 30.0f;
+			return (CTimer::GetTickCounter() % 31) / 30.0f;
 		m_assoc = nil;
 		return 1.0f;
 	}

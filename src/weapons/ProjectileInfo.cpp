@@ -7,6 +7,7 @@
 #include "weapon.h"
 #include "explosion.h"
 #include "particle.h"
+#include "particle_rate.h"
 #include "world.h"
 #include "pools.h"
 #include "general.h"
@@ -19,6 +20,7 @@
 #define ARRAY_SIZE(array) (int32)(sizeof(array) / sizeof(array[0]))
 
 CProjectileInfo gaProjectileInfo[NUM_PROJECTILES];
+static float smokeCarry[NUM_PROJECTILES];
 CProjectile *CProjectileInfo::ms_apProjectile[NUM_PROJECTILES];
 
 void CProjectileInfo::Initialise()
@@ -289,6 +291,7 @@ int8 CProjectileInfo::CreateProjectile(eWeaponType weapon, CEntity *source, CMat
 	ms_apProjectile[i]->m_fElasticity = elasticity;
 	ms_apProjectile[i]->m_nSpecialCollisionResponseCases = SpecialCollisionResponseCase;
 	gaProjectileInfo[i].m_bInUse = true;
+	smokeCarry[i] = 0.5f;
 	gaProjectileInfo[i].unk_20 = unk;
 	gaProjectileInfo[i].m_nPlayerId = playerId;
 	ms_apProjectile[i]->SetHasBeenDamaged(false);
@@ -387,21 +390,21 @@ void CProjectileInfo::Update()
 				dir.x = 0.2f;
 				dir.y = tearGasOffset;
 				dir.z = 0.0f;
-				CParticle::AddParticle(PARTICLE_TEARGAS, projectile->GetPosition(), dir, nil, dir.z, 0, 0, 0, 0);
+				ParticleEmitter().add(PARTICLE_TEARGAS, projectile->GetPosition(), dir, nil, dir.z, 0, 0, 0, 0);
 				dir.x = -0.2f;
 				dir.y = tearGasOffset;
 				dir.z = 0.0f;
-				CParticle::AddParticle(PARTICLE_TEARGAS, projectile->GetPosition(), dir, nil, dir.z, 0, 0, 0, 0);
+				ParticleEmitter().add(PARTICLE_TEARGAS, projectile->GetPosition(), dir, nil, dir.z, 0, 0, 0, 0);
 				dir.x = tearGasOffset;
 				dir.y = tearGasOffset;
 				dir.z = 0.0f;
-				CParticle::AddParticle(PARTICLE_TEARGAS, projectile->GetPosition(), dir, nil, dir.z, 0, 0, 0, 0);
+				ParticleEmitter().add(PARTICLE_TEARGAS, projectile->GetPosition(), dir, nil, dir.z, 0, 0, 0, 0);
 				if(CTimer::GetTimeInMilliseconds() & 0x200)
 					CWorld::SetPedsChoking(projectile->GetPosition().x, projectile->GetPosition().y, projectile->GetPosition().z, 6.0f, info->m_pSource);
 			}
 
 			if(info->m_eWeaponType == WEAPONTYPE_ROCKET)
-				CParticle::AddParticlesAlongLine(PARTICLE_ROCKET_SMOKE, info->m_vecPos, projectile->GetPosition(), CVector(0.0f, 0.0f, 0.0f), 0.7f, nil, 0.0f, 0, 0, 0, 3000);
+				CParticle::AddParticlesAlongLine(PARTICLE_ROCKET_SMOKE, info->m_vecPos, projectile->GetPosition(), CVector(0.0f, 0.0f, 0.0f), 0.7f, nil, 0.0f, 0, 0, 0, 3000, smokeCarry[i]);
 
 			if(CTimer::GetTimeInMilliseconds() > info->m_nExplosionTime && info->m_nExplosionTime != 0){
 				if(info->m_eWeaponType == WEAPONTYPE_DETONATOR_GRENADE){

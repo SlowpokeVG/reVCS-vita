@@ -50,8 +50,8 @@ class CPathFind { public:
 	void DoPathSearch(uint8, CVector, int32, CVector, CPathNode **, int16 *, int16, CVehicle *, float *, float, int32, bool includeDisabled = false);	// 0x266E80; the last parameter is new, name ours
 	void RemoveBadStartNode(CVector, CPathNode **, int16 *);
 	void FindNextNodeWandering(uint8, CVector, CPathNode **, CPathNode **, uint8, uint8 *, bool skateable = false);	// the last parameter is new
-	bool GenerateCarCreationCoors(float, float, float, float, float, float, bool, CVector *, int32 *, int32 *, float *, bool ignoreDisabled, bool waterPath = false);
-	bool GeneratePedCreationCoors(const CVector &, bool, float, float, float, float, CVector *, int32 *, int32 *, float *, CMatrix *);
+	bool GenerateCarCreationCoors(float, float, float, float, float, float, bool, CVector *, int32 *, int32 *, float *, bool ignoreDisabled, bool waterPath, uint32 tick);
+	bool GeneratePedCreationCoors(const CVector &, bool, float, float, float, float, CVector *, int32 *, int32 *, float *, CMatrix *, uint32 tick);
 	void FindNodesOfLink(CCarPathLink *, uint16 *, CCarPathLinkNodes *);	// 0x26A2B0, name ours
 	void GetLinkNodes(uint16 node, uint16 num, CCarPathLinkNodes *nodes);	// inline in SeekTargetNode.cpp, name ours
 	void GetNodesOfLink(CPathNode *node, uint16 num, CCarPathLinkNodes *nodes);	// 0x472730, name ours

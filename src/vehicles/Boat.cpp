@@ -4,6 +4,7 @@
 #include "ped.h"
 #include "world.h"
 #include "timer.h"
+#include "vehicle_timing.h"
 #include "general.h"
 #include "pools.h"
 #include "camera.h"
@@ -542,7 +543,7 @@ CBoat::ProcessControlInputs(uint8 pad)
 {
 	if(!CPad::GetPad(pad)->GetBrake() || !CPad::GetPad(pad)->GetAccelerate() || CPad::GetPad(pad)->GetHandBrake()){
 		if(!CPad::GetPad(pad)->GetHandBrake()){
-			m_fBrake += (CPad::GetPad(pad)->GetBrake()/255.0f - m_fBrake)*0.1f;
+			m_fBrake += (CPad::GetPad(pad)->GetBrake()/255.0f - m_fBrake)*VehicleTiming::blend<100>();
 			m_fBrake = MinF(1.0f, MaxF(0.0f, m_fBrake));
 		}else
 			m_fBrake = 0.0f;
@@ -557,7 +558,7 @@ CBoat::ProcessControlInputs(uint8 pad)
 		m_fBrake = 0.0f;
 	}
 
-	m_fSteeringLeftRight += (-CPad::GetPad(pad)->GetSteeringLeftRight()/128.0f - m_fSteeringLeftRight)*0.2f;
+	m_fSteeringLeftRight += (-CPad::GetPad(pad)->GetSteeringLeftRight()/128.0f - m_fSteeringLeftRight)*VehicleTiming::blend<200>();
 	m_fSteeringLeftRight = MinF(1.0f, MaxF(-1.0f, m_fSteeringLeftRight));
 
 	if(m_vehType == VEHICLE_TYPE_JETSKI){
@@ -995,18 +996,18 @@ pitch = 1.0f - Clamp(pitch, 0.0f, 1.0f);
 							CVector wakeDir = jetDir;
 							wakeDir *= 0.75f;
 							// no particles for the player any more
-						}else if(IsVisible() && ((CTimer::GetFrameCounter() + m_randomSeed) & 1) &&
+						}else if(IsVisible() && ((ParticleEmitter::eventTick() + m_randomSeed) & 1) &&
 						         CVisibilityComponents::GetDistanceSquaredFromCamera((RslV3*)&propellerWorld) < SQR(70.0f*TheCamera.GenerationDistMultiplier)){
 							jetDir.z = 0.015f;
 							jetDir.x *= 3.5f;
 							jetDir.y *= 3.5f;
 							propellerWorld.z += 0.5f;
 
-							CParticle::AddParticle(PARTICLE_BOAT_SPLASH, propellerWorld, jetDir, nil, 1.25f, jetColor,
+							ParticleEmitter().add(PARTICLE_BOAT_SPLASH, propellerWorld, jetDir, nil, 1.25f, jetColor,
 								CGeneral::GetRandomNumberInRange(0.0f, 5.0f),
 								CGeneral::GetRandomNumberInRange(0.0f, 90.0f), 1, 500);
 
-							CParticle::AddParticle(PARTICLE_CAR_SPLASH, propellerWorld, 0.75f*jetDir, nil, 0.5f, splashColor,
+							ParticleEmitter().add(PARTICLE_CAR_SPLASH, propellerWorld, 0.75f*jetDir, nil, 0.5f, splashColor,
 								CGeneral::GetRandomNumberInRange(0.0f, 30.0f),
 								CGeneral::GetRandomNumberInRange(0.0f, 45.0f), 3, 500);
 						}
@@ -1030,7 +1031,7 @@ pitch = 1.0f - Clamp(pitch, 0.0f, 1.0f);
 					ApplyMoveForce(force*CTimer::GetTimeStep());
 					ApplyTurnForce(force*CTimer::GetTimeStep(), propeller);
 					brake *= -steerSin;
-					waterLevel = brake*0.75f/steerFactor*Max(0.5f, CTimer::GetTimeStep());
+					waterLevel = brake*0.75f/steerFactor*Max(CTimer::StepFloor(), CTimer::GetTimeStep());
 					ApplyTurnForce(waterLevel*GetRight(), GetUp());
 				}
 			}else
@@ -1120,7 +1121,7 @@ pitch = 1.0f - Clamp(pitch, 0.0f, 1.0f);
 	}else{
 		if(m_boat_unused3 < 5){
 			m_vecTurnSpeed = CVector(0.0f, 0.0f, 0.0f);
-			m_boat_unused3++;
+			m_boat_unused3 = Min(5u, m_boat_unused3 + CTimer::GetTickCount());
 		}else if(m_vehType == VEHICLE_TYPE_JETSKI)
 			m_fJumpForce = -1.0f;
 		bBoatInWater = false;
@@ -1833,8 +1834,8 @@ CBoat::VehicleDamage(float impulse, uint16 damagedPiece, CEntity*, CVector*, CVe
 				BlowUpCar(m_pSetOnFireEntity, false);
 		}
 
-		if(speedSq < 0.25f && (CTimer::GetFrameCounter() + m_randomSeed) & 1)
-			CParticle::AddParticle(PARTICLE_ENGINE_STEAM, smokePos, smokeDir);
+		if(speedSq < 0.25f && (ParticleEmitter::eventTick() + m_randomSeed) & 1)
+			ParticleEmitter().add(PARTICLE_ENGINE_STEAM, smokePos, smokeDir);
 		if(speedSq < 0.25f && m_fHealth <= 390.0f){
 			smokeDir *= 1.25f;
 			ParticleEmitter().add(PARTICLE_ENGINE_SMOKE, smokePos, smokeDir);

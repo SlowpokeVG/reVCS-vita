@@ -278,14 +278,17 @@ void CTimeCycle::ForceUpdate()
 		&m_fShadowSideX[m_CurrentStoredValue], &m_fShadowSideY[m_CurrentStoredValue],
 		&m_fShadowDisplacementX[m_CurrentStoredValue], &m_fShadowDisplacementY[m_CurrentStoredValue]);
 
+	// During a colour transition this routine runs every update. Outside
+	// transitions the 16-tick gate already controls the ramp.
+	const int32 cover = m_ExtraColourInter != 0.0f && m_ExtraColourInter != 1.0f ? CTimer::GetTickCount() : 1;
 	if(TheCamera.GetForward().z < -0.9f ||
 	   !CWeather::bScriptsForceRain && (CCullZones::PlayerNoRain() || CCullZones::CamNoRain() || CCutsceneMgr::GetRunning())){
-		int32 reduction = m_FogReduction + 1;
+		int32 reduction = m_FogReduction + cover;
 		if(reduction >= 64)
 			reduction = 64;
 		m_FogReduction = reduction;
 	}else{
-		int32 reduction = m_FogReduction - 1;
+		int32 reduction = m_FogReduction - cover;
 		if(reduction <= 0)
 			reduction = 0;
 		m_FogReduction = reduction;

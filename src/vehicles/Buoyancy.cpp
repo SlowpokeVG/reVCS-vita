@@ -1,6 +1,7 @@
 // cBuoyancy (0x2d53f0-0x2d6570)
 #include "types.h"
 #include "buoyancy.h"
+#include "vehicle_timing.h"
 #include "vehicle.h"
 #include "collision.h"
 #include "handling.h"
@@ -97,10 +98,8 @@ bool cBuoyancy::CalcBuoyancyForce(CPhysical *phys, CVector *point, CVector *impu
 		*point = Multiply3x3(m_matrix, m_impulsePoint);
 		impulse->x = 0.0f;
 		impulse->y = 0.0f;
-		impulse->z = m_volumeUnderWater * m_buoyancy * CTimer::GetTimeStep();
-		float momentum = phys->m_vecMoveSpeed.z * phys->m_fMass;
-		if(4.0f * impulse->z < momentum)
-			impulse->z = Max(0.0f, impulse->z - momentum);
+		impulse->z = VehicleTiming::buoyancy(m_volumeUnderWater * m_buoyancy * CTimer::GetTimeStep(),
+		                                      phys->m_vecMoveSpeed.z * phys->m_fMass);
 		return true;
 	}
 	return false;

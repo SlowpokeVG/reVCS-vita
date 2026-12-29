@@ -49,8 +49,8 @@ void CCutsceneObject::ProcessControl()
 		}else
 			GetMatrix() = CMatrix(RslNodeGetLTM(m_pAttachNode), false);
 	}else{
-		if(CTimer::GetTimeStep() < 0.5f)
-			SetMoveSpeed(2.0f * GetMoveSpeed());
+		if(CTimer::GetTimeStep() < CTimer::StepFloor())
+			SetMoveSpeed((1.0f / CTimer::StepFloor()) * GetMoveSpeed());
 		else
 			SetMoveSpeed(1.0f / CTimer::GetTimeStep() * GetMoveSpeed());
 		CVector pos;

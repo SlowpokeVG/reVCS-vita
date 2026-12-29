@@ -317,11 +317,10 @@ CCivilianPed::UseNearbyAttractors()
 		return;
 	if (HasAttractor())
 		return;
-	if (gFrequencyOfAttractorAttempt != m_nAttractorCycleState) {
-		m_nAttractorCycleState++;
+	m_nAttractorCycleState += (int32)CTimer::GetTickCount();
+	if (m_nAttractorCycleState <= gFrequencyOfAttractorAttempt)
 		return;
-	}
-	m_nAttractorCycleState = 0;
+	m_nAttractorCycleState -= gFrequencyOfAttractorAttempt + 1;
 	if (bHasAlreadyUsedAttractor)
 		return;
 	if (!IsPedInControl())

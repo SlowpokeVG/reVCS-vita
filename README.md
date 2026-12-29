@@ -11,6 +11,7 @@ FPS is enabled by default.
 - [Vita setup and trace build instructions](vita/README.md)
 - [VPK releases](https://github.com/SlowpokeVG/reVCS-vita/releases)
 - [Vita VPK workflow](https://github.com/SlowpokeVG/reVCS-vita/actions/workflows/vita.yml)
+- [0.13 frame timing, jumps and PSP reference measurements](vita/FPS_FIXES.md)
 - [0.10 development build, PSP optimization coverage and A/B checks](vita/OPTIMIZATION.md)
 - [Renderer investigation and test evidence](vita/RENDERER_DEBUG.md)
 

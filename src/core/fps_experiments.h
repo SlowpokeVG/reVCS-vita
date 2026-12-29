@@ -7,10 +7,9 @@ namespace FrameTrials {
 inline float rollScale()
 {
 #ifdef REVCS_TRACE
-	if(revcs::trace::enabled(revcs::trace::RandomRate) && CTimer::IsFrameRateFixEnabled() && !CTimer::GetIsPaused())
-		return CTimer::GetTickScale();
+	if(!revcs::trace::enabled(revcs::trace::RandomRate)) return 1.0f;
 #endif
-	return 1.0f;
+	return CTimer::IsFrameRateFixEnabled() && !CTimer::GetIsPaused() ? CTimer::GetTickScale() : 1.0f;
 }
 
 inline float chance(float p)
@@ -74,11 +73,14 @@ struct CrimeRoll {
 template <class Vector> inline void pedPush(Vector &force)
 {
 #ifdef REVCS_TRACE
-	if(revcs::trace::enabled(revcs::trace::PedPush) && CTimer::IsFrameRateFixEnabled() &&
+	if(!revcs::trace::enabled(revcs::trace::PedPush)) return;
+#endif
+	if(CTimer::IsFrameRateFixEnabled() &&
 	   !CTimer::GetIsPaused() && CTimer::GetTickScale() < 1.0f){
 		force *= CTimer::GetTickScale();
+#ifdef REVCS_TRACE
 		revcs::trace::hit(revcs::trace::PedPush);
-	}
 #endif
+	}
 }
 }

@@ -356,8 +356,7 @@ CParticleObject::UpdateAll(void)
 	}
 
 	{
-		int32 frame = CTimer::GetFrameCounter() & 31;
-		int32 counter = 0;
+		uint32 counter = 0;
 	
 		pobj = pFarListHead;
 		if ( pobj != nil )
@@ -366,11 +365,8 @@ CParticleObject::UpdateAll(void)
 			{
 				nextpobj = pobj->m_pNext;
 				
-				if ( counter == frame )
-				{
+				if ( CTimer::TickMatches(31, 0u - counter) )
 					pobj->UpdateFar();
-					frame += 32;
-				}
 				
 				counter++;
 				

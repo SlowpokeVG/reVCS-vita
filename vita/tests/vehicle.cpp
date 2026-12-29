@@ -1,5 +1,6 @@
 // Exercise the actual drivetrain and suspension coefficients outside the game.
 #include "timer.h"
+#include "vehicle_timing.h"
 #include "handling.h"
 #include "physical.h"
 #include "sprite_skip.h"
@@ -7,6 +8,7 @@
 extern "C" int puts(const char *);
 
 float CTimer::ms_fTimeStep, CTimer::ms_fTickScale, CTimer::ms_fPreviousTickScale;
+uint32 CTimer::ms_nTickCount;
 
 static void closeTo(float actual, float expected)
 {
@@ -18,6 +20,62 @@ static void step(float ticks, float previous = 1.0f)
 	CTimer::ms_fTickScale = ticks;
 	CTimer::ms_fPreviousTickScale = previous;
 	CTimer::ms_fTimeStep = ticks * 1.668327f;
+}
+
+static void vehicleSteps()
+{
+	using namespace VehicleTiming;
+	step(1.0f);
+	// A reference tick must reproduce the original constants exactly.
+	assert(blend<750>() == 0.75f && blend<100>() == 0.1f && blend<200>() == 0.2f);
+	assert(doorVelocity(0.0f, 0.2f, false) == 0.2f * 0.945f);
+	const float intervals[] = {0.5f, 1.0f, 1.25f, 1.5f, 2.0f};
+	for(unsigned i=0; i<sizeof(intervals)/sizeof(*intervals); ++i){
+		const float k = intervals[i];
+		step(k);
+		closeTo(1.0f - blend<750>(), Pow(0.25f, k));
+		closeTo(1.0f - blend<100>(), Pow(0.9f, k));
+		closeTo(1.0f - blend<200>(), Pow(0.8f, k));
+		// A slow rise should retain the water impulse even on short
+		// frames. A fast one must still be cut on the longest frame.
+		closeTo(buoyancy(2.0f * k, 7.9f), 2.0f * k);
+		assert(buoyancy(2.0f * k, 8.1f) == 0.0f);
+		closeTo(doorVelocity(0.0f, 0.25f*k, false), Min(0.3f, 0.2f*k*Pow(0.945f,k)));
+		closeTo(doorVelocity(0.1f, 0.0015f*k, true), 0.1f*Pow(0.98f,k));
+		assert(dustCount(true) == 9);
+		assert(dustCount(false) == (int32)MaxF(16.0f - 4.0f*CTimer::GetTimeStep(), 2.0f));
+		float v = 0, angle = 0;
+		carWheel(v, angle, 1);
+		closeTo(v, -0.1f*k);
+		closeTo(angle, v*CTimer::GetTimeStep());
+		carWheel(v, angle, -1);
+		closeTo(v, -0.05f*k);
+		carWheel(v, angle, 0);
+		closeTo(v, -0.05f*k*Pow(0.95f,k));
+	}
+	// Ground contact wrote 0.4 radians over two ticks. Switching to
+	// half a tick in the air must not turn that delta into a new speed.
+	float delta = 0.4f, angle = 0;
+	step(0.5f, 2.0f);
+	bikeWheel(delta, angle, 1, false);
+	closeTo(delta, 0.05f);
+	step(1.5f, 0.5f);
+	bikeWheel(delta, angle, -1, false);
+	closeTo(delta, 0.375f);
+	closeTo(angle, 0.425f);
+	step(2.0f, 1.5f);
+	bikeWheel(delta, angle, 0, true);
+	closeTo(delta, 0.5f*0.95f*0.95f);
+
+	uint8 horn = 1;
+	uint16 lift = 20;
+	int8 collision = 1;
+	CTimer::ms_nTickCount = 0;
+	assert(!countDown(horn) && horn == 1);
+	CTimer::ms_nTickCount = 2;
+	assert(countDown(horn) && !horn && countDown(collision) && !collision);
+	for(int i=0; i<9; ++i) assert(!countDown(lift));
+	assert(countDown(lift) && !lift);
 }
 
 static void suspension()
@@ -134,8 +192,9 @@ static void quads()
 
 int main()
 {
+	vehicleSteps();
 	suspension();
 	transmission();
 	quads();
-	puts("Vehicle timing: reference, variable steps, gear changes and suspension passed. Sprite write guards passed.");
+	puts("Vehicle timing: wheel spin, boat input, buoyancy, doors, dust, counters, gear changes and suspension passed. Sprite write guards passed.");
 }

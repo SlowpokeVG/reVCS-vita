@@ -6,15 +6,21 @@
 class ScanTicks {
 	unsigned last, count;
 public:
-	ScanTicks() : last(CTimer::GetFrameCounter()), count(1) {
+	static bool active() {
 #ifdef REVCS_TRACE
-		if(revcs::trace::enabled(revcs::trace::AiTicks) && CTimer::IsFrameRateFixEnabled()){
+		if(!revcs::trace::enabled(revcs::trace::AiTicks)) return false;
+#endif
+		return CTimer::IsFrameRateFixEnabled();
+	}
+	ScanTicks() : last(CTimer::GetFrameCounter()), count(1) {
+		if(active()){
 			last = CTimer::GetTickCounter();
 			count = CTimer::GetTickCount();
+#ifdef REVCS_TRACE
 			if(count != 1 || last != CTimer::GetFrameCounter())
 				revcs::trace::hit(revcs::trace::AiTicks);
-		}
 #endif
+		}
 	}
 	bool any() const { return count != 0; }
 	unsigned current() const { return last - count + 1; }

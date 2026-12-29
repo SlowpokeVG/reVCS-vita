@@ -7,6 +7,10 @@ version=$(cat vita/VERSION)
 elf="$root/build-vita/reVCS-$version.elf"
 python3 vita/tests/check.py "$root"
 python3 vita/tests/timing.py
+python3 vita/tests/fps_world.py
+python3 vita/tests/fps_input.py "$elf"
+python3 vita/tests/jump_arm.py "$elf"
+python3 vita/tests/flight_arm.py "$elf"
 python3 vita/tests/vehicle.py
 python3 vita/tests/float_abi_arm.py
 python3 vita/tests/startup_arm.py "$elf"

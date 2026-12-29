@@ -200,13 +200,15 @@ CRubbish::Update()
 	}
 
 	// sheets that are too far away
-	int16 part = CTimer::m_FrameCounter & (NUM_RUBBISH_SHEETS / 2 - 1);
-	for(int16 i = part * 2; i < (part + 1) * 2; i++){
-		if(aSheets[i].m_state == 1 &&
-		   SQR(aSheets[i].m_basePos.x - TheCamera.GetPosition().x) + SQR(aSheets[i].m_basePos.y - TheCamera.GetPosition().y) > SQR(RUBBISH_MAX_DIST + 1.0f)){
-			aSheets[i].m_state = 0;
-			aSheets[i].RemoveFromList();
-			aSheets[i].AddToList(&StartEmptyList);
+	for(uint32 left = CTimer::GetTickCount(); left; --left){
+		int16 part = (CTimer::GetTickCounter() + 1 - left) & (NUM_RUBBISH_SHEETS / 2 - 1);
+		for(int16 i = part * 2; i < (part + 1) * 2; i++){
+			if(aSheets[i].m_state == 1 &&
+			   SQR(aSheets[i].m_basePos.x - TheCamera.GetPosition().x) + SQR(aSheets[i].m_basePos.y - TheCamera.GetPosition().y) > SQR(RUBBISH_MAX_DIST + 1.0f)){
+				aSheets[i].m_state = 0;
+				aSheets[i].RemoveFromList();
+				aSheets[i].AddToList(&StartEmptyList);
+			}
 		}
 	}
 }

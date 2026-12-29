@@ -8,6 +8,8 @@
 #include "playerinfo.h"
 #include "world.h"
 #include "timer.h"
+#include "vehicle_timing.h"
+#include "particle_rate.h"
 #include "general.h"
 #include "camera.h"
 #include "clock.h"
@@ -233,7 +235,7 @@ CHeli::ProcessControl()
 	// Drop Swat from helicopter
 	for(int32 i = 0; i < 4; i++)
 		if(m_aSwatState[i] != 0){
-			m_aSwatState[i]--;
+			VehicleTiming::countDown(m_aSwatState[i]);
 			CRopes::RegisterRope((uint32)this + i, ROPE_SWAT, GetMatrix() * FindSwatPositionRelativeToHeli(i), nil, false);
 			if(m_aSwatState[i] == 0){
 				CVector speed = Multiply3x3(GetMatrix(), FindSwatPositionRelativeToHeli(i)*0.05f);
@@ -333,9 +335,9 @@ CHeli::unk_vtDC()
 		// Speed up rotor
 		if(!onWater && !bIsDrowning && pDriver && !playerBusted && m_aWheelSpeed[1] < 0.22f && (!bIsInWater || HasFloats())){
 			if(GetModelIndex() == MI_RCRAIDER || GetModelIndex() == MI_RCGOBLIN)
-				m_aWheelSpeed[1] += 0.003f;
+				m_aWheelSpeed[1] += 0.003f * CTimer::GetTickScale();
 			else
-				m_aWheelSpeed[1] += 0.001f;
+				m_aWheelSpeed[1] += 0.001f * CTimer::GetTickScale();
 		}
 
 		// Fly
@@ -506,13 +508,13 @@ CHeli::PreRender()
 			else if(bUnkE8_57 && unk_220 & 0x20000)
 				m_aWheelPosition[i] = height;
 			else
-				m_aWheelPosition[i] += (height - m_aWheelPosition[i])*0.75f;
+				m_aWheelPosition[i] += (height - m_aWheelPosition[i])*VehicleTiming::blend<750>();
 		}
 
 	if(GetModelIndex() != MI_RCRAIDER && GetModelIndex() != MI_RCGOBLIN && m_aWheelSpeed[1] > 0.05f){
 		float radius = 10.0f;
 		radius += (GetPosition().z - FindPlayerCoors().z - 1.0f - 10.0f) * 0.3f;
-		HeliDustGenerate(this, radius, FindPlayerCoors().z, MaxF(16.0f - 4.0f*CTimer::GetTimeStep(), 2.0f));
+		HeliDustGenerate(this, radius, FindPlayerCoors().z, VehicleTiming::dustCount(ParticleEmitter::active()));
 	}
 
 	if(GetModelIndex() == MI_SPARROW || GetModelIndex() == MI_SEASPAR || GetModelIndex() == MI_HELI_964 ||

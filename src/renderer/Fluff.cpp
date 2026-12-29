@@ -173,17 +173,19 @@ void CMovingThings::Update()
 	CEscalators::Update();
 
 	int16 i;
-	int32 block = (uint16)CTimer::GetFrameCounter() % 8;	// frames to process all of them
-	for(i = (block * NUMMOVINGTHINGS) / 8; i < ((block + 1) * NUMMOVINGTHINGS) / 8; i++)
-		if(aMovingThings[i].m_farAway == 1)
-			aMovingThings[i].Update();
+	for(uint32 remaining = CTimer::GetTickCount(); remaining; --remaining){
+		const int32 block = (CTimer::GetTickCounter() + 1 - remaining) & 7;
+		for(i = (block * NUMMOVINGTHINGS) / 8; i < ((block + 1) * NUMMOVINGTHINGS) / 8; i++)
+			if(aMovingThings[i].m_farAway == 1)
+				aMovingThings[i].Update();
+	}
 	for(i = 0; i < Num; i++)
 		if(aMovingThings[i].m_farAway == 0)
 			aMovingThings[i].Update();
 
-	for(int32 j = 0; j < 1; j++)
-		if(aScrollBars[j].IsVisible() || (j + CTimer::GetFrameCounter()) % 8 == 0)
-			aScrollBars[j].Update();
+	for(uint32 left = CTimer::GetTickCount(); left; --left)
+		if(aScrollBars[0].IsVisible() || ((CTimer::GetTickCounter() + 1 - left) & 7) == 0)
+			aScrollBars[0].Update();
 }
 
 void CMovingThings::Render()
@@ -890,7 +892,7 @@ void CEscalator::Update()
 				m_pSteps[i]->px = newPosition.x;
 				m_pSteps[i]->py = newPosition.y;
 				m_pSteps[i]->pz = newPosition.z;
-				speed = (newPosition - oldPosition) * (1.0f / Max(1.0f, CTimer::GetTimeStep()));
+				speed = (newPosition - oldPosition) * (1.0f / Max(CTimer::StepFloor(1.0f), CTimer::GetTimeStep()));
 				m_pSteps[i]->SetMoveSpeed(speed);
 				m_pSteps[i]->GetMatrix().UpdateRW();
 				m_pSteps[i]->UpdateRslNode();

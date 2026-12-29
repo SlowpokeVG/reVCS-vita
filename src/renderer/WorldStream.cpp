@@ -1095,10 +1095,10 @@ void cWorldStream::Render(int32 pass)
 	while(!volatileRam->IsLocked())
 		volatileRam->Lock(false);
 	if(pass == 0){
-		m_scroll1 += 0.05f;
+		m_scroll1 += 0.05f * CTimer::GetTickScale();
 		if(m_scroll1 >= 1.0f)
 			m_scroll1 -= 1.0f;
-		m_scroll2 += 0.05f;
+		m_scroll2 += 0.05f * CTimer::GetTickScale();
 		if(m_scroll2 >= 1.0f)
 			m_scroll2 -= 1.0f;
 	}

@@ -115,7 +115,7 @@ CDarkel::DrawMessages()
 		if(TimeLimit >= 0){
 			uint32 timeLeft = TimeLimit;
 			timeLeft -= CTimer::GetTimeInMilliseconds() - TimeOfFrenzyStart;
-			if(timeLeft > 4000 || CTimer::GetFrameCounter() & 1)
+			if(timeLeft > 4000 || CTimer::GetEventTick() & 1)
 				DrawTimer(timeLeft, CRGBA(237, 130, 180, 255));
 		}
 		if(KillsNeeded != -1){

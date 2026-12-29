@@ -1,4 +1,5 @@
 #include "door.h"
+#include "vehicle_timing.h"
 #include "vehicle.h"
 
 void CDoor::Process(CVehicle *vehicle)
@@ -28,22 +29,8 @@ void CDoor::Process(CVehicle *vehicle)
 			fSpeedDiff = -speedDiff.z - speedDiff.y;
 		break;
 	}
-	if(fSpeedDiff > 0.2f)
-		fSpeedDiff = 0.2f;
-	else if(fSpeedDiff < -0.2f)
-		fSpeedDiff = -0.2f;
-	if(Abs(fSpeedDiff) > 0.002f)
-		m_fAngVel += fSpeedDiff;
-	if(vehicle->m_vehType == VEHICLE_TYPE_BOAT)
-		m_fAngVel *= 0.98f;
-	else
-		m_fAngVel *= 0.945f;
-	if(m_fAngVel > 0.3f)
-		m_fAngVel = 0.3f;
-	else if(m_fAngVel < -0.3f)
-		m_fAngVel = -0.3f;
-
-	m_fAngle += m_fAngVel;
+	m_fAngVel = VehicleTiming::doorVelocity(m_fAngVel, fSpeedDiff, vehicle->m_vehType == VEHICLE_TYPE_BOAT);
+	m_fAngle += m_fAngVel * CTimer::GetTickScale();
 	m_nDoorState = DOORST_SWINGING;
 	if(m_fAngle > m_fMaxAngle){
 		m_fAngle = m_fMaxAngle;
