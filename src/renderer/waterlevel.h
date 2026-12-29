@@ -41,6 +41,7 @@ class WaterBlock { public:	// 0x90 bytes
 	void SetBoundingBox(CVector &min, CVector &max);
 	void Begin();
 	void RegisterInstance(CMatrix &matrix);
+	void RegisterVisibleInstance(CMatrix &matrix, int32 visible);
 	void End();
 	void FlipBuffers();
 	void SetColour(uint32 colour);		// name ours, 0xAABBGGRR
@@ -128,12 +129,16 @@ class CWaterLevel { public:
 	static int32 mRecentlyRenderedWavySector;
 	static uint8 WavesCalculatedThisFrame;
 
+#ifdef REVCS_TRACE
+	static void PrepareFarVisibility();
+#endif
 	static void CreateWavyElement();
 	static bool GetWaterLevel(float fX, float fY, float fZ, float *pfOutLevel, bool bDontCheckZ);
 	static bool GetWaterLevelNoWaves(float fX, float fY, float fZ, float *pfOutLevel);
 	static CVector GetWaterNormal(float fX, float fY);
 	static int32 NearWater();
 	static void RenderWater();
+	static void RenderFarWater(float x, float y, float rangeSquared, const RslRGBA &colour);
 	static void UpdateTextureOffsets();	// 0x26F358; this and the next four: names ours
 	static void RenderDistantLife();	// 0x26FEF8
 	static bool IsNearMapEdge(const CVector &pos, int32 border);	// 0x26FF40, in sectors of 80 m

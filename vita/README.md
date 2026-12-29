@@ -1,4 +1,4 @@
-# reVCS on the PS Vita (0.15-trace)
+# reVCS on the PS Vita (0.16-trace)
 
 Vita port of [Polarrrris/reVCS](https://github.com/Polarrrris/reVCS), based on the
 American PS2 release SLUS-21590. The Vita changes are applied directly to this
@@ -19,7 +19,7 @@ Original author credits and licensing notices remain in the [root README](../REA
 | `VERSION`, `APP_VERSION` | Release version and Vita package upgrade version |
 | `trace_report.py` | Offline analysis and comparisons of trace runs |
 
-## Diagnostic build 0.15-trace
+## Diagnostic build 0.16-trace
 
 The Caches page in the current source defaults to Skip Replay Setup, Matrix
 Cache and Wave Noise Cache. Script Arguments, Lazy Bones and Animation Cache
@@ -29,6 +29,11 @@ dimensions on Vita. Saved menu choices take precedence over the defaults.
 Graphics → Merge City Draws enables the direct renderer's experiment for
 opaque static buildings and roads. It defaults to off. The console and
 display stay awake during idle gameplay and in the trace launcher.
+
+Caches offers independent switches for far water and static city visibility
+on core 1. Threads → Render on Core 2 gives vitaGL an ordered command queue.
+These three experiments default to off. The trace records how often the game
+uses the visibility results and how long it waits for the render queue.
 
 [0.13 FPS fixes](FPS_FIXES.md) documents jump measurements against PSP
 Recomp, the scaled game clock and a console comparison procedure.

@@ -11,6 +11,7 @@ struct Options {
 	bool audioFlex = false, traceFlex = false, syncDisc = false, audioOne = false;
 	bool scriptArgs = true, cityMerge = false, skipReplaySetup = true;
 	bool waveNoiseCache = true, uniformMatrixCache = true;
+	bool parallelWater = false, parallelCity = false, renderWorker = false;
 	TestSetup test;
 };
 

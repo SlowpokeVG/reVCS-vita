@@ -6,6 +6,14 @@
 class CPed;
 class CGarage;
 struct CRunningVector;
+#ifdef REVCS_TRACE
+struct CCameraSphereView {
+	CMatrix matrix;
+	CVector normals[4];
+	float nearClip, farClip;
+	bool IsVisible(const CVector &center, float radius) const;
+};
+#endif
 enum EFrontResolve { EFrontResolve_0, EFrontResolve_1, EFrontResolve_2 };	// numbers only
 
 enum
@@ -529,6 +537,10 @@ public:
 	void UpdateViewMatrix();
 	float CalculateGroundHeight(eGroundHeightType type);	// 381818, name as in San Andreas
 	float GetHeightOverGround();	// 381ab0, name ours
+#ifdef REVCS_TRACE
+	void CaptureSphereView(CCameraSphereView &view) const;
+	bool MatchesSphereView(const CCameraSphereView &view) const;
+#endif
 	bool IsSphereVisible(const CVector &center, float radius, const CMatrix *mat);	// 3816f8
 	bool IsSphereVisible(const CVector &center, float radius) { return IsSphereVisible(center, radius, &m_cameraMatrix); }	// inline again in VCS
 };

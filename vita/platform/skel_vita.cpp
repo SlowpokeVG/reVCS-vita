@@ -26,6 +26,7 @@
 #include "paths.h"
 #include "trace_menu.h"
 #include "trace_vita.h"
+#include "render_threads.h"
 #include "hud_input.h"
 #ifndef REVCS_VITA_VERSION
 #define REVCS_VITA_VERSION "?"
@@ -88,9 +89,11 @@ main(int argc, char **argv)
 	revcs::trace::Options options;
 	revcs::trace::launchMenu(options);
 	revcs::trace::start(options);
+	revcs::render::start();
 	SetFloatMode(FLOATS_PS2);
 	char *none[] = { (char*)"reVCS", nullptr };
 	const int status = GameMain(1, none);
+	revcs::render::stop();
 	revcs::trace::stop();
 	return status;
 }
@@ -159,7 +162,17 @@ WindowPicture()
 	if(++pictures % 300 == 0) fflush(stdout);
 }
 
-void WindowExit() { revcs::trace::stop(); if(gOpen){ gOpen = false; sNormalFloats normal; gfx::Shutdown(); fflush(stderr); } }
+void WindowExit()
+{
+	revcs::render::stop();
+	revcs::trace::stop();
+	if(gOpen){
+		gOpen = false;
+		sNormalFloats normal;
+		gfx::Shutdown();
+		fflush(stderr);
+	}
+}
 bool WindowPad(int port, sPadState *state) { if(!gOpen || port != 0) return false; *state = gPad; return true; }
 unsigned short WindowControllers() { return gOpen ? gPad.buttons : 0; }
 void WindowShake(int, bool, unsigned char) {}

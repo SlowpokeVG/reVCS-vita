@@ -1,6 +1,10 @@
 // cWorldStream: reads the sectors of the level resource around the camera and draws them
 #include "lights.h"
 #include "../skel/phase.h"
+#ifdef REVCS_TRACE
+#include "render_jobs.h"
+#include "window.h"
+#endif
 #include "worldstream.h"
 #include "texturematrix.h"
 #include "world.h"
@@ -1041,20 +1045,104 @@ void cWorldStream::AddSorted(sInstance *instance, int32 pass, int32 alpha, bool 
 	}
 }
 
-inline void cWorldStream::RenderIfVisible(sInstance *instance)
+namespace {
+enum StaticVisibility { CheckVisibility, Outside, Visible };
+
+static bool SphereVisible(const uint16 *bound)
 {
-	if(gDisplayList.GetFree() <= 0x12BFF)
-		return;
-	RslV4 bound;
-	bound.x = HalfToFloat(instance->bound[0]);
-	bound.y = HalfToFloat(instance->bound[1]);
-	bound.z = HalfToFloat(instance->bound[2]);
-	bound.w = HalfToFloat(instance->bound[3]);
-	if(TheCamera.IsSphereVisible(CVector(bound.x, bound.y, bound.z), bound.w)){
-		if(instance == gSkipInstance)
-			return;
-		RenderInstance(instance);
+	const CVector center(HalfToFloat(bound[0]), HalfToFloat(bound[1]), HalfToFloat(bound[2]));
+	return TheCamera.IsSphereVisible(center, HalfToFloat(bound[3]));
+}
+
+#ifdef REVCS_TRACE
+struct CitySphere {
+	uint16 bound[4];
+	uint8 visibility;
+};
+
+enum { MaxCitySpheres = 8192 };
+struct CityVisibility {
+	CitySphere spheres[MaxCitySpheres];
+	CCameraSphereView view;
+	const sInstance *first, *end; // compared on the game thread, never read by the worker
+	unsigned count, fp;
+} cityVisibility;
+bool cityRequested;
+
+bool StaticSphere(const sInstance &instance)
+{
+	return !instance.matrix && instance.GetId() >= WORLDSTREAM_NUM_ANIMATED;
+}
+
+void TestCitySpheres()
+{
+	for(unsigned i = 0; i < cityVisibility.count; ++i){
+		CitySphere &s = cityVisibility.spheres[i];
+		if(s.visibility == CheckVisibility) continue;
+		const CVector center(HalfToFloat(s.bound[0]), HalfToFloat(s.bound[1]), HalfToFloat(s.bound[2]));
+		s.visibility = cityVisibility.view.IsVisible(center, HalfToFloat(s.bound[3])) ? Visible : Outside;
 	}
+}
+
+const CitySphere *ReadCityVisibility(const sInstance *first, const sInstance *end)
+{
+	using namespace revcs::render;
+	if(!revcs::trace::enabled(revcs::trace::ParallelCity)) return nil;
+	if(cityRequested && ready(CityJob) && cityVisibility.first == first && cityVisibility.end == end &&
+	   cityVisibility.fp == (FloatMode() & 0x07ff0000) && TheCamera.MatchesSphereView(cityVisibility.view)){
+		revcs::trace::hit(revcs::trace::ParallelCity);
+		return cityVisibility.spheres;
+	}
+	late(CityJob);
+	return nil;
+}
+
+uint8 PreparedVisibility(const sInstance &instance, const CitySphere &sphere)
+{
+	if(sphere.visibility == CheckVisibility || !StaticSphere(instance) ||
+	   memcmp(instance.bound, sphere.bound, sizeof(instance.bound)) != 0)
+		return CheckVisibility;
+	return sphere.visibility;
+}
+#endif
+}
+
+#ifdef REVCS_TRACE
+void cWorldStream::PrepareCityVisibility()
+{
+	using namespace revcs::render;
+	cityRequested = false;
+	if(!revcs::trace::enabled(revcs::trace::ParallelCity) || !reusable(CityJob) ||
+	   !m_current || m_current->x <= 0 || !m_current->sectors[0] ||
+	   (mFade > 0 && m_next->x > 0)) return;
+	const sSector &sector = *m_current->sectors[0];
+	const sInstance *first = sector.passes[0], *end = sector.passes[6];
+	if(!first || !end || end <= first || end - first > MaxCitySpheres) return;
+
+	TheCamera.CaptureSphereView(cityVisibility.view);
+	cityVisibility.first = first;
+	cityVisibility.end = end;
+	cityVisibility.count = end - first;
+	cityVisibility.fp = FloatMode() & 0x07ff0000;
+	for(unsigned i = 0; i < cityVisibility.count; ++i){
+		const sInstance &instance = first[i];
+		CitySphere &sphere = cityVisibility.spheres[i];
+		sphere.visibility = CheckVisibility;
+		if(instance.hidden || !StaticSphere(instance)) continue;
+		memcpy(sphere.bound, instance.bound, sizeof(sphere.bound));
+		sphere.visibility = Visible; // mark an input for the worker
+	}
+	prepare(CityJob, TestCitySpheres);
+	cityRequested = true;
+}
+#endif
+
+inline void cWorldStream::RenderIfVisible(sInstance *instance, uint8 visibility)
+{
+	if(gDisplayList.GetFree() <= 0x12BFF || visibility == Outside)
+		return;
+	if((visibility == Visible || SphereVisible(instance->bound)) && instance != gSkipInstance)
+		RenderInstance(instance);
 }
 
 inline void cWorldStream::AddSorted(sDynamicItem *item)
@@ -1297,20 +1385,27 @@ void cWorldStream::Render(int32 pass)
 		ResetPassState();
 	}else{
 		Validate();
-		sInstance *inst = m_current->sectors[0]->passes[firstPass];
+		const sSector &sector = *m_current->sectors[0];
+		sInstance *inst = sector.passes[firstPass];
+#ifdef REVCS_TRACE
+		const CitySphere *visibility = firstPass < 6 ? ReadCityVisibility(sector.passes[0], sector.passes[6]) : nil;
+#endif
 		for(int32 i = firstPass; i < lastPass; i++){
 			if(i < 6)
 				SetupPass(i);
-			sInstance *end = m_current->sectors[0]->passes[i + 1];
+			sInstance *end = sector.passes[i + 1];
 			if(i < 6){
-#if defined(REVCS_TRACE) && defined(LCS_LIBRW)
-				if(i < 5 && DirectCityPassEnabled()){
+#ifdef REVCS_TRACE
+				const bool merge = i < 5 && DirectCityPassEnabled();
+				if(visibility || merge){
 					for(; inst != end; inst++){
 						if(inst->hidden) continue;
-						SetDirectCityModel(!inst->matrix && inst->GetId() >= WORLDSTREAM_NUM_ANIMATED);
-						RenderIfVisible(inst);
+						if(merge) SetDirectCityModel(StaticSphere(*inst));
+						const uint8 result = visibility ?
+						    PreparedVisibility(*inst, visibility[inst - sector.passes[0]]) : CheckVisibility;
+						RenderIfVisible(inst, result);
 					}
-					SetDirectCityModel(false);
+					if(merge) SetDirectCityModel(false);
 				}else
 #endif
 				for(; inst != end; inst++)

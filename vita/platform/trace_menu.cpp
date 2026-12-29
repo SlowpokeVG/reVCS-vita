@@ -52,12 +52,15 @@ constexpr Row caches[] = {
 	{&Options::skipReplaySetup, "skipReplaySetup", nullptr, "SKIP REPLAY SETUP", "SKIP UNUSED REPLAY PREPARATION ON DIRECT CITY DRAWS"},
 	{&Options::uniformMatrixCache, "uniformMatrixCache", nullptr, "MATRIX CACHE", "REUSE UNCHANGED CAMERA AND MODEL TRANSFORMS"},
 	{&Options::waveNoiseCache, "waveNoiseCache", nullptr, "WAVE NOISE CACHE", "REUSE WAVE NOISE SAMPLES UNTIL THEIR FIELD UPDATES"},
+	{&Options::parallelWater, "parallelWater", nullptr, "FAR WATER ON CORE 1", "PREPARE FAR WATER VISIBILITY WHILE DRAWING NEAR WATER"},
+	{&Options::parallelCity, "parallelCity", nullptr, "CITY CULL ON CORE 1", "TEST STATIC CITY SPHERES BEFORE DRAWING THE CITY"},
 };
 constexpr Row threads[] = {
 	{&Options::audioFlex, "audioFlex", nullptr, "FLEXIBLE AUDIO", "ALLOW AUDIO ON CORE 1 OR 2. CANCELS THE CORE 1 LOCK"},
 	{&Options::traceFlex, "traceFlex", nullptr, "TRACE ON CORES 1 + 2", "ALLOW THE TRACE WORKER ON EITHER CORE INSTEAD OF 1"},
 	{&Options::syncDisc, "syncDisc", nullptr, "SYNCHRONOUS DISC", "READ ON THE GAME THREAD. MAY STALL DURING STREAMING"},
 	{&Options::audioOne, "audioOne", nullptr, "LOCK AUDIO TO CORE 1", "MOVE AUDIO FROM CORE 2 TO 1. DISABLES FLEXIBLE AUDIO"},
+	{&Options::renderWorker, "renderWorker", nullptr, "RENDER ON CORE 2", "SEND ORDERED GRAPHICS COMMANDS TO A SEPARATE THREAD"},
 };
 
 struct Section {

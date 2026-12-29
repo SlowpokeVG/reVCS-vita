@@ -73,7 +73,7 @@ static int sceCtrlPeekBufferPositive(int, SceCtrlData *pad, int)
 	return 1;
 }
 
-#define REVCS_VITA_VERSION "0.15-trace"
+#define REVCS_VITA_VERSION "0.16-trace"
 #include "../platform/trace_menu.cpp"
 
 int main()
@@ -94,8 +94,8 @@ int main()
 	const char *expected = "direct:1 timing:1 city:1 overlay:1 scriptArgs:1 sample:1 lazyBones:1 animCache:1 "
 		"randomRate:1 particleRate:1 pedPush:1 aiTicks:1 softAlpha:0 trimSprites:0 scale75:0 "
 		"drawTimers:0 cityMerge:0 skipReplaySetup:1 uniformMatrixCache:1 waveNoiseCache:1 "
-		"audioFlex:0 traceFlex:0 syncDisc:0 audioOne:0";
-	char text[384], shortText[8];
+		"parallelWater:0 parallelCity:0 audioFlex:0 traceFlex:0 syncDisc:0 audioOne:0 renderWorker:0";
+	char text[512], shortText[8];
 	const int size = describeOptions(text, sizeof(text), defaults);
 	assert(size == (int)strlen(expected) && !strcmp(text, expected));
 	assert(describeOptions(nullptr, 0, defaults) == size);
@@ -142,7 +142,7 @@ int main()
 	assert(!current.aiTicks && !current.randomRate && !current.particleRate && !current.pedPush);
 
 	// Switching audio affinity in either direction clears the other choice.
-	input = {0, L, 0, L, X, up, X, SCE_CTRL_START};
+	input = {0, L, 0, L, X, up, 0, up, X, SCE_CTRL_START};
 	launchMenu(current);
 	assert(!current.audioFlex && current.audioOne && current.trimSprites);
 	input = {0, L, 0, L, X, SCE_CTRL_START};
@@ -169,6 +169,17 @@ int main()
 	input = {0, SCE_CTRL_TRIANGLE, SCE_CTRL_START};
 	launchMenu(current);
 	assert(!current.cityMerge && current.skipReplaySetup && current.uniformMatrixCache && current.waveNoiseCache);
+
+	// The new switches can be combined and their saved profile survives a launch.
+	input = {0, L, 0, L, up, X, L, up, X, up, X, SCE_CTRL_START};
+	launchMenu(current);
+	assert(current.parallelWater && current.parallelCity && current.renderWorker);
+	input = {0, SCE_CTRL_START};
+	launchMenu(saved);
+	assert(saved.parallelWater && saved.parallelCity && saved.renderWorker);
+	input = {0, SCE_CTRL_TRIANGLE, SCE_CTRL_START};
+	launchMenu(current);
+	assert(!current.parallelWater && !current.parallelCity && !current.renderWorker);
 
 	// Tests is one L press from Core. Choose Rain, then select an independent
 	// place, heading and trigger. Explosions pin the correct location.

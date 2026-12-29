@@ -1,0 +1,301 @@
+#include "render_jobs.h"
+#include "render_submit.h"
+#include "render_threads.h"
+#include "trace_marks.h"
+#include "window.h"
+#include <atomic>
+#include <cstdio>
+#include <cstdlib>
+#include <pthread.h>
+#ifdef __vita__
+#include <psp2/kernel/threadmgr.h>
+#include <psp2/kernel/processmgr.h>
+#endif
+
+namespace {
+using Clock = unsigned long long;
+constexpr unsigned fpControl = 0x07ff0000;
+void closeSemaphore(SceUID &id)
+{
+	if(id >= 0) sceKernelDeleteSema(id);
+	id = -1;
+}
+
+void take(SceUID sema)
+{
+	// Deleting an in-use semaphore or proceeding without a permit would
+	// race the owner. Handles are deleted only after joining both workers.
+	if(sceKernelWaitSema(sema, 1, nullptr) < 0) std::abort();
+}
+void give(SceUID sema)
+{
+	if(sceKernelSignalSema(sema, 1) < 0) std::abort();
+}
+unsigned since(Clock start) { return unsigned(sceKernelGetProcessTimeWide() - start); }
+}
+
+namespace revcs::render {
+namespace {
+enum State { Idle, Pending, Done };
+struct Work {
+	std::atomic<unsigned> state{Idle};
+	std::atomic<unsigned> time{};
+	void (*run)();
+	unsigned fp;
+	unsigned submitted, missed; // game thread only
+};
+Work jobs[JobCount];
+SceUID thread = -1, wake = -1;
+std::atomic<bool> exiting{};
+
+int worker(SceSize, void *)
+{
+	for(;;){
+		take(wake);
+		if(exiting.load(std::memory_order_acquire)) return 0;
+		for(auto &job : jobs){
+			if(job.state.load(std::memory_order_acquire) != Pending) continue;
+			const Clock from = sceKernelGetProcessTimeWide();
+			SetFloatMode(job.fp);
+			job.run();
+			job.time.fetch_add(since(from), std::memory_order_relaxed);
+			job.state.store(Done, std::memory_order_release);
+			break;
+		}
+	}
+}
+
+void cleanup()
+{
+	closeSemaphore(wake);
+	thread = -1;
+}
+}
+
+void start()
+{
+	if(thread >= 0 || (!trace::enabled(trace::ParallelWater) && !trace::enabled(trace::ParallelCity))) return;
+	wake = sceKernelCreateSema("reVCS visibility work", 0, 0, JobCount + 1, nullptr);
+	if(wake >= 0){
+		exiting.store(false, std::memory_order_relaxed);
+		for(auto &job : jobs) job.state.store(Idle, std::memory_order_relaxed);
+		thread = sceKernelCreateThread("reVCS visibility", worker, 148, 64 * 1024, 0, SCE_KERNEL_CPU_MASK_USER_1, nullptr);
+		if(thread >= 0){
+			if(sceKernelStartThread(thread, 0, nullptr) >= 0){
+				fprintf(stderr, "render: visibility worker on CPU1\n");
+				return;
+			}
+			sceKernelDeleteThread(thread);
+		}
+	}
+	cleanup();
+	fprintf(stderr, "render: visibility worker unavailable, using serial culling\n");
+}
+
+void stop()
+{
+	if(thread < 0) return;
+	exiting.store(true, std::memory_order_release);
+	give(wake);
+	sceKernelWaitThreadEnd(thread, nullptr, nullptr);
+	sceKernelDeleteThread(thread);
+	cleanup();
+}
+
+bool reusable(Job job)
+{
+	return thread >= 0 && jobs[job].state.load(std::memory_order_acquire) != Pending;
+}
+
+void prepare(Job kind, void (*run)())
+{
+	Work &job = jobs[kind];
+	job.fp = FloatMode() & fpControl;
+	job.run = run;
+	job.submitted++;
+	job.state.store(Pending, std::memory_order_release);
+	give(wake);
+}
+
+bool ready(Job job) { return jobs[job].state.load(std::memory_order_acquire) == Done; }
+void late(Job job) { jobs[job].missed++; }
+}
+
+namespace revcs::gpu {
+bool running;
+namespace {
+constexpr unsigned slotCount = 2, bytesPerSlot = 32 * 1024, flushAt = 8 * 1024;
+struct Record {
+	void (*execute)(const void *);
+	unsigned size;
+};
+constexpr unsigned headerSize = (sizeof(Record) + 7u) & ~7u;
+struct Slot {
+	unsigned size, fp;
+	alignas(8) char bytes[bytesPerSlot];
+};
+Slot slots[slotCount];
+
+pthread_t thread;
+SceUID work = -1, space = -1, barrier = -1;
+std::atomic<bool> exiting{}, pinned{};
+std::atomic<unsigned> published{}, consumed{}, signalled{};
+std::atomic<unsigned> workUs{};
+unsigned next, used, acknowledged, waitUs;
+bool editing;
+bool signalOnComplete; // GPU worker only
+unsigned fp;
+
+void *worker(void *)
+{
+	const bool ok = sceKernelChangeThreadCpuAffinityMask(0, SCE_KERNEL_CPU_MASK_USER_2) >= 0;
+	if(ok) sceKernelChangeThreadPriority(0, 142); // below the audio mixer
+	pinned.store(ok, std::memory_order_release);
+	give(barrier);
+	if(!ok) return nullptr;
+	for(unsigned read = 0;; read++){
+		take(work);
+		if(read == published.load(std::memory_order_acquire)){
+			if(exiting.load(std::memory_order_acquire)) return nullptr;
+			std::abort();
+		}
+		Slot &slot = slots[read % slotCount];
+		const Clock from = sceKernelGetProcessTimeWide();
+		SetFloatMode(slot.fp);
+		for(unsigned offset = 0; offset < slot.size; ){
+			const auto *record = reinterpret_cast<const Record *>(slot.bytes + offset);
+			record->execute(slot.bytes + offset + headerSize);
+			offset += record->size;
+		}
+		workUs.fetch_add(since(from), std::memory_order_relaxed);
+		consumed.store(read + 1, std::memory_order_release);
+		give(space);
+		if(signalOnComplete){
+			signalOnComplete = false;
+			signalled.fetch_add(1, std::memory_order_release);
+			give(barrier);
+		}
+	}
+}
+
+void cleanup()
+{
+	closeSemaphore(work);
+	closeSemaphore(space);
+	closeSemaphore(barrier);
+}
+}
+
+bool start()
+{
+	if(running) return true;
+	work = sceKernelCreateSema("reVCS GPU work", 0, 0, slotCount + 1, nullptr);
+	space = sceKernelCreateSema("reVCS GPU space", 0, slotCount, slotCount, nullptr);
+	barrier = sceKernelCreateSema("reVCS GPU barrier", 0, 0, 1, nullptr);
+	if(work >= 0 && space >= 0 && barrier >= 0){
+		next = used = acknowledged = waitUs = 0;
+		editing = false;
+		published = consumed = signalled = workUs = 0;
+		exiting = false;
+		pthread_attr_t attributes;
+		if(pthread_attr_init(&attributes) == 0){
+			const bool created = pthread_attr_setstacksize(&attributes, 256 * 1024) == 0 &&
+			                     pthread_create(&thread, &attributes, worker, nullptr) == 0;
+			pthread_attr_destroy(&attributes);
+			if(created){
+				take(barrier);
+				if(pinned.load(std::memory_order_acquire)){
+					running = true;
+					fprintf(stderr, "render: vitaGL worker on CPU2\n");
+					return true;
+				}
+				pthread_join(thread, nullptr);
+			}
+		}
+	}
+	cleanup();
+	fprintf(stderr, "render: vitaGL worker unavailable, using inline submission\n");
+	return false;
+}
+
+void flush()
+{
+	if(!editing || !used) return;
+	Slot &slot = slots[next % slotCount];
+	slot.size = used;
+	slot.fp = fp;
+	published.store(++next, std::memory_order_release);
+	give(work);
+	used = 0;
+	editing = false;
+}
+
+void *reserve(void (*execute)(const void *), unsigned bytes)
+{
+	const unsigned size = headerSize + ((bytes + 7u) & ~7u);
+	if(size > bytesPerSlot) std::abort();
+	const unsigned mode = FloatMode() & fpControl;
+	if(used >= flushAt || used + size > bytesPerSlot || (used && fp != mode)) flush();
+	if(!editing){
+		if(sceKernelPollSema(space, 1) < 0){
+			trace::Scope phase(trace::phase() == trace::TraceHUD ? trace::TraceHUD : trace::RenderQueueWait);
+			const Clock from = sceKernelGetProcessTimeWide();
+			take(space);
+			waitUs += since(from);
+		}
+		// Pair with the consumer before reusing its packet, including at wraparound.
+		if(next - consumed.load(std::memory_order_acquire) >= slotCount) std::abort();
+		editing = true;
+		fp = mode;
+	}
+	char *record = slots[next % slotCount].bytes + used;
+	new (record) Record{execute, size};
+	used += size;
+	return record + headerSize;
+}
+
+void signal()
+{
+	signalOnComplete = true;
+}
+
+void wait()
+{
+	flush();
+	trace::Scope phase(trace::phase() == trace::TraceHUD ? trace::TraceHUD : trace::RenderQueueWait);
+	const Clock from = sceKernelGetProcessTimeWide();
+	take(barrier);
+	if(signalled.load(std::memory_order_acquire) != ++acknowledged) std::abort();
+	waitUs += since(from);
+}
+
+void stop()
+{
+	if(!running) return;
+	flush();
+	exiting.store(true, std::memory_order_release);
+	give(work);
+	pthread_join(thread, nullptr);
+	running = false;
+	cleanup();
+}
+
+unsigned takeWork() { return workUs.exchange(0, std::memory_order_relaxed); }
+unsigned takeWait()
+{
+	const unsigned time = waitUs;
+	waitUs = 0;
+	return time;
+}
+}
+
+namespace revcs::render {
+Stats takeStats()
+{
+	Stats stats{jobs[WaterJob].submitted, jobs[WaterJob].missed, jobs[CityJob].submitted, jobs[CityJob].missed,
+	            jobs[WaterJob].time.exchange(0, std::memory_order_relaxed),
+	            jobs[CityJob].time.exchange(0, std::memory_order_relaxed), gpu::takeWork(), gpu::takeWait()};
+	for(auto &job : jobs) job.submitted = job.missed = 0;
+	return stats;
+}
+}

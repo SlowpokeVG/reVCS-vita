@@ -68,7 +68,7 @@ V = HERE + '/platform/'
 revision = subprocess.check_output(['git', 'rev-parse', '--short=12', 'HEAD'], cwd=R, text=True).strip()
 for f in ('skel_vita', 'trace_menu', 'trace_vita'):
 	add(V + f + '.cpp', new + abi + ['-DREVCS_VITA_VERSION="%s"' % VERSION, '-DREVCS_REVISION="%s"' % revision] + sound[len(abi):] + librw + vita + ['-iquote', R + '/src/rw'], 'vita_' + f)
-for f in ('gl3_vita', 'shaders_vita'): add(V + f + '.cpp', new + abi + ['-O2'] + librw + vita + ['-iquote', R + '/src/rw', '-iquote', R + '/src/fakersl', '-DGAME_ENV="VCS_"'], 'vita_' + f)
+for f in ('gl3_vita', 'shaders_vita', 'render_threads'): add(V + f + '.cpp', new + abi + ['-O2'] + librw + vita + ['-iquote', R + '/src/rw', '-iquote', R + '/src/fakersl', '-iquote', R + '/src/skel', '-DGAME_ENV="VCS_"'], 'vita_' + f)
 rw = R + '/vendor/librw/src/'
 for f in sorted(glob.glob(rw + '*.cpp') + glob.glob(rw + 'd3d/*.cpp') + glob.glob(rw + 'ps2/*.cpp') + [rw + 'gl/gl3.cpp', rw + 'gl/wdgl.cpp', rw + 'lodepng/lodepng.cpp']):
 	add(f, ['-std=gnu++17', '-w', '-O2', '-fno-exceptions', '-fno-rtti', '-fno-strict-aliasing', '-fwrapv'] + librw + vita)

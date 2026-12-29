@@ -783,6 +783,29 @@ IsSphereInFrustum(const CVuVector *sphere, int32 mode)
 	return gVisibility = (inside & 0xFC0) == 0xFC0 ? 1 : 2;
 }
 
+#ifdef REVCS_TRACE
+void VuCopyWorldPlanes(cVuMatrix *planes);
+#endif
+
+static inline int32 BoxVisibility(int32 outside, int32 inside)
+{
+	if((inside & 0x3F) == 0x3F) return 1;
+	if((outside & 0x3F) != 0x3F) return 0;
+	return (inside & 0xFC0) == 0xFC0 ? 1 : 2;
+}
+
+#ifdef REVCS_TRACE
+void VuTestWorldBox(const cVuMatrix *planes, const cVuMatrix &matrix, const CVuVector *box,
+                    int32 *outside, int32 *inside);
+
+int32 ClassifyWorldBox(const cVuMatrix *planes, const cVuMatrix &matrix, const CVuVector *box)
+{
+	int32 outside, inside;
+	VuTestWorldBox(planes, matrix, box, &outside, &inside);
+	return BoxVisibility(outside, inside);
+}
+#endif
+
 int32
 TestBound(const RslV4 *bound, int32 isBox)
 {
@@ -790,12 +813,16 @@ TestBound(const RslV4 *bound, int32 isBox)
 	if(gCullingDirty)
 		UpdateCulling();
 	VuTestBox(isBox == 0 ? VU0_TEST_BOX : VU0_TEST_BOX2, (const CVuVector*)bound, &outside, &inside);
-	if((inside & 0x3F) == 0x3F)
-		return gVisibility = 1;
-	if((outside & 0x3F) != 0x3F)
-		return gVisibility = 0;
-	return gVisibility = (inside & 0xFC0) == 0xFC0 ? 1 : 2;
+	return gVisibility = BoxVisibility(outside, inside);
 }
+
+#ifdef REVCS_TRACE
+void CaptureWorldCullPlanes(cVuMatrix *planes)
+{
+	if(gCullingDirty & 3) UpdateCulling();
+	VuCopyWorldPlanes(planes);
+}
+#endif
 
 // ----- the texture unit (cGSDevice)
 cGSDevice gGSDevice;

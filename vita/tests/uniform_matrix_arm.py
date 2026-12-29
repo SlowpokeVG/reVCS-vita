@@ -106,7 +106,7 @@ def trial(elf, index, enabled):
 
 
 def check(elf):
-    counters = re.search(rb'lazyBones,[A-Za-z0-9,]+,hudPage\x00', Path(elf).read_bytes())
+    counters = re.search(rb'lazyBones,animCache,[A-Za-z0-9,]+\x00', Path(elf).read_bytes())
     index = counters.group(0)[:-1].split(b',').index(b'uniformMatrixCache')
     baseline, old_ops = trial(elf, index, False)
     cached, new_ops = trial(elf, index, True)

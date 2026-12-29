@@ -2712,21 +2712,49 @@ void CCamera::UpdateViewMatrix()
 	m_viewMatrix.Update();
 }
 
+static inline bool SphereInView(const CVector &c, float radius, const CVector *normals,
+                                float nearClip, float farClip)
+{
+	if(c.y + radius < nearClip) return false;
+	if(c.y - radius > farClip) return false;
+	if(c.x * normals[0].x + c.y * normals[0].y > radius) return false;
+	if(c.x * normals[1].x + c.y * normals[1].y > radius) return false;
+	if(c.y * normals[2].y + c.z * normals[2].z > radius) return false;
+	if(c.y * normals[3].y + c.z * normals[3].z > radius) return false;
+	return true;
+}
+
 // 3816f8
 bool CCamera::IsSphereVisible(const CVector &center, float radius, const CMatrix *mat)
 {
 	CVector c;
 	TransformPointUnaligned(c, *mat, center);
-	if(c.y + radius < CDraw::GetNearClipZ()) return false;
-	if(c.y - radius > CDraw::GetFarClipZ()) return false;
-	if(c.x * m_vecFrustumNormals[0].x + c.y * m_vecFrustumNormals[0].y > radius) return false;
-	if(c.x * m_vecFrustumNormals[1].x + c.y * m_vecFrustumNormals[1].y > radius) return false;
-	const CVector *normal2 = &m_vecFrustumNormals[2];
-	if(c.y * normal2->y + c.z * normal2->z > radius) return false;
-	const CVector *normal3 = &m_vecFrustumNormals[3];
-	if(c.y * normal3->y + c.z * normal3->z > radius) return false;
-	return true;
+	return SphereInView(c, radius, m_vecFrustumNormals, CDraw::GetNearClipZ(), CDraw::GetFarClipZ());
 }
+
+#ifdef REVCS_TRACE
+bool CCameraSphereView::IsVisible(const CVector &center, float radius) const
+{
+	CVector c;
+	TransformPointUnaligned(c, matrix, center);
+	return SphereInView(c, radius, normals, nearClip, farClip);
+}
+
+void CCamera::CaptureSphereView(CCameraSphereView &view) const
+{
+	memcpy(view.matrix.f, m_cameraMatrix.f, sizeof(m_cameraMatrix.f));
+	memcpy(view.normals, m_vecFrustumNormals, sizeof(m_vecFrustumNormals));
+	view.nearClip = CDraw::GetNearClipZ();
+	view.farClip = CDraw::GetFarClipZ();
+}
+
+bool CCamera::MatchesSphereView(const CCameraSphereView &view) const
+{
+	return view.nearClip == CDraw::GetNearClipZ() && view.farClip == CDraw::GetFarClipZ() &&
+	       memcmp(view.matrix.f, m_cameraMatrix.f, sizeof(m_cameraMatrix.f)) == 0 &&
+	       memcmp(view.normals, m_vecFrustumNormals, sizeof(m_vecFrustumNormals)) == 0;
+}
+#endif
 
 // ---- CCamera::CamControl. The names of the tweakable statics are ours
 

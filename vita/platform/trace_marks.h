@@ -16,7 +16,7 @@
  X(StoredShad) X(VehDraw) X(AlphaDraw) X(Rain) X(Coronas) X(ParticleDraw) \
  X(Fog) X(MotionBlur) X(SectorPrep) X(CityBoxes) X(CityIndices) X(MeshReplay) \
  X(WorldReplay) X(ScreenReplay) X(TraceHUD) X(DirectCityPrep) X(DirectCityFlush) \
- X(WaterWaves) X(WaterFar)
+ X(WaterWaves) X(WaterFar) X(RenderQueueWait)
 
 // All experiments are selected once before GameMain and remain immutable.
 // The counters are owned by the game thread and published at the next swap.
@@ -26,7 +26,8 @@
  X(TrimSprites, trimSprites) X(Scale75, scale75) X(DrawTimers, drawTimers) \
  X(AudioFlex, audioFlex) X(TraceFlex, traceFlex) X(SyncDisc, syncDisc) X(AudioOne, audioOne) \
  X(ScriptArgs, scriptArgs) X(CityMerge, cityMerge) X(SkipReplaySetup, skipReplaySetup) \
- X(WaveNoiseCache, waveNoiseCache) X(UniformMatrixCache, uniformMatrixCache)
+ X(WaveNoiseCache, waveNoiseCache) X(UniformMatrixCache, uniformMatrixCache) \
+ X(ParallelWater, parallelWater) X(ParallelCity, parallelCity) X(RenderWorker, renderWorker)
 
 namespace revcs { namespace trace {
 #define REVCS_OPTION(id, field) id,

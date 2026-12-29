@@ -2,6 +2,7 @@
 // frames/marks. A low priority thread samples the last phase and writes both
 // streams so neither filesystem latency nor sampling locks block the game.
 #include "trace_vita.h"
+#include "render_threads.h"
 #include "trace_menu.h"
 #include "hud_draw.h"
 #include "gl3_vita.h"
@@ -73,7 +74,8 @@ bool newFolder()
 // All fields on disk are LE words. Encode the 64-bit clock as two words to
 // avoid padding between the record tag and the timestamp on ARM.
 enum Kind : unsigned { Frame = 1, Sample, System, Mark, Counters };
-constexpr unsigned maxPayloadWords = ExperimentCount + 6; // counters and HUD metrics
+static_assert(sizeof(render::Stats) == 8 * sizeof(unsigned));
+constexpr unsigned maxPayloadWords = ExperimentCount + 6 + sizeof(render::Stats) / sizeof(unsigned);
 static_assert(maxPayloadWords >= 22); // frame payload
 struct Record {
 	unsigned words[3 + maxPayloadWords];
@@ -311,7 +313,9 @@ void start(const Options &options)
 		constexpr char phases[] = REVCS_PHASES(REVCS_LABEL);
 #undef REVCS_LABEL
 #define REVCS_COUNTER(id, field) #field ","
-		constexpr char metrics[] = REVCS_EXPERIMENTS(REVCS_COUNTER) "directSetupUs,directIssueUs,glSetupUs,glIssueUs,hudUs,hudPage";
+		constexpr char metrics[] = REVCS_EXPERIMENTS(REVCS_COUNTER)
+			"directSetupUs,directIssueUs,glSetupUs,glIssueUs,hudUs,hudPage,"
+			"waterJobs,waterLate,cityJobs,cityLate,waterPrepUs,cityPrepUs,renderWorkUs,renderWaitUs";
 #undef REVCS_COUNTER
 		char names[PhaseCount * 24 + 1];
 		char *p = names;
@@ -397,12 +401,18 @@ void presented(Time end, unsigned swapUs, unsigned vblank)
 			          frame[6], frame[7], frame[8], frame[9], frame[10], drawUs, stops);
 	}
 	lastTicks = ticks;
-	unsigned metrics[ExperimentCount + 6];
+	unsigned metrics[maxPayloadWords]{};
 	bool any = false;
 	for(unsigned i = 0; i < ExperimentCount; ++i){
 		any |= hits[i] != 0;
 		metrics[i] = hits[i];
 		hits[i] = 0;
+	}
+	if(enabled(ParallelWater) || enabled(ParallelCity) || enabled(RenderWorker)){
+		const auto work = render::takeStats();
+		memcpy(metrics + ExperimentCount + 6, &work, sizeof(work));
+		any |= work.waterJobs || work.waterLate || work.cityJobs || work.cityLate ||
+		       work.waterPrepUs || work.cityPrepUs || work.renderWorkUs || work.renderWaitUs;
 	}
 	if(any || hudPage){
 		memcpy(metrics + ExperimentCount, drawUs, sizeof(drawUs));

@@ -78,7 +78,7 @@ def check(elf):
 
     args = 0x10010000
     # Enable the first five core switches, drawTimers, traceFlex and the draw/cache experiments.
-    cpu.mem_write(args, bytes([1]*5 + [0]*9 + [1, 0, 1, 0, 0, 0, 1, 1, 1, 1] + [2, 0, 0, 0]))
+    cpu.mem_write(args, bytes([1]*5 + [0]*9 + [1, 0, 1, 0, 0, 0, 1, 1, 1, 1] + [1]*3 + [2, 0, 0, 0]))
     call('8openLogsEv')
     call('5startERKNS0_7OptionsE', args)
     assert files == [folder + '/' + name for name in ('log.txt', 'errors.txt', 'trace.bin')], files
@@ -171,13 +171,16 @@ def check(elf):
         path.write_bytes(data)
         run = Capture(path)
     assert run.header['version'] == version and run.header['commit']
-    assert len(run.header['functions'].split('|')) == len(run.phases) == 83
-    assert run.header['functions'].split('|')[-4:] == [
-        'PrepareDirectCity', 'FlushDirectCity', 'CalcWaves', 'Far water traversal']
+    assert len(run.header['functions'].split('|')) == len(run.phases) == 84
+    assert run.header['functions'].split('|')[-5:] == [
+        'PrepareDirectCity', 'FlushDirectCity', 'CalcWaves', 'Far water traversal', 'GPU submission wait']
     assert run.header['functions'].split('|')[run.phases.index('Scripts')] == 'CTheScripts::Process'
     options = dict(field.split(':') for field in run.header['options'].split())
     assert options['drawTimers'] == options['traceFlex'] == options['cityMerge'] == options['skipReplaySetup'] == '1' and options['syncDisc'] == '0'
     assert options['uniformMatrixCache'] == options['waveNoiseCache'] == '1'
+    assert options['parallelWater'] == options['parallelCity'] == options['renderWorker'] == '1'
+    assert run.metrics[-8:] == ['waterJobs', 'waterLate', 'cityJobs', 'cityLate',
+                               'waterPrepUs', 'cityPrepUs', 'renderWorkUs', 'renderWaitUs']
     assert (options['place'], options['heading'], options['preset'], options['trigger']) == (
         'haiti', '135', 'explosion', 'frame900')
     assert [run.phases[i] for i in run.samples] == ['Game', 'Game']

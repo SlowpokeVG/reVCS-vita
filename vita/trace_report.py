@@ -219,7 +219,8 @@ def report(run, label, start, stop, verbose):
         for row in run.counters[a:b]:
             for name, n in zip(run.metrics, row):
                 totals[name] += n
-        counts = [f'{k} {v}' for k, v in totals.items() if k != 'hudPage' and not k.endswith('Us')
+        worker_counts = ('waterJobs', 'waterLate', 'cityJobs', 'cityLate')
+        counts = [f'{k} {v}' for k, v in totals.items() if k not in ('hudPage', *worker_counts) and not k.endswith('Us')
                   and (v or k + ':1' in enabled)]
         if counts:
             print('  experiment hits   ' + '  '.join(counts))
@@ -228,7 +229,20 @@ def report(run, label, start, stop, verbose):
             print(f'  city draws folded per present   {stats["cityMerge/present"]:.2f}')
         if totals.get('drawTimers'):
             print('  mesh submission totals (ms)   ' + '  '.join(
-                f'{k[:-2]} {v/1000:.2f}' for k, v in totals.items() if k != 'hudUs' and k.endswith('Us')))
+                f'{k[:-2]} {totals.get(k, 0)/1000:.2f}' for k in
+                ('directSetupUs', 'directIssueUs', 'glSetupUs', 'glIssueUs')))
+        if 'waterJobs' in totals and first < last:
+            for prefix, option in [('water', 'parallelWater'), ('city', 'parallelCity')]:
+                jobs, late = (totals[prefix + key] for key in ('Jobs', 'Late'))
+                if jobs or late or option + ':1' in enabled:
+                    print(f'  {prefix} visibility   jobs {jobs}  used {totals[option]}  fallback {late}'
+                          f'   worker {totals[prefix + "PrepUs"]/(last-first)/1000:.2f} ms/present')
+            for key in ('renderWorkUs', 'renderWaitUs'):
+                stats[key[:-2] + '/present'] = totals[key] / (last - first) / 1000
+            if totals['renderWorker'] or 'renderWorker:1' in enabled:
+                print(f'  GPU submission   threaded presents {totals["renderWorker"]}'
+                      f'   worker {stats["renderWork/present"]:.2f} ms/present'
+                      f'   game wait {stats["renderWait/present"]:.2f} ms/present')
         if 'hudPage' in totals and 'hudUs' in totals:
             page, cost = run.metrics.index('hudPage'), run.metrics.index('hudUs')
             pages = ('hidden', 'compact', 'graph', 'cpu', 'gpu', 'memory', 'hot', 'world')

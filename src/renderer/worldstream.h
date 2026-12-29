@@ -238,7 +238,10 @@ class cWorldStream : public base::cSingleton<cWorldStream> { public:
 	bool RenderModel(sModelData *model, bool clip);	// 0x2409C8, true: do not keep the list
 	void RenderInstance(sInstance *instance);	// 0x240ED8
 	// inline functions of Render
-	void RenderIfVisible(sInstance *instance);
+	void RenderIfVisible(sInstance *instance, uint8 visibility = 0);
+#ifdef REVCS_TRACE
+	void PrepareCityVisibility();
+#endif
 	sAnimatedMatrix *GetAnimated(int32 i);
 	void SetDepthOffset(float offset);
 	void SetDecal(bool on);

@@ -1,6 +1,6 @@
 // The gl3 platform of librw as reVCS uses it (the interface of its Vulkan backend: RW_GL3 + RW_VULKAN), on vitaGL.
 // Only what gfx.cpp and fakersl call: textures, pictures that are drawn to, meshes, shaders with named uniforms, states, the end of a frame.
-// Threads: everything here runs on the thread of the game.
+// The game owns librw state. The optional submit queue gives vitaGL a single CPU2 owner.
 #include <rw.h>
 #undef glUniform1fv
 #undef glUniform2fv
@@ -28,10 +28,25 @@
 #include "paths.h"
 #include "fps_overlay.h"
 #include "trace_vita.h"
+#include "render_submit.h"
 #include <psp2/display.h>
 
 namespace rw {
 namespace gl3 {
+
+namespace gpu = revcs::gpu;
+
+template<auto Function, class... Args>
+static void QueueGL(Args... args)
+{
+	gpu::post([=]{ Function(args...); });
+}
+
+static void UniformRows(GLint location, GLsizei rows, const void *data)
+{
+	gpu::postCopy([=](const void *values){ glUniform4fv(location, rows, static_cast<const float *>(values)); },
+	              data, rows * 4 * sizeof(float));
+}
 
 sVitaCounters gVita;
 float32 pipelineTime;
@@ -42,6 +57,17 @@ int32 nativeRasterOffset;
 
 enum { SCREEN_WIDTH = 960, SCREEN_HEIGHT = 544 };
 static float Ms(SceUInt64 from) { return (sceKernelGetProcessTimeWide() - from) / 1000.0f; }
+
+void VitaMemoryPools(unsigned (&capacity)[3], unsigned (&free)[3])
+{
+	gpu::call([&]{
+		const vglMemType pools[] = { VGL_MEM_RAM, VGL_MEM_VRAM, VGL_MEM_PHYCONT };
+		for(unsigned i = 0; i < 3; ++i){
+			capacity[i] = vglMemTotal(pools[i]);
+			free[i] = capacity[i] ? vglMemFree(pools[i]) : 0;
+		}
+	});
+}
 
 const char *vkCacheDir() { return REVCS_ROOT "/shaders"; }
 
@@ -122,32 +148,38 @@ Shader::create(const char **vsrc, const char **fsrc)
 	const SceUInt64 from = sceKernelGetProcessTimeWide();
 	REVCS_PHASE(Shader);
 	const std::string v = Join(vsrc), f = Join(fsrc);
-	const GLuint vs = Compile(GL_VERTEX_SHADER, v);
-	const GLuint fs = vs ? Compile(GL_FRAGMENT_SHADER, f) : 0;
-	if(vs == 0 || fs == 0) return nil;
-	const GLuint program = glCreateProgram();
-	glAttachShader(program, vs);
-	glAttachShader(program, fs);
-	for(int i = 0; i < NUM_ATTRIBUTES; i++) glBindAttribLocation(program, i, gAttributes[i]);
-	glLinkProgram(program);
-	GLint ok = 0;
-	glGetProgramiv(program, GL_LINK_STATUS, &ok);
-	if(!ok){ fprintf(stderr, "SHADER does not link\n%s\n-----\n%s\n", v.c_str(), f.c_str()); return nil; }
+	GLuint newProgram = 0;
+	VkShaderData data{};
+	const bool created = gpu::call([&]{
+		const GLuint vs = Compile(GL_VERTEX_SHADER, v);
+		const GLuint fs = vs ? Compile(GL_FRAGMENT_SHADER, f) : 0;
+		if(vs == 0 || fs == 0) return false;
+		const GLuint program = glCreateProgram();
+		glAttachShader(program, vs);
+		glAttachShader(program, fs);
+		for(int i = 0; i < NUM_ATTRIBUTES; i++) glBindAttribLocation(program, i, gAttributes[i]);
+		glLinkProgram(program);
+		GLint ok = 0;
+		glGetProgramiv(program, GL_LINK_STATUS, &ok);
+		if(!ok){ fprintf(stderr, "SHADER does not link\n%s\n-----\n%s\n", v.c_str(), f.c_str()); return false; }
+		newProgram = program;
+		for(int i = 0; i < NUM_ATTRIBUTES; i++)
+			if(glGetAttribLocation(program, gAttributes[i]) == i) data.attributes |= 1 << i;
+		glUseProgram(program);
+		GLint at = glGetUniformLocation(program, "tex0");
+		if(at != -1) glUniform1i(at, 0);
+		at = glGetUniformLocation(program, "tex1");
+		if(at != -1){ glUniform1i(at, 1); data.second = true; }
+		data.flip = glGetUniformLocation(program, "u_flip");
+		data.flipNow = 0.0f;
+		return true;
+	});
+	if(!created) return nil;
+	currentShader = nil;
 	Shader *s = new Shader;
 	memset((void*)s, 0, sizeof(*s));
-	s->program = program;
-	s->vk = new VkShaderData;
-	memset(s->vk, 0, sizeof(*s->vk));
-	for(int i = 0; i < NUM_ATTRIBUTES; i++)
-		if(glGetAttribLocation(program, gAttributes[i]) == i) s->vk->attributes |= 1 << i;
-	glUseProgram(program);
-	currentShader = nil;
-	GLint at = glGetUniformLocation(program, "tex0");
-	if(at != -1) glUniform1i(at, 0);
-	at = glGetUniformLocation(program, "tex1");
-	if(at != -1){ glUniform1i(at, 1); s->vk->second = true; }
-	s->vk->flip = glGetUniformLocation(program, "u_flip");
-	s->vk->flipNow = 0.0f;
+	s->program = newProgram;
+	s->vk = new VkShaderData(data);
 	gVita.shaders++;
 	const float ms = Ms(from);
 	gVita.shaderMs += ms;
@@ -159,7 +191,7 @@ void
 Shader::destroy()
 {
 	if(currentShader == this) currentShader = nil;
-	glDeleteProgram(program);
+	gpu::call([&]{ glDeleteProgram(program); });
 	delete vk;
 	delete this;
 }
@@ -167,16 +199,18 @@ Shader::destroy()
 static int32
 RowsOf(GLuint program, const char *name)	// as the compiler has kept them: glUniform4fv does not look whether there are so many
 {
-	GLint n = 0;
-	glGetProgramiv(program, GL_ACTIVE_UNIFORMS, &n);
-	for(GLint i = 0; i < n; i++){
-		char found[64];
-		GLint size = 0; GLenum type; GLsizei length;
-		glGetActiveUniform(program, i, sizeof(found), &length, &size, &type, found);
-		if(char *p = strchr(found, '[')) *p = 0;
-		if(strcmp(found, name) == 0) return size > 0 ? size : 1;
-	}
-	return 0;
+	return gpu::call([=]{
+		GLint n = 0;
+		glGetProgramiv(program, GL_ACTIVE_UNIFORMS, &n);
+		for(GLint i = 0; i < n; i++){
+			char found[64];
+			GLint size = 0; GLenum type; GLsizei length;
+			glGetActiveUniform(program, i, sizeof(found), &length, &size, &type, found);
+			if(char *p = strchr(found, '[')) *p = 0;
+			if(strcmp(found, name) == 0) return size > 0 ? size : 1;
+		}
+		return 0;
+	});
 }
 
 // This vitaGL build encodes locations as negated pointers, not array indices.
@@ -191,8 +225,10 @@ FlushTo(Shader *s, float flip)
 		const char *name = uniformRegistry.uniforms[d->numPlaces].name;
 		const std::string vertex = std::string(name) + "V";	// a uniform that both programs read has this name in the one of the vertices
 		auto &p = d->places[d->active];
-		p.at = glGetUniformLocation(s->program, name);
-		p.atVertex = glGetUniformLocation(s->program, vertex.c_str());
+		gpu::call([&]{
+			p.at = glGetUniformLocation(s->program, name);
+			p.atVertex = glGetUniformLocation(s->program, vertex.c_str());
+		});
 		p.rows = HasPlace(p.at) ? RowsOf(s->program, name) : 0;
 		p.rowsVertex = HasPlace(p.atVertex) ? RowsOf(s->program, vertex.c_str()) : 0;
 		p.serial = 0;
@@ -205,16 +241,16 @@ FlushTo(Shader *s, float flip)
 		if(p.serial == u.serialNum) continue;
 		p.serial = u.serialNum;
 		const int32 rows = u.num * (u.type == UNIFORM_MAT4 ? 4 : 1);
-		if(p.rows) glUniform4fv(p.at, std::min(p.rows, rows), (const float*)u.data);
-		if(p.rowsVertex) glUniform4fv(p.atVertex, std::min(p.rowsVertex, rows), (const float*)u.data);
+		if(p.rows) UniformRows(p.at, std::min(p.rows, rows), u.data);
+		if(p.rowsVertex) UniformRows(p.atVertex, std::min(p.rowsVertex, rows), u.data);
 	}
 	if(HasPlace(d->flip) && d->flipNow != flip){
 		d->flipNow = flip;
-		glUniform1f(d->flip, flip);
+		QueueGL<glUniform1f>(d->flip, flip);
 	}
 }
 
-void Shader::use() { if(currentShader != this){ currentShader = this; glUseProgram(program); } }
+void Shader::use() { if(currentShader != this){ currentShader = this; QueueGL<glUseProgram>(program); } }
 
 // ----- rasters. Gl3Raster::texid and fbo; a depth buffer belongs to the FBO in vitaGL, a raster for it holds nothing
 static GLuint gDepth;	// says only that an FBO has a depth buffer with stencil
@@ -224,14 +260,6 @@ static sTextureState gWanted[2];
 static GLuint gBound[2];
 
 static bool IsPicture(const Raster *r) { return r->type == Raster::CAMERATEXTURE; }
-
-static void
-BindForChange(GLuint id)
-{
-	glActiveTexture(GL_TEXTURE0);
-	glBindTexture(GL_TEXTURE_2D, id);
-	gBound[0] = id;
-}
 
 Raster *
 rasterCreate(Raster *raster)
@@ -246,30 +274,34 @@ rasterCreate(Raster *raster)
 	case Raster::NORMAL:
 	case Raster::TEXTURE:
 		if(raster->format & Raster::MIPMAP) n->numLevels = Raster::calculateNumLevels(raster->width, raster->height);
-		glGenTextures(1, (GLuint*)&n->texid);
+		gpu::call([&]{ glGenTextures(1, (GLuint*)&n->texid); });
 		break;
 	case Raster::CAMERATEXTURE: {
-		glGenTextures(1, (GLuint*)&n->texid);
-		BindForChange(n->texid);
-		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, raster->width, raster->height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-		n->filterMode = Texture::LINEAR; n->addressU = n->addressV = Texture::CLAMP;
-		if(gDepth == 0){
-			glGenRenderbuffers(1, &gDepth);
-			glBindRenderbuffer(GL_RENDERBUFFER, gDepth);
-			glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, raster->width, raster->height);
-		}
-		glGenFramebuffers(1, (GLuint*)&n->fbo);
-		glBindFramebuffer(GL_FRAMEBUFFER, n->fbo);
-		glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, n->texid, 0);
-		glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, gDepth);
-		// CopyOf/MarkAlpha and effects leave a target and then resume drawing it.
-		// This vitaGL build discards tile depth/stencil at scene boundaries by
-		// default. Retain both across GXM scenes, including lazy allocation.
-		vglSetFramebufferStoreLoadMode(n->fbo, GL_TRUE, GL_TRUE);
+		gpu::call([&]{
+			glGenTextures(1, (GLuint*)&n->texid);
+			glActiveTexture(GL_TEXTURE0);
+			glBindTexture(GL_TEXTURE_2D, n->texid);
+			glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, raster->width, raster->height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+			n->filterMode = Texture::LINEAR; n->addressU = n->addressV = Texture::CLAMP;
+			if(gDepth == 0){
+				glGenRenderbuffers(1, &gDepth);
+				glBindRenderbuffer(GL_RENDERBUFFER, gDepth);
+				glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, raster->width, raster->height);
+			}
+			glGenFramebuffers(1, (GLuint*)&n->fbo);
+			glBindFramebuffer(GL_FRAMEBUFFER, n->fbo);
+			glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, n->texid, 0);
+			glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, gDepth);
+			// CopyOf/MarkAlpha and effects leave a target and then resume drawing it.
+			// This vitaGL build discards tile depth/stencil at scene boundaries by
+			// default. Retain both across GXM scenes, including lazy allocation.
+			vglSetFramebufferStoreLoadMode(n->fbo, GL_TRUE, GL_TRUE);
+		});
+		gBound[0] = n->texid;
 		gVita.targetNow = ~0u;
 		break;
 	}
@@ -286,11 +318,15 @@ rasterLock(Raster *raster, int32 level, int32 mode)
 	raster->pixels = (uint8*)malloc(w * h * 4);
 	if(raster->pixels == nil) return nil;
 	if(mode & Raster::LOCKREAD && !(mode & Raster::LOCKNOFETCH) && level == 0 && n->texid){
-		glFinish();
-		BindForChange(n->texid);
-		const uint8 *from = (const uint8*)vglGetTexDataPointer(GL_TEXTURE_2D);
-		const int32 stride = ((w + 7) & ~7) * 4;	// of a linear texture
-		if(from) for(int32 y = 0; y < h; y++) memcpy(raster->pixels + y * w * 4, from + y * stride, w * 4);
+		gpu::call([&]{
+			glFinish();
+			glActiveTexture(GL_TEXTURE0);
+			glBindTexture(GL_TEXTURE_2D, n->texid);
+			const uint8 *from = (const uint8*)vglGetTexDataPointer(GL_TEXTURE_2D);
+			const int32 stride = ((w + 7) & ~7) * 4;	// of a linear texture
+			if(from) for(int32 y = 0; y < h; y++) memcpy(raster->pixels + y * w * 4, from + y * stride, w * 4);
+		});
+		gBound[0] = n->texid;
 	}
 	raster->width = w; raster->height = h; raster->stride = w * 4;
 	raster->privateFlags = mode;
@@ -305,9 +341,13 @@ rasterUnlock(Raster *raster, int32 level)
 	revcs::trace::Scope phase(raster == gFPSAtlas ? revcs::trace::TraceHUD : revcs::trace::Texture);
 	Gl3Raster *n = GETGL3RASTEREXT(raster);
 	if(raster->privateFlags & Raster::LOCKWRITE && level == 0 && n->texid && raster->pixels){	// the smaller levels: made by vitaGL out of this one
-		BindForChange(n->texid);
-		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, raster->width, raster->height, 0, GL_RGBA, GL_UNSIGNED_BYTE, raster->pixels);
-		if(n->numLevels > 1) glGenerateMipmap(GL_TEXTURE_2D);
+		gpu::call([&]{
+			glActiveTexture(GL_TEXTURE0);
+			glBindTexture(GL_TEXTURE_2D, n->texid);
+			glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, raster->width, raster->height, 0, GL_RGBA, GL_UNSIGNED_BYTE, raster->pixels);
+			if(n->numLevels > 1) glGenerateMipmap(GL_TEXTURE_2D);
+		});
+		gBound[0] = n->texid;
 		n->filterMode = 0xFF;	// the parameters are set when it is used
 		if(!n->hasAlpha){ n->hasAlpha = true; gVita.textures++; gVita.textureBytes += raster->width * raster->height * 4 * (n->numLevels > 1 ? 4 : 3) / 3; }
 	}
@@ -337,10 +377,10 @@ DestroyNative(void *object, int32 offset, int32)
 		if(gBound[i] == n->texid) gBound[i] = 0;
 	}
 	if(n->fbo){
-		if(gVita.targetNow == n->fbo){ glBindFramebuffer(GL_FRAMEBUFFER, 0); gVita.targetNow = 0; }
-		glDeleteFramebuffers(1, (GLuint*)&n->fbo);
+		if(gVita.targetNow == n->fbo){ QueueGL<glBindFramebuffer>(GL_FRAMEBUFFER, 0); gVita.targetNow = 0; }
+		gpu::post([id = GLuint(n->fbo)]{ glDeleteFramebuffers(1, &id); });
 	}
-	if(n->texid) glDeleteTextures(1, (GLuint*)&n->texid);
+	if(n->texid) gpu::post([id = GLuint(n->texid)]{ glDeleteTextures(1, &id); });
 	if(n->hasAlpha){ gVita.textures--; gVita.textureBytes -= raster->originalWidth * raster->originalHeight * 4 * (n->numLevels > 1 ? 4 : 3) / 3; }
 	n->texid = n->fbo = 0;
 	return object;
@@ -365,8 +405,8 @@ VitaScissor(int32 x, int32 y, int32 w, int32 h)	// w 0: none
 	const bool on = w > 0;
 	if(on == gScissor.on && (!on || (x == gScissor.x && y == gScissor.y && w == gScissor.w && h == gScissor.h))) return;
 	gScissor.on = on; gScissor.x = x; gScissor.y = y; gScissor.w = w; gScissor.h = h;
-	if(on){ glEnable(GL_SCISSOR_TEST); glScissor(x, y, w, h); }	// the first line of a picture is the lowest one of GL, see u_flip
-	else glDisable(GL_SCISSOR_TEST);
+	if(on){ QueueGL<glEnable>(GL_SCISSOR_TEST); QueueGL<glScissor>(x, y, w, h); }	// the first line of a picture is the lowest one of GL, see u_flip
+	else QueueGL<glDisable>(GL_SCISSOR_TEST);
 }
 
 void
@@ -438,30 +478,30 @@ ApplyStates()
 	if(gDirty & BLENDING){
 		if(gBlend || gSubtract){
 			const GLenum s = Factor(gState[SRCBLEND]), d = Factor(gState[DESTBLEND]);
-			glEnable(GL_BLEND);
-			glBlendEquationSeparate(gSubtract ? GL_FUNC_REVERSE_SUBTRACT : GL_FUNC_ADD, GL_FUNC_ADD);
-			if(gAlphaReplace) glBlendFuncSeparate(s, d, GL_ONE, GL_ZERO);
-			else glBlendFuncSeparate(s, d, s, d);
+			QueueGL<glEnable>(GL_BLEND);
+			QueueGL<glBlendEquationSeparate>(gSubtract ? GL_FUNC_REVERSE_SUBTRACT : GL_FUNC_ADD, GL_FUNC_ADD);
+			if(gAlphaReplace) QueueGL<glBlendFuncSeparate>(s, d, GL_ONE, GL_ZERO);
+			else QueueGL<glBlendFuncSeparate>(s, d, s, d);
 		}else
-			glDisable(GL_BLEND);
+			QueueGL<glDisable>(GL_BLEND);
 	}
 	if(gDirty & DEPTH){
 		const bool test = gState[ZTESTENABLE] != 0, write = gState[ZWRITEENABLE] != 0;
 		if(test || write){	// GL writes no depth without a test
-			glEnable(GL_DEPTH_TEST);
-			glDepthFunc(test ? GL_LEQUAL : GL_ALWAYS);
+			QueueGL<glEnable>(GL_DEPTH_TEST);
+			QueueGL<glDepthFunc>(test ? GL_LEQUAL : GL_ALWAYS);
 		}else
-			glDisable(GL_DEPTH_TEST);
-		glDepthMask(write ? GL_TRUE : GL_FALSE);
+			QueueGL<glDisable>(GL_DEPTH_TEST);
+		QueueGL<glDepthMask>(write ? GL_TRUE : GL_FALSE);
 	}
 	if(gDirty & STENCIL){
 		if(gState[STENCILENABLE]){
-			glEnable(GL_STENCIL_TEST);
-			glStencilFunc(StencilTest(gState[STENCILFUNCTION]), gState[STENCILFUNCTIONREF], gState[STENCILFUNCTIONMASK]);
-			glStencilMask(gState[STENCILFUNCTIONWRITEMASK]);
-			glStencilOp(StencilOperation(gState[STENCILFAIL]), StencilOperation(gState[STENCILZFAIL]), StencilOperation(gState[STENCILPASS]));
+			QueueGL<glEnable>(GL_STENCIL_TEST);
+			QueueGL<glStencilFunc>(StencilTest(gState[STENCILFUNCTION]), gState[STENCILFUNCTIONREF], gState[STENCILFUNCTIONMASK]);
+			QueueGL<glStencilMask>(gState[STENCILFUNCTIONWRITEMASK]);
+			QueueGL<glStencilOp>(StencilOperation(gState[STENCILFAIL]), StencilOperation(gState[STENCILZFAIL]), StencilOperation(gState[STENCILPASS]));
 		}else
-			glDisable(GL_STENCIL_TEST);
+			QueueGL<glDisable>(GL_STENCIL_TEST);
 	}
 	gDirty = 0;
 }
@@ -477,17 +517,17 @@ ApplyTexture(int unit)
 	const sTextureState &w = gWanted[unit];
 	const bool other = n->filterMode != w.filter || n->addressU != w.u || n->addressV != w.v;
 	if(gBound[unit] == n->texid && !other) return;
-	glActiveTexture(GL_TEXTURE0 + unit);
-	if(gBound[unit] != n->texid) glBindTexture(GL_TEXTURE_2D, gBound[unit] = n->texid);
+	QueueGL<glActiveTexture>(GL_TEXTURE0 + unit);
+	if(gBound[unit] != n->texid) QueueGL<glBindTexture>(GL_TEXTURE_2D, gBound[unit] = n->texid);
 	if(other){
 		const bool nearest = w.filter <= Texture::NEAREST || w.filter == Texture::MIPNEAREST;
 		const bool levels = n->numLevels > 1 && w.filter > Texture::LINEAR;
 		if(n->filterMode != w.filter){
-			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, levels ? (nearest ? GL_NEAREST_MIPMAP_NEAREST : GL_LINEAR_MIPMAP_NEAREST) : nearest ? GL_NEAREST : GL_LINEAR);
-			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, nearest ? GL_NEAREST : GL_LINEAR);
+			QueueGL<glTexParameteri>(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, levels ? (nearest ? GL_NEAREST_MIPMAP_NEAREST : GL_LINEAR_MIPMAP_NEAREST) : nearest ? GL_NEAREST : GL_LINEAR);
+			QueueGL<glTexParameteri>(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, nearest ? GL_NEAREST : GL_LINEAR);
 		}
-		if(n->addressU != w.u || n->filterMode == 0xFF) glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, Wrap(w.u));
-		if(n->addressV != w.v || n->filterMode == 0xFF) glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, Wrap(w.v));
+		if(n->addressU != w.u || n->filterMode == 0xFF) QueueGL<glTexParameteri>(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, Wrap(w.u));
+		if(n->addressV != w.v || n->filterMode == 0xFF) QueueGL<glTexParameteri>(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, Wrap(w.v));
 		n->filterMode = w.filter; n->addressU = w.u; n->addressV = w.v;
 	}
 }
@@ -506,11 +546,11 @@ SetPointers(const AttribDesc *a, int32 num, const uint8 *base, uint32 wanted)
 	for(int32 i = 0; i < num; i++){
 		if(!(wanted >> a[i].index & 1)) continue;
 		mask |= 1 << a[i].index;
-		glVertexAttribPointer(a[i].index, a[i].size, TypeOf(a[i].type), a[i].normalized ? GL_TRUE : GL_FALSE, a[i].stride, base + a[i].offset);
+		QueueGL<glVertexAttribPointer>(a[i].index, a[i].size, TypeOf(a[i].type), a[i].normalized ? GL_TRUE : GL_FALSE, a[i].stride, base + a[i].offset);
 	}
 	for(int i = 0; i < NUM_ATTRIBUTES; i++){
 		const uint32 bit = 1 << i;
-		if((mask ^ gEnabled) & bit){ if(mask & bit) glEnableVertexAttribArray(i); else glDisableVertexAttribArray(i); }
+		if((mask ^ gEnabled) & bit){ if(mask & bit) QueueGL<glEnableVertexAttribArray>(i); else QueueGL<glDisableVertexAttribArray>(i); }
 	}
 	gEnabled = mask;
 }
@@ -541,11 +581,11 @@ BindMesh(InstanceDataHeader *vertices, uint32 indices)
 {
 	const uint32 mask = currentShader->vk->attributes;
 	if(gInput != vertices || gInputMask != mask){
-		glBindBuffer(GL_ARRAY_BUFFER, vertices->vbo);
+		QueueGL<glBindBuffer>(GL_ARRAY_BUFFER, vertices->vbo);
 		SetPointers(vertices->attribDesc, vertices->numAttribs, nullptr, mask);
 		gInput = vertices; gInputMask = mask;
 	}
-	glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, indices);
+	QueueGL<glBindBuffer>(GL_ELEMENT_ARRAY_BUFFER, indices);
 }
 
 // Only a handful of interleaved formats occur. Intern them when building
@@ -584,7 +624,7 @@ DirectLayout(VkGeoBuffers *layout)
 	if(!layout || d->second) return false;
 	if(!d->layoutTried){
 		d->layoutTried = true;
-		if(vglDirectLayout(currentShader->program, layout->direct, layout->count, layout->desc[0].stride))
+		if(gpu::call([&]{ return vglDirectLayout(currentShader->program, layout->direct, layout->count, layout->desc[0].stride); }))
 			d->layout = layout;
 	}
 	return d->layout == layout;
@@ -601,10 +641,10 @@ DrawMesh(InstanceDataHeader *header, GLuint ibo, GLenum mode, uint32 offset, uin
 	if(!direct) BindMesh(header, ibo);
 	const auto submit = measure ? sceKernelGetProcessTimeWide() : 0;
 	if(direct){
-		vglDirectDrawU16(header->vbo, ibo, offset / 2, count);
+		QueueGL<vglDirectDrawU16>(header->vbo, ibo, offset / 2, count);
 		gVita.direct++;
 	}else
-		glDrawElements(mode, count, GL_UNSIGNED_SHORT, (const void*)(uintptr)offset);
+		QueueGL<glDrawElements>(mode, count, GL_UNSIGNED_SHORT, (const void*)(uintptr)offset);
 	if(measure) revcs::trace::drawCost(submit - from, sceKernelGetProcessTimeWide() - submit, direct);
 	gVita.indices += count;
 }
@@ -630,11 +670,13 @@ DrawImmediate(Shader *shader, PrimitiveType type, AttribDesc *attribs, int32 num
 	static const GLenum modes[] = { GL_TRIANGLES, GL_LINES, GL_LINE_STRIP, GL_TRIANGLES, GL_TRIANGLE_STRIP, GL_TRIANGLE_FAN };	// PRIMTYPE...
 	shader->use();
 	if(!Ready(gameDraw)) return;
-	glBindBuffer(GL_ARRAY_BUFFER, 0);
-	glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+	QueueGL<glBindBuffer>(GL_ARRAY_BUFFER, 0);
+	QueueGL<glBindBuffer>(GL_ELEMENT_ARRAY_BUFFER, 0);
 	SetPointers(attribs, numAttribs, (const uint8*)vertices, currentShader->vk->attributes);
 	gInput = nil;
-	glDrawElements(type <= PRIMTYPETRIFAN ? modes[type] : GL_TRIANGLES, numIndices, GL_UNSIGNED_SHORT, indices);
+	gpu::call([&]{
+		glDrawElements(type <= PRIMTYPETRIFAN ? modes[type] : GL_TRIANGLES, numIndices, GL_UNSIGNED_SHORT, indices);
+	});
 	if(gameDraw) gVita.indices += numIndices;
 }
 
@@ -686,11 +728,13 @@ static GLuint
 MakeBuffer(GLenum target, uint32 size, const void *data)
 {
 	if(size == 0) return 0;
-	GLuint b = 0;
-	glGenBuffers(1, &b);
-	glBindBuffer(target, b);
-	glBufferData(target, size, data, GL_STATIC_DRAW);
-	return b;
+	return gpu::call([=]{
+		GLuint b = 0;
+		glGenBuffers(1, &b);
+		glBindBuffer(target, b);
+		glBufferData(target, size, data, GL_STATIC_DRAW);
+		return b;
+	});
 }
 
 InstanceDataHeader *
@@ -724,8 +768,8 @@ destroyInstanceData(InstanceDataHeader *h)
 	if(gMesh == h) gMesh = nil;
 	gVita.meshes--;
 	gVita.meshBytes -= h->totalNumVertex * h->attribDesc[0].stride + h->totalNumIndex * 2;
-	if(h->vbo) glDeleteBuffers(1, (GLuint*)&h->vbo);
-	if(h->ibo) glDeleteBuffers(1, (GLuint*)&h->ibo);
+	if(h->vbo) gpu::post([id = GLuint(h->vbo)]{ glDeleteBuffers(1, &id); });
+	if(h->ibo) gpu::post([id = GLuint(h->ibo)]{ glDeleteBuffers(1, &id); });
 	rwFree(h->attribDesc);
 	rwFree(h->inst);
 	rwFree(h);
@@ -738,7 +782,7 @@ static void
 Update(GLuint buffer, uint32 offset, uint32 size, const void *data)
 {
 	if(buffer == 0 || size == 0) return;
-	glNamedBufferSubData(buffer, offset, size, data);
+	gpu::call([=]{ glNamedBufferSubData(buffer, offset, size, data); });
 }
 void updateInstanceVertices(InstanceDataHeader *h, uint32 offset, uint32 size, const void *data) { Update(h->vbo, offset, size, data); }
 void updateInstanceIndices(InstanceDataHeader *h, uint32 offset, uint32 size, const uint16 *data) { Update(h->ibo, offset, size, data); }
@@ -756,38 +800,40 @@ InstanceDataHeader *
 VitaAppendCityIndices(const uint16 *indices, unsigned count, unsigned &first)
 {
 	if(!indices || !count || count > CityIndicesPerSlot - gCityUsed) return nil;
-	InstanceDataHeader &slot = gCityIndices[gCitySlot];
-	const unsigned slotBytes = CityIndicesPerSlot * sizeof(uint16);
-	if(!slot.ibo){
-		if(gCityAllocationFailed) return nil;
-		glGenBuffers(1, &slot.ibo);
+	return gpu::call([&]() -> InstanceDataHeader *{
+		InstanceDataHeader &slot = gCityIndices[gCitySlot];
+		const unsigned slotBytes = CityIndicesPerSlot * sizeof(uint16);
 		if(!slot.ibo){
-			gCityAllocationFailed = true;
+			if(gCityAllocationFailed) return nil;
+			glGenBuffers(1, &slot.ibo);
+			if(!slot.ibo){
+				gCityAllocationFailed = true;
+				return nil;
+			}
+			glNamedBufferData(slot.ibo, slotBytes, nil, GL_STATIC_DRAW);
+		}
+		// WRITE without INVALIDATE maps existing storage in the pinned vitaGL.
+		// SubData would copy the entire store when earlier draws still use it.
+		void *dst = glMapNamedBufferRange(slot.ibo, gCityUsed * sizeof(uint16), count * sizeof(uint16), GL_MAP_WRITE_BIT);
+		if(!dst){
+			if(!slot.totalNumIndex){
+				glDeleteBuffers(1, &slot.ibo);
+				slot.ibo = 0;
+				gCityAllocationFailed = true;
+			}
 			return nil;
 		}
-		glNamedBufferData(slot.ibo, slotBytes, nil, GL_STATIC_DRAW);
-	}
-	// WRITE without INVALIDATE maps existing storage in the pinned vitaGL.
-	// SubData would copy the entire store when earlier draws still use it.
-	void *dst = glMapNamedBufferRange(slot.ibo, gCityUsed * sizeof(uint16), count * sizeof(uint16), GL_MAP_WRITE_BIT);
-	if(!dst){
 		if(!slot.totalNumIndex){
-			glDeleteBuffers(1, &slot.ibo);
-			slot.ibo = 0;
-			gCityAllocationFailed = true;
+			slot.totalNumIndex = CityIndicesPerSlot;
+			gVita.meshBytes += slotBytes;
+			gVita.meshes++;
 		}
-		return nil;
-	}
-	if(!slot.totalNumIndex){
-		slot.totalNumIndex = CityIndicesPerSlot;
-		gVita.meshBytes += slotBytes;
-		gVita.meshes++;
-	}
-	memcpy(dst, indices, count * sizeof(uint16));
-	glUnmapNamedBuffer(slot.ibo);
-	first = gCityUsed;
-	gCityUsed += count;
-	return &slot;
+		memcpy(dst, indices, count * sizeof(uint16));
+		glUnmapNamedBuffer(slot.ibo);
+		first = gCityUsed;
+		gCityUsed += count;
+		return &slot;
+	});
 }
 
 static void
@@ -795,17 +841,19 @@ CloseCityIndices()
 {
 	// Unmapping clears vitaGL's last-use flag even if a later draw was
 	// skipped. Finish pending draws before retiring the persistent arenas.
-	bool finished = false;
-	for(auto &slot : gCityIndices){
-		if(!slot.ibo) continue;
-		if(!finished){ glFinish(); finished = true; }
-		glDeleteBuffers(1, &slot.ibo);
-		gVita.meshBytes -= slot.totalNumIndex * sizeof(uint16);
-		gVita.meshes--;
-		slot = {};
-	}
-	gCitySlot = gCityUsed = 0;
-	gCityAllocationFailed = false;
+	gpu::call([]{
+		bool finished = false;
+		for(auto &slot : gCityIndices){
+			if(!slot.ibo) continue;
+			if(!finished){ glFinish(); finished = true; }
+			glDeleteBuffers(1, &slot.ibo);
+			gVita.meshBytes -= slot.totalNumIndex * sizeof(uint16);
+			gVita.meshes--;
+			slot = {};
+		}
+		gCitySlot = gCityUsed = 0;
+		gCityAllocationFailed = false;
+	});
 }
 #endif
 
@@ -817,8 +865,8 @@ SetTarget(Raster *r)
 	if(gVita.targetNow == fbo) return;
 	gVita.targetNow = fbo;
 	gVita.targets++;
-	glBindFramebuffer(GL_FRAMEBUFFER, fbo);
-	glViewport(0, 0, fbo ? r->originalWidth : SCREEN_WIDTH, fbo ? r->originalHeight : SCREEN_HEIGHT);
+	QueueGL<glBindFramebuffer>(GL_FRAMEBUFFER, fbo);
+	QueueGL<glViewport>(0, 0, fbo ? r->originalWidth : SCREEN_WIDTH, fbo ? r->originalHeight : SCREEN_HEIGHT);
 	gCurrent[1] = nil;
 }
 
@@ -831,11 +879,11 @@ ClearCamera(Camera *c, RGBA *colour, uint32 mode)
 	SetTarget(c->frameBuffer);
 	VitaScissor(0, 0, 0, 0);
 	GLbitfield mask = 0;
-	if(mode & Camera::CLEARIMAGE){ glClearColor(colour->red / 255.0f, colour->green / 255.0f, colour->blue / 255.0f, colour->alpha / 255.0f); mask |= GL_COLOR_BUFFER_BIT; }
-	if(mode & Camera::CLEARZ){ glEnable(GL_DEPTH_TEST); glDepthMask(GL_TRUE); glClearDepthf(1.0f); mask |= GL_DEPTH_BUFFER_BIT; }
-	if(mode & Camera::CLEARSTENCIL){ glStencilMask(0xFF); glClearStencil(0); mask |= GL_STENCIL_BUFFER_BIT; }
+	if(mode & Camera::CLEARIMAGE){ QueueGL<glClearColor>(colour->red / 255.0f, colour->green / 255.0f, colour->blue / 255.0f, colour->alpha / 255.0f); mask |= GL_COLOR_BUFFER_BIT; }
+	if(mode & Camera::CLEARZ){ QueueGL<glEnable>(GL_DEPTH_TEST); QueueGL<glDepthMask>(GL_TRUE); QueueGL<glClearDepthf>(1.0f); mask |= GL_DEPTH_BUFFER_BIT; }
+	if(mode & Camera::CLEARSTENCIL){ QueueGL<glStencilMask>(0xFF); QueueGL<glClearStencil>(0); mask |= GL_STENCIL_BUFFER_BIT; }
 	gDirty = ALL_STATES;
-	if(mask) glClear(mask);
+	if(mask) QueueGL<glClear>(mask);
 }
 
 static void
@@ -843,15 +891,19 @@ ShowRaster(Raster *, uint32 flags)
 {
 	static int last = -1;
 	const int vsync = (flags & Raster::FLIPWAITVSYNCH) != 0;
-	if(last != vsync) vglWaitVblankStart((last = vsync) ? GL_TRUE : GL_FALSE);
-	const SceUInt64 from = sceKernelGetProcessTimeWide();
 	REVCS_PHASE(Swap);
-	vglSwapBuffers(GL_FALSE);
+	SceUInt64 from, end;
+	gpu::call([&]{
+		if(last != vsync) vglWaitVblankStart((last = vsync) ? GL_TRUE : GL_FALSE);
+		from = sceKernelGetProcessTimeWide();
+		vglSwapBuffers(GL_FALSE);
+		end = sceKernelGetProcessTimeWide();
+	});
+	if(gpu::active()) revcs::trace::hit(revcs::trace::RenderWorker);
 #ifdef REVCS_TRACE
 	gCitySlot = (gCitySlot + 1) % CitySlots;
 	gCityUsed = 0;
 #endif
-	const auto end = sceKernelGetProcessTimeWide();
 	gVita.swapMs += (end - from) / 1000.0f;
 	gVita.pictures++;
 	revcs::trace::presented(end, end - from, sceDisplayGetVcount());
@@ -878,16 +930,19 @@ OpenVitaGL()
 	const int cdram = std::max((free.size_cdram - 20 * MB) & ~(256 * 1024 - 1), 16 * MB);
 	const int phycont = std::clamp(free.size_phycont - 2 * MB, 0, 16 * MB);
 	printf("vita: free user %d KB, cdram %d KB, phycont %d KB; vitaGL gets %d, %d, %d KB\n", free.size_user / 1024, free.size_cdram / 1024, free.size_phycont / 1024, ram / 1024, cdram / 1024, phycont / 1024);
-	vglSetCircularPoolSize(12 * MB);	// the draws on the screen (im2D): letters, particles, shadows
-	vglSetVertexBufferSize(8 * MB);
-	vglSetFragmentBufferSize(2 * MB);
-	vglSetVDMBufferSize(512 * 1024);
-	vglSetShaderCachePath(REVCS_ROOT "/shaders");
-	const GLboolean simple = vglInitWithCustomSizes(0, SCREEN_WIDTH, SCREEN_HEIGHT, ram, cdram, phycont, 0, SCE_GXM_MULTISAMPLE_NONE);
+	if(revcs::trace::enabled(revcs::trace::RenderWorker)) gpu::start();
+	const GLboolean simple = gpu::call([&]{
+		vglSetCircularPoolSize(12 * MB);	// the draws on the screen (im2D): letters, particles, shadows
+		vglSetVertexBufferSize(8 * MB);
+		vglSetFragmentBufferSize(2 * MB);
+		vglSetVDMBufferSize(512 * 1024);
+		vglSetShaderCachePath(REVCS_ROOT "/shaders");
+		return vglInitWithCustomSizes(0, SCREEN_WIDTH, SCREEN_HEIGHT, ram, cdram, phycont, 0, SCE_GXM_MULTISAMPLE_NONE);
+	});
 	if(const char *value = getenv("VCS_GL_DIRECT")) gDirect = atoi(value) != 0;
 	printf("vita: vitaGL started (%d), direct meshes %d\n", simple, gDirect);
 	fflush(stdout);
-	glDisable(GL_CULL_FACE);
+	QueueGL<glDisable>(GL_CULL_FACE);
 	gState[SRCBLEND] = BLENDONE; gState[DESTBLEND] = BLENDZERO;
 	gState[STENCILFUNCTION] = STENCILALWAYS; gState[STENCILFUNCTIONMASK] = gState[STENCILFUNCTIONWRITEMASK] = 0xFF;
 	gState[CULLMODE] = CULLNONE;
@@ -902,7 +957,11 @@ DeviceCall(DeviceReq request, void *arg, int32 n)
 	switch(request){
 	case DEVICEOPEN: return OpenVitaGL();
 #ifdef REVCS_TRACE
-	case DEVICECLOSE: CloseCityIndices(); return 1;
+	case DEVICECLOSE:
+		CloseCityIndices();
+		if(gpu::active()) gpu::call([]{ glFinish(); });
+		gpu::stop();
+		return 1;
 #endif
 	case DEVICEGETNUMSUBSYSTEMS: return 1;
 	case DEVICEGETSUBSSYSTEMINFO: strcpy(((SubSystemInfo*)arg)->name, "vitaGL"); return 1;

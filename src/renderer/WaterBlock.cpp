@@ -186,7 +186,12 @@ void WaterBlock::Begin()
 void WaterBlock::RegisterInstance(CMatrix &matrix)
 {
 	SetWorldMatrix2(matrix);
-	switch(TestBound((RslV4*)&m_vecMin, 1)){
+	RegisterVisibleInstance(matrix, TestBound((RslV4*)&m_vecMin, 1));
+}
+
+void WaterBlock::RegisterVisibleInstance(CMatrix &matrix, int32 visible)
+{
+	switch(visible){
 	case 0:
 		break;
 	case 1:

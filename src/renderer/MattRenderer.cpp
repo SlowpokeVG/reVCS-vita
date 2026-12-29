@@ -91,6 +91,9 @@ CMattRenderer::RenderWater()
 	if(TheCamera.GetScreenFadeStatus() == FADE_IN && TheCamera.m_fFLOATingFade > 240.0f)
 		return;
 	gbLighting = false;
+#ifdef REVCS_TRACE
+	CWaterLevel::PrepareFarVisibility();
+#endif
 	RenderBoatMasks();
 	StartWater();
 	CWaterLevel::RenderTransparentWater();
@@ -116,6 +119,9 @@ CMattRenderer::Render()
 	CRenderer::ClearLists();
 	cWorldStream::Instance()->SetViewMatrix();
 	cWorldStream::Instance()->ClearForFrame();
+#ifdef REVCS_TRACE
+	cWorldStream::Instance()->PrepareCityVisibility();
+#endif
 	CRenderer::ConstructRenderList();
 	REVCS_PHASE_SET(City);
 	cWorldStream::Instance()->Render(0);

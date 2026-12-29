@@ -94,6 +94,19 @@ with tempfile.TemporaryDirectory() as tmp:
         struct.pack('<IQIII', 5, 200000, 4, 42, 1000),
         struct.pack('<IQ4I', 5, 200000, 4, 42, 1000, 20)))
     assert 'city draws folded per present   3.00' in invoke(merged, '--between', '1', '2')
+    workers = folder / 'workers.bin'
+    workers.write_bytes(capture(25000).replace(
+        b'glIssueUs\n', b'glIssueUs,parallelWater,parallelCity,renderWorker,'
+        b'waterJobs,waterLate,cityJobs,cityLate,waterPrepUs,cityPrepUs,renderWorkUs,renderWaitUs\n').replace(
+        struct.pack('<IQIII', 5, 22000, 2, 55, 1500),
+        struct.pack('<IQ14I', 5, 22000, 2, 55, 1500, 1, 2, 4, 2, 1, 2, 0, 4000, 2000, 24000, 8000)).replace(
+        struct.pack('<IQIII', 5, 200000, 4, 42, 1000),
+        struct.pack('<IQ14I', 5, 200000, 4, 42, 1000, *([0]*11))))
+    out = invoke(workers, '--between', '1', '2')
+    assert 'water visibility   jobs 2  used 1  fallback 1' in out, out
+    assert 'city visibility   jobs 2  used 2  fallback 0' in out, out
+    assert 'threaded presents 4   worker 6.00 ms/present   game wait 2.00 ms/present' in out, out
+    assert 'renderWork 24.00' not in out and 'glIssue 1.50' in out, out
     text = invoke(a, '--from', '0.05', '--to', '0.1', '--window', '0.025')
     assert text.count('presents 1, timed 1') == 2 and 'TPS 0.00' in text and 'TPS 40.00' in text
     assert 'FPS n/a   TPS n/a' in invoke(a, '--to', '0.001')

@@ -1,5 +1,5 @@
 #ifdef REVCS_TRACE
-#include <vitaGL.h>
+#include "gl3_vita.h"
 #include "skel.h"
 #include "script.h"
 #include "streaming.h"
@@ -24,11 +24,9 @@ unsigned kib(int bytes)
 	return bytes >= 0 ? unsigned(bytes) / 1024 : unknown;
 }
 
-void glPool(vglMemType pool, unsigned &available, unsigned &total)
+void glPool(unsigned bytes, unsigned left, unsigned &available, unsigned &total)
 {
 	// The pinned vitaGL patch reports zero capacity for failed allocations.
-	const unsigned bytes = vglMemTotal(pool);
-	const unsigned left = bytes ? vglMemFree(pool) : 0;
 	available = total = unknown;
 	if(bytes && left <= bytes){
 		available = left / 1024;
@@ -60,9 +58,11 @@ void memory(Resources &out)
 		out.cdramFree = kib(info.size_cdram);
 		out.phyFree = kib(info.size_phycont);
 	}
-	glPool(VGL_MEM_RAM, out.glRamFree, out.glRamTotal);
-	glPool(VGL_MEM_VRAM, out.glVramFree, out.glVramTotal);
-	glPool(VGL_MEM_PHYCONT, out.glPhyFree, out.glPhyTotal);
+	unsigned bytes[3], left[3];
+	rw::gl3::VitaMemoryPools(bytes, left);
+	glPool(bytes[0], left[0], out.glRamFree, out.glRamTotal);
+	glPool(bytes[1], left[1], out.glVramFree, out.glVramTotal);
+	glPool(bytes[2], left[2], out.glPhyFree, out.glPhyTotal);
 
 	out.heapLimit = kib(_newlib_heap_size_user);
 

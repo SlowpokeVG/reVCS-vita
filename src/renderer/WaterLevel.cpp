@@ -1,6 +1,10 @@
 // CWaterLevel (Vice City: renderer/WaterLevel.cpp)
 #include "waterlevel.h"
 #include "../skel/phase.h"
+#ifdef REVCS_TRACE
+#include "render_jobs.h"
+#include "window.h"
+#endif
 #include "camera.h"
 #include "render.h"
 #include "timer.h"
@@ -357,6 +361,184 @@ CWaterLevel::UpdateTextureOffsets()
 		TEXTURE_ADDV = 0.0f;
 }
 
+template<class Visitor>
+static void VisitFarWater(float fCamX, float fCamY, float fHugeSectorMaxRenderDistSqr, Visitor &visit)
+{
+	float fCentreX, fCentreY;
+	int32 i, j;
+	for(i = 0; i < 26; i++){
+		for(j = 0; j < 5; j++){
+			float fX = i * EXTRAHUGE_SECTOR_SIZE - WATER_OFFSET - 1280.0f;
+			float fY = j * EXTRAHUGE_SECTOR_SIZE - WATER_OFFSET - 1280.0f;
+			{
+				fCentreX = fX + EXTRAHUGE_SECTOR_SIZE/2 - WATER_OFFSET_X;
+				fCentreY = fY + EXTRAHUGE_SECTOR_SIZE/2;
+				const float fDist = Sqrt(SQR(fCentreX - fCamX) + SQR(fCentreY - fCamY));
+				if(fDist <= fHugeSectorMaxRenderDistSqr)
+					visit(fCentreX - EXTRAHUGE_SECTOR_SIZE/2, fCentreY - EXTRAHUGE_SECTOR_SIZE/2);
+			}
+			{
+				fCentreX = fX + EXTRAHUGE_SECTOR_SIZE/2 - WATER_OFFSET_X;
+				fCentreY = -(fY + EXTRAHUGE_SECTOR_SIZE/2);
+				const float fDist = Sqrt(SQR(fCentreX - fCamX) + SQR(fCentreY - fCamY));
+				if(fDist <= fHugeSectorMaxRenderDistSqr)
+					visit(fCentreX - EXTRAHUGE_SECTOR_SIZE/2, fCentreY - EXTRAHUGE_SECTOR_SIZE/2);
+			}
+		}
+	}
+
+	for(i = 5; i < 21; i++){
+		for(j = 0; j < 5; j++){
+			float fX = j * EXTRAHUGE_SECTOR_SIZE - WATER_OFFSET - 1280.0f;
+			float fY = i * EXTRAHUGE_SECTOR_SIZE - WATER_OFFSET - 1280.0f;
+			{
+				fCentreX = fX + EXTRAHUGE_SECTOR_SIZE/2 - WATER_OFFSET_X;
+				fCentreY = fY + EXTRAHUGE_SECTOR_SIZE/2;
+				const float fDist = Sqrt(SQR(fCentreX - fCamX) + SQR(fCentreY - fCamY));
+				if(fDist <= fHugeSectorMaxRenderDistSqr)
+					visit(fCentreX - EXTRAHUGE_SECTOR_SIZE/2, fCentreY - EXTRAHUGE_SECTOR_SIZE/2);
+			}
+			{
+				float fX2 = -j * EXTRAHUGE_SECTOR_SIZE + WATER_OFFSET + 1280.0f;
+				fCentreX = fX2 - EXTRAHUGE_SECTOR_SIZE/2 - WATER_OFFSET_X;
+				fCentreY = fY + EXTRAHUGE_SECTOR_SIZE/2;
+				const float fDist = Sqrt(SQR(fCentreX - fCamX) + SQR(fCentreY - fCamY));
+				if(fDist <= fHugeSectorMaxRenderDistSqr)
+					visit(fCentreX - EXTRAHUGE_SECTOR_SIZE/2, fCentreY - EXTRAHUGE_SECTOR_SIZE/2);
+			}
+		}
+	}
+}
+
+struct DrawFarWater {
+	const RslRGBA &colour;
+	void operator()(float x, float y)
+	{
+		CWaterLevel::RenderOneFlatExtraHugeWaterPoly(x, y, 0.0f, colour);
+	}
+};
+
+static void MakeWaterMatrix(cVuMatrix &matrix, float x, float y, float z, const CVector &offset)
+{
+	matrix.SetIdentity();
+	CVector pos(x + offset.x, y + offset.y, z - 0.5f + offset.z);
+	pos.w = 1.0f;
+	matrix.SetTranslate(pos);
+}
+
+#ifdef REVCS_TRACE
+void CaptureWorldCullPlanes(cVuMatrix *planes);
+int32 ClassifyWorldBox(const cVuMatrix *planes, const cVuMatrix &matrix, const CVuVector *box);
+
+namespace {
+struct FarWaterView {
+	cVuMatrix planes[3];
+	CVuVector bounds[2];
+	CVector offset;
+	float x, y, range;
+	unsigned fp;
+	bool same(const FarWaterView &v) const
+	{
+		return fp == v.fp && x == v.x && y == v.y && range == v.range &&
+		       offset.x == v.offset.x && offset.y == v.offset.y && offset.z == v.offset.z &&
+		       memcmp(planes, v.planes, sizeof(planes)) == 0 &&
+		       memcmp(bounds, v.bounds, sizeof(bounds)) == 0;
+	}
+};
+
+struct FarWaterTile { float x, y; int32 visible; };
+enum { FarWaterCount = 2 * (26 + 16) * 5 };
+FarWaterTile farTiles[FarWaterCount];
+FarWaterView farView;
+unsigned farCount;
+bool farRequested;
+
+void CaptureFarWater(FarWaterView &view, float x, float y, float range)
+{
+	CaptureWorldCullPlanes(view.planes);
+	view.bounds[0] = CWaterLevel::msWaterModel[3]->m_vecMin;
+	view.bounds[1] = CWaterLevel::msWaterModel[3]->m_vecMax;
+	view.offset = gCurrentViewOffs;
+	view.x = x; view.y = y; view.range = range;
+	view.fp = FloatMode() & 0x07ff0000;
+}
+
+struct CullFarWater {
+	void operator()(float x, float y)
+	{
+		cVuMatrix matrix;
+		MakeWaterMatrix(matrix, x, y, 0.0f, farView.offset);
+		const FarWaterTile tile = {x, y, ClassifyWorldBox(farView.planes, matrix, farView.bounds)};
+		farTiles[farCount++] = tile;
+	}
+};
+
+void PrepareFarWaterTiles()
+{
+	farCount = 0;
+	CullFarWater visit;
+	VisitFarWater(farView.x, farView.y, farView.range, visit);
+}
+
+bool DrawPreparedFarWater(float x, float y, float range)
+{
+	using namespace revcs::render;
+	if(!revcs::trace::enabled(revcs::trace::ParallelWater)) return false;
+	if(farRequested && ready(WaterJob)){
+		FarWaterView now;
+		CaptureFarWater(now, x, y, range);
+		if(farView.same(now)){
+			WaterBlock *block = CWaterLevel::msWaterModel[3];
+			for(unsigned i = 0; i + 1 < farCount; ++i){
+				const FarWaterTile &tile = farTiles[i];
+				if(!tile.visible) continue;
+				cVuMatrix matrix;
+				MakeWaterMatrix(matrix, tile.x, tile.y, 0.0f, now.offset);
+				block->RegisterVisibleInstance((CMatrix&)matrix, tile.visible);
+			}
+			if(farCount){
+				// Match the final world matrix, culling cache and visibility
+				// left by the original traversal, even if its last tile is outside.
+				const FarWaterTile &tile = farTiles[farCount - 1];
+				cVuMatrix matrix;
+				MakeWaterMatrix(matrix, tile.x, tile.y, 0.0f, now.offset);
+				block->RegisterInstance((CMatrix&)matrix);
+			}
+			revcs::trace::hit(revcs::trace::ParallelWater);
+			return true;
+		}
+	}
+	late(WaterJob);
+	return false;
+}
+}
+
+void CWaterLevel::PrepareFarVisibility()
+{
+	using namespace revcs::render;
+	farRequested = false;
+	if(!revcs::trace::enabled(revcs::trace::ParallelWater) || !msWaterModel[3] ||
+	   !CGame::CanSeeWaterFromCurrArea() || !reusable(WaterJob)) return;
+	const CVector camera = TheCamera.GetPosition();
+	if(!(camera.x > -10000.0f && camera.x < 10000.0f &&
+	     camera.y > -10000.0f && camera.y < 10000.0f)) return;
+	const float range = _GetWaterDrawDist();
+	CaptureFarWater(farView, camera.x, camera.y, SQR(range));
+	prepare(WaterJob, PrepareFarWaterTiles);
+	farRequested = true;
+}
+#endif
+
+void CWaterLevel::RenderFarWater(float x, float y, float rangeSquared, const RslRGBA &colour)
+{
+	REVCS_PHASE(WaterFar);
+#ifdef REVCS_TRACE
+	if(DrawPreparedFarWater(x, y, rangeSquared)) return;
+#endif
+	DrawFarWater visit = { colour };
+	VisitFarWater(x, y, rangeSquared, visit);
+}
+
 void
 CWaterLevel::RenderWater()
 {
@@ -456,52 +638,7 @@ CWaterLevel::RenderWater()
 		}
 	}
 
-	{
-		REVCS_PHASE(WaterFar);
-		int32 i, j;
-		for(i = 0; i < 26; i++){
-			for(j = 0; j < 5; j++){
-				float fX = i * EXTRAHUGE_SECTOR_SIZE - WATER_OFFSET - 1280.0f;
-				float fY = j * EXTRAHUGE_SECTOR_SIZE - WATER_OFFSET - 1280.0f;
-				{
-					fCentreX = fX + EXTRAHUGE_SECTOR_SIZE/2 - WATER_OFFSET_X;
-					fCentreY = fY + EXTRAHUGE_SECTOR_SIZE/2;
-					fDist = Sqrt(SQR(fCentreX - fCamX) + SQR(fCentreY - fCamY));
-					if(fDist <= fHugeSectorMaxRenderDistSqr)
-						RenderOneFlatExtraHugeWaterPoly(fCentreX - EXTRAHUGE_SECTOR_SIZE/2, fCentreY - EXTRAHUGE_SECTOR_SIZE/2, 0.0f, (RslRGBA&)color);
-				}
-				{
-					fCentreX = fX + EXTRAHUGE_SECTOR_SIZE/2 - WATER_OFFSET_X;
-					fCentreY = -(fY + EXTRAHUGE_SECTOR_SIZE/2);
-					fDist = Sqrt(SQR(fCentreX - fCamX) + SQR(fCentreY - fCamY));
-					if(fDist <= fHugeSectorMaxRenderDistSqr)
-						RenderOneFlatExtraHugeWaterPoly(fCentreX - EXTRAHUGE_SECTOR_SIZE/2, fCentreY - EXTRAHUGE_SECTOR_SIZE/2, 0.0f, (RslRGBA&)color);
-				}
-			}
-		}
-
-		for(i = 5; i < 21; i++){
-			for(j = 0; j < 5; j++){
-				float fX = j * EXTRAHUGE_SECTOR_SIZE - WATER_OFFSET - 1280.0f;
-				float fY = i * EXTRAHUGE_SECTOR_SIZE - WATER_OFFSET - 1280.0f;
-				{
-					fCentreX = fX + EXTRAHUGE_SECTOR_SIZE/2 - WATER_OFFSET_X;
-					fCentreY = fY + EXTRAHUGE_SECTOR_SIZE/2;
-					fDist = Sqrt(SQR(fCentreX - fCamX) + SQR(fCentreY - fCamY));
-					if(fDist <= fHugeSectorMaxRenderDistSqr)
-						RenderOneFlatExtraHugeWaterPoly(fCentreX - EXTRAHUGE_SECTOR_SIZE/2, fCentreY - EXTRAHUGE_SECTOR_SIZE/2, 0.0f, (RslRGBA&)color);
-				}
-				{
-					float fX2 = -j * EXTRAHUGE_SECTOR_SIZE + WATER_OFFSET + 1280.0f;
-					fCentreX = fX2 - EXTRAHUGE_SECTOR_SIZE/2 - WATER_OFFSET_X;
-					fCentreY = fY + EXTRAHUGE_SECTOR_SIZE/2;
-					fDist = Sqrt(SQR(fCentreX - fCamX) + SQR(fCentreY - fCamY));
-					if(fDist <= fHugeSectorMaxRenderDistSqr)
-						RenderOneFlatExtraHugeWaterPoly(fCentreX - EXTRAHUGE_SECTOR_SIZE/2, fCentreY - EXTRAHUGE_SECTOR_SIZE/2, 0.0f, (RslRGBA&)color);
-				}
-			}
-		}
-	}
+	RenderFarWater(fCamX, fCamY, fHugeSectorMaxRenderDistSqr, (RslRGBA&)color);
 
 	RslRenderStateSet(rslRENDERSTATETEXTURERASTER, gpWaterPixelData);
 	UpdateFlatWaterUVs(2, 4);
@@ -824,10 +961,7 @@ inline void
 RegisterWaterBlock(int32 model, float fX, float fY, float fZ)
 {
 	cVuMatrix mat;
-	mat.SetIdentity();
-	CVector pos(fX + gCurrentViewOffs.x, fY + gCurrentViewOffs.y, fZ - 0.5f + gCurrentViewOffs.z);
-	pos.w = 1.0f;
-	mat.SetTranslate(pos);
+	MakeWaterMatrix(mat, fX, fY, fZ, gCurrentViewOffs);
 	CWaterLevel::msWaterModel[model]->RegisterInstance((CMatrix&)mat);
 }
 

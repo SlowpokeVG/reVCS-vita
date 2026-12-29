@@ -10,6 +10,7 @@ struct sVitaCounters {	// for the line in the log once in a while
 	unsigned screenDraws;
 };
 extern sVitaCounters gVita;
+void VitaMemoryPools(unsigned (&capacity)[3], unsigned (&free)[3]);
 #ifdef REVCS_TRACE
 struct InstanceDataHeader;
 InstanceDataHeader *VitaAppendCityIndices(const unsigned short *indices, unsigned count, unsigned &first);

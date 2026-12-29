@@ -176,6 +176,48 @@ def packets(path):
     assert calls[5:] == [('direct', 42, 41, 9, 12)], calls
     print('mesh submission: VBO, alternate IBO, layout reuse, GL fallback and return OK')
 
+    queued = []
+    queue = 0x10090000
+
+    def reserve(execute, size):
+        address = queue + len(queued) * 256
+        assert 0 < size <= 256
+        queued.append((execute, address))
+        return address
+
+    cpu = m.cpu
+    hook('_ZN5revcs3gpu7reserveEPFvPKvEj', 2, reserve)
+    hook('sceClibMemcpy', 3, lambda dst, src, size: cpu.mem_write(dst, bytes(cpu.mem_read(src, size))) or dst)
+    hook('glUniform4fv', 3, lambda loc, rows, src:
+         calls.append(('uniform', loc, struct.unpack('<%df' % (rows * 4), cpu.mem_read(src, rows * 16)))))
+    m.put(m.symbols['_ZN5revcs3gpu7runningE'], 'B', 1)
+    values = 0x10080000
+    registry = m.symbols[gl + '15uniformRegistryE']
+    m.put(registry, '6I', 1, 0, 1, 1, 1, values)
+    m.put(data, '5iI', 55, -1, 1, 0, 0, 0)
+    m.put(data + 64 * 24, '2I', 1, 1)
+
+    first, second = (1.0, 2.0, 3.0, 4.0), (5.0, 6.0, 7.0, 8.0)
+    calls.clear()
+    m.put(values, '4f', *first)
+    m.call(simple, mesh, part)
+    m.put(registry + 12, 'I', 2)
+    m.put(values, '4f', *second)
+    m.put(data + 64 * 24 + 28, 'B', 1)  # use the fallback array route next
+    m.call(page, mesh, index, 13, 60)
+    assert not calls, calls
+
+    # Consume after the producer has reused all source data and returned.
+    m.put(values, '4f', -1.0, -1.0, -1.0, -1.0)
+    for addr in (mesh + 40, mesh + 44, index + 40, part, part + 24):
+        m.put(addr, 'I', 0)
+    for execute, address in queued:
+        m.symbols['queuedCommand'] = execute
+        m.call('queuedCommand', address)
+    assert calls == [('uniform', 55, first), ('direct', 42, 41, 9, 12),
+                     ('uniform', 55, second), ('GL', 4, 60, 0x1403, 26)], calls
+    print('queued mesh submission: uniform bytes, handles and draw order survive producer reuse')
+
 
 if __name__ == '__main__':
     check(sys.argv[1])

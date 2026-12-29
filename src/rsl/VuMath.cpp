@@ -631,10 +631,9 @@ VuTestSphere(uint32 program, const CVuVector *sphere, int32 *outside, int32 *ins
 }
 
 // The same for a box (min, max); but the first result has the planes with at least one corner on their negative side
-void
-VuTestBox(uint32 program, const CVuVector *box, int32 *outside, int32 *inside)
+static void
+TestBoxPlanes(const cVuMatrix *planes, const CVuVector *box, int32 *outside, int32 *inside)
 {
-	const cVuMatrix *planes = gVu0Planes[program == VU0_TEST_BOX ? 1 : 2];
 	CVuVector corner = box[0];
 	corner.w = 1.0f;
 	float size[3];
@@ -673,6 +672,34 @@ VuTestBox(uint32 program, const CVuVector *box, int32 *outside, int32 *inside)
 #endif
 	}
 }
+
+void
+VuTestBox(uint32 program, const CVuVector *box, int32 *outside, int32 *inside)
+{
+	TestBoxPlanes(gVu0Planes[program == VU0_TEST_BOX ? 1 : 2], box, outside, inside);
+}
+
+#ifdef REVCS_TRACE
+void VuCopyWorldPlanes(cVuMatrix *planes)
+{
+	for(int i = 0; i < 3; ++i)
+		planes[i] = gVu0Planes[1][i];
+}
+
+void VuTestWorldBox(const cVuMatrix *planes, const cVuMatrix &matrix, const CVuVector *box,
+                    int32 *outside, int32 *inside)
+{
+	cVuMatrix local[3];
+	for(int i = 0; i < 3; ++i){
+#ifdef LCS_64
+		Multiply(&local[i], planes[i], matrix);
+#else
+		local[i] = planes[i] * matrix;
+#endif
+	}
+	TestBoxPlanes(local, box, outside, inside);
+}
+#endif
 
 void
 VuSetPlanes(uint32 program, const cVuMatrix *planes)
