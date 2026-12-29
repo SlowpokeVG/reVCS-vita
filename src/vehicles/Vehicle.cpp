@@ -1,6 +1,7 @@
 // Vehicle.cpp: CVehicle. Functions in address order (0x3270B0 ... 0x32F134)
 #include "world.h"
 #include "timer.h"
+#include "vehicle_timing.h"
 #include "general.h"
 #include "pools.h"
 #include "stats.h"
@@ -14,6 +15,7 @@
 #include "population.h"
 #include "pad.h"
 #include "particle.h"
+#include "particle_rate.h"
 #include "surface.h"
 #include "modelinfo.h"
 #include "handling.h"
@@ -798,7 +800,7 @@ CVehicle::ProcessDelayedExplosion()
 		return;
 
 	uint16 prev = m_nBombTimer;
-	uint32 tick = CTimer::GetTimeStep() * (1000.0f / 60.0f);
+	uint32 tick = VehicleTiming::timerAmount();
 	if(tick >= m_nBombTimer)
 		m_nBombTimer = 0;
 	else
@@ -1250,11 +1252,12 @@ CVehicle::ProcessCarAlarm()
 	if(m_nAlarmState == 0 || m_nAlarmState == 0xFFFF)
 		return;
 
-	if(m_nAlarmState < (uint32)(CTimer::GetTimeStep() * 20.0f)){
+	const uint32 elapsed = CTimer::GetTimeStepInMilliseconds();
+	if(m_nAlarmState < elapsed){
 		m_nAlarmState = 0;
 		m_nCarHornTimer = 0;
 	}else
-		m_nAlarmState -= (uint32)(CTimer::GetTimeStep() * 20.0f);
+		m_nAlarmState -= elapsed;
 }
 
 bool
@@ -1653,7 +1656,7 @@ CVehicle::FlyingControl(eFlightModel flightModel, float yawInput, float pitchInp
 
 		float fLift = -Asin(MaxF(MinF(DotProduct(moveSpeed, GetUp())/MaxF(moveSpeed.Magnitude(), 0.01f), 1.0f), -1.0f));
 		if(m_vehType == VEHICLE_TYPE_PLANE && fLift > DEGTORAD(20.0f))	// stalls
-			((CAirplane*)this)->unk_838 += (uint32)(20.0f*CTimer::GetTimeStep());
+			((CAirplane*)this)->unk_838 += CTimer::GetTimeStepInMilliseconds();
 		float fFormLift = pFlyingHandling->fFormLift;
 		if(flightModel == FLIGHT_MODEL_RCPLANE){
 			float fMaxLift = fRCPlaneMaxFormLift*GRAVITY;
@@ -2118,11 +2121,11 @@ CVehicle::UpdateElementGroupAlpha()
 {
 	int32 clumpAlpha = CVisibilityComponents::GetElementGroupAlpha((RslElementGroup*)m_rslObject);
 	if(bFadeOut){
-		clumpAlpha -= 8;
+		clumpAlpha -= (int32)CTimer::GetTickAmount(8);
 		if(clumpAlpha < 0)
 			clumpAlpha = 0;
 	}else if(clumpAlpha < 255){
-		clumpAlpha += 16;
+		clumpAlpha += (int32)CTimer::GetTickAmount(16);
 		if(clumpAlpha > 255)
 			clumpAlpha = 255;
 	}
@@ -2232,7 +2235,7 @@ CVehicle::HeliDustGenerate(CEntity *heli, float radius, float ground, int32 rnd)
 		return;
 
 	uint8 surface = SURFACE_TARMAC;
-	uint8 frm = CTimer::GetTickCounter() & 7;
+	uint8 frm = ParticleEmitter::eventTick() & 7;
 	float testLowZ = ground - 10.0f;
 	float dustSize = 0.0f;
 	float baseSize = 1.0f;
@@ -2286,12 +2289,12 @@ CVehicle::HeliDustGenerate(CEntity *heli, float radius, float ground, int32 rnd)
 				RslRGBA splashColour = pTimeCycle->GetSplashColour(0.25f, 0.3f, 8, 32);
 				RslRGBA steamColour = { 255, 255, 255, 32 };
 				if(n & 1)
-					CParticle::AddParticle(PARTICLE_STEAM_NY_SLOWMOTION, pos, dir, nil, radius * baseSize * 0.25f, steamColour);
+					ParticleEmitter().add(PARTICLE_STEAM_NY_SLOWMOTION, pos, dir, nil, radius * baseSize * 0.25f, steamColour);
 				else{
 					dir.x += CGeneral::GetRandomNumberInRange(-0.1f, 0.1f);
 					dir.y += CGeneral::GetRandomNumberInRange(-0.1f, 0.1f);
 					dir.z += 0.5f;
-					CParticle::AddParticle(PARTICLE_CAR_SPLASH, pos, dir, nil, radius * baseSize * 0.3f, splashColour,
+					ParticleEmitter().add(PARTICLE_CAR_SPLASH, pos, dir, nil, radius * baseSize * 0.3f, splashColour,
 						CGeneral::GetRandomNumberInRange(0.0f, 10.0f), CGeneral::GetRandomNumberInRange(0.0f, 90.0f), 1);
 				}
 			}else{
@@ -2327,7 +2330,7 @@ CVehicle::HeliDustGenerate(CEntity *heli, float radius, float ground, int32 rnd)
 				}
 				RslRGBA col = { r, g, b, 32 };
 				if(heliPos.z - pos.z < 20.0f)
-					CParticle::AddParticle(PARTICLE_HELI_DUST, pos, dir, nil, dustSize, col);
+					ParticleEmitter().add(PARTICLE_HELI_DUST, pos, dir, nil, dustSize, col);
 			}
 			n--;
 		}
@@ -2922,7 +2925,7 @@ CVehicle::AddBowSplashes(const RslRGBA &jetColor, const RslRGBA &splashColor, fl
 {
 	float speed = GetMoveSpeed().Magnitude2D();
 	if(bIsInWater && speed > 0.05f && GetUp().z > 0.0f && !TheCamera.GetLookingForwardFirstPerson() && IsVisible() &&
-	   (AutoPilot.GetCarMission() != MISSION_CRUISE || (CTimer::GetTickCounter() & 2) == 0)){
+	   (AutoPilot.GetCarMission() != MISSION_CRUISE || (ParticleEmitter::eventTick() & 2) == 0)){
 		static float lifeMult = 1000.0f;
 		static float lifeBase = 300.0f;
 		float front = GetColModel()->boundingBox.max.y*pBoatHandling->fSplashPosFront;
@@ -2966,10 +2969,10 @@ CVehicle::AddBowSplashes(const RslRGBA &jetColor, const RslRGBA &splashColor, fl
 		if(posRight.z - waterLevel < 3.0f &&
 		   CVisibilityComponents::GetDistanceSquaredFromCamera((RslV3*)&posRight) < SQR(70.0f*TheCamera.GenerationDistMultiplier)){
 			posRight.z = waterLevel;
-			CParticle::AddParticle(PARTICLE_CAR_SPLASH, posRight, 0.75f*dirRight, nil, splashSize + 0.1f, splashColor,
+			ParticleEmitter().add(PARTICLE_CAR_SPLASH, posRight, 0.75f*dirRight, nil, splashSize + 0.1f, splashColor,
 				CGeneral::GetRandomNumberInRange(0.0f, 10.0f), CGeneral::GetRandomNumberInRange(0.0f, 90.0f),
 				1, lifeBase + lifeMult*dirRight.z);
-			CParticle::AddParticle(PARTICLE_BOAT_SPLASH, posRight, dirRight, nil, splashSize, jetColor,
+			ParticleEmitter().add(PARTICLE_BOAT_SPLASH, posRight, dirRight, nil, splashSize, jetColor,
 				CGeneral::GetRandomNumberInRange(0.0f, 0.4f), CGeneral::GetRandomNumberInRange(0.0f, 45.0f),
 				0, lifeBase + lifeMult*dirRight.z);
 			m_pWaterWakeRight->AddPoint(posRight, dirRight, side);
@@ -2980,10 +2983,10 @@ CVehicle::AddBowSplashes(const RslRGBA &jetColor, const RslRGBA &splashColor, fl
 		if(posLeft.z - waterLevel < 3.0f &&
 		   CVisibilityComponents::GetDistanceSquaredFromCamera((RslV3*)&posLeft) < SQR(70.0f*TheCamera.GenerationDistMultiplier)){
 			posLeft.z = waterLevel;
-			CParticle::AddParticle(PARTICLE_CAR_SPLASH, posLeft, 0.75f*dirLeft, nil, splashSize + 0.1f, splashColor,
+			ParticleEmitter().add(PARTICLE_CAR_SPLASH, posLeft, 0.75f*dirLeft, nil, splashSize + 0.1f, splashColor,
 				CGeneral::GetRandomNumberInRange(0.0f, 10.0f), CGeneral::GetRandomNumberInRange(0.0f, 90.0f),
 				1, lifeBase + lifeMult*dirLeft.z);
-			CParticle::AddParticle(PARTICLE_BOAT_SPLASH, posLeft, dirLeft, nil, splashSize, jetColor,
+			ParticleEmitter().add(PARTICLE_BOAT_SPLASH, posLeft, dirLeft, nil, splashSize, jetColor,
 				CGeneral::GetRandomNumberInRange(0.0f, 0.4f), CGeneral::GetRandomNumberInRange(0.0f, 45.0f),
 				0, lifeBase + lifeMult*dirLeft.z);
 			m_pWaterWakeLeft->AddPoint(posLeft, dirLeft, -side);

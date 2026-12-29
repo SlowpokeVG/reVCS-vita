@@ -1,6 +1,7 @@
 // Credits.cpp: the credits come from the texts CRxx_yy of the mission text tables CREDxx. VCS measures all lines at the start
 #include "stl.h"
 #include "credits.h"
+#include "timer.h"
 #include "camera.h"
 #include "font.h"
 #include "game.h"
@@ -31,9 +32,9 @@ CCredits::Render()
 	}
 	DefinedState();
 	if(!CPad::GetPad(0)->NewState.Cross)
-		m_CreditPosition += 1;
+		m_CreditPosition += CTimer::GetTickCount();
 	else
-		m_CreditPosition += 20;
+		m_CreditPosition += CTimer::GetTickAmount(20);
 
 	CFont::SetFontStyle(FONT_STANDARD);
 	CFont::Reset();

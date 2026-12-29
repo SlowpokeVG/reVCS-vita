@@ -1,5 +1,8 @@
 // CarAI.cpp: CCarAI. Functions in address order (0x29A1C0 ... 0x29CB64)
 #include "carai.h"
+#include "../skel/scan_ticks.h"
+#include "../vehicles/vehicle_timing.h"
+#include "fps_experiments.h"
 #include "carctrl.h"
 #include "vehicle.h"
 #include "ped.h"
@@ -79,7 +82,7 @@ void CCarAI::UpdateCarAI(CVehicle *pVehicle)
 	case STATUS_PLAYER_DISABLED:
 		break;
 	case STATUS_SIMPLE:
-		if((pVehicle->m_randomSeed & 63) == (CTimer::GetFrameCounter() & 63)){
+		if(ScanTicks().matches(64, pVehicle->m_randomSeed & 63)){
 			CColPoint point;
 			CEntity *entity;
 			if(!CWorld::ProcessVerticalLine(pVehicle->GetPosition(), -2.0f, point, entity, true, false, false, false, true, false, nil))
@@ -123,7 +126,7 @@ void CCarAI::UpdateCarAI(CVehicle *pVehicle)
 					}
 				}
 				if(FindPlayerVehicle() && FindPlayerVehicle()->GetMoveSpeed().Magnitude() < 0.05f)
-					pVehicle->m_nTimeBlocked += Quotient(1000.0f, 60.0f) * CTimer::GetTimeStep();
+					pVehicle->m_nTimeBlocked += VehicleTiming::timerAmount();
 				else
 					pVehicle->m_nTimeBlocked = 0;
 				if(!FindPlayerVehicle() || FindPlayerVehicle()->IsUpsideDown() ||
@@ -165,7 +168,7 @@ void CCarAI::UpdateCarAI(CVehicle *pVehicle)
 				}
 			}else{
 				if(FindPlayerVehicle() && FindPlayerVehicle()->GetMoveSpeed().Magnitude() < 0.04f)
-					pVehicle->m_nTimeBlocked += Quotient(1000.0f, 60.0f) * CTimer::GetTimeStep();
+					pVehicle->m_nTimeBlocked += VehicleTiming::timerAmount();
 				else
 					pVehicle->m_nTimeBlocked = 0;
 				if(!FindPlayerVehicle() || FindPlayerVehicle()->IsUpsideDown() ||
@@ -208,7 +211,7 @@ void CCarAI::UpdateCarAI(CVehicle *pVehicle)
 					TellOccupantsToLeaveCar(pVehicle);
 					pVehicle->bParking = false;
 				}
-			}else if(distance > FindSwitchDistanceFarNormalVehicle(pVehicle) && !pVehicle->AutoPilot.GetIgnorePathfinding() && (CTimer::GetFrameCounter() & 7) == 0){
+			}else if(distance > FindSwitchDistanceFarNormalVehicle(pVehicle) && !pVehicle->AutoPilot.GetIgnorePathfinding() && ScanTicks().matches(8, 0)){
 				pVehicle->AutoPilot.SetTempAction(TEMPACT_NONE);
 				if(CCarCtrl::JoinCarWithRoadSystemGotoCoors(pVehicle, pVehicle->AutoPilot.GetDestinationCoors(), true))
 					pVehicle->AutoPilot.SetCarMission(MISSION_GOTOCOORDS_STRAIGHT);
@@ -227,7 +230,7 @@ void CCarAI::UpdateCarAI(CVehicle *pVehicle)
 					TellOccupantsToLeaveCar(pVehicle);
 					pVehicle->bParking = false;
 				}
-			}else if(distance > FindSwitchDistanceFarNormalVehicle(pVehicle) && !pVehicle->AutoPilot.GetIgnorePathfinding() && (CTimer::GetFrameCounter() & 7) == 0){
+			}else if(distance > FindSwitchDistanceFarNormalVehicle(pVehicle) && !pVehicle->AutoPilot.GetIgnorePathfinding() && ScanTicks().matches(8, 0)){
 				pVehicle->AutoPilot.SetTempAction(TEMPACT_NONE);
 				if(CCarCtrl::JoinCarWithRoadSystemGotoCoors(pVehicle, pVehicle->AutoPilot.GetDestinationCoors(), true))
 					pVehicle->AutoPilot.SetCarMission(MISSION_GOTO_COORDS_STRAIGHT_ACCURATE);
@@ -494,7 +497,7 @@ void CCarAI::UpdateCarAI(CVehicle *pVehicle)
 		}
 	}
 	if(pVehicle->m_bSirenOrAlarm){
-		if(((pVehicle->m_randomSeed ^ CGeneral::GetRandomNumber()) & 0xFF) == 0xAD)
+		if(FrameTrials::masked(CGeneral::GetRandomNumber() ^ pVehicle->m_randomSeed, 256, 0xAD))
 			pVehicle->m_nCarHornTimer = 45;
 	}
 	float target = 1.0f;

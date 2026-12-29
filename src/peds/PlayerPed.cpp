@@ -1254,7 +1254,7 @@ CPlayerPed::PlayerControlSniper(CPad *padUsed)
 			GetWeapon()->Fire(this, &firePos);
 			m_nPadDownPressedInMilliseconds = CTimer::GetTimeInMilliseconds();
 		}else if(CTimer::GetTimeInMilliseconds() > m_nPadDownPressedInMilliseconds + firingRate &&
-		         CTimer::GetTimeInMilliseconds() - fptoui(CTimer::GetTimeStepInMillisecondsF()) < m_nPadDownPressedInMilliseconds + firingRate)
+		         CTimer::GetTimeInMilliseconds() - (CTimer::IsFrameRateFixEnabled() ? CTimer::GetTimeStepInMilliseconds() : fptoui(CTimer::GetTimeStepInMillisecondsF())) < m_nPadDownPressedInMilliseconds + firingRate)
 			DMAudio.PlayOneShot(m_audioEntityId, 57, GetWeapon()->m_eWeaponType);
 		else if(padUsed->WeaponJustDown() && CTimer::GetTimeInMilliseconds() > GetWeapon()->m_nTimer && !GetWeapon()->HasWeaponAmmoToBeUsed())
 			DMAudio.PlayFrontEndSound(59, 0);
@@ -1294,7 +1294,7 @@ CPlayerPed::PlayerControlM16(CPad *padUsed)
 				m_nPadDownPressedInMilliseconds = CTimer::GetTimeInMilliseconds();
 			}
 		}else if(CTimer::GetTimeInMilliseconds() > GetWeapon()->m_nTimer &&
-		         CTimer::GetTimeInMilliseconds() - fptoui(CTimer::GetTimeStepInMillisecondsF()) < GetWeapon()->m_nTimer && GetWeapon()->m_eWeaponState != WEAPONSTATE_OUT_OF_AMMO)
+		         CTimer::GetTimeInMilliseconds() - (CTimer::IsFrameRateFixEnabled() ? CTimer::GetTimeStepInMilliseconds() : fptoui(CTimer::GetTimeStepInMillisecondsF())) < GetWeapon()->m_nTimer && GetWeapon()->m_eWeaponState != WEAPONSTATE_OUT_OF_AMMO)
 			DMAudio.PlayOneShot(m_audioEntityId, 57, GetWeapon()->m_eWeaponType);
 		GetWeapon()->Update(m_audioEntityId, NULL);
 	}

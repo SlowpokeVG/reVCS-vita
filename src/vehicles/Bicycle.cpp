@@ -3,6 +3,7 @@
 #include "ped.h"
 #include "world.h"
 #include "timer.h"
+#include "vehicle_timing.h"
 #include "general.h"
 #include "modelindices.h"
 #include "carctrl.h"
@@ -531,7 +532,7 @@ CBicycle::PreRender()
 		float height = colModel->lines[BIKESUSP_F1].p0.z;
 		if(ratio > 0.0f)
 			height -= ratio*m_aSuspensionSpringLength[BIKESUSP_F1];
-		m_aWheelPosition[BIKEWHEEL_FRONT] += (height - m_aWheelPosition[BIKEWHEEL_FRONT])*0.75f;
+		m_aWheelPosition[BIKEWHEEL_FRONT] += (height - m_aWheelPosition[BIKEWHEEL_FRONT])*VehicleTiming::blend<750>();
 
 		ratio = 1.0f - m_aSuspensionSpringLength[BIKESUSP_R1]/m_aSuspensionLineLength[BIKESUSP_R1];
 		if(m_aSuspensionSpringRatio[BIKESUSP_R2] < m_aSuspensionSpringRatio[BIKESUSP_R1])
@@ -541,7 +542,7 @@ CBicycle::PreRender()
 		height = colModel->lines[BIKESUSP_R1].p0.z;
 		if(ratio > 0.0f)
 			height -= ratio*m_aSuspensionSpringLength[BIKESUSP_R1];
-		m_aWheelPosition[BIKEWHEEL_REAR] += (height - m_aWheelPosition[BIKEWHEEL_REAR])*0.75f;
+		m_aWheelPosition[BIKEWHEEL_REAR] += (height - m_aWheelPosition[BIKEWHEEL_REAR])*VehicleTiming::blend<750>();
 	}
 
 	// Nothing is left of the wheel particles but the test

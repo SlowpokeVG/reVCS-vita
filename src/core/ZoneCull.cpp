@@ -24,7 +24,10 @@ void CCullZones::Update()
 	CVector coors;
 	bool invisible;
 
-	switch(CTimer::m_FrameCounter & 7){
+	// Each phase is a separate test. A two-tick frame can cross an even
+	// phase while ending on an odd tick, or conversely.
+	for(uint32 n = CTimer::GetTickCount(); n; --n)
+	switch((CTimer::GetTickCounter() - n + 1) & 7){
 	case 2:
 		// Update camera attributes
 		coors = TheCamera.GetGameCamPosition();

@@ -696,9 +696,12 @@ CCutsceneMgr::Update_overlay()
 		break;
 	case 2:
 	case 3:
-		m_cutscenePlayStatus++;
-		break;
 	case 4:
+		// Setup is its own update. The following three ticks delay the
+		// start of the preloaded track, including the final transition.
+		m_cutscenePlayStatus += CTimer::GetTickCount();
+		if(m_cutscenePlayStatus <= 4)
+			break;
 		m_cutscenePlayStatus = 0;
 		if(CGeneral::faststricmp(m_cutsceneName, "finale"))
 			DMAudio.PlayPreloadedCutSceneMusic();

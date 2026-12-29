@@ -233,7 +233,7 @@ void CPathFind::FindNextNodeWandering(uint8 type, CVector coors, CPathNode **las
 	}
 }
 
-bool CPathFind::GenerateCarCreationCoors(float x, float y, float dirX, float dirY, float spawnDist, float angleLimit, bool forward, CVector *pPosition, int32 *pNode1, int32 *pNode2, float *pPositionBetweenNodes, bool ignoreDisabled, bool waterPath)
+bool CPathFind::GenerateCarCreationCoors(float x, float y, float dirX, float dirY, float spawnDist, float angleLimit, bool forward, CVector *pPosition, int32 *pNode1, int32 *pNode2, float *pPositionBetweenNodes, bool ignoreDisabled, bool waterPath, uint32 tick)
 {
 	CVector pos;
 
@@ -241,7 +241,7 @@ bool CPathFind::GenerateCarCreationCoors(float x, float y, float dirX, float dir
 		return false;
 	float maxDist1 = spawnDist + 70.0f;
 	float maxDist = MaxF(spawnDist * 1.7f, maxDist1);
-	if((CTimer::m_FrameCounter & 0x3F) == 0x3F){
+	if((tick & 0x3F) == 0x3F){
 		CVector coors;
 		coors.x = x;
 		coors.y = y;
@@ -356,7 +356,7 @@ bool FindLinePartInSphere(const CVector &start, const CVector &end, const CVecto
 }
 
 // denser: more peds than usual, see the spawn rate
-bool CPathFind::GeneratePedCreationCoors(const CVector &centreOfWorld, bool denser, float minDist, float maxDist, float minDistOffScreen, float maxDistOffScreen, CVector *pPosition, int32 *pNode1, int32 *pNode2, float *pPositionBetweenNodes, CMatrix *camMatrix)
+bool CPathFind::GeneratePedCreationCoors(const CVector &centreOfWorld, bool denser, float minDist, float maxDist, float minDistOffScreen, float maxDistOffScreen, CVector *pPosition, int32 *pNode1, int32 *pNode2, float *pPositionBetweenNodes, CMatrix *camMatrix, uint32 tick)
 {
 	CVector pos;
 	int32 node2, node1, i;
@@ -365,7 +365,7 @@ bool CPathFind::GeneratePedCreationCoors(const CVector &centreOfWorld, bool dens
 
 	if(m_numPedPathNodes == 0)
 		return false;
-	if((CTimer::m_FrameCounter & 0x3F) == 0x3F){
+	if((tick & 0x3F) == 0x3F){
 		CVector coors;
 		coors.x = x;
 		coors.y = y;

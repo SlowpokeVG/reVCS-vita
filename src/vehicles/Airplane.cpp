@@ -8,6 +8,8 @@
 #include "playerinfo.h"
 #include "world.h"
 #include "timer.h"
+#include "vehicle_timing.h"
+#include "particle_rate.h"
 #include "general.h"
 #include "camera.h"
 #include "carctrl.h"
@@ -259,7 +261,7 @@ CAirplane::unk_vtDC()
 	if(CTimer::GetTimeStep() <= 0.0f)
 		return;
 
-	uint32 time = CTimer::GetTimeStep()*20.0f;
+	uint32 time = CTimer::GetTimeStepInMilliseconds();
 	m_nDamageWave += (uint32)(time*CGeneral::GetRandomNumberInRange(1.0f - PLANE_DAMAGE_WAVE_COUNTER_VAR, 1.0f + PLANE_DAMAGE_WAVE_COUNTER_VAR));
 
 	float yaw = m_fYawInput;
@@ -388,7 +390,7 @@ CAirplane::PreRender()
 		DoHoverSuspensionRatios();
 		AddDamagedVehicleParticles();
 		if(bEngineOn)
-			HeliDustGenerate(this, 1.0f, FindPlayerCoors().z, MaxF(16.0f - 4.0f*CTimer::GetTimeStep(), 2.0f));
+			HeliDustGenerate(this, 1.0f, FindPlayerCoors().z, VehicleTiming::dustCount(ParticleEmitter::active()));
 	}
 
 	if(bVehicleColProcessed)
@@ -404,7 +406,7 @@ CAirplane::PreRender()
 			else if(bUnkE8_57 && unk_220 & 0x20000)
 				m_aWheelPosition[i] = height;
 			else
-				m_aWheelPosition[i] += (height - m_aWheelPosition[i])*0.75f;
+				m_aWheelPosition[i] += (height - m_aWheelPosition[i])*VehicleTiming::blend<750>();
 
 			// the wheels of the big plane tilt with the ground
 			if(GetModelIndex() == MI_PLANE_977){
@@ -577,7 +579,7 @@ CAirplane::PreRender()
 		SetNodeRotation(m_aCarNodes[CAR_WHEEL_LM], 0, true, angle);
 		SetNodeRotation(m_aCarNodes[CAR_WHEEL_RM], 0, true, angle);
 		if(bEngineOn && m_hydraulicState >= HARRIER_NOZZLE_SWITCH_LIMIT)
-			HeliDustGenerate(this, 2.0f, FindPlayerCoors().z, MaxF(16.0f - 4.0f*CTimer::GetTimeStep(), 2.0f));
+			HeliDustGenerate(this, 2.0f, FindPlayerCoors().z, VehicleTiming::dustCount(ParticleEmitter::active()));
 	}else if(IS_AMPHIBIOUS && m_aCarNodes[PLANE_MISC_A]){
 		// the skirt of the hovercraft follows the speed and the four corners
 		CColModel *colModel = ((CVehicleModelInfo*)CModelInfo::GetModelInfo(GetModelIndex()))->GetColModel();
@@ -844,7 +846,7 @@ CAirplane::AreWeInNoBigPlaneZone()
 void
 CAirplane::DoPlaneGenerationAndRemoval()
 {
-	if((CTimer::GetFrameCounter() & 31) != 30)
+	if(!CTimer::TickMatches(31, 2))
 		return;
 	if(!GenPlane_Active)
 		return;

@@ -6,6 +6,7 @@
 #include "dmaudio.h"
 #include "font.h"
 #include "pad.h"
+#include "timer.h"
 
 cTracksMenuItem *cTracksMenuItem::ms_instance;
 
@@ -16,6 +17,7 @@ cTracksMenuItem::cTracksMenuItem()
 	m_radioMode = cPreferences::Instance()->GetRadioMode() ^ 1;	// different, so that UpdateRadioMode sees a change
 	m_bEditing = false;
 	m_bRadioStarted = false;
+	m_restartDelay = 0;
 	FillLines();
 	ms_instance = this;
 	unk_108 = CRGBA(255, 255, 255, 200);
@@ -255,7 +257,7 @@ void
 cTracksMenuItem::RestartRadio()
 {
 	if(m_restartDelay > 0){
-		m_restartDelay--;
+		m_restartDelay = Max(0, m_restartDelay - (int32)CTimer::GetTickCount());
 		return;
 	}
 	DMAudio.PlayFrontEndTrack(cPreferences::Instance()->GetRadioStation(), 1, 0);

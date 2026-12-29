@@ -1,5 +1,6 @@
 // CPopulation. Follows Vice City; new in LCS: snow, bigger crowds during gang wars (groups of gang members in formation or in a circle), placing couples
 #include "population.h"
+#include "../skel/scan_ticks.h"
 #include "world.h"
 #include "pools.h"
 #include "game.h"
@@ -145,10 +146,14 @@ void CPopulation::Update(bool addPeds)
 	unk_2EF9E8();
 	ManagePopulation();
 	RemovePedsIfThePoolGetsFull();
-	if(m_CountDownToPedsAtStart != 0){
-		if(--m_CountDownToPedsAtStart == 0)
-			GeneratePedsAtStartOfGame();
-	}else{
+	// A long update can finish the startup countdown and reach a
+	// regular spawn tick. Recount after each attempt to respect the caps.
+	for(ScanTicks scan; scan.any(); scan.next()){
+		if(m_CountDownToPedsAtStart != 0){
+			if(--m_CountDownToPedsAtStart == 0)
+				GeneratePedsAtStartOfGame();
+			continue;
+		}
 		ms_nTotalCivPeds = ms_nNumCivMale + ms_nNumCivFemale;
 		ms_nTotalGangPeds = ms_nNumGang1 + ms_nNumGang2 + ms_nNumGang3 + ms_nNumGang4 + ms_nNumGang5 + ms_nNumGang6 + ms_nNumGang7 + ms_nNumGang8 + ms_nNumGang9;
 		ms_nTotalPeds = ms_nTotalCivPeds + ms_nTotalGangPeds + ms_nNumCop + ms_nNumEmergency + ms_nNumDummy;
@@ -157,7 +162,7 @@ void CPopulation::Update(bool addPeds)
 			AddToPopulation(TheCamera.GenerationDistMultiplier * GetMinCreationDist(),
 				TheCamera.GenerationDistMultiplier * GetMaxCreationDist(),
 				PedCreationDistMultiplier() * OFFSCREEN_CREATION_DIST - CREATION_RANGE,
-				PedCreationDistMultiplier() * OFFSCREEN_CREATION_DIST);
+				PedCreationDistMultiplier() * OFFSCREEN_CREATION_DIST, scan.current());
 	}
 }
 
@@ -169,7 +174,7 @@ void CPopulation::GeneratePedsAtStartOfGame()
 		ms_nTotalPeds = ms_nTotalCivPeds + ms_nTotalGangPeds + ms_nNumCop + ms_nNumEmergency + ms_nNumDummy;
 		ms_nTotalPeds -= ms_nTotalCarPassengerPeds;
 		// The minimum distance is 10 only at the start of the game
-		AddToPopulation(10.0f, PedCreationDistMultiplier() * MAX_CREATION_DIST, 10.0f, PedCreationDistMultiplier() * MAX_CREATION_DIST);
+		AddToPopulation(10.0f, PedCreationDistMultiplier() * MAX_CREATION_DIST, 10.0f, PedCreationDistMultiplier() * MAX_CREATION_DIST, CTimer::GetTickCounter());
 	}
 }
 
@@ -186,7 +191,6 @@ inline float CameraScaledRemoveDist() { return TheCamera.GenerationDistMultiplie
 
 void CPopulation::ManagePopulation()
 {
-	uint16 frameMod32 = CTimer::m_FrameCounter & 31;
 	int32 i;
 	float dist;
 	CPool<CPed, CPlayerPed> *pedPool = CPools::GetPedPool();
@@ -195,42 +199,45 @@ void CPopulation::ManagePopulation()
 	CVector playerPos = FindPlayerCentreOfWorld(CWorld::PlayerInFocus);
 	CVector vecDist, vecDist2, unk_30;	// the last one is not used
 
-	// Delete temporary objects when they are too far away and turn the others into dummies (lamp posts and so on)
-	int32 poolSize = objectPool->GetSize();
-	for(i = frameMod32 * poolSize / 32; i < poolSize * (frameMod32 + 1) / 32; i++){
-		CObject *obj = objectPool->GetSlot(i);
-		if(obj && obj->CanBeDeleted()){
-			vecDist = obj->GetPosition() - playerPos;
-			dist = vecDist.Magnitude();
-			vecDist2 = obj->m_objectMatrix.GetPosition() - playerPos;
-			float dist2 = vecDist2.Magnitude();
-			if(obj->ObjectCreatedBy == TEMP_OBJECT){
-				float tempDist = dist;
-				if(obj->GetModelIndex() == gpModelIndices->MI_ROADWORKBARRIER1 || obj->GetModelIndex() == gpModelIndices->MI_BEACHBALL && !obj->unk_vt14()){
-					if(dist > 120.0f){
+	for(ScanTicks scan; scan.any(); scan.next()){
+		const uint16 frameMod32 = scan.current() & 31;
+		// Delete temporary objects when they are too far away and turn the others into dummies (lamp posts and so on)
+		int32 poolSize = objectPool->GetSize();
+		for(i = frameMod32 * poolSize / 32; i < poolSize * (frameMod32 + 1) / 32; i++){
+			CObject *obj = objectPool->GetSlot(i);
+			if(obj && obj->CanBeDeleted()){
+				vecDist = obj->GetPosition() - playerPos;
+				dist = vecDist.Magnitude();
+				vecDist2 = obj->m_objectMatrix.GetPosition() - playerPos;
+				float dist2 = vecDist2.Magnitude();
+				if(obj->ObjectCreatedBy == TEMP_OBJECT){
+					float tempDist = dist;
+					if(obj->GetModelIndex() == gpModelIndices->MI_ROADWORKBARRIER1 || obj->GetModelIndex() == gpModelIndices->MI_BEACHBALL && !obj->unk_vt14()){
+						if(dist > 120.0f){
+							CWorld::Remove(obj);
+							delete obj;
+						}
+					}else if(tempDist > 51.0f || tempDist > 20.0f && !obj->GetIsOnScreen() || CTimer::GetTimeInMilliseconds() > obj->m_nEndOfLifeTime){
 						CWorld::Remove(obj);
 						delete obj;
 					}
-				}else if(tempDist > 51.0f || tempDist > 20.0f && !obj->GetIsOnScreen() || CTimer::GetTimeInMilliseconds() > obj->m_nEndOfLifeTime){
-					CWorld::Remove(obj);
-					delete obj;
+				}else if(dist > 80.0f && dist2 > 80.0f){
+					if(obj->ObjectCreatedBy != CUTSCENE_OBJECT && TestRoomForDummyObject(obj))
+						ConvertToDummyObject(obj);
 				}
-			}else if(dist > 80.0f && dist2 > 80.0f){
-				if(obj->ObjectCreatedBy != CUTSCENE_OBJECT && TestRoomForDummyObject(obj))
-					ConvertToDummyObject(obj);
 			}
 		}
-	}
 
-	// Dummies have no collision, so they are turned back into objects when the player comes near
-	poolSize = dummyPool->GetSize();
-	for(i = frameMod32 * poolSize / 32; i < poolSize * (frameMod32 + 1) / 32; i++){
-		CDummy *dummy = dummyPool->GetSlot(i);
-		if(dummy){
-			vecDist = dummy->GetPosition() - playerPos;
-			dist = vecDist.Magnitude();
-			if(dist < 80.0f)
-				ConvertToRealObject((CDummyObject*)dummy);
+		// Dummies have no collision, so they are turned back into objects when the player comes near
+		poolSize = dummyPool->GetSize();
+		for(i = frameMod32 * poolSize / 32; i < poolSize * (frameMod32 + 1) / 32; i++){
+			CDummy *dummy = dummyPool->GetSlot(i);
+			if(dummy){
+				vecDist = dummy->GetPosition() - playerPos;
+				dist = vecDist.Magnitude();
+				if(dist < 80.0f)
+					ConvertToRealObject((CDummyObject*)dummy);
+			}
 		}
 	}
 
@@ -417,7 +424,7 @@ bool CPopulation::TestSafeForRealObject(CDummyObject *dummy)
 }
 
 // Returns true when a ped was added
-bool CPopulation::AddToPopulation(float minDist, float maxDist, float minDistOffScreen, float maxDistOffScreen)
+bool CPopulation::AddToPopulation(float minDist, float maxDist, float minDistOffScreen, float maxDistOffScreen, uint32 tick)
 {
 	if(cMainMemoryManager::Instance()->GetFreeMemory() < 100*1024)
 		return false;
@@ -531,7 +538,7 @@ bool CPopulation::AddToPopulation(float minDist, float maxDist, float minDistOff
 	int32 node1, node2;
 	float randomPos;
 	bool denser = FindPopulationZone(playerCentreOfWorld, POPZONE_BEACH) || atFair;
-	if(!gpThePaths->GeneratePedCreationCoors(playerCentreOfWorld, denser, minCreationDist, maxDist, minDistOffScreen, maxDistOffScreen, &generatedCoors, &node1, &node2, &randomPos, nil))
+	if(!gpThePaths->GeneratePedCreationCoors(playerCentreOfWorld, denser, minCreationDist, maxDist, minDistOffScreen, maxDistOffScreen, &generatedCoors, &node1, &node2, &randomPos, nil, tick))
 		return false;
 	// The ped appears in another zone than the one the player is in: choose again with its thresholds
 	if(m_AllRandomPedsThisType <= 0 && gpTheZones->FindInformationZoneForPosition(&playerCentreOfWorld) != gpTheZones->FindInformationZoneForPosition(&generatedCoors)){

@@ -168,7 +168,8 @@ void CPhoneInfo::Update()
 					phoneRings = false;
 				}
 				if(scratchTheCabinet){
-					m_aPhones[phoneId].m_pEntity->uz = (CGeneral::GetRandomNumber() % 1024) / 16000.0f + 1.0f;
+					const uint16 jitter = CGeneral::GetRandomNumber() % 1024;
+					if(CTimer::GetTickCount()) m_aPhones[phoneId].m_pEntity->uz = jitter / 16000.0f + 1.0f;
 					if(!phoneRings)
 						PlayOneShotScriptObject(SCRIPT_SOUND_PAYPHONE_RINGING, m_aPhones[phoneId].m_pEntity->GetPosition());
 				}else{
@@ -216,7 +217,8 @@ void CPhoneInfo::Update()
 				phoneRings = (CTimer::m_snPreviousTimeInMilliseconds / 1880) % 2 == 1;
 
 				if(scratchTheCabinet){
-					m_aPhones[phoneId].m_pEntity->uz = (CGeneral::GetRandomNumber() % 1024) / 16000.0f + 1.0f;
+					const uint16 jitter = CGeneral::GetRandomNumber() % 1024;
+					if(CTimer::GetTickCount()) m_aPhones[phoneId].m_pEntity->uz = jitter / 16000.0f + 1.0f;
 					if(!phoneRings){
 						CVector playerPos = FindPlayerPed()->GetPosition();
 						if(playerPos.z > -5.0f)
@@ -235,7 +237,7 @@ void CPhoneInfo::Update()
 			float dy = TheCamera.GetPosition().y - m_aPhones[phoneId].m_vecPos.y;
 			if(dx * dx + dy * dy > SQR(100.0f))
 				m_aPhones[phoneId].m_visibleToCam = false;
-		}else if(((CTimer::GetFrameCounter() + m_aPhones[phoneId].m_pEntity->m_randomSeed) & 0xF) == 0){
+		}else if(CTimer::TickMatches(0xF, m_aPhones[phoneId].m_pEntity->m_randomSeed)){
 			float dx = TheCamera.GetPosition().x - m_aPhones[phoneId].m_vecPos.x;
 			float dy = TheCamera.GetPosition().y - m_aPhones[phoneId].m_vecPos.y;
 			if(dx * dx + dy * dy < SQR(80.0f))

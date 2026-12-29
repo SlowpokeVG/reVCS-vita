@@ -16,6 +16,8 @@
 #include "pointlights.h"
 #include "shadows.h"
 #include "timer.h"
+#include "fps_experiments.h"
+#include "particle_rate.h"
 #include "waterlevel.h"
 #include "world.h"
 #include "netmessages.h"
@@ -362,8 +364,10 @@ void CExplosion::Update()
 		case EXPLOSION_CAR_QUICK:
 		case EXPLOSION_BOAT:
 			if(someTime < 3500){
-				bool even = (explosion.m_nIteration & 1) == 0;
-				if(!even){
+				// One puff on each odd tick. Neither a skipped odd
+				// iteration at 15 Hz nor a duplicate at 60 Hz.
+				const uint32 ticks = ParticleEmitter::ticks();
+				if(ticks > 1 || (ticks && (explosion.m_nIteration & 1))){
 					if(explosion.m_pVictimEntity != nil){
 						float size = CGeneral::GetRandomNumberInRange(0.5f, 0.8f);
 						CParticle::AddParticle(PARTICLE_ENGINE_SMOKE2, explosion.m_pVictimEntity->GetPosition(), CVector(0.0f, 0.0f, 0.0f), nil, size, color, 0, 0, 0, 0);
@@ -375,7 +379,7 @@ void CExplosion::Update()
 				}
 			}else{
 				if(explosion.m_pVictimEntity != nil){
-					if((CGeneral::GetRandomNumber() & 0xF) == 0 && !explosion.m_bIsBoat){
+					if(FrameTrials::masked(CGeneral::GetRandomNumber(), 16) && !explosion.m_bIsBoat){
 						CVehicle *veh = (CVehicle*)explosion.m_pVictimEntity;
 						int32 component = 17;
 						if(veh->m_vehType == VEHICLE_TYPE_BIKE || veh->m_vehType == VEHICLE_TYPE_BICYCLE)
@@ -397,7 +401,7 @@ void CExplosion::Update()
 							CParticle::AddParticle(PARTICLE_EXPLOSION_MEDIUM, pos, CVector(0.0f, 0.0f, 0.0f), nil, 3.5f, color, 0, 0, 0, 0);
 					}
 				}
-				if(CTimer::GetFrameCounter() & 1){
+				if(CTimer::GetEventTick() & 1){
 					CPointLights::AddLight(CPointLights::LIGHT_POINT, position, CVector(0.0f, 0.0f, 0.0f), 15.0f, 1.0f, 0.0f, 0.0f, CPointLights::FOG_NONE, true);
 					CCoronas::RegisterCorona((uint32)&explosion, 200, 100, 0, 255, position, 6.0f, 80.0f, gpCoronaTexture[0], CCoronas::TYPE_NORMAL, CCoronas::REFLECTION_ON, CCoronas::LOSCHECK_OFF, CCoronas::STREAK_OFF, 0.0f);
 				}else
@@ -411,7 +415,7 @@ void CExplosion::Update()
 		case EXPLOSION_HELI2:
 		case EXPLOSION_MINE:
 		case EXPLOSION_BARREL:
-			if(CTimer::GetFrameCounter() & 1){
+			if(CTimer::GetEventTick() & 1){
 				CPointLights::AddLight(CPointLights::LIGHT_POINT, position, CVector(0.0f, 0.0f, 0.0f), 20.0f, 1.0f, 1.0f, 0.5f, CPointLights::FOG_NONE, true);
 				CCoronas::RegisterCorona((uint32)&explosion, 255, 255, 200, 255, position, 8.0f, 120.0f, gpCoronaTexture[0], CCoronas::TYPE_NORMAL, CCoronas::REFLECTION_ON, CCoronas::LOSCHECK_OFF, CCoronas::STREAK_OFF, 0.0f);
 			}else
@@ -425,7 +429,7 @@ void CExplosion::Update()
 			CWorld::CheckObjectsEffectedByFire(firePos.x, firePos.y, firePos.z, 6.0f, explosion.m_pCreatorEntity);
 			RslRGBA colorFire = { 255, 255, 0, 30 };
 			if(explosion.m_nIteration < 10){
-				if(explosion.m_nIteration == 1 && CTimer::GetTickCount()){
+				if(explosion.m_nIteration == 1){
 					CVector point1 = explosion.m_vecPosition;
 					point1.z += 2.0f;
 					CColPoint colPoint;
@@ -455,7 +459,7 @@ void CExplosion::Update()
 				CGeneral::GetRandomNumber();	// two random numbers that are not used
 				CGeneral::GetRandomNumber();
 				for(int j = 0; j < 4; j++)
-					CParticle::AddParticle(PARTICLE_CARFLAME_SMOKE, pos, CVector(0.0f, 0.0f, 0.0f));
+					ParticleEmitter().add(PARTICLE_CARFLAME_SMOKE, pos, CVector(0.0f, 0.0f, 0.0f));
 			}
 			if(explosion.m_nIteration <= 7 && explosion.m_nIteration + CTimer::GetTickCount() > 7){
 				CVector pos = explosion.m_vecPosition;
@@ -503,10 +507,10 @@ void CExplosion::Update()
 		default:
 			break;
 		}
-		if(someTime > 0)
-			explosion.m_nIteration = Min(255u, explosion.m_nIteration + CTimer::GetTickCount());
-		else
-			explosion.m_nIteration = 0;
+		// Zero also denotes an inactive slot. Two ticks must not
+		// jump from 255 straight to 1 and restart the event.
+		const uint32 next = explosion.m_nIteration + CTimer::GetTickCount();
+		explosion.m_nIteration = someTime > 0 && next <= 255 ? next : 0;
 	}
 }
 

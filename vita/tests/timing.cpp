@@ -1,4 +1,5 @@
 #include "timer.h"
+#include "vehicle_timing.h"
 #include "game.h"
 #include "dmaudio.h"
 #include "window.h"
@@ -86,6 +87,7 @@ int main()
 	for(unsigned i = 0; i < sizeof(rates) / sizeof(rates[0]); i++)
 		CheckPacing(rates[i]);
 	const uint32 tick = 2 * CYCLES_PER_VBLANK;
+	const uint32 psp = (33366ull * CYCLES_PER_MS + 500) / 1000;
 	setenv("VCS_FPS_FIX", "1", 1);
 	CTimer::Initialise();
 	uint32 ms = 0;
@@ -93,7 +95,9 @@ int main()
 		Advance(tick);
 		assert(CTimer::GetTickScale() == 1.0f && CTimer::GetTickCount() == 1);
 		ms += CTimer::GetTimeStepInMilliseconds();
-		assert(ms == CTimer::GetTimeInMilliseconds() && ms == now / CYCLES_PER_MS);
+		assert(CTimer::GetTimeStep() == 1.6683f);
+		assert(ms == CTimer::GetTimeInMilliseconds() && ms == (i+1)*33u);
+		assert(CTimer::GetTimeInMillisecondsNonClipped() == now / CYCLES_PER_MS);
 	}
 	CTimer::Initialise();
 	uint32 ticks = 0, amount = 0, checks[4] = {};
@@ -111,32 +115,90 @@ int main()
 	}
 	for(int j = 0; j < 4; j++)
 		assert(checks[j] == 75);
-	assert(amount == (8 * 10000 * CYCLES_PER_MS + tick / 2) / tick);
-	assert(ticks == 300 && CTimer::GetTimeInMilliseconds() == 10000);
+	assert(amount == (8 * 10000 * CYCLES_PER_MS + psp / 2) / psp);
+	assert(ticks == 300 && CTimer::GetTimeInMilliseconds() == 9890);
 	ms = 0;
 	for(int i = 0; i < 150; i++){
 		Advance(MAX_TICK_CYCLES);
 		ms += CTimer::GetTimeStepInMilliseconds();
 	}
-	assert(ms == 10000 && CTimer::GetTimeInMilliseconds() == 20000);
+	assert(ms == 9891 && CTimer::GetTimeInMilliseconds() == 19781);
 	Advance(240 * CYCLES_PER_MS);
-	assert(CTimer::GetTimeInMilliseconds() == 20066);
+	assert(CTimer::GetTimeInMilliseconds() == 19847);
 	assert(CTimer::GetTimeInMillisecondsNonClipped() == 20240);
 	const uint32 pause = CTimer::GetTimeInMillisecondsPauseMode();
 	CTimer::StartUserPause();
 	Advance(40 * CYCLES_PER_MS);
 	assert(CTimer::GetTimeInMillisecondsPauseMode() == pause + 40);
-	assert(CTimer::GetTimeInMilliseconds() == 20066 && CTimer::GetTimeStepInMilliseconds() == 0);
+	assert(CTimer::GetTimeInMilliseconds() == 19847 && CTimer::GetTimeStepInMilliseconds() == 0);
 	CTimer::EndUserPause();
 	CTimer::SetTimeScale(0.5f);
 	Advance(50 * CYCLES_PER_MS);
-	assert(CTimer::GetTimeStepInMilliseconds() == 25 && CTimer::GetTickScale() > 1.49f);
+	assert(CTimer::GetTimeStepInMilliseconds() == 24 && CTimer::GetTimeInMilliseconds() == 19871);
+	assert(CTimer::GetTickScale() > 0.749f && CTimer::GetTickScale() < 0.750f);
 	CTimer::SetTimeStep(0.5f);
 	assert(CTimer::GetTimeStepInMilliseconds() == 10);
 	CRecordDataForChase::Status = 1;
 	Advance(tick);
-	assert(CTimer::GetTimeInMilliseconds() == 20107 && CTimer::GetTimeStep() == 1.0f);
+	assert(CTimer::GetTimeInMilliseconds() == 19887 && CTimer::GetTimeStep() == 1.0f);
 	CRecordDataForChase::Status = 0;
+
+	// PSP Recomp frame_begin: 33 game ms per 1.6683 units. Vary rendering
+	// rates and time scales without resetting either fractional phase.
+	CTimer::Initialise();
+	double pspTicks = 0;
+	for(int i = 0; i < 1200; i++){
+		const int hz[] = {15, 60, 30, 20, 40, 50};
+		const float factor = i % 7 == 0 ? 0.25f : i % 5 == 0 ? 0.5f : 1.0f;
+		CTimer::SetTimeScale(factor);
+		const uint32 cycles = 1000 * CYCLES_PER_MS / hz[i%6];
+		Advance(cycles);
+		pspTicks += cycles * (double)factor / (CYCLES_PER_MS * 33.366);
+		assert(CTimer::GetTimeInMilliseconds() == (uint32)(pspTicks * 33 + 0.5));
+		assert(CTimer::GetTickCounter() == (uint32)(pspTicks + 0.5));
+		assert(CTimer::GetTickAmount(1) == CTimer::GetTickCount());
+	}
+
+	// A 120 Hz frame must not advance the simulation by a minimum of 10 ms.
+	CTimer::Initialise();
+	Advance(CYCLES_PER_VBLANK/2);
+	assert(CTimer::GetTimeStep() > 0.416f && CTimer::GetTimeStep() < 0.418f);
+	assert(CTimer::GetTimeStepInMilliseconds() == 8);
+	Advance(CYCLES_PER_MS);
+	assert(CTimer::GetTimeStep() == 0.1f);
+	// Menu/audio continue at 30 Hz on pause, even though the game is frozen.
+	CTimer::Initialise();
+	CTimer::StartUserPause();
+	const uint32 frozen = CTimer::GetTimeInMilliseconds();
+	for(int n = 0; n < 60; ++n){
+		Advance(CYCLES_PER_VBLANK);
+		assert(CTimer::GetTimeStep() == 0.0f && CTimer::GetTimeStepInMilliseconds() == 0);
+	}
+	assert(CTimer::GetTickCounter() == 30 && CTimer::GetTimeInMilliseconds() == frozen);
+	CTimer::EndUserPause();
+	// A photo freeze still needs to expire. A repeated two-tick frame
+	// must allow both emitter phases without touching the game RNG.
+	CTimer::Initialise();
+	CSpecialFX::bSnapShotActive = true;
+	CTimer::SetTimeScale(0.0f);
+	unsigned flashes = 0;
+	for(int n = 0; n < 42; ++n){
+		Advance(CYCLES_PER_VBLANK);
+		flashes += CTimer::GetTickCount();
+	}
+	assert(flashes == 21 && CTimer::GetTimeStep() == 0.0f);
+	CSpecialFX::bSnapShotActive = false;
+	CTimer::Initialise();
+	unsigned odd = 0, timer = 0;
+	for(int n = 0; n < 120; ++n){
+		Advance(MAX_TICK_CYCLES);
+		const uint32 chosen = CTimer::GetEventTick();
+		assert(CTimer::GetTickCounter() - chosen < CTimer::GetTickCount());
+		odd += chosen & 1;
+		timer += VehicleTiming::timerAmount();
+	}
+	assert(odd >= 58 && odd <= 62);
+	assert(timer == (120ull * MAX_TICK_CYCLES * 27 + psp/2)/psp);
 
 	// Two 15 Hz updates cover roughly four ticks. The water jet fills
 	// the missed point even at the ring wrap and HUD counters saturate.
@@ -176,6 +238,9 @@ int main()
 	gDisplayList.m_vblanks = 2;
 	gDisplayList.EndFrame();
 	assert(waits == 3);
+	Advance(CYCLES_PER_VBLANK/2);
+	assert(CTimer::GetTimeStep() == 0.5f && CTimer::StepFloor(1.0f) == 1.0f);
+	assert(CTimer::GetEventTick() == CTimer::GetFrameCounter());
 	setenv("VCS_FPS_FIX", "1", 1);
 	gRealTime = false;
 	CTimer::Initialise();

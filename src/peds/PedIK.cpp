@@ -264,7 +264,7 @@ bool CPedIK::PointGunInDirectionUsingArm(float targetYaw, float targetPitch)
 			targetYaw *= gfLowerArmYawMult;
 			laStatus = MoveLimb(m_lowerArmOrient, targetYaw, 0.0f, ms_lowerArmInfo);
 			float uaPitchAmount = 1.0f - gfUpperArmPitchMult * (m_lowerArmOrient.yaw + m_upperArmOrient.yaw);
-			m_upperArmOrient.pitch = MinF(m_upperArmOrient.pitch + gfUpperArmPitchAdd * m_lowerArmOrient.yaw, ms_upperArmInfo.maxPitch * MaxF(uaPitchAmount, 0.0f));
+			m_upperArmOrient.pitch = MinF(m_upperArmOrient.pitch + gfUpperArmPitchAdd * m_lowerArmOrient.yaw * CTimer::GetTickScale(), ms_upperArmInfo.maxPitch * MaxF(uaPitchAmount, 0.0f));
 		}else
 			laStatus = MoveLimb(m_lowerArmOrient, targetYaw, 0.0f, ms_lowerArmInfo);
 		if(laStatus == ANGLES_SET_EXACTLY){

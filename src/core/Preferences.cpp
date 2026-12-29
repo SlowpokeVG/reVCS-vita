@@ -319,12 +319,16 @@ cHudBar::Update(float speed)
 		m_alpha = 0;
 		break;
 	case STATE_FLASH:
-		if(CTimer::m_FrameCounter & 8)
-			m_alpha = 255;
-		else{
-			m_alpha = 0;
-			if(--m_count == 255)
-				m_state = STATE_ON;
+		// Only the dark half of the blink consumes the counter. Replay
+		// both phases in order when a long step crosses a boundary.
+		for(uint32 n = CTimer::GetTickCount(); n; --n){
+			if(m_state == STATE_ON || ((CTimer::GetTickCounter() - n + 1) & 8))
+				m_alpha = 255;
+			else{
+				m_alpha = 0;
+				if(--m_count == 255)
+					m_state = STATE_ON;
+			}
 		}
 		break;
 	case STATE_FADE_IN:

@@ -252,7 +252,8 @@ void CPlayerInfo::Process()
 	}
 
 	// the money counter runs after the money
-	if(m_nVisibleMoney != m_nMoney){
+	// A second tick can cross a threshold and choose a smaller step.
+	for(uint32 n = CTimer::GetTickCount(); n && m_nVisibleMoney != m_nMoney; --n){
 		int32 diff = m_nMoney - m_nVisibleMoney;
 		int32 diffAbs = Abs(diff);
 		int32 changeBy;
@@ -272,7 +273,8 @@ void CPlayerInfo::Process()
 			m_nVisibleMoney += changeBy;
 	}
 
-	m_fRoadDensity = (m_fRoadDensity - 1.0f) * 0.6f + 1.0f;
+	const float keep = CTimer::GetTickScale() == 1.0f ? 0.6f : Pow(0.6f, CTimer::GetTickScale());
+	m_fRoadDensity = (m_fRoadDensity - 1.0f) * keep + 1.0f;
 	m_fRoadDensity = MinF(MaxF(m_fRoadDensity, 0.5f), 1.45f);
 
 	bool enterOrExitVeh;	// the same button does both
@@ -282,7 +284,7 @@ void CPlayerInfo::Process()
 		enterOrExitVeh = CPad::GetPad(0)->GetExitVehicle();
 	if(m_nCarTransferTimer != 0){
 		enterOrExitVeh = true;
-		m_nCarTransferTimer--;
+		m_nCarTransferTimer -= MinV<uint32>(m_nCarTransferTimer, CTimer::GetTickCount());
 	}
 
 	if(enterOrExitVeh && m_pPed->GetPedState() != PED_ANSWER_MOBILE && m_pPed->GetPedState() != PED_SNIPER_MODE && m_pPed->GetPedState() != PED_DRAG_FROM_CAR && m_pPed->GetPedState() != PED_ROCKET_MODE && !m_pPed->DyingOrDead()){
@@ -406,7 +408,7 @@ void CPlayerInfo::Process()
 		}
 	}
 
-	if((CTimer::m_FrameCounter & 31) == 0){
+	if(CTimer::TickMatches(31)){
 		if(FindPlayerVehicle() && m_pPed->InVehicle() && FindPlayerVehicle()->GetUp().z < 0.0f && FindPlayerVehicle()->m_vecMoveSpeed.Magnitude() < 0.050000004f &&
 		   (FindPlayerVehicle()->GetVehicleType() == VEHICLE_TYPE_CAR || FindPlayerVehicle()->GetVehicleType() == VEHICLE_TYPE_BOAT || FindPlayerVehicle()->GetVehicleType() == VEHICLE_TYPE_JETSKI) && !FindPlayerVehicle()->bIsInWater){
 			if(FindPlayerVehicle()->GetUp().z < -0.5f)

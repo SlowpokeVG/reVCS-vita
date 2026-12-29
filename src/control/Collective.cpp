@@ -387,9 +387,9 @@ void CCollectives::Fight(int32 id, int32 targetId, float range)
 
 void CCollectives::Update()
 {
-	if((CTimer::GetFrameCounter() & 7) == 0 || unk_00){
+	if(CTimer::TickMatches(7) || unk_00){
 		unk_00 = false;
-		int32 id = (CTimer::GetFrameCounter() >> 4) & 3;
+		int32 id = (CTimer::GetTickCounter() >> 4) & 3;
 		if(m_aCollectives[id].nNumPeds != 0 && !m_aCollectives[id].bHasObjective && m_aCollectives[id].nAttackMode != 0)
 			Fight(id, m_aCollectives[id].nTarget, m_aCollectives[id].fRange);
 	}

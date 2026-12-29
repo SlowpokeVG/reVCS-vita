@@ -4,6 +4,7 @@
 #include "ped.h"
 #include "vehicle.h"
 #include "timer.h"
+#include "cameraticks.h"
 #include "general.h"
 #include "render.h"
 #include "sprite2d.h"
@@ -503,13 +504,7 @@ void CCam::Process()
 	if(CamTargetEntity == nil)
 		CamTargetEntity = TheCamera.pTargetEntity;
 
-	m_iFrameNumWereAt++;
-	if(m_iFrameNumWereAt > m_iDoCollisionCheckEveryNumOfFrames)
-		m_iFrameNumWereAt = 1;
-	if(m_iFrameNumWereAt == 1)
-		m_bCollisionChecksOn = true;
-	else
-		m_bCollisionChecksOn = false;
+	m_bCollisionChecksOn = CameraTicks::CheckCollision(m_iFrameNumWereAt, m_iDoCollisionCheckEveryNumOfFrames);
 
 	if(!m_bCamLookingAtVector){
 	if(CamTargetEntity->IsVehicle()){
@@ -2290,7 +2285,7 @@ void CCam::Process_FollowPed_SA(const CVector &cameraTarget, float, float, float
 		TargetBeta -= TWOPI;
 	else if(TargetBeta < Beta - PI)
 		TargetBeta += TWOPI;
-	float BetaInput = (TargetBeta - Beta) / MaxA(CTimer::GetTimeStep(), 1.0f);
+	float BetaInput = (TargetBeta - Beta) / MaxA(CTimer::GetTimeStep(), CTimer::StepFloor(1.0f));
 
 	float TargetAlpha = Asin(MaxA(MinA(Front.z, 1.0f), -1.0f));
 	if(Abs(PlayerBeta - TargetBeta) > HALFPI && player->m_vecMoveSpeed.MagnitudeSqr() > 0.002f){
@@ -2600,7 +2595,7 @@ void CCam::Process_FollowCar_SA(const CVector &cameraTarget, float, float, float
 		TargetBeta -= TWOPI;
 	else if(TargetBeta < Beta - PI)
 		TargetBeta += TWOPI;
-	float BetaInput = (TargetBeta - Beta) / MaxA(1.0f, CTimer::GetTimeStep());
+	float BetaInput = (TargetBeta - Beta) / MaxA(CTimer::StepFloor(1.0f), CTimer::GetTimeStep());
 
 	float TargetAlpha = Asin(MaxA(MinA(Front.z, 1.0f), -1.0f));
 	if(Length < Dist && DistMin < Dist)

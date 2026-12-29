@@ -13,9 +13,12 @@ bool CTimer::ms_bFrameRateFixEnabled;
 float CTimer::ms_fTickScale = 1.0f, CTimer::ms_fPreviousTickScale = 1.0f, CTimer::ms_fTickStep = 1.0f;
 uint32 CTimer::ms_nTickCount = 1, CTimer::ms_nTickOffset, CTimer::ms_nTickMilliseconds = 20;
 
-// Two PS2 vblanks are 33.36655 ms. Carry the fractional milliseconds from
-// tick to tick instead of losing ~11 ms each second at the normal rate.
-static const uint32 TICK_CYCLES = 2 * CYCLES_PER_VBLANK;
+// PSP Recomp tools/fps/vcs_fps.hpp, frame_begin and ms_clock. The
+// simulation counts 33 game ms per two PSP blanks. The scheduler and
+// unscaled clocks still measure the actual duration of a Vita picture.
+static const uint32 PSP_TICK_US = 2 * 16683;
+static const float PSP_STEP = PSP_TICK_US / 20000.0f;
+static const uint32 TICK_CYCLES = (PSP_TICK_US * CYCLES_PER_MS + 500) / 1000;
 static uint32 gameFraction, unclippedFraction, pauseFraction, tickFraction;
 static uint32 tickStartPhase, tickCycles = TICK_CYCLES;
 
@@ -100,7 +103,8 @@ void CTimer::Initialise()
 	ms_nTickCount = 1;
 	ms_nTickOffset = 0;
 	ms_nTickMilliseconds = 20;
-	gameFraction = unclippedFraction = pauseFraction = 0;
+	gameFraction = TICK_CYCLES / 2;
+	unclippedFraction = pauseFraction = 0;
 	tickFraction = TICK_CYCLES / 2;	// round cumulative ticks to nearest
 	tickCycles = TICK_CYCLES;
 #endif
@@ -142,6 +146,7 @@ void CTimer::Update()
 	lastTimerValue = now;
 	REPLAY(ReplayFrameTime(&m_snFrameTimeInCycles);)
 #ifdef __vita__
+	const uint32 elapsed = m_snFrameTimeInCycles;
 	if(ms_bFrameRateFixEnabled)
 		m_snTimeInMillisecondsPauseMode += Milliseconds(m_snFrameTimeInCycles, pauseFraction);
 	else
@@ -156,8 +161,6 @@ void CTimer::Update()
 	if(adjust){
 		const uint32 scaled = (uint32)(ms_fTimeScale * m_snFrameTimeInCycles);
 		m_snTimeInMillisecondsNonClipped += Milliseconds(scaled, unclippedFraction);
-		if(CRecordDataForChase::Status != 1)
-			m_snTimeInMilliseconds += Milliseconds(Min(scaled, MAX_TICK_CYCLES), gameFraction);
 	}else
 #endif
 	{
@@ -166,9 +169,21 @@ void CTimer::Update()
 		m_snTimeInMillisecondsNonClipped += ms;
 	}
 	ms_fTimeStep = m_snFrameTimeInCycles * ms_fTimeScale * (0.05f / CYCLES_PER_MILLISECOND);
+#ifdef __vita__
+	// Replay supplies exactly two PS2 blanks on a normal game update.
+	// Treat that as one PSP step, preserving the k == 1 fast paths.
+	if(adjust && m_snFrameTimeInCycles == 2 * CYCLES_PER_VBLANK)
+		ms_fTimeStep = PSP_STEP * ms_fTimeScale;
+#endif
 	SetupPerformanceCounters();
-	if(ms_fTimeStep < 0.5f && !m_UserPause && !m_CodePause && !CSpecialFX::bSnapShotActive)
-		ms_fTimeStep = 0.5f;
+	// Short updates without a displayed picture must not simulate 10 ms
+	// of movement per update. Keep the old guard for recordings.
+	float floor = 0.5f;
+#ifdef __vita__
+	if(adjust) floor = StepFloor();
+#endif
+	if(ms_fTimeStep < floor && !m_UserPause && !m_CodePause && !CSpecialFX::bSnapShotActive)
+		ms_fTimeStep = floor;
 	ms_fTimeStepNonClipped = ms_fTimeStep;
 	SetupPerformanceCounters();
 	if(CRecordDataForGame::RecordingState != 2){
@@ -186,17 +201,27 @@ void CTimer::Update()
 	ms_nTickCount = 1;
 	ms_fTickStep = ms_fTimeStep;
 	ms_nTickMilliseconds = (uint32)(ms_fTimeStep * 20.0f);
-	if(adjust && CRecordDataForChase::Status != 1 && m_snFrameTimeInCycles != 0){
-		// Preserve the original minimum step under slow motion. For normal
-		// steps scripts, HUD and the game clock should agree to the millisecond.
-		if(ms_fTimeStep > 0.5f)
-			ms_nTickMilliseconds = m_snTimeInMilliseconds - m_snPreviousTimeInMilliseconds;
-		// Count original ticks in real time. Slow motion and adrenaline are
-		// already handled by ms_fTimeStep in the game.
-		tickCycles = Min(m_snFrameTimeInCycles, MAX_TICK_CYCLES);
-		if(tickCycles != TICK_CYCLES)
-			ms_fTickScale = (float)tickCycles / TICK_CYCLES;
-		tickStartPhase = (tickFraction + TICK_CYCLES / 2) % TICK_CYCLES;
+	if(adjust && CRecordDataForChase::Status != 1){
+		if(ms_fTimeStep > 0.0f){
+			// Use the final scaled and clipped physics step including the
+			// short-frame floor. Distribute whole game ms independently
+			// of the number of frames presented or collision substeps.
+			ms_fTickScale = ms_fTimeStep / PSP_STEP;
+			tickCycles = ms_fTickScale == 1.0f ? TICK_CYCLES :
+				(uint32)(ms_fTimeStep * (20.0f * CYCLES_PER_MILLISECOND) + 0.5);
+			gameFraction += 33 * tickCycles;
+			ms_nTickMilliseconds = gameFraction / TICK_CYCLES;
+			gameFraction %= TICK_CYCLES;
+			m_snTimeInMilliseconds += ms_nTickMilliseconds;
+		}else{
+			// Frozen photo and pause keep menus and sound advancing.
+			// No game ms accrue and no fractional game time is discarded.
+			const float raw = MinF(elapsed * (30.0f / (1000 * CYCLES_PER_MILLISECOND)), 2.0f);
+			// A backend with no delta must not produce an invalid divisor.
+			if(raw > 0.0f) ms_fTickScale = raw;
+			tickCycles = (uint32)(TICK_CYCLES * raw + 0.5);
+		}
+		tickStartPhase = (tickFraction + (TICK_CYCLES + 1) / 2) % TICK_CYCLES;
 		tickFraction += tickCycles;
 		ms_nTickCount = tickFraction / TICK_CYCLES;
 		tickFraction %= TICK_CYCLES;

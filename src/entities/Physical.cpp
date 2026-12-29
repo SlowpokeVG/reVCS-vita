@@ -1,4 +1,5 @@
 #include "netmessages.h"
+#include "../core/fps_experiments.h"
 #include "effects.h"
 #include "particle.h"
 #include "stats.h"
@@ -282,7 +283,29 @@ void CPhysical::ApplyMoveSpeed()
 	if(bIsFrozen || bUnkE8_63){
 		SetMoveSpeed(0.0f, 0.0f, 0.0f);
 	}else{
-		Translate(GetMoveSpeed().x * CTimer::GetTimeStep(), GetMoveSpeed().y * CTimer::GetTimeStep(), GetMoveSpeed().z * CTimer::GetTimeStep());
+		float vz = GetMoveSpeed().z;
+#ifdef __vita__
+		if(IsPed() && bAffectedByGravity && bUsesCollision && !bIsInWater && CTimer::IsFrameRateFixEnabled()){
+			CPed *ped = (CPed*)this;
+			// RunningLand can restore PED_IDLE before the feet touch down.
+			const bool jumping = ped->GetPedState() == PED_JUMP && (ped->bIsInTheAir || ped->bIsLanding);
+			const bool runningLand = ped->bIsLanding && ped->GetPedState() == PED_IDLE && ped->IsPlayer();
+			if(!ped->bIsStanding && !ped->m_attachedTo && (jumping || runningLand)){
+				// Gravity already advanced v by -g*dt. Integrating that final
+				// velocity biases height by -g*dt^2/2. Keep the original
+				// two-vblank bias per second, also under time scaling.
+				// Collision probes shorten GetTimeStep(), not the gravity step.
+				const float ticks = CTimer::GetTickScale();
+				const float dt = CTimer::ms_fTickStep;
+				if(ticks > 0.0f && ticks != 1.0f && dt > 0.0f){
+					const float correction = 0.5f * GRAVITY * (dt - dt / ticks);
+					// UnsetIsInSafePosition rolls back with the negated speed.
+					vz += bIsInSafePosition ? -correction : correction;
+				}
+			}
+		}
+#endif
+		Translate(GetMoveSpeed().x * CTimer::GetTimeStep(), GetMoveSpeed().y * CTimer::GetTimeStep(), vz * CTimer::GetTimeStep());
 	}
 }
 
@@ -329,7 +352,7 @@ void CPhysical::ApplyAirResistance()
 	}else{
 		float f = powf(1.0f - m_fAirResistance * GetMoveSpeed().Magnitude(), CTimer::GetTimeStep());
 		SetMoveSpeed(GetMoveSpeed() * f);
-		m_vecTurnSpeed *= 0.99f;
+		m_vecTurnSpeed *= CTimer::GetTickScale() == 1.0f ? 0.99f : powf(0.99f, CTimer::GetTickScale());
 	}
 }
 
@@ -973,6 +996,7 @@ bool CPhysical::ApplyCollision(CPhysical *B, CColPoint &colpoint, float &impulse
 				A->ApplyMoveForce(forceA);
 			}
 			if(!B->bInfiniteMass && !ispedcontactB){
+				if(pedA && B->IsVehicle()) FrameTrials::pedPush(forceB);
 				B->ApplyMoveForce(forceB);
 				B->ApplyTurnForce(forceB, pointposB);
 			}
@@ -1003,6 +1027,7 @@ bool CPhysical::ApplyCollision(CPhysical *B, CColPoint &colpoint, float &impulse
 			if(!A->bInfiniteMass && !ispedcontactA){
 				if(forceA.z < 0.0f)
 					forceA.z = 0.0f;
+				if(pedB && A->IsVehicle()) FrameTrials::pedPush(forceA);
 				A->ApplyMoveForce(forceA);
 				A->ApplyTurnForce(forceA, pointposA);
 			}

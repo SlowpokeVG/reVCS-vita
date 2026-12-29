@@ -1,6 +1,7 @@
 // CParticle (0x1cc6a8-0x1d0368) and CParticle::HandleShootableBirdsStuff (0x2a7518)
 #include "types.h"
 #include "particle.h"
+#include "particle_rate.h"
 #include "coronas.h"
 #include "particleobject.h"
 #include "camera.h"
@@ -618,9 +619,10 @@ void CParticle::Initialise() {
 
 }
 
-void CParticle::AddParticlesAlongLine(tParticleType type, const CVector &vecStart, const CVector &vecEnd, const CVector &vecDir, float fPower, CEntity *pEntity, float fSize, int32 nRotationSpeed, int32 nRotation, int32 nCurFrame, int32 nLifeSpan) {
+void CParticle::AddParticlesAlongLine(tParticleType type, const CVector &vecStart, const CVector &vecEnd, const CVector &vecDir, float fPower, CEntity *pEntity, float fSize, int32 nRotationSpeed, int32 nRotation, int32 nCurFrame, int32 nLifeSpan, float &carry) {
 	CVector vecStep = vecEnd - vecStart;
-	int32 numParticles = Max(1.0f, vecStep.Magnitude() / fPower);
+	const int32 numParticles = ParticleEmitter::lineCount(vecStep.Magnitude() / fPower, carry);
+	if(numParticles <= 0) return;
 	vecStep *= 1.0f / (float)numParticles;
 
 	for(int32 i = 0; i < numParticles; i++) {
@@ -871,7 +873,7 @@ void CParticle::Update()
 			|| CClock::ms_nGameClockMinutes == 30
 			|| CClock::ms_nGameClockMinutes == 45 ) )
 	{
-		AddParticle(PARTICLE_CAR_SPLASH,
+		ParticleEmitter().add(PARTICLE_CAR_SPLASH,
 					CVector(557.029f, -4.0f, 151.464f),
 					CVector(0.0f, 0.0f, 2.5f),
 					NULL,

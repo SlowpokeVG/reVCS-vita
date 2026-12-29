@@ -838,7 +838,13 @@ void CRenderer::ScanWorld()
 	}
 }
 
-inline void IncreaseAlpha(CSimpleModelInfo *mi) { if(mi->m_alpha >= 0xEF) mi->m_alpha = 0xFF; else mi->m_alpha += 0x10; }
+inline void IncreaseAlpha(CSimpleModelInfo *mi)
+{
+	if(mi->m_alpha < 255){
+		const uint32 alpha = mi->m_alpha + CTimer::GetTickAmount(16);
+		mi->m_alpha = alpha < 255 ? alpha : 255;
+	}
+}
 
 int32 CRenderer::SetupEntityVisibility(CEntity *ent)
 {

@@ -6,6 +6,7 @@
 #include "ped.h"
 #include "vehicle.h"
 #include "timer.h"
+#include "cameraticks.h"
 #include "general.h"
 #include "render.h"
 #include "renderer.h"
@@ -1131,7 +1132,7 @@ void CCamera::Process()
 
 	// Process Shake
 	float shakeOffset = m_fCamShakeForce - 0.28f * (CTimer::GetTimeInMilliseconds() - m_uiCamShakeStart) / 1000.0f;
-	uint32 shakeRand = CGeneral::GetRandomNumber();
+	uint32 shakeRand = CameraTicks::Shake(CGeneral::GetRandomNumber());
 	shakeOffset = MaxOp(0.0f, MinOp(2.0f, shakeOffset));
 	float shakeStrength = shakeOffset;
 	shakeOffset *= 0.1f;
@@ -1167,7 +1168,7 @@ void CCamera::Process()
 
 	UpdateSoundDistances();
 
-	if((CTimer::GetFrameCounter() & 0xF) == 3)
+	if(CTimer::TickMatches(0xF, 0u - 3u))
 		DistanceToWater = CWaterLevel::CalcDistanceToWater(px, py);
 
 	// LOD dist
@@ -1986,15 +1987,15 @@ void CCamera::UpdateSoundDistances()
 		center = GetPosition() + 5.0f * GetForward();
 
 	// check up
-	n = CTimer::GetFrameCounter() % 12;
-	if(n == 0){
+	n = CTimer::GetTickCounter() % 12;
+	if((uint32)n < CTimer::GetTickCount()){
 		SoundDistUpAsReadOld = SoundDistUpAsRead;
 		if(CWorld::ProcessVerticalLine(center, center.z + 20.0f, colPoint, entity, true, false, false, false, true, false, nil))
 			SoundDistUpAsRead = colPoint.GetPoint().z - center.z;
 		else
 			SoundDistUpAsRead = 20.0f;
 	}
-	f = (n + 1) / 6.0f;
+	f = CameraTicks::CeilingBlend(n);
 	SoundDistUp = SoundDistUpAsRead * f + SoundDistUpAsReadOld * (1.0f - f);
 }
 
@@ -4177,7 +4178,9 @@ bool CCam::Process_DW_HeliChaseCam(bool bCheckOnly)
 			heli.m_bSmooth = true;
 			SmoothedPos = camPos;
 		}
-		if(gDWHeliChaseSmoothFrames-- < 0){
+		// Original post-decrement ends on the tick after zero.
+		gDWHeliChaseSmoothFrames -= (int32)CTimer::GetTickCount();
+		if(gDWHeliChaseSmoothFrames < -1){
 			gDWCineyCamFailed[type] = true;
 			camPos = gDWCineyCamLastPos;
 			return false;
@@ -4195,18 +4198,20 @@ bool CCam::Process_DW_HeliChaseCam(bool bCheckOnly)
 				heli.m_zoomOutEndTime = time + heli.m_zoomOutDuration;
 				heli.m_zoomOutStartTime = time;
 			}
-			if(heli.m_framesHidden-- == 0){
+			heli.m_framesHidden -= (int32)CTimer::GetTickCount();
+			if(heli.m_framesHidden < 0){
 				heli.m_lastSeenPos = targetPos;
 				heli.m_bLookAtLastSeen = true;
 			}
 		}else{
-			heli.m_framesHidden++;
+			heli.m_framesHidden += CTimer::GetTickCount();
 			if(heli.m_framesHidden > heli.m_maxFramesHidden)
 				heli.m_framesHidden = heli.m_maxFramesHidden;
 		}
 	}else{
 		targetPos = heli.m_lastSeenPos;
-		if(heli.m_framesToLookAtLastSeen-- == 0){
+		heli.m_framesToLookAtLastSeen -= (int32)CTimer::GetTickCount();
+		if(heli.m_framesToLookAtLastSeen < 0){
 			gDWCineyCamFailed[type] = true;
 			return false;
 		}
@@ -4328,13 +4333,10 @@ bool CCam::Process_DW_CamManCam(bool bCheckOnly)
 		return false;
 	}
 	bool clear = !IsSightBlockedForDWCineyCam(targetPos, camPos, target);
-	if(!clear){
-		if(FramesHidden-- == 0){
-			gDWCineyCamFailed[type] = true;
-			return false;
-		}
-	}else if(FramesHidden++ > gDWCamManMaxFramesHidden)
-		FramesHidden = gDWCamManMaxFramesHidden;
+	if(CameraTicks::LostSight(FramesHidden, gDWCamManMaxFramesHidden, clear)){
+		gDWCineyCamFailed[type] = true;
+		return false;
+	}
 
 	float shake = MaxF(gDWCamManMinShake, moveSpeed.Magnitude() * gDWCamManShakeFactor);
 	float amount;
@@ -4451,13 +4453,10 @@ bool CCam::Process_DW_BirdyCam(bool bCheckOnly)
 		return false;
 	}
 	bool clear = !IsSightBlockedForDWCineyCam(targetPos, camPos, target);
-	if(!clear){
-		if(FramesHidden-- == 0){
-			gDWCineyCamFailed[type] = true;
-			return false;
-		}
-	}else if(FramesHidden++ > gDWBirdyMaxFramesHidden)
-		FramesHidden = gDWBirdyMaxFramesHidden;
+	if(CameraTicks::LostSight(FramesHidden, gDWBirdyMaxFramesHidden, clear)){
+		gDWCineyCamFailed[type] = true;
+		return false;
+	}
 	FinaliseDWCineyCamMode(camPos, targetPos, 0.0f, 70.0f, 0.3f, 0.0f);
 	return true;
 }
@@ -4538,13 +4537,10 @@ bool CCam::Process_DW_PlaneSpotterCam(bool bCheckOnly)
 	}
 	bool clear = !IsSightBlockedForDWCineyCam(targetPos, camPos, target);
 	static int32 FramesHidden = gDWPlaneSpotterMaxFramesHidden;
-	if(!clear){
-		if(FramesHidden-- == 0){
-			gDWCineyCamFailed[type] = true;
-			return false;
-		}
-	}else if(FramesHidden++ > gDWPlaneSpotterMaxFramesHidden)
-		FramesHidden = gDWPlaneSpotterMaxFramesHidden;
+	if(CameraTicks::LostSight(FramesHidden, gDWPlaneSpotterMaxFramesHidden, clear)){
+		gDWCineyCamFailed[type] = true;
+		return false;
+	}
 	if(IsTimeToExitThisDWCineyCamMode(OBBE_23, camPos, targetPos, fraction, false)){
 		gDWCineyCamFailed[type] = true;
 		return false;
@@ -4642,13 +4638,10 @@ bool CCam::Process_DW_PlaneCam1(bool bCheckOnly)
 
 	bool clear = !IsSightBlockedForDWCineyCam(targetPos, camPos, target);
 	static int32 FramesHidden = gDWPlaneCam1MaxFramesHidden;
-	if(!clear){
-		if(FramesHidden-- == 0){
-			gDWCineyCamFailed[type] = true;
-			return false;
-		}
-	}else if(FramesHidden++ > gDWPlaneCam1MaxFramesHidden)
-		FramesHidden = gDWPlaneCam1MaxFramesHidden;
+	if(CameraTicks::LostSight(FramesHidden, gDWPlaneCam1MaxFramesHidden, clear)){
+		gDWCineyCamFailed[type] = true;
+		return false;
+	}
 	if(IsTimeToExitThisDWCineyCamMode(OBBE_26, camPos, targetPos, fraction, false)){
 		gDWCineyCamFailed[type] = true;
 		return false;
@@ -4726,13 +4719,10 @@ bool CCam::Process_DW_PlaneCam2(bool bCheckOnly)
 
 	bool clear = !IsSightBlockedForDWCineyCam(targetPos, camPos, target);
 	static int32 FramesHidden = gDWPlaneCam2MaxFramesHidden;
-	if(!clear){
-		if(FramesHidden-- == 0){
-			gDWCineyCamFailed[type] = true;
-			return false;
-		}
-	}else if(FramesHidden++ > gDWPlaneCam2MaxFramesHidden)
-		FramesHidden = gDWPlaneCam2MaxFramesHidden;
+	if(CameraTicks::LostSight(FramesHidden, gDWPlaneCam2MaxFramesHidden, clear)){
+		gDWCineyCamFailed[type] = true;
+		return false;
+	}
 	if(IsTimeToExitThisDWCineyCamMode(OBBE_27, camPos, targetPos, fraction, false)){
 		gDWCineyCamFailed[type] = true;
 		return false;
@@ -4788,13 +4778,10 @@ bool CCam::Process_DW_PlaneCam3(bool bCheckOnly)
 
 	bool clear = !IsSightBlockedForDWCineyCam(targetPos, camPos, target);
 	static int32 FramesHidden = gDWPlaneCam3MaxFramesHidden;
-	if(!clear){
-		if(FramesHidden-- == 0){
-			gDWCineyCamFailed[type] = true;
-			return false;
-		}
-	}else if(FramesHidden++ > gDWPlaneCam3MaxFramesHidden)
-		FramesHidden = gDWPlaneCam3MaxFramesHidden;
+	if(CameraTicks::LostSight(FramesHidden, gDWPlaneCam3MaxFramesHidden, clear)){
+		gDWCineyCamFailed[type] = true;
+		return false;
+	}
 	if(IsTimeToExitThisDWCineyCamMode(OBBE_28, camPos, targetPos, fraction, false)){
 		gDWCineyCamFailed[type] = true;
 		return false;

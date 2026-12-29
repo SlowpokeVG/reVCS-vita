@@ -1,5 +1,9 @@
 # Vita 0.10 development build
 
+This document records the 0.10 measurements. See [0.13 timing and jump
+tests](FPS_FIXES.md) for the current clock, PSP reference and additional
+fixes. In particular the game clock now carries 33 game ms per PSP tick.
+
 This build uses the PS2 engine with the American disc data. The on-screen
 counter measures pictures sent to the display. A picture can be an
 interpolation between two simulation updates. Use both numbers in the

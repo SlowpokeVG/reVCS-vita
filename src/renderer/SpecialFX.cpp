@@ -226,7 +226,8 @@ CSpecialFX::Render2DFXs()
 	}else
 		DrunkFOV = 0.0f;
 	if(CSpecialFX::bSnapShotActive){
-		if(++CSpecialFX::SnapShotFrames > 20){
+		CSpecialFX::SnapShotFrames += CTimer::GetTickCount();
+		if(CSpecialFX::SnapShotFrames > 20){
 			CSpecialFX::bSnapShotActive = false;
 			CTimer::ms_fTimeScale = 1.0f;
 			FindPlayerPed()->ClearAttack();
@@ -1302,11 +1303,12 @@ C3dMarkers::Render()
 				marker->m_Matrix.UpdateRW();
 				bool render = true;
 				if(marker->m_bFadeOut){
-					marker->m_Color.a -= 12;
-					if(marker->m_Color.a == 0 || marker->m_Color.a > 243){
+					const uint32 fade = CTimer::GetTickAmount(12);
+					if(fade >= marker->m_Color.a){
 						marker->DeleteMarkerObject();
 						continue;
 					}
+					marker->m_Color.a -= fade;
 				}
 				if(i > 0)
 					for(int32 j = 0; j < i; j++)

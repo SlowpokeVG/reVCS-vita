@@ -47,6 +47,17 @@ class CTimer { public:
 	static uint32 GetTickCounter() { return m_FrameCounter; }
 	static uint32 GetTickAmount(uint32 step) { return step; }
 #endif
+	// Gates on continuous emitters are evaluated once for the whole update.
+	// Alternate the selected tick on long frames without consuming game RNG.
+	static uint32 GetEventTick() {
+		const uint32 ticks = GetTickCount();
+		if(ticks <= 1) return GetTickCounter();
+		const uint32 sequence = m_FrameCounter * 0x9E3779B9u;
+		return GetTickCounter() - (ticks-1) + (uint32)(((uint64)sequence*ticks) >> 32);
+	}
+	static float StepFloor(float original = 0.5f) {
+		return IsFrameRateFixEnabled() ? 0.1f : original;
+	}
 	// For a power-of-two period, mask = period - 1. Include all ticks
 	// crossed this frame so a two-tick frame cannot skip a staggered job.
 	static bool TickMatches(uint32 mask, uint32 offset = 0) {

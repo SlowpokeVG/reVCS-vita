@@ -676,8 +676,8 @@ CWeapon::FireMelee(CEntity *shooter, CVector &fireSource)
 			}
 
 			if (GetWeaponType() == WEAPONTYPE_CHAINSAW) {
-				if ((pedState != PED_DEAD && CTimer::TickMatches(1, 17))
-					|| (pedState == PED_DEAD && CTimer::TickMatches(3, 17)))
+				if ((pedState != PED_DEAD && ((CTimer::GetEventTick() + 17) & 1) == 0)
+					|| (pedState == PED_DEAD && ((CTimer::GetEventTick() + 17) & 3) == 0))
 					CParticle::AddParticle(PARTICLE_TEST, bloodPos, CVector(0.0f, 0.0f, 0.0f), NULL, 0.2f);
 
 				CParticle::AddParticle(PARTICLE_BLOOD_SMALL, bloodPos, dir + CVector(0.0f, 0.0f, 0.2f));
@@ -1125,7 +1125,7 @@ CWeapon::FireInstantHit(CEntity *shooter, CVector *fireSource, CVehicle *vehicle
 	else if (shooter->IsVehicle() && ((CVehicle*)shooter)->pDriver)
 		CEventList::RegisterEvent(EVENT_GUNSHOT, EVENT_ENTITY_VEHICLE, shooter, ((CVehicle*)shooter)->pDriver, 1000);
 
-	if (shooter == FindPlayerPed() && (CTimer::GetFrameCounter() & 3) == 0)
+	if (shooter == FindPlayerPed() && (CTimer::GetEventTick() & 3) == 0)
 		MakePedsJumpAtShot((CPhysical*)shooter, &source, &target);
 
 	if (victim && victim->IsObject())
@@ -2681,7 +2681,7 @@ CWeapon::FireInstantHitFromCar(CVehicle *shooter, bool left, bool right)
 	ProcessLineOfSight(source, target, point, victim, m_eWeaponType, shooter->pDriver, true, true, true, true, true, true, false, true);
 	CWorld::pIgnoreEntity = NULL;
 	CWorld::bIncludeBikers = false;
-	if ( !(CTimer::GetFrameCounter() & 3) )
+	if ( !(CTimer::GetEventTick() & 3) )
 		MakePedsJumpAtShot(shooter, &source, &target);
 	CVector traceTarget;
 	if ( victim )

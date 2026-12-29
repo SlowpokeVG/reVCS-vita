@@ -468,7 +468,7 @@ void CStreamingData::UpdateZoneModels()
 	if(!cWorldStream::Instance()->IsStreamingComplete())
 		gTimeToStreamZoneModels = 3;
 	else if(gTimeToStreamZoneModels != 0)
-		gTimeToStreamZoneModels--;
+		gTimeToStreamZoneModels = Max(0, gTimeToStreamZoneModels - (int32)CTimer::GetTickCount());
 	if(gTimeToStreamZoneModels != 0)
 		return;
 
@@ -1206,7 +1206,7 @@ void CStreamingData::StreamVehiclesAndPeds()
 			CCarCtrl::NumRequestsOfCarRating[mostRequestedRating] = 0;
 		}
 	}else
-		timeBeforeNextLoad--;
+		timeBeforeNextLoad -= (int32)CTimer::GetTickCount();
 }
 
 void CStreamingData::StreamZoneModels(const CVector &pos)
@@ -1275,7 +1275,7 @@ void CStreamingData::StreamZoneModels(const CVector &pos)
 			}
 		}
 	}else
-		timeBeforeNextLoad--;
+		timeBeforeNextLoad -= (int32)CTimer::GetTickCount();
 
 	if(!CStreaming::HasModelLoaded(VCS_MI_MALE01))
 		RequestModel(VCS_MI_MALE01, STREAMFLAGS_DONT_REMOVE, "DefaultPed");
