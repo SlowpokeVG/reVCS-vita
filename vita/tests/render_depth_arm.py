@@ -126,6 +126,7 @@ def check(path):
         write(raster + 4, 5)  # Raster::CAMERATEXTURE
         write(raster + 20, width, height, 32)
         call('_ZN2rw3gl312rasterCreateEPNS_6RasterE', raster)
+        assert read(symbols['_ZN2rw3gl3L14gActiveTextureE']) == 0
 
     # Main scene -> copy/blur -> original scene, repeatedly, as in CopyOf.
     # Execute real SetTarget and scene_reset, including lazy depth allocation.

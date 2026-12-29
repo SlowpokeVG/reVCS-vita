@@ -1,4 +1,4 @@
-# reVCS on the PS Vita (0.16-trace)
+# reVCS on the PS Vita (0.17-trace)
 
 Vita port of [Polarrrris/reVCS](https://github.com/Polarrrris/reVCS), based on the
 American PS2 release SLUS-21590. The Vita changes are applied directly to this
@@ -19,7 +19,7 @@ Original author credits and licensing notices remain in the [root README](../REA
 | `VERSION`, `APP_VERSION` | Release version and Vita package upgrade version |
 | `trace_report.py` | Offline analysis and comparisons of trace runs |
 
-## Diagnostic build 0.16-trace
+## Diagnostic build 0.17-trace
 
 The Caches page in the current source defaults to Skip Replay Setup, Matrix
 Cache and Wave Noise Cache. Script Arguments, Lazy Bones and Animation Cache
@@ -33,7 +33,8 @@ display stay awake during idle gameplay and in the trace launcher.
 Caches offers independent switches for far water and static city visibility
 on core 1. Threads → Render on Core 2 gives vitaGL an ordered command queue.
 These three experiments default to off. The trace records how often the game
-uses the visibility results and how long it waits for the render queue.
+uses the visibility results and separates barrier waits from queue capacity
+waits. Small immediate draws and uniforms travel in ordered packets.
 
 [0.13 FPS fixes](FPS_FIXES.md) documents jump measurements against PSP
 Recomp, the scaled game clock and a console comparison procedure.
@@ -41,8 +42,8 @@ Recomp, the scaled game clock and a console comparison procedure.
 port, the timing model, reproducible tests and console comparison procedure.
 See [TRACE.md](TRACE.md) for the launcher, experimental paths, log folders and
 report. Saved menu choices take precedence over env.txt for the core options.
-Tap the center to cycle seven HUD pages. Tap the lower center to hide or
-restore the current page. SELECT + R adds a trace mark and saves an outdoor
+Touch is reserved for trace diagnostics. Tap the center to cycle seven HUD pages.
+Tap the lower center to hide or restore the current page. SELECT + R adds a trace mark and saves an outdoor
 position for Tests → Start At → Last Mark. The reporter separates the
 diagnostic HUD from sampled game phases. Frame times include its real cost.
 
@@ -95,7 +96,7 @@ Releases belong to the ordinary branch.
 - Logs for each run go to `ux0:data/reVCS/logs/<run>/` (`log.txt`, `errors.txt`, `trace.bin`). The first lines of `errors.txt` name the version; `rate:` and `work:` lines come every ten seconds.
 - `ux0:data/reVCS/env.txt`: lines `VCS_NAME=value` for any switch of reVCS. `VCS_SCALE=0` / `1` / `2`: the picture at half, three quarters, full size.
 - FPS is on by default in the upper left. It counts pictures sent to the screen over the past second, including interpolation. Use Overlay in the startup menu to hide it. The existing rate log is independent.
-- L2 / R2: the upper left / right third of the screen; L3 / R3: the lower ones. SELECT + START for two seconds ends the program.
+- SELECT + START for two seconds ends the program.
 
 ## State
 

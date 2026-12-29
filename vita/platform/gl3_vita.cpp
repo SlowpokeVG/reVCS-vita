@@ -42,12 +42,6 @@ static void QueueGL(Args... args)
 	gpu::post([=]{ Function(args...); });
 }
 
-static void UniformRows(GLint location, GLsizei rows, const void *data)
-{
-	gpu::postCopy([=](const void *values){ glUniform4fv(location, rows, static_cast<const float *>(values)); },
-	              data, rows * 4 * sizeof(float));
-}
-
 sVitaCounters gVita;
 float32 pipelineTime;
 const char *shaderDecl = "";
@@ -212,51 +206,115 @@ Shader::destroy()
 static int32
 RowsOf(GLuint program, const char *name)	// as the compiler has kept them: glUniform4fv does not look whether there are so many
 {
-	return gpu::call([=]{
-		GLint n = 0;
-		glGetProgramiv(program, GL_ACTIVE_UNIFORMS, &n);
-		for(GLint i = 0; i < n; i++){
-			char found[64];
-			GLint size = 0; GLenum type; GLsizei length;
-			glGetActiveUniform(program, i, sizeof(found), &length, &size, &type, found);
-			if(char *p = strchr(found, '[')) *p = 0;
-			if(strcmp(found, name) == 0) return size > 0 ? size : 1;
-		}
-		return 0;
-	});
+	GLint n = 0;
+	glGetProgramiv(program, GL_ACTIVE_UNIFORMS, &n);
+	for(GLint i = 0; i < n; i++){
+		char found[64];
+		GLint size = 0; GLenum type; GLsizei length;
+		glGetActiveUniform(program, i, sizeof(found), &length, &size, &type, found);
+		if(char *p = strchr(found, '[')) *p = 0;
+		if(strcmp(found, name) == 0) return size > 0 ? size : 1;
+	}
+	return 0;
 }
 
 // This vitaGL build encodes locations as negated pointers, not array indices.
 // A valid location can have either sign; only -1 means absent.
 static bool HasPlace(GLint at) { return at != -1; }
 
+// A draw usually updates several uniforms. Copy all of them into one packet
+// entry so the threaded renderer reserves and dispatches that entry once.
+struct UniformBatch {
+	struct Header { GLint location; GLsizei rows; };
+	struct Write { Header uniform; const float *values; };
+	enum { Capacity = 8, MaxBytes = 24 * 1024, RowBytes = 4 * sizeof(float) };
+	Write writes[Capacity];
+	unsigned count = 0, bytes = 0;
+
+	void submit()
+	{
+		if(!count) return;
+		gpu::postWithData([n = count](const void *data){
+			const auto *next = static_cast<const char *>(data);
+			for(unsigned i = 0; i < n; ++i){
+				const auto &h = *reinterpret_cast<const Header *>(next);
+				next += sizeof(Header);
+				glUniform4fv(h.location, h.rows, reinterpret_cast<const float *>(next));
+				next += h.rows * RowBytes;
+			}
+		}, bytes, [&](char *next){
+			for(unsigned i = 0; i < count; ++i){
+				const Write &w = writes[i];
+				new (next) Header(w.uniform);
+				next += sizeof(Header);
+				const unsigned size = w.uniform.rows * RowBytes;
+				memcpy(next, w.values, size);
+				next += size;
+			}
+		});
+		count = bytes = 0;
+	}
+
+	void add(GLint location, GLsizei rows, const void *data)
+	{
+		if(rows <= 0) return;
+		const auto *values = static_cast<const float *>(data);
+		if(!gpu::active()){
+			glUniform4fv(location, rows, values);
+			return;
+		}
+		if(unsigned(rows) > (MaxBytes - sizeof(Header)) / RowBytes){
+			submit();
+			gpu::call([=]{ glUniform4fv(location, rows, values); });
+			return;
+		}
+		const unsigned size = sizeof(Header) + rows * RowBytes;
+		if(count == Capacity || bytes + size > MaxBytes) submit();
+		writes[count++] = {{location, rows}, values};
+		bytes += size;
+	}
+};
+
+static void
+FindUniformPlaces(Shader &shader)
+{
+	VkShaderData &d = *shader.vk;
+	// Construct names on the game thread, which owns the C++ game heap.
+	std::string vertexNames[MAX_UNIFORMS];
+	for(int32 i = d.numPlaces; i < uniformRegistry.numUniforms; ++i)
+		vertexNames[i] = std::string(uniformRegistry.uniforms[i].name) + "V";
+	gpu::call([&]{
+		for(; d.numPlaces < uniformRegistry.numUniforms; d.numPlaces++){
+			const char *name = uniformRegistry.uniforms[d.numPlaces].name;
+			const char *vertex = vertexNames[d.numPlaces].c_str();
+			auto &p = d.places[d.active];
+			p.at = glGetUniformLocation(shader.program, name);
+			p.atVertex = glGetUniformLocation(shader.program, vertex);
+			p.rows = HasPlace(p.at) ? RowsOf(shader.program, name) : 0;
+			p.rowsVertex = HasPlace(p.atVertex) ? RowsOf(shader.program, vertex) : 0;
+			p.serial = 0;
+			p.id = d.numPlaces;
+			if(p.rows || p.rowsVertex) d.active++;
+		}
+	});
+}
+
 static void
 FlushTo(Shader *s, float flip)
 {
 	VkShaderData *d = s->vk;
-	for(; d->numPlaces < uniformRegistry.numUniforms; d->numPlaces++){
-		const char *name = uniformRegistry.uniforms[d->numPlaces].name;
-		const std::string vertex = std::string(name) + "V";	// a uniform that both programs read has this name in the one of the vertices
-		auto &p = d->places[d->active];
-		gpu::call([&]{
-			p.at = glGetUniformLocation(s->program, name);
-			p.atVertex = glGetUniformLocation(s->program, vertex.c_str());
-		});
-		p.rows = HasPlace(p.at) ? RowsOf(s->program, name) : 0;
-		p.rowsVertex = HasPlace(p.atVertex) ? RowsOf(s->program, vertex.c_str()) : 0;
-		p.serial = 0;
-		p.id = d->numPlaces;
-		if(p.rows || p.rowsVertex) d->active++;
-	}
+	if(d->numPlaces < uniformRegistry.numUniforms) FindUniformPlaces(*s);
+	UniformBatch batch;
 	for(int32 i = 0; i < d->active; i++){
 		auto &p = d->places[i];
 		const Uniform &u = uniformRegistry.uniforms[p.id];
 		if(p.serial == u.serialNum) continue;
 		p.serial = u.serialNum;
 		const int32 rows = u.num * (u.type == UNIFORM_MAT4 ? 4 : 1);
-		if(p.rows) UniformRows(p.at, std::min(p.rows, rows), u.data);
-		if(p.rowsVertex) UniformRows(p.atVertex, std::min(p.rowsVertex, rows), u.data);
+		if(p.rows) batch.add(p.at, std::min(p.rows, rows), u.data);
+		if(p.rowsVertex) batch.add(p.atVertex, std::min(p.rowsVertex, rows), u.data);
 	}
+	batch.submit();
 	if(HasPlace(d->flip) && d->flipNow != flip){
 		d->flipNow = flip;
 		QueueGL<glUniform1f>(d->flip, flip);
@@ -271,6 +329,7 @@ static Raster *gCurrent[2];	// on the two texture units
 struct sTextureState { uint8 filter, u, v; };
 static sTextureState gWanted[2];
 static GLuint gBound[2];
+static int gActiveTexture = -1;
 
 static bool IsPicture(const Raster *r) { return r->type == Raster::CAMERATEXTURE; }
 
@@ -314,6 +373,7 @@ rasterCreate(Raster *raster)
 			// default. Retain both across GXM scenes, including lazy allocation.
 			vglSetFramebufferStoreLoadMode(n->fbo, GL_TRUE, GL_TRUE);
 		});
+		gActiveTexture = 0;
 		gBound[0] = n->texid;
 		gVita.targetNow = ~0u;
 		break;
@@ -339,6 +399,7 @@ rasterLock(Raster *raster, int32 level, int32 mode)
 			const int32 stride = ((w + 7) & ~7) * 4;	// of a linear texture
 			if(from) for(int32 y = 0; y < h; y++) memcpy(raster->pixels + y * w * 4, from + y * stride, w * 4);
 		});
+		gActiveTexture = 0;
 		gBound[0] = n->texid;
 	}
 	raster->width = w; raster->height = h; raster->stride = w * 4;
@@ -360,6 +421,7 @@ rasterUnlock(Raster *raster, int32 level)
 			glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, raster->width, raster->height, 0, GL_RGBA, GL_UNSIGNED_BYTE, raster->pixels);
 			if(n->numLevels > 1) glGenerateMipmap(GL_TEXTURE_2D);
 		});
+		gActiveTexture = 0;
 		gBound[0] = n->texid;
 		n->filterMode = 0xFF;	// the parameters are set when it is used
 		if(!n->hasAlpha){ n->hasAlpha = true; gVita.textures++; gVita.textureBytes += raster->width * raster->height * 4 * (n->numLevels > 1 ? 4 : 3) / 3; }
@@ -530,7 +592,10 @@ ApplyTexture(int unit)
 	const sTextureState &w = gWanted[unit];
 	const bool other = n->filterMode != w.filter || n->addressU != w.u || n->addressV != w.v;
 	if(gBound[unit] == n->texid && !other) return;
-	QueueGL<glActiveTexture>(GL_TEXTURE0 + unit);
+	if(gActiveTexture != unit){
+		QueueGL<glActiveTexture>(GL_TEXTURE0 + unit);
+		gActiveTexture = unit;
+	}
 	if(gBound[unit] != n->texid) QueueGL<glBindTexture>(GL_TEXTURE_2D, gBound[unit] = n->texid);
 	if(other){
 		const bool nearest = w.filter <= Texture::NEAREST || w.filter == Texture::MIPNEAREST;
@@ -1022,6 +1087,7 @@ OpenVitaGL()
 	const int phycont = std::clamp(free.size_phycont - 2 * MB, 0, 16 * MB);
 	printf("vita: free user %d KB, cdram %d KB, phycont %d KB; vitaGL gets %d, %d, %d KB\n", free.size_user / 1024, free.size_cdram / 1024, free.size_phycont / 1024, ram / 1024, cdram / 1024, phycont / 1024);
 	if(revcs::trace::enabled(revcs::trace::RenderWorker)) gpu::start();
+	gActiveTexture = -1;
 	const bool threaded = gpu::active();
 	const GLboolean simple = gpu::call([&]{
 		vglSetCircularPoolSize(12 * MB);	// the draws on the screen (im2D): letters, particles, shadows

@@ -37,7 +37,7 @@ addresses, patch loader, game data or additional runtime are required.
 | GPU-1 | Reject a zero-alpha screen quad only under known discard or no-write blend conditions. Retain depth, destination-alpha, stencil, non-modulated and render-texture cases that can affect the result. Black RGB alone is insufficient on the PS2 path. |
 | RST-1 and collision | Build three ordered zone grids on image load with full-scan fallback. Defer packed vertex conversion past plane rejection, avoid duplicate triangle work and unnecessary normalization, and skip a redundant cache-list move. Preserve overlap priority, surface exclusions and contact order. |
 | PED-2 and PED-3 | Two 32-bit masks per event type preserve slot order. Reuse exact neighbour distances within each sort while preserving pivot and tie order. |
-| Streaming and input | Binary-search the ordered sector table. The reader owns its eight-file cache including open and close on misses. The completion flag is published with release/acquire ordering. Poll the controller and front touch at most once per display blank and refresh the suspend timer about once a second. |
+| Streaming and input | Binary-search the ordered sector table. The reader owns its eight-file cache including open and close on misses. The completion flag is published with release/acquire ordering. Poll the physical controller and trace HUD touch at most once per display blank and refresh the suspend timer about once a second. |
 | Audio | Iterate active SPU2 voices in channel order, avoid inactive sustain work and use packed ARM DSP operations for decoding and interpolation. The IOP still does its own synchronous reads. |
 
 ## Time and frame rate

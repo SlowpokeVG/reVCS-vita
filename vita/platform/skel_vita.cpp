@@ -126,18 +126,13 @@ ReadPad(unsigned vblank)
 		pad = { 0, c.lx, c.ly, c.rx, c.ry };
 		for(auto &b : buttons) if(c.buttons & b.vita) pad.buttons |= b.pad;
 	}
-	// what the Vita has no buttons for lies in the corners of the screen: above L2 and R2, below L3 and R3. 1920 x 1088
+	// Front touch is reserved for the trace UI. Only the physical pad feeds the game.
 	SceTouchData touch;
 	memset(&touch, 0, sizeof(touch));
 	if(hud.buttons(pad.buttons, vblank)) revcs::trace::mark();
 	if(sceTouchPeek(SCE_TOUCH_PORT_FRONT, &touch, 1) > 0){
 		using Input = revcs::trace::HudInput;
-		static_assert(Input::MaxTouches == SCE_TOUCH_MAX_REPORT);
-		Input::Touch points[Input::MaxTouches];
-		const unsigned count = touch.reportNum < Input::MaxTouches ? touch.reportNum : Input::MaxTouches;
-		for(unsigned i = 0; i < count; ++i)
-			points[i] = {touch.report[i].id, touch.report[i].x, touch.report[i].y};
-		switch(hud.touch(points, count, pad.buttons)){
+		switch(hud.touch(touch.reportNum, touch.report[0].x, touch.report[0].y)){
 		case Input::NextPage: revcs::trace::tap(); break;
 		case Input::TogglePage: revcs::trace::toggleHud(); break;
 		case Input::NoTap: break;

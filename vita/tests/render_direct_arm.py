@@ -40,10 +40,12 @@ def record_queue(m, hook):
     m.put(m.symbols['_ZN5revcs3gpu7runningE'], 'B', 1)
 
     def play():
+        count = len(commands)
         for execute, address in commands:
             m.symbols['queuedCommand'] = execute
             m.call('queuedCommand', address)
         commands.clear()
+        return count
 
     return play
 
@@ -204,28 +206,69 @@ def packets(path):
          calls.append(('uniform', loc, struct.unpack('<%df' % (rows * 4), cpu.mem_read(src, rows * 16)))))
     values = 0x10080000
     registry = m.symbols[gl + '15uniformRegistryE']
-    m.put(registry, '6I', 1, 0, 1, 1, 1, values)
-    m.put(data, '5iI', 55, -1, 1, 0, 0, 0)
+    m.put(registry, '6I', 1, 0, 1, 1, 2, values)
+    m.put(data, '5iI', 55, 56, 1, 2, 0, 0)
     m.put(data + 64 * 24, '2I', 1, 1)
 
-    first, second = (1.0, 2.0, 3.0, 4.0), (5.0, 6.0, 7.0, 8.0)
+    first, second = tuple(range(8)), tuple(range(8, 16))
     calls.clear()
-    m.put(values, '4f', *first)
+    m.put(values, '8f', *first)
     m.call(simple, mesh, part)
     m.put(registry + 12, 'I', 2)
-    m.put(values, '4f', *second)
+    m.put(values, '8f', *second)
     m.put(data + 64 * 24 + 28, 'B', 1)  # use the fallback array route next
     m.call(page, mesh, index, 13, 60)
     assert not calls, calls
 
     # Consume after the producer has reused all source data and returned.
-    m.put(values, '4f', -1.0, -1.0, -1.0, -1.0)
+    m.put(values, '8f', *([-1.0] * 8))
     for addr in (mesh + 40, mesh + 44, index + 40, part, part + 24):
         m.put(addr, 'I', 0)
+    assert play() == 5  # one uniform entry per draw, two draws and one index binding
+    assert calls == [('uniform', 55, first[:4]), ('uniform', 56, first), ('direct', 42, 41, 9, 12),
+                     ('uniform', 55, second[:4]), ('uniform', 56, second), ('GL', 4, 60, 0x1403, 26)], calls
+    print('queued mesh submission: batched uniform bytes, handles and draw order survive producer reuse')
+
+
+def texture_units(path):
+    m = Machine(path)
+    hook, sym = hooks(m), m.symbols
+    gl = '_ZN2rw3gl3'
+    shader, data, mesh, part = [0x10020000 + 4096 * i for i in range(4)]
+    m.put(sym[gl + '13currentShaderE'], 'I', shader)
+    m.put(shader, 'I12xI', 7, data)
+    m.put(data + 64 * 24 + 8, 'i', -1)
+    m.put(mesh + 16, 'I', 4)
+    m.put(part, 'I', 3)
+    m.put(sym[gl + '18nativeRasterOffsetE'], 'I', 64)
+    current = sym[gl + 'L8gCurrentE']
+    rasters = [0x10060000 + 256 * i for i in range(5)]
+    for i, raster in enumerate(rasters):
+        m.put(raster + 64 + 16, 'I', 21 + i)
+
+    calls = []
+    hook('glActiveTexture', 1, lambda unit: calls.append(('active', unit)))
+    hook('glBindTexture', 2, lambda target, texid: calls.append(('bind', texid)))
+    for name in ('glEnable', 'glDisable', 'glDepthMask', 'glDepthFunc', 'glBindBuffer', 'glDrawElements'):
+        hook(name, 0, lambda: 0)
+    simple = gl + '15drawInst_simpleEPNS0_18InstanceDataHeaderEPNS0_12InstanceDataE'
+    for raster in rasters[:2]:
+        m.put(current, 'I', raster)
+        m.call(simple, mesh, part)
+    m.put(current + 4, 'I', rasters[2])
+    m.put(data + 64 * 24 + 28, 'B', 1)
+    m.call(simple, mesh, part)
+    assert calls == [('active', 0x84c0), ('bind', 21), ('bind', 22), ('active', 0x84c1), ('bind', 23)], calls
+
+    calls.clear()
+    play = record_queue(m, hook)
+    for raster in rasters[3:]:
+        m.put(current, 'I', raster)
+        m.call(simple, mesh, part)
+    assert not calls
     play()
-    assert calls == [('uniform', 55, first), ('direct', 42, 41, 9, 12),
-                     ('uniform', 55, second), ('GL', 4, 60, 0x1403, 26)], calls
-    print('queued mesh submission: uniform bytes, handles and draw order survive producer reuse')
+    assert calls == [('active', 0x84c0), ('bind', 24), ('bind', 25)], calls
+    print('texture units: redundant selections skipped on both draw paths, unit switches preserved')
 
 
 def immediate(path):
@@ -286,4 +329,5 @@ def immediate(path):
 if __name__ == '__main__':
     check(sys.argv[1])
     packets(sys.argv[1])
+    texture_units(sys.argv[1])
     immediate(sys.argv[1])
