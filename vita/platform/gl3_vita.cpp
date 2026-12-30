@@ -1216,7 +1216,14 @@ static const char *gFinalFragment =
 static uint32 gEffects = PS2FX_ALL;
 static Shader *gBloomShader, *gFinalShader, *gAddedShader;
 static int32 u_ps2Bloom, u_ps2Final, u_ps2Added;
-void setPS2Effects(uint32 wanted) { gEffects = wanted & PS2FX_ALL; }
+void setPS2Effects(uint32 wanted)
+{
+	gEffects = wanted & PS2FX_ALL;
+#ifdef REVCS_TRACE
+	printf("trace: ps2 effects mask=%u bloom=%d colourFilter=%d trailsPath=%d\n", gEffects,
+	       (gEffects & PS2FX_BLOOM) != 0, (gEffects & PS2FX_LAYERS) != 0, (gEffects & PS2FX_TRAILS) != 0);
+#endif
+}
 uint32 getPS2Effects() { return gEffects; }
 
 static Shader *

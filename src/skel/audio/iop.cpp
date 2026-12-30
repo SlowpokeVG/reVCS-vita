@@ -368,6 +368,8 @@ EndMusic()	// 0x35AC
 	gMusic.states[0] = gMusic.states[1] = BUFFER_NONE;
 	gMusic.current = 0;
 	gMusic.stop = false;
+	gMusic.preloading = false;
+	gMusic.startPreloaded = false;
 	gMusic.status = MUSIC_IDLE;
 }
 static void
@@ -531,6 +533,12 @@ MusicThread()	// 0x26E8
 			continue;
 		}
 		if(gMusic.thread == THREAD_PRELOADED){
+			// There is no playback interrupt to wake a cancelled preload.
+			if(gMusic.stop){
+				gMusic.thread = THREAD_WAITS;
+				EndMusic();
+				continue;
+			}
 			if(!gMusic.startPreloaded)
 				return;
 			gMusic.startPreloaded = false;

@@ -102,6 +102,7 @@ class cMusicManager { public:	// size 0x61C
 	void Service();	// 1893E8
 	void ServiceFrontEndMode();	// 1896A0
 	void ServiceGameMode();	// 189AD0
+	void SetUpScriptedRadioTrack(CVehicle *vehicle);
 	void SetUpCorrectAmbienceTrack();	// 18A248
 	void ComputeAmbienceVol(uint8 reset, uint8 &outVolume);	// 18A538
 	bool ServiceAnnouncement(uint32 pos);	// 18A8C0

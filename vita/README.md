@@ -1,4 +1,4 @@
-# reVCS on the PS Vita (0.17-trace)
+# reVCS on the PS Vita (0.18-trace)
 
 Vita port of [Polarrrris/reVCS](https://github.com/Polarrrris/reVCS), based on the
 American PS2 release SLUS-21590. The Vita changes are applied directly to this
@@ -19,7 +19,7 @@ Original author credits and licensing notices remain in the [root README](../REA
 | `VERSION`, `APP_VERSION` | Release version and Vita package upgrade version |
 | `trace_report.py` | Offline analysis and comparisons of trace runs |
 
-## Diagnostic build 0.17-trace
+## Diagnostic build 0.18-trace
 
 The Caches page in the current source defaults to Skip Replay Setup, Matrix
 Cache and Wave Noise Cache. Script Arguments, Lazy Bones and Animation Cache

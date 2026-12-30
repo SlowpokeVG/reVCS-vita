@@ -8,6 +8,123 @@ import tempfile
 from render_direct_arm import Machine, hooks
 
 
+def scripted_radio(elf):
+    m = Machine(elf)
+    hook = hooks(m)
+    music, vehicle = 0x10010000, 0x10020000
+    s = m.symbols
+    station, length, offset, no_track = 8, 90000000, 57001234, 113
+    set_radio = '_ZN13cMusicManager23SetRadioChannelByScriptEhi'
+    update = '_ZN13cMusicManager12ServiceTrackEP8CVehicleP4CPed'
+    ticks = s['_ZN6CTimer13ms_nTickCountE']
+    playing = True
+    events = []
+
+    if 'Game_printf' in s:
+        hook('Game_printf', 0, lambda: 0)
+    hook('_ZN14cSampleManager23SetStreamedVolumeAndPanEhhhhh', 0, lambda: 0)
+    hook('_ZN14cSampleManager15IsStreamPlayingEv', 0, lambda: playing)
+    hook('_ZN14cSampleManager23GetStreamedFilePositionEv', 0, lambda: 68000000)
+    hook('_ZN14cSampleManager16StopStreamedFileEv', 0, lambda: events.append(('stop',)))
+    hook('_ZN14cSampleManager17StartStreamedFileEhj', 3,
+         lambda _, track, pos: events.append(('start', track, pos)))
+
+    def init(frontend, current):
+        m.cpu.mem_write(music, bytes(0x61c))
+        m.put(music, 'B', 1)
+        m.put(music + 0x18 + 12 * station, '3I', length, 10000, 300)
+        m.put(music + 0x575, '2B', frontend, current)
+        m.put(s['_ZN13cAudioManager14ms_nAudioTicksE'], 'I', 0)
+        m.put(ticks, 'I', 1)
+        events.clear()
+
+    # Same station, asynchronous stop, several counted loading ticks, and a
+    # rejected start. The scripted cursor survives until the backend accepts it.
+    init(station, station)
+    m.call(set_radio, music, station, length + offset)
+    m.put(ticks, 'I', 0)
+    m.call(update, music, vehicle, 0)
+    assert not events
+    m.put(ticks, 'I', 2)
+    m.call(update, music, vehicle, 0)
+    assert events == [('stop',)]
+    assert m.read(music + 0x576, 'B') == no_track
+    for _ in range(12):
+        m.call('_ZN13cMusicManager17UpdateTrackTimersEv', music)
+    playing = False
+    m.call(update, music, vehicle, 0)
+    m.call(update, music, vehicle, 0)
+    assert events == [('stop',), ('start', station, offset), ('start', station, offset)]
+    playing = True
+    m.call(update, music, vehicle, 0)
+    assert len(events) == 3
+    assert m.read(music + 0x570, 'i') == -1
+    assert m.read(music + 0x576, 'B') == station
+    assert m.read(music + 0x57a, 'B') == 0
+
+    # Already stopped before the request, as on a cold load.
+    init(station, no_track)
+    playing = False
+    m.call(set_radio, music, station, offset)
+    m.call(update, music, vehicle, 0)
+    assert events == [('start', station, offset)]
+    playing = True
+    m.call(update, music, vehicle, 0)
+    assert m.read(music + 0x570, 'i') == -1
+
+    # Leaving the vehicle while a seek is pending replaces it with ambience.
+    init(station, station)
+    m.call(set_radio, music, station, offset)
+    m.call(update, music, vehicle, 0)
+    m.put(music + 0x575, 'B', 10)
+    m.call(update, music, 0, 0)
+    assert events == [('stop',), ('stop',)]
+    assert m.read(music + 0x57b, 'B') == 10
+    assert m.read(music + 0x570, 'i') == -1
+
+    # A new request is still queued when an older retune is cancelled on foot.
+    init(10, 3)
+    m.put(music + 0x57a, '2B', 1, station)
+    m.call(set_radio, music, station, offset)
+    m.call(update, music, 0, 0)
+    assert events == [('stop',)]
+    assert m.read(music + 0x57b, 'B') == 10
+    assert m.read(music + 0x56c, 'B') == 1
+    assert m.read(music + 0x570, 'i') == offset
+
+    # Ambient slots use their saved cursor even if the zone later redirects playback.
+    ambient = 21
+    ambient_track = music + 0x18 + 12 * ambient
+    init(ambient, no_track)
+    m.put(ambient_track, '3I', length, 10000, 300)
+    m.call(set_radio, music, ambient, offset)
+    m.call('_ZN13cMusicManager23SetUpScriptedRadioTrackEP8CVehicle', music, vehicle)
+    assert m.read(ambient_track + 4) == offset
+    assert m.read(ambient_track + 8) == 0
+    assert m.read(music + 0x570, 'i') == -1
+    print('Script radio seek survived stop, retry and cold load. Exit and ambience preserved their transitions.')
+
+
+def cutscene_preload(elf):
+    m = Machine(elf)
+    music = m.symbols['_ZL6gMusic']
+    arg, result = 0x10010000, 0x10010004
+
+    def command(value):
+        assert m.call('_Z8AudioRpcjjPKvPv', 0x65686578, value, arg, result) == 0
+        return m.read(result, 'i')
+
+    # Cancel a completed preload before the cutscene sent its Start RPC.
+    m.put(music, '3I', 0x5000, 3, 53)  # MUSIC_PLAYING, THREAD_PRELOADED, INTRO
+    m.put(music + 22, 'B', 1)           # preloading
+    assert command(0x80e00) == 0x5000
+    assert command(0x80700) == 0
+    assert command(0x80e00) == 0
+    assert command(0x90300) == 0
+    assert m.read(music + 8, 'i') == -1
+    print('Cancelled cutscene preload releases the stream without a playback interrupt')
+
+
 def check(elf):
     test = Path(__file__).resolve()
     root = test.parents[2]
@@ -78,6 +195,8 @@ def check(elf):
     m.call('_ZN7CCamera20UpdateSoundDistancesEv', camera)
     assert abs(m.read(camera + 2024, 'f') - 32) < 0.00001
     print("Camera ticks at 15–60 Hz, ARM ceiling probe and blend, intro/finale music and radio preview OK")
+    scripted_radio(elf)
+    cutscene_preload(elf)
 
 
 if __name__ == '__main__':
