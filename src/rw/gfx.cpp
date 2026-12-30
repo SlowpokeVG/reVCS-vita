@@ -62,17 +62,14 @@ NotSupported(const char *what, Word value)
 }
 
 // ----- textures
-Texture *
-CreateTexture(Word width, Word height, Word numLevels, const Word *const *levels)
+static void
+MeasureTexture(TextureInfo *info, Word width, Word height, Word numLevels, Word full, const Word *const *levels)	// full: number of levels down to 1 x 1
 {
-	Raster *r = Raster::create(width, height, 32, Raster::TEXTURE | Raster::C8888 | (numLevels > 1 ? Raster::MIPMAP : 0));
-	TextureInfo *info = GetTextureInfo(r);
 	memset(info, 0, sizeof(*info));
 	while(1u << info->logWidth < width) info->logWidth++;
 	while(1u << info->logHeight < height) info->logHeight++;
 	info->numLevels = numLevels;
 	info->minAlpha = 255;
-	Word full = numLevels > 1 ? r->getNumLevels() : 1;
 	// Opacity depends on all supplied levels. Sprite bounds and softness only
 	// depend on the base image.
 	const Word *base = levels[0];
@@ -92,7 +89,16 @@ CreateTexture(Word width, Word height, Word numLevels, const Word *const *levels
 	if(revcs::trace::enabled(revcs::trace::TrimSprites))
 		measureSprite(*info, width, height, base);
 #endif
+}
+
+Texture *
+CreateTexture(Word width, Word height, Word numLevels, const Word *const *levels)
+{
+	Raster *r = Raster::create(width, height, 32, Raster::TEXTURE | Raster::C8888 | (numLevels > 1 ? Raster::MIPMAP : 0));
+	const Word full = numLevels > 1 ? r->getNumLevels() : 1;
+	MeasureTexture(GetTextureInfo(r), width, height, numLevels, full, levels);
 #ifdef __vita__
+	const Word *base = levels[0];
 	// rasterUnlock uploads only level zero and asks vitaGL to build the chain.
 	uint8 *to = r->lock(0, Raster::LOCKWRITE | Raster::LOCKNOFETCH);
 	memcpy(to, base, width * height * 4);
@@ -125,6 +131,44 @@ CreateTexture(Word width, Word height, Word numLevels, const Word *const *levels
 	gCounters.uploads++;
 	return r;
 }
+
+#ifdef __vita__
+bool
+PrepareTexture(const TextureData &d, PreparedTexture *out)
+{
+	Word *levels[8], numPixels = 0;
+	const Word num = d.numLevels < 1 ? 1 : d.numLevels > 7 ? 7 : d.numLevels;
+	for(Word i = 1; i < num; i++)
+		numPixels += 1 << ((d.logWidth > i ? d.logWidth - i : 0) + (d.logHeight > i ? d.logHeight - i : 0));
+	levels[0] = (Word*)malloc(4u << (d.logWidth + d.logHeight));	// the card gets this one
+	levels[1] = numPixels ? (Word*)malloc(numPixels * 4) : nil;	// the smaller ones are only looked at
+	if(levels[0] == nil || (numPixels && levels[1] == nil)){
+		free(levels[0]);
+		free(numPixels ? levels[1] : nil);
+		return false;
+	}
+	for(Word i = 0; i < num; i++){
+		if(i > 1) levels[i] = levels[i - 1] + (1 << ((d.logWidth > i - 1 ? d.logWidth - i + 1 : 0) + (d.logHeight > i - 1 ? d.logHeight - i + 1 : 0)));
+		DecodeTexture(d, i, levels[i]);
+	}
+	out->width = 1 << d.logWidth; out->height = 1 << d.logHeight; out->numLevels = num;
+	out->pixels = levels[0];
+	MeasureTexture(&out->info, out->width, out->height, num, num > 1 ? Raster::calculateNumLevels(out->width, out->height) : 1, levels);
+	if(numPixels) free(levels[1]);
+	return true;
+}
+
+Texture *
+CreateTexture(PreparedTexture *p)
+{
+	Raster *r = Raster::create(p->width, p->height, 32, Raster::TEXTURE | Raster::C8888 | (p->numLevels > 1 ? Raster::MIPMAP : 0));
+	*GetTextureInfo(r) = p->info;
+	gl3::VitaGivePixels(r, (uint8*)p->pixels);
+	p->pixels = nil;
+	gCounters.uploads++;
+	return r;
+}
+#endif
 
 static void ForgetLooks(const Texture *texture);	// nil: all of them
 void DestroyTexture(Texture *t) { DrawWaiting(); if(t){ ForgetLooks(t); t->destroy(); } }
@@ -1293,8 +1337,23 @@ MakeMesh(const void *vertices, gl3::AttribDesc *a, int numAttribs, Word numVerti
 	return m;
 }
 
+static void
+FindBounds(PartBounds *out, const void *vertices, Word stride, const Half *indices, const Part *parts, Word numParts)
+{
+	for(Word i = 0; i < numParts; i++){
+		PartBounds b = { 255, { 32767, 32767, 32767 }, { -32768, -32768, -32768 } };
+		for(Word k = 0; k < parts[i].numIndices; k++){
+			const MeshVertex *v = (const MeshVertex*)((const Byte*)vertices + indices[parts[i].firstIndex + k] * stride);
+			if(v->colour[3] < b.alpha) b.alpha = v->colour[3];
+			for(int j = 0; j < 3; j++){ if(v->position[j] < b.low[j]) b.low[j] = v->position[j]; if(v->position[j] > b.high[j]) b.high[j] = v->position[j]; }
+		}
+		out[i] = b;
+	}
+}
+void FindBounds(PartBounds *out, const PlainVertex *vertices, const Half *indices, const Part *parts, Word numParts) { FindBounds(out, vertices, sizeof(*vertices), indices, parts, numParts); }
+
 static Mesh *
-MakeModel(const void *vertices, Word stride, bool skin, Word numVertices, const Half *indices, Word numIndices, const Part *parts, Word numParts, bool plain = false)
+MakeModel(const void *vertices, Word stride, bool skin, Word numVertices, const Half *indices, Word numIndices, const Part *parts, Word numParts, bool plain = false, const PartBounds *bounds = nil)
 {
 	gl3::AttribDesc a[6] = {
 		{ 0, gl3::ATTRIBTYPE_SHORT, 0, 4, stride, offsetof(MeshVertex, position) },
@@ -1305,26 +1364,24 @@ MakeModel(const void *vertices, Word stride, bool skin, Word numVertices, const 
 		{ 5, gl3::ATTRIBTYPE_UBYTE, 0, 4, stride, offsetof(SkinVertex, bones) } };
 	if(plain){ a[1].type = gl3::ATTRIBTYPE_FLOAT; a[1].offset = offsetof(PlainVertex, uv); }
 	Mesh *m = MakeMesh(vertices, a, skin ? 6 : 4, numVertices, indices, numIndices, parts, numParts);
+	std::vector<PartBounds> found;
+	if(!bounds){
+		found.resize(numParts);
+		FindBounds(found.data(), vertices, stride, indices, parts, numParts);
+		bounds = found.data();
+	}
 	for(Word i = 0; i < numParts; i++){
-		Word least = 255;
-		for(Word k = 0; k < parts[i].numIndices; k++){
-			const Word alpha = ((const MeshVertex*)((const Byte*)vertices + indices[parts[i].firstIndex + k] * stride))->colour[3];
-			if(alpha < least) least = alpha;
-		}
-		m->inst[i].vertexAlpha = least;		// here a number: the smallest one of the part
+		m->inst[i].vertexAlpha = bounds[i].alpha;	// here a number: the smallest one of the part
 		Box &box = Boxes(m)[i];
 		memset(&box, 0, sizeof(box));	// serial 0: nothing is kept
-		for(int j = 0; j < 3; j++){ box.low[j] = 32767; box.high[j] = -32768; }
-		for(Word k = 0; k < parts[i].numIndices; k++){
-			const short *p = ((const MeshVertex*)((const Byte*)vertices + indices[parts[i].firstIndex + k] * stride))->position;
-			for(int j = 0; j < 3; j++){ if(p[j] < box.low[j]) box.low[j] = p[j]; if(p[j] > box.high[j]) box.high[j] = p[j]; }
-		}
+		memcpy(box.low, bounds[i].low, sizeof(box.low));
+		memcpy(box.high, bounds[i].high, sizeof(box.high));
 	}
 	return m;
 }
 Mesh *CreateMesh(const MeshVertex *v, Word numVertices, const Half *indices, Word numIndices, const Part *parts, Word numParts) { return MakeModel(v, sizeof(*v), false, numVertices, indices, numIndices, parts, numParts); }
 Mesh *CreateMesh(const SkinVertex *v, Word numVertices, const Half *indices, Word numIndices, const Part *parts, Word numParts) { return MakeModel(v, sizeof(*v), true, numVertices, indices, numIndices, parts, numParts); }
-Mesh *CreateMesh(const PlainVertex *v, Word numVertices, const Half *indices, Word numIndices, const Part *parts, Word numParts) { return MakeModel(v, sizeof(*v), false, numVertices, indices, numIndices, parts, numParts, true); }
+Mesh *CreateMesh(const PlainVertex *v, Word numVertices, const Half *indices, Word numIndices, const Part *parts, Word numParts, const PartBounds *bounds) { return MakeModel(v, sizeof(*v), false, numVertices, indices, numIndices, parts, numParts, true, bounds); }
 
 Mesh *
 CreateMesh(const WaterVertex *vertices, Word numVertices, const Half *indices, Word numIndices, const Part *parts, Word numParts)
@@ -1816,6 +1873,7 @@ static std::unordered_multimap<Long, int> gLookNumbers;
 static std::vector<int> gFreeLooks;
 static Word gLookSerial, gLooksVersion;
 Word LooksVersion() { return gLooksVersion; }
+Word LookSerial(int look) { return gLooks[look].serial; }
 static Mesh *gIndexBuffers[5];	// of the joined city: the card may still draw with those of the ticks before
 static int gIndexBuffer;
 static Mesh *gWorldIndices;

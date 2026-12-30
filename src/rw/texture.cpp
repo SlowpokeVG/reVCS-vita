@@ -1,6 +1,7 @@
 // texture.cpp : textures of the disc -> RGBA. Palettes, and the order of the memory of the GS (GS User's Manual, chapter 8)
 #include "gfx.h"
 #include <vector>
+#include <atomic>
 namespace gfx {
 // Place of a pixel in the memory of the GS. Pages of 8 KB with 32 blocks of 256 bytes, a block has 4 columns of 64 bytes
 static const Byte gBlocks32[4][8] = { { 0, 1, 4, 5, 16, 17, 20, 21 }, { 2, 3, 6, 7, 18, 19, 22, 23 }, { 8, 9, 12, 13, 24, 25, 28, 29 }, { 10, 11, 14, 15, 26, 27, 30, 31 } };
@@ -18,14 +19,14 @@ static Word BufferWidth(Word logWidth) { return logWidth < 6 ? 1 : 1 << (logWidt
 
 // Where the pixels of a swizzled picture lie in the data: the same for all of one size and depth, so it is worked out once. In bytes, or in halves of a byte
 static const Word NOWHERE = 0xFFFFFFFF;		// not sent: 0
-static std::vector<Word> gPlaces[2][16][16];
+static std::atomic<const Word*> gPlaces[2][16][16];	// two threads may need the same one: both make it, the first one stays
 
 static const Word *
 GetPlaces(Word w, Word h, bool eight)
 {
-	std::vector<Word> &places = gPlaces[eight][w & 15][h & 15];
-	if(!places.empty())
-		return places.data();
+	std::atomic<const Word*> &known = gPlaces[eight][w & 15][h & 15];
+	if(const Word *there = known.load(std::memory_order_acquire))
+		return there;
 	// it was sent as a picture of half the size in both directions with four times the bits
 	const Word width = 1 << w, height = 1 << h, lw = w - 1, lh = h - 1, bw = BufferWidth(lw), pages = ((height >> 5) + 2) * ((width >> 6) + 2);
 	const Word unit = eight ? 1 : 4;		// pixels of the picture in the smallest thing that is sent: 8 bits of 32, 16 bits
@@ -38,14 +39,18 @@ GetPlaces(Word w, Word h, bool eight)
 			}else
 				memory[Place16(x, y, bw)] = n * 4;
 		}
-	places.resize(width * height);
+	Word *places = new Word[width * height];
 	const Word bw2 = BufferWidth(w);
 	for(Word y = 0; y < height; y++)
 		for(Word x = 0; x < width; x++){
 			const Word at = eight ? Place8(x, y, bw2) : Place4(x, y, bw2), from = memory[at / unit];
 			places[(y << w) + x] = from == NOWHERE ? NOWHERE : from + at % unit;
 		}
-	return places.data();
+	const Word *before = 0;
+	if(known.compare_exchange_strong(before, places, std::memory_order_acq_rel, std::memory_order_acquire))
+		return places;
+	delete[] places;
+	return before;
 }
 
 void

@@ -32,12 +32,13 @@
  X(MeshPassCache, meshPassCache) X(DeepQueue, deepQueue) X(FastBoxCull, fastBoxCull) X(WaterMeshes, waterMeshes) \
  X(BoneUploads, boneUploads) X(PrecompiledMaterials, precompiledMaterials) X(NativeCity, nativeCity) \
  X(StaticUniforms, staticUniforms) X(GxmVariants, gxmVariants) X(PrebuiltCommands, prebuiltCommands) \
- X(SectorPrewarm, sectorPrewarm) X(AsyncSwap, asyncSwap) X(AsyncUploads, asyncUploads)
+ X(SectorPrewarm, sectorPrewarm) X(AsyncSwap, asyncSwap) X(AsyncUploads, asyncUploads) \
+ X(BackgroundPrep, backgroundPrep)
 
 // Statistics share the per-frame hit array but have no launcher switch.
 #define REVCS_STATISTICS(X) \
  X(GxmVariantHits, gxmVariantHits) X(GxmRebuilds, gxmRebuilds) X(CityFallbacks, cityFallbacks) \
- X(CityPrepared, cityPrepared) X(CityLookMiss, cityLookMiss)
+ X(CityPrepared, cityPrepared) X(CityLookMiss, cityLookMiss) X(SectorWaits, sectorWaits)
 
 namespace revcs { namespace trace {
 #define REVCS_OPTION(id, field) id,

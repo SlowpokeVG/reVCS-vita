@@ -90,9 +90,11 @@ main(int argc, char **argv)
 	revcs::trace::launchMenu(options);
 	revcs::trace::start(options);
 	revcs::render::start();
+	revcs::background::start();
 	SetFloatMode(FLOATS_PS2);
 	char *none[] = { (char*)"reVCS", nullptr };
 	const int status = GameMain(1, none);
+	revcs::background::stop();
 	revcs::render::stop();
 	revcs::trace::stop();
 	return status;
@@ -161,6 +163,7 @@ WindowPicture()
 
 void WindowExit()
 {
+	revcs::background::stop();
 	revcs::render::stop();
 	revcs::trace::stop();
 	if(gOpen){

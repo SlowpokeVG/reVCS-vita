@@ -37,6 +37,10 @@ struct TextureInfo {
 #endif
 };	// as in C_Texture; wrap: 0 repeat, 1 clamp; soft: percent of the pixels that are neither solid nor empty. A plugin of rw::Raster
 TextureInfo *GetTextureInfo(Texture *texture);
+// The same in two steps: the first one may be done by any thread, the second one gives the result to the card and takes the memory of the pixels
+struct PreparedTexture { Word width, height, numLevels; Word *pixels; TextureInfo info; };	// pixels: malloc, the large picture
+bool PrepareTexture(const TextureData &data, PreparedTexture *out);	// false: no memory
+Texture *CreateTexture(PreparedTexture *prepared);
 
 // ----- pictures that are drawn to
 // half: the game has it with 16 bits a pixel; it is kept with 32, but read as 5551.
@@ -76,7 +80,9 @@ struct WorldVertex { float position[3], uv[2]; Byte colour[4]; };	// of the city
 struct Part { Word firstIndex, numIndices; rw::Material *material; Word group; };	// triangles; the material is only kept, not counted. group: 0 or parts that lie one after the other and look the same
 Mesh *CreateMesh(const MeshVertex *vertices, Word numVertices, const Half *indices, Word numIndices, const Part *parts, Word numParts);
 Mesh *CreateMesh(const SkinVertex *vertices, Word numVertices, const Half *indices, Word numIndices, const Part *parts, Word numParts);
-Mesh *CreateMesh(const PlainVertex *vertices, Word numVertices, const Half *indices, Word numIndices, const Part *parts, Word numParts);
+struct PartBounds { Word alpha; short low[3], high[3]; };	// of the vertices of a part: the smallest alpha, and where they lie
+void FindBounds(PartBounds *out, const PlainVertex *vertices, const Half *indices, const Part *parts, Word numParts);	// any thread
+Mesh *CreateMesh(const PlainVertex *vertices, Word numVertices, const Half *indices, Word numIndices, const Part *parts, Word numParts, const PartBounds *bounds = 0);
 Mesh *CreateMesh(const WaterVertex *vertices, Word numVertices, const Half *indices, Word numIndices, const Part *parts, Word numParts);
 Mesh *CreateWaterStrips(const WaterVertex *vertices, Word numVertices, Word stripSize);
 #if defined(__vita__) && defined(REVCS_TRACE)
@@ -140,6 +146,7 @@ void SetWorldIndices(const Half *indices, Word num);	// for the draws after it, 
 Half *ReserveDirectWorldIndices(Word num); // nil: use the original mesh draws
 #endif
 Word LooksVersion();	// another one: some looks or bases are gone
+Word LookSerial(int look);	// another one: that look is gone, the number belongs to something else. 0: nothing yet
 void DrawLookOfPage(int look, const float *toScreen, const float (*rows)[4], Mesh *page, Word first, Word num);
 
 // ----- the device (gfx.cpp)

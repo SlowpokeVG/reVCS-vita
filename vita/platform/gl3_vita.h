@@ -1,6 +1,6 @@
 // What gfx.cpp and the platform files of the Vita know of gl3_vita.cpp beside librw's own interface
 #pragma once
-namespace rw { namespace gl3 {
+namespace rw { struct Raster; namespace gl3 {
 struct sVitaCounters {	// for the line in the log once in a while
 	unsigned draws, indices, targets, pictures, shaders;
 	unsigned textures, textureBytes, meshes, meshBytes;	// there now
@@ -21,4 +21,5 @@ struct Shader;
 void VitaDrawFPS(Shader *copyShader);
 void VitaScissor(int x, int y, int w, int h);	// in pixels of the target from its upper left corner; w 0: none
 void VitaSubtract(bool on);	// picture - source
+void VitaGivePixels(Raster *raster, unsigned char *pixels);	// of a new texture; memory of malloc that the upload frees
 } }

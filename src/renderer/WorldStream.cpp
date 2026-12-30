@@ -548,8 +548,15 @@ void cWorldStream::Update()
 			_STL::swap(m_stream, m_next);
 		}
 	}
+#ifdef LCS_LIBRW
+	if(!m_current->loaded && nextDist < FLT_MAX || nextDist < currentDist && MayChangeSector(m_next, currentDist))
+#else
 	if(nextDist < currentDist || !m_current->loaded && nextDist < FLT_MAX)
+#endif
 		SwapToStreamedSector();
+#if defined(LCS_LIBRW) && defined(REVCS_TRACE)
+	SectorsAreUpdated();
+#endif
 	if(streamDist < nextDist)
 		return;
 	if(m_interior && m_current->x > 0 && m_current->loaded)

@@ -10,6 +10,10 @@ const sCityMaterial *GetCityMaterials(const sResource *resource);
 RslRaster *GetWorldTexture(sResource *resource);
 gfx::Mesh *GetWorldMesh(sResource *resource);
 void DestroyWorldResource(void *allocation);
+bool MayChangeSector(const sStreamedSector *next, float distance);
+#ifdef REVCS_TRACE
+void SectorsAreUpdated();
+#endif
 
 struct sWorldStrips {		// the strips of a model that is being drawn
 	gfx::Mesh *mesh;

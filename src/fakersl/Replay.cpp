@@ -38,11 +38,12 @@ struct sClearing { gfx::Surface *surface; bool colour, depth; };
 struct sSprite { float world[3], x, y, w, flare, visible; uintptr key; };	// a point of the world and where it lies on the screen; w 0: none. flare 1: the sprite goes with it. visible: see FadeCloud
 enum { DRAW_MESH, DRAW_CITY, DRAW_SCREEN, DRAW_WORLD, CLEAR, DRAW_JOINED, DRAW_KEPT };
 struct sJoined { int32 look, place, constants, page; uint32 first, num; };	// many parts of the city that look the same; first, num: of the indices of the tick
-struct sKeptDraw { int32 look; const uint16 *indices; uint32 num; bool free; float centre[3], half[3]; };	// free: may be drawn in any order. The box lies in the coordinates of the page
+struct sKeptDraw { int32 look; uint32 serial; const uint16 *indices; uint32 num; bool free; float centre[3], half[3]; };	// free: may be drawn in any order. The box lies in the coordinates of the page
 struct sKeptModel {
 	gfx::Mesh *mesh; uint32 resource; cVuMatrix world; CVuVector offset;	// what it was made from
 	int32 base;
-	uint32 slot, slotVersion, looksVersion, texturesVersion, tried;	// tried: tick
+	uint32 slot, slotVersion, looksVersion, texturesVersion, tried;	// tried: tick. Another version: look whether something of this model has gone
+	std::vector<sKeptPart> parts;
 	int32 page; uint32 first, *tick;
 	std::vector<sKeptDraw> draws;		// empty: not kept
 };
@@ -94,7 +95,7 @@ void LaterDestroyMesh(gfx::Mesh *mesh)
 #endif
 	if(gRecording) gOldMeshes.push_back(mesh);
 	else{
-		CityForgetModel(mesh);
+		CityForgetModels(&mesh, 1);
 		gfx::DestroyMesh(mesh);
 	}
 }
@@ -381,9 +382,23 @@ static struct { bool any; sCityStart start; } gRun;	// the last model of the cit
 void CityTexturesGone() { gTexturesVersion++; }
 
 static bool
-IsFresh(const sKeptModel &m)
+IsFresh(sKeptModel &m)
 {
-	return CityIsThere(m.slot, m.slotVersion) && m.looksVersion == gfx::LooksVersion() && m.texturesVersion == gTexturesVersion;
+	if(!CityIsThere(m.slot, m.slotVersion))
+		return false;
+	if(m.looksVersion != gfx::LooksVersion()){
+		for(uint32 i = 0; i < m.draws.size(); i++)
+			if(gfx::LookSerial(m.draws[i].look) != m.draws[i].serial)
+				return false;
+		m.looksVersion = gfx::LooksVersion();
+	}
+	if(m.texturesVersion != gTexturesVersion){	// one that is there again is the same as before, see sKeptObject
+		for(uint32 i = 0; i < m.parts.size(); i++)
+			if(!IsWorldTexture(m.parts[i].resource, m.parts[i].texture))
+				return false;
+		m.texturesVersion = gTexturesVersion;
+	}
+	return true;
 }
 
 bool
@@ -394,9 +409,9 @@ DrawKeptModel(const void *instance, uint32 resource, gfx::Mesh *mesh, const cVuM
 	std::unordered_map<const void*, sKeptModel>::iterator it = gKept.find(instance);
 	if(it == gKept.end())
 		return false;
-	const sKeptModel &m = it->second;
-	if(m.draws.empty() || !IsFresh(m) || m.mesh != mesh || m.resource != resource || m.base != gRun.start.base || memcmp((const void*)&m.world, (const void*)&world, 64) != 0 || !IsSameCityState(false) ||
-	   memcmp((const void*)&m.offset, (const void*)&gNew->views[gNew->places[gRun.start.place].view].offset, 12) != 0)
+	sKeptModel &m = it->second;
+	if(m.draws.empty() || m.mesh != mesh || m.resource != resource || m.base != gRun.start.base || memcmp((const void*)&m.world, (const void*)&world, 64) != 0 || !IsSameCityState(false) ||
+	   memcmp((const void*)&m.offset, (const void*)&gNew->views[gNew->places[gRun.start.place].view].offset, 12) != 0 || !IsFresh(m))
 		return false;
 	*m.tick = CityTick();
 	const sKeptUse use = { &m, gRun.start.place, gRun.start.constants };
@@ -453,9 +468,10 @@ KeepModel(const void *instance, uint32 resource, gfx::Mesh *mesh, const cVuMatri
 	}
 	m.page = at.page; m.first = at.first; m.tick = at.tick;
 	m.slot = at.slot; m.slotVersion = at.version; m.looksVersion = gfx::LooksVersion(); m.texturesVersion = gTexturesVersion;
+	m.parts.assign(parts, parts + num);
 	for(uint32 i = 0; i < all.size(); i++){
 		const gfx::Range &r = all[i].range;
-		sKeptDraw d = { all[i].look, at.indices + r.firstIndex, r.numIndices, r.solid && !r.layer };
+		sKeptDraw d = { all[i].look, gfx::LookSerial(all[i].look), at.indices + r.firstIndex, r.numIndices, r.solid && !r.layer };
 		GetPageBox(d.centre, d.half, r, world, m.offset, at.page);
 		m.draws.push_back(d);
 	}
@@ -1465,7 +1481,8 @@ TestParts()	// LCS_REPLAY=n with the virtual clock: n pictures for each tick, at
 void
 BeginRecording()
 {
-	for(uint32 i = 0; i < gOldMeshes.size(); i++){ CityForgetModel(gOldMeshes[i]); gfx::DestroyMesh(gOldMeshes[i]); }
+	CityForgetModels(gOldMeshes.data(), gOldMeshes.size());
+	for(uint32 i = 0; i < gOldMeshes.size(); i++) gfx::DestroyMesh(gOldMeshes[i]);
 	for(uint32 i = 0; i < gOldTextures.size(); i++) gfx::DestroyTexture(gOldTextures[i]);
 	for(uint32 i = 0; i < gOldSurfaces.size(); i++) gfx::DestroySurface(gOldSurfaces[i]);
 	gOldMeshes.clear(); gOldTextures.clear(); gOldSurfaces.clear();

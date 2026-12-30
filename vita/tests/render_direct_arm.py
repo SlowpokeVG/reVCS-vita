@@ -305,7 +305,7 @@ def bone_uploads(path):
     uploads = []
     hook('glUniform4fv', 3, lambda loc, rows, src: uploads.append((loc, bytes(cpu.mem_read(src, rows*16)))))
     play = record_queue(m, hook)
-    set_bones = next(name for name in sym if 'VitaSetBones' in name)
+    set_bones = next(name for name in sym if name.startswith('_ZN') and 'VitaSetBones' in name)
     reference = bytearray(4096)
     expected = []
 

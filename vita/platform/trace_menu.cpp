@@ -54,6 +54,7 @@ constexpr Row caches[] = {
 	{&Options::waveNoiseCache, "waveNoiseCache", nullptr, "WAVE NOISE CACHE", "REUSE WAVE NOISE SAMPLES UNTIL THEIR FIELD UPDATES"},
 	{&Options::parallelWater, "parallelWater", nullptr, "FAR WATER ON CORE 1", "PREPARE FAR WATER VISIBILITY WHILE DRAWING NEAR WATER"},
 	{&Options::parallelCity, "parallelCity", nullptr, "CITY CULL ON CORE 1", "TEST STATIC CITY SPHERES BEFORE DRAWING THE CITY"},
+	{&Options::backgroundPrep, "backgroundPrep", nullptr, "SECTORS IN BACKGROUND", "UNPACK THE NEXT SECTOR ON A FREE CORE BEFORE IT IS DUE"},
 };
 constexpr Row threads[] = {
 	{&Options::audioFlex, "audioFlex", nullptr, "FLEXIBLE AUDIO", "ALLOW AUDIO ON CORE 1 OR 2. CANCELS THE CORE 1 LOCK"},

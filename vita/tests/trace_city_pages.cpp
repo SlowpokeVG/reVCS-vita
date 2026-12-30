@@ -3,8 +3,10 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <strings.h>
 #undef NULL
 #include "CityPages.cpp"
+#include "WorldBuild.cpp"
 
 static bool direct = true;
 static unsigned uploads;
@@ -31,6 +33,21 @@ void SetWorldVertices(Mesh *mesh, Word, const WorldVertex *vertices, Word count)
 }
 }
 
+// The model as WorldBuild.cpp hands it over. layers: empty when nobody has looked for them
+static void keep(gfx::Mesh *mesh, const std::vector<gfx::PlainVertex> &vertices, const std::vector<uint16> &indices,
+                 const std::vector<uint8> &layers = {}, bool decal = false)
+{
+    sBuiltModel built{};
+    built.plain = true;
+    built.vertices = vertices;
+    built.indices = indices;
+    built.layers = layers;
+    built.hasDecal = decal;
+    for (uint8 layer : layers) built.hasLayers |= layer != 0;
+    CityKeepModel(mesh, &built);
+    assert(built.vertices.empty() && built.indices.empty()); // taken, not copied
+}
+
 int main()
 {
     unsetenv("VCS_PAGES");
@@ -49,7 +66,7 @@ int main()
         for (int j = 0; j < 4; ++j) vertices[i].v.colour[j] = 50 * i + j;
     }
     auto overlayVertices = vertices;
-    CityKeepModel(&mesh, vertices, indices, false);
+    keep(&mesh, vertices, indices);
     cVuMatrix world;
     world.right = CVuVector(0, 2, 0, 0);
     world.up = CVuVector(-3, 0, 0, 0);
@@ -99,7 +116,12 @@ int main()
     assert(!CityFindDirectPlace(&at, &mesh, world, otherOffset));
     ++world.pos.x;
     assert(!CityFindDirectPlace(&at, &mesh, world, offset));
-    CityForgetModel(&mesh); // retire a resident placement and discard a pending request
+    gfx::Mesh stranger{};
+    gfx::Mesh *others[] = {&stranger, nullptr};
+    CityForgetModels(others, 2); // nothing of this model
+    assert(CityIsThere(retained.slot, retained.version));
+    gfx::Mesh *gone[] = {&stranger, &mesh};
+    CityForgetModels(gone, 2); // retire a resident placement and discard a pending request
     assert(!gDirectLastPlace);
     assert(!CityIsThere(retained.slot, retained.version));
     CityStartTick();
@@ -111,10 +133,28 @@ int main()
     mesh.inst = parts;
     mesh.numMeshes = 2;
     std::vector<uint16> overlayIndices{0, 1, 2, 0, 1, 2};
-    CityKeepModel(&mesh, overlayVertices, overlayIndices, false);
+    keep(&mesh, overlayVertices, overlayIndices);
     assert(!CityFindDirectPlace(&at, &mesh, world, offset));
     CityStartTick();
     assert(parts[1].program && !CityFindDirectPlace(&at, &mesh, world, offset));
     assert(uploads == 2);
+
+    // What the thread in the background has found is taken as it is, nobody looks again.
+    const auto known = [&](const std::vector<uint8> &layers, bool decal) {
+        gfx::Mesh *last = &mesh;
+        CityForgetModels(&last, 1);
+        parts[0].program = parts[1].program = 0;
+        keep(&mesh, overlayVertices, overlayIndices, layers, decal);
+        const unsigned before = uploads;
+        assert(!CityFindDirectPlace(&at, &mesh, world, offset));
+        CityStartTick();
+        const bool there = CityFindDirectPlace(&at, &mesh, world, offset);
+        assert(uploads == before + there);
+        return there;
+    };
+    CityStartTick();
+    assert(!known({0, 1}, false) && parts[1].program == 1 && !parts[0].program);
+    assert(known({0, 0}, false) && !parts[1].program);
+    assert(!known({0, 0}, true)); // a decal keeps the whole model out of the pages of the direct path
     puts("Direct city pages: deferred uploads, transformed vertices, reuse, layers and retirement OK");
 }

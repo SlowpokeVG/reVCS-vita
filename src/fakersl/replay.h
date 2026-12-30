@@ -22,6 +22,9 @@ void ReplayOnce();			// draws what was kept as it is
 void ShowPicture(int32 part = -1);	// PictureManager.cpp: copy for the trails, file, window
 void NextPicture();
 void PrepareNextSector();		// WorldModels.cpp
+#ifdef REVCS_TRACE
+void PrepareDirectly();			// instead, for a tick without a recording
+#endif
 
 // CityPages.cpp: the models of the city at their places, all in one system of coordinates
 #ifdef REVCS_TRACE
@@ -54,14 +57,16 @@ void CityPrepare();		// for another sector now
 bool CityPreparePlace(gfx::Mesh *mesh, const cVuMatrix &world, const CVuVector &offset);	// before it is drawn. false: enough for this tick
 gfx::Mesh *CityPage(int32 page, float *origin);
 int32 CityNumPages();
-void CityForgetModel(gfx::Mesh *mesh);	// before it is destroyed
+void CityKeepModel(gfx::Mesh *mesh, struct sBuiltModel *built);
+void CityForgetModels(gfx::Mesh *const *meshes, uint32 num);	// before they are destroyed
 bool CityIsThere(uint32 slot, uint32 version);	// still at the place that was found before
 uint32 CityTick();
 bool IsSameCityState(bool keep);	// Display.cpp
 
 // Replay.cpp: a model of the city that does not move is worked out once, and is one entry of the list as long as its textures and the state stay. instance: only to find it again
 bool DrawKeptModel(const void *instance, uint32 resource, gfx::Mesh *mesh, const cVuMatrix &world);	// false: draw it
-struct sKeptPart { uint32 part; gfx::Texture *texture; };
+struct sKeptPart { uint32 part; gfx::Texture *texture; uint32 resource; };	// resource: of the texture
 void KeepModel(const void *instance, uint32 resource, gfx::Mesh *mesh, const cVuMatrix &world, const sKeptPart *parts, uint32 num);	// after it was drawn, all its parts
 bool IsKeepingModel(const void *instance);	// is it time to try that?
 void CityTexturesGone();	// a native object of the level is destroyed
+bool IsWorldTexture(uint32 resource, const gfx::Texture *texture);	// WorldModels.cpp

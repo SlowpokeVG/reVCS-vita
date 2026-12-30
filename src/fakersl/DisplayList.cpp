@@ -60,6 +60,12 @@ sDisplayList::EndFrame()
 {
 	FlushState();
 	const bool shown = ReplayTick();	// that takes its time itself
+#ifdef REVCS_TRACE
+	if(!shown){
+		REVCS_PHASE(SectorPrep);
+		PrepareDirectly();
+	}
+#endif
 	if(!shown){
 		REVCS_PHASE(Limiter);
 		// A slow frame may have crossed both blanks already. Poll the real

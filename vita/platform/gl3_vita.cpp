@@ -539,6 +539,16 @@ rasterUnlock(Raster *raster, int32 level)
 	raster->privateFlags = 0;
 }
 
+// The large picture of a new texture, made elsewhere: memory of malloc, belongs to the upload from now on
+void
+VitaGivePixels(Raster *raster, uint8 *pixels)
+{
+	raster->pixels = pixels;
+	raster->stride = raster->width * 4;
+	raster->privateFlags = Raster::LOCKWRITE | Raster::LOCKNOFETCH;
+	rasterUnlock(raster, 0);
+}
+
 int32 rasterNumLevels(Raster *raster) { return GETGL3RASTEREXT(raster)->numLevels; }
 bool32 imageFindRasterFormat(Image *img, int32 type, int32 *w, int32 *h, int32 *d, int32 *f) { *w = img->width; *h = img->height; *d = 32; *f = type | Raster::C8888; return 1; }
 bool32 rasterFromImage(Raster *, Image *) { return 0; }

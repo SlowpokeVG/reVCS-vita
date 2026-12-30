@@ -121,6 +121,100 @@ bool ready(Job job) { return jobs[job].state.load(std::memory_order_acquire) == 
 void late(Job job) { jobs[job].missed++; }
 }
 
+namespace revcs::background {
+namespace {
+Task *tasks[capacity];
+SceUID thread = -1, wake = -1, finished = -1;
+std::atomic<bool> exiting{};
+std::atomic<unsigned> completed{}, workUs{};
+unsigned posted, collected; // game thread only
+
+void execute(Task &task)
+{
+	const Clock from = sceKernelGetProcessTimeWide();
+	SetFloatMode(task.fp);
+	task.run(task);
+	workUs.fetch_add(since(from), std::memory_order_relaxed);
+	completed.store(completed.load(std::memory_order_relaxed) + 1, std::memory_order_release);
+}
+
+int worker(SceSize, void *)
+{
+	for(unsigned read = 0;; read++){
+		take(wake);
+		if(exiting.load(std::memory_order_acquire)) return 0;
+		execute(*tasks[read % capacity]);
+		give(finished);
+	}
+}
+
+void cleanup()
+{
+	closeSemaphore(wake);
+	closeSemaphore(finished);
+	thread = -1;
+}
+}
+
+void start()
+{
+	if(thread >= 0 || !trace::enabled(trace::BackgroundPrep)) return;
+	wake = sceKernelCreateSema("reVCS background work", 0, 0, capacity + 1, nullptr);
+	finished = sceKernelCreateSema("reVCS background done", 0, 0, capacity, nullptr);
+	if(wake >= 0 && finished >= 0){
+		exiting.store(false, std::memory_order_relaxed);
+		completed = posted = collected = 0;
+		// Below the trace sampler (174), whose samples must keep their distance.
+		thread = sceKernelCreateThread("reVCS background", worker, 180, 128 * 1024, 0,
+		                               SCE_KERNEL_CPU_MASK_USER_1 | SCE_KERNEL_CPU_MASK_USER_2, nullptr);
+		if(thread >= 0){
+			if(sceKernelStartThread(thread, 0, nullptr) >= 0){
+				fprintf(stderr, "render: background worker on CPU1 and CPU2\n");
+				return;
+			}
+			sceKernelDeleteThread(thread);
+		}
+	}
+	cleanup();
+	fprintf(stderr, "render: background worker unavailable, preparing sectors on the game thread\n");
+}
+
+void stop()
+{
+	if(thread < 0) return;
+	exiting.store(true, std::memory_order_release);
+	give(wake);
+	sceKernelWaitThreadEnd(thread, nullptr, nullptr);
+	sceKernelDeleteThread(thread);
+	cleanup();
+	completed = posted = collected = 0; // what was not done by now is not needed any more
+}
+
+bool active() { return thread >= 0; }
+
+void post(Task &task)
+{
+	if(posted - collected >= capacity) std::abort();
+	task.fp = FloatMode() & fpControl;
+	tasks[posted++ % capacity] = &task;
+	if(thread >= 0) give(wake);
+	else{
+		const unsigned mode = FloatMode();
+		execute(task);
+		SetFloatMode(mode);
+	}
+}
+
+Task *collect(bool wait)
+{
+	if(collected == posted || (!wait && completed.load(std::memory_order_acquire) == collected)) return nullptr;
+	if(thread >= 0) take(finished);
+	return tasks[collected++ % capacity];
+}
+
+unsigned takeTime() { return workUs.exchange(0, std::memory_order_relaxed); }
+}
+
 namespace revcs::gpu {
 bool running;
 namespace {

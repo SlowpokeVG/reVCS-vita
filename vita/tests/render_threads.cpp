@@ -25,7 +25,7 @@ struct Semaphore {
 	int count, limit;
 	bool open;
 };
-static std::array<Semaphore, 5> semaphores;
+static std::array<Semaphore, 7> semaphores;
 static bool allowCore2 = true, allowRenderPriority = true;
 static int failSema = -1;
 
@@ -77,27 +77,28 @@ static int sceKernelSignalSema(int id, int count)
 	return 0;
 }
 
-static std::thread prepThread;
-static int (*entry)(SceSize, void *);
+// 20: visibility and water, on CPU1. 21: what may take its time, on what the others leave of CPU1 and CPU2
+static std::array<std::thread, 2> threads;
+static std::array<int (*)(SceSize, void *), 2> entries;
+static bool allowThread = true;
 static int sceKernelCreateThread(const char *, int (*fn)(SceSize, void *), int priority,
                                  unsigned, unsigned, unsigned mask, const void *)
 {
-	assert(priority == 148 && mask == SCE_KERNEL_CPU_MASK_USER_1);
-	entry = fn;
-	return 20;
+	const bool background = priority == 180;
+	assert(background ? mask == (SCE_KERNEL_CPU_MASK_USER_1 | SCE_KERNEL_CPU_MASK_USER_2) :
+	                    priority == 148 && mask == SCE_KERNEL_CPU_MASK_USER_1);
+	if(!allowThread) return -1;
+	entries[background] = fn;
+	return 20 + background;
 }
 static int sceKernelStartThread(int id, SceSize size, void *)
 {
-	assert(id == 20 && size == 0);
-	prepThread = std::thread([]{ core = 1; entry(0, nullptr); });
+	assert(size == 0);
+	threads.at(id - 20) = std::thread([id]{ core = id == 20 ? 1 : 3; entries[id - 20](0, nullptr); });
 	return 0;
 }
-static void sceKernelWaitThreadEnd(int id, void *, void *)
-{
-	assert(id == 20);
-	prepThread.join();
-}
-static void sceKernelDeleteThread(int id) { assert(id == 20 && !prepThread.joinable()); }
+static void sceKernelWaitThreadEnd(int id, void *, void *) { threads.at(id - 20).join(); }
+static void sceKernelDeleteThread(int id) { assert(!threads.at(id - 20).joinable()); }
 static int sceKernelChangeThreadCpuAffinityMask(int, unsigned mask)
 {
 	assert(mask == SCE_KERNEL_CPU_MASK_USER_2);
@@ -136,9 +137,103 @@ static void city()
 	cityValue = 123;
 }
 
+// The orders of a sector: carried out one after the other, taken back in the same
+// order, with the rounding mode of the thread that gave them
+struct Order : revcs::background::Task { unsigned number, result, mode, core; };
+static std::atomic<unsigned> allowed{};
+static void carryOut(revcs::background::Task &task)
+{
+	Order &order = static_cast<Order &>(task);
+	while(allowed.load(std::memory_order_acquire) <= order.number) std::this_thread::yield();
+	order.result = order.number * 7 + 1;
+	order.mode = FloatMode();
+	order.core = core;
+}
+
+static void testBackground()
+{
+	using namespace revcs;
+	static std::array<Order, background::capacity> orders;
+	for(unsigned i = 0; i < orders.size(); ++i) orders[i] = {{carryOut, 0}, i, 0, 0, 9};
+	unsigned posted = 0, collected = 0;
+	const auto post = [&](unsigned mode){
+		Order &order = orders[posted % orders.size()];
+		order.number = posted++;
+		order.result = 0;
+		floatControl = mode;
+		background::post(order);
+		assert(FloatMode() == mode);
+	};
+	const auto collect = [&](bool wait, unsigned on){
+		const Order *order = static_cast<const Order *>(background::collect(wait));
+		if(!order) return false;
+		assert(order->number == collected && order->result == collected * 7 + 1 && order->core == on);
+		assert(order->mode == (order->number % 3 ? 0x01c00000u : 0u));
+		collected++;
+		return true;
+	};
+	const auto modeOf = [&]{ return posted % 3 ? 0x01c00000u : 0u; };
+
+	// The switch is off, or there is no memory for the thread: done at once
+	trace::experiments[trace::BackgroundPrep] = false;
+	background::start();
+	assert(!background::active() && !background::collect(true));
+	allowed = ~0u;
+	for(unsigned i = 0; i < 100; ++i){
+		post(modeOf());
+		post(modeOf());
+		assert(collect(false, 0) && collect(true, 0) && !collect(false, 0) && !collect(true, 0));
+	}
+	trace::experiments[trace::BackgroundPrep] = true;
+	allowThread = false;
+	background::start();
+	assert(!background::active());
+	allowThread = true;
+	for(int i = 0; i < 2; ++i){
+		failSema = i;
+		background::start();
+		failSema = -1;
+		assert(!background::active());
+		for(const auto &sema : semaphores) assert(!sema.open);
+	}
+
+	posted = collected = 0;
+	allowed = 0;
+	background::start();
+	background::start(); // once is enough
+	assert(background::active() && !background::collect(true) && !background::collect(false));
+	while(posted < background::capacity) post(modeOf());
+	std::this_thread::sleep_for(std::chrono::milliseconds(5));
+	assert(!collect(false, 3)); // not done yet: does not wait
+	allowed = 3;
+	while(collected < 3) collect(false, 3);
+	assert(!collect(false, 3));
+	allowed = ~0u;
+	for(unsigned i = 0; i < 3000; ++i){
+		if(i % 5 || posted == collected) assert(posted == collected || collect(true, 3));
+		else collect(false, 3);
+		for(unsigned k = i % 4; k-- > 0 && posted - collected < background::capacity;) post(modeOf());
+	}
+	while(collect(true, 3));
+	assert(collected == posted && background::takeTime() > 0);
+	for(unsigned i = 0; i < 40; ++i) post(modeOf());
+	background::stop(); // with work left: what was begun is ended, the rest is forgotten
+	assert(!background::active() && !background::collect(true));
+	background::stop();
+	posted = collected = 0;
+	background::start(); // and again
+	assert(background::active());
+	post(modeOf());
+	assert(collect(true, 3) && !collect(true, 3));
+	background::stop();
+	for(const auto &sema : semaphores) assert(!sema.open);
+	floatControl = 0;
+}
+
 int main()
 {
 	using namespace revcs;
+	testBackground();
 	assert(!gpu::active());
 	assert(gpu::call([]{return core;}) == 0);
 
@@ -305,5 +400,5 @@ int main()
 	assert(render::takeStats().renderPackets == 257);
 	gpu::stop();
 	for(const auto &sema : semaphores) assert(!sema.open);
-	puts("Render threads: overlap, bounded packet wrap, captured data, barriers, swaps ahead, changes of the owner, drain and startup fallback OK");
+	puts("Render threads: overlap, bounded packet wrap, captured data, barriers, swaps ahead, changes of the owner, drain, startup fallback and the orders in the background OK");
 }
