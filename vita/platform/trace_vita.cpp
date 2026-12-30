@@ -10,6 +10,7 @@
 #include "gl3_vita.h"
 #include "pass_timers.h"
 #include "paths.h"
+#include "program_log.h"
 #include "window.h"
 #include <psp2/kernel/threadmgr.h>
 #include <psp2/kernel/processmgr.h>
@@ -274,9 +275,10 @@ void passRecord(const passes::Done &pass)
 int writer(SceSize, void *)
 {
 	SetFloatMode(FLOATS_NORMAL);
+	log::later();
 	const bool often = sampling || enabled(GpuTimers);
 	Clocks last = snapshot();
-	Time lastWrite = last.time;
+	Time lastWrite = last.time, lastText = last.time;
 	unsigned seed = 31;
 	while(!quit.load(std::memory_order_acquire) && !failed.load(std::memory_order_relaxed)){
 		const Time now = sceKernelGetProcessTimeWide();
@@ -289,7 +291,7 @@ int writer(SceSize, void *)
 				append(r);
 			}
 		}
-		passes::timers.look(now, passRecord);
+		passes::timers.look(sceKernelGetProcessTimeWide, passRecord);
 		drain();
 		if(now - last.time >= 1000000){
 			systemRecord(last);
@@ -299,6 +301,10 @@ int writer(SceSize, void *)
 			flush();
 			lastWrite = now;
 		}
+		if(now - lastText >= 100000){
+			log::write();
+			lastText = now;
+		}
 		// Jitter avoids repeatedly hitting the same part of a periodic loop.
 		// Keep the game's RNG untouched. No catch-up samples after a slow write.
 		seed = seed * 1664525u + 1013904223u;
@@ -307,6 +313,7 @@ int writer(SceSize, void *)
 	drain();
 	flush();
 	flushPoint();
+	log::now();
 	return 0;
 }
 
@@ -342,12 +349,10 @@ void openLogs()
 {
 	const bool ok = newFolder();
 	char path[176];
+	char errors[176];
 	snprintf(path, sizeof(path), "%s/log.txt", folder);
-	freopen(ok ? path : REVCS_ROOT "/trace-log.txt", "w", stdout);
-	setvbuf(stdout, nullptr, _IOFBF, 16384);
-	snprintf(path, sizeof(path), "%s/errors.txt", folder);
-	freopen(ok ? path : REVCS_ROOT "/trace-errors.txt", "w", stderr);
-	setvbuf(stderr, nullptr, _IOLBF, 1024);
+	snprintf(errors, sizeof(errors), "%s/errors.txt", folder);
+	log::open(ok ? path : REVCS_ROOT "/trace-log.txt", ok ? errors : REVCS_ROOT "/trace-errors.txt");
 	if(!ok){
 		folder[0] = 0;
 		fprintf(stderr, "trace: cannot create run folder, binary logging disabled\n");

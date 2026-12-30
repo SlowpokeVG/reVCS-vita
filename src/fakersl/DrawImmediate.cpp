@@ -148,17 +148,24 @@ FitLayout(int32 primitive, sScreenVertex *v, uint32 num)
 
 // inPixels: x and y with the origin of the GS (XYOFFSET) already added. Otherwise the vertex lies half a pixel left and above, as the original has it
 static void
-AddVertices2D(int32 primitive, uint32 num, const cVertex2D *vertices, const uint16 *indices, int32 context, int32 inPixels)
+GetOrigin2D(float *x, float *y, int32 context, int32 inPixels)
 {
-	const bool textured = gGSDevice.m_textures[context] != nil;
 	const uint64 offset = GetGsState().context[context].xyoffset;
 	const float offsetX = (float)(uint32)(offset & 0xFFFF) * (1.0f / 16.0f);
 	const float offsetY = (float)(uint32)(offset >> 32 & 0xFFFF) * (1.0f / 16.0f);
 	float scaleX, scaleY;	// half a pixel of those that are there
 	const uint64 frame = GetGsState().context[context].frame;
 	gfx::GetSurfaceScale(GetSurface((uint32)(frame & 0x1FF) << 11, 0, 0, false), &scaleX, &scaleY);
-	const float originX = inPixels ? -offsetX : 2048 - 320 - 0.5f / scaleX - offsetX;
-	const float originY = inPixels ? -offsetY : 2048 - 224 - 0.5f / scaleY - offsetY;
+	*x = inPixels ? -offsetX : 2048 - 320 - 0.5f / scaleX - offsetX;
+	*y = inPixels ? -offsetY : 2048 - 224 - 0.5f / scaleY - offsetY;
+}
+
+static void
+AddVertices2D(int32 primitive, uint32 num, const cVertex2D *vertices, const uint16 *indices, int32 context, int32 inPixels)
+{
+	const bool textured = gGSDevice.m_textures[context] != nil;
+	float originX, originY;
+	GetOrigin2D(&originX, &originY, context, inPixels);
 	sScreenVertex *out = GetScreenVertices(num);
 	for(uint32 i = 0; i != num; i++, out++){
 		const cVertex2D *v = &vertices[GetIndex(indices, i)];
@@ -177,6 +184,35 @@ AddVertices2D(int32 primitive, uint32 num, const cVertex2D *vertices, const uint
 	if(gHudLayout && !inPixels)
 		FitLayout(primitive, gScreenVertices, num);
 	DrawScreenVertices(context, primitive | PRIM_IIP | (textured ? PRIM_TME : 0) | PRIM_ABE, gScreenVertices, num, nil, 0);
+}
+
+// Quads of six indices or vertices each, the first four of them are the corners. For the original every one is a draw, and the state that all of them have was asked for
+// again each time: with 570 particles (a few cars that ram each other) that was a tenth of all the work for a picture, and as much again when it was drawn
+static void
+AddFans2D(uint32 num, const cVertex2D *vertices, const uint16 *indices)
+{
+	const bool textured = gGSDevice.m_textures[0] != nil;
+	const uint32 half = gHalfColours2D ? 1 : 0;
+	const float texture = textured ? 1.0f / 32768.0f : 0.0f;
+	float originX, originY;
+	GetOrigin2D(&originX, &originY, 0, false);
+	gfx::ScreenVertex *out = GetFanVertices(num * 4);
+	for(uint32 i = 0; i != num * 6; i += 6)
+		for(uint32 k = 0; k != 4; k++, out++){
+			const cVertex2D &v = vertices[GetIndex(indices, i + k)];
+			out->x = v.x + v.partX * (1.0f / 16.0f) + originX;
+			out->y = v.y + v.partY * (1.0f / 16.0f) + originY;
+			out->z = v.z;
+			out->fog = 255.0f;
+			out->s = v.u * texture;
+			out->t = v.v * texture;
+			out->q = 1.0f;
+			out->colour[0] = v.r >> half;
+			out->colour[1] = v.g >> half;
+			out->colour[2] = v.b >> half;
+			out->colour[3] = v.a >> 1;
+		}
+	DrawFanVertices(0, PRIM_IIP | (textured ? PRIM_TME : 0) | PRIM_ABE, num * 4);
 }
 
 // flags: 1 not drawn at all, 2 with indices
@@ -198,7 +234,11 @@ DrawVertices2D(uint32 type, uint32 flags, uint32 numVertices, uint16 *indices, c
 	}
 	if(type == 3 && (uint32)num % 6 == 0 && gFans2D){
 		uint32 numQuads = (uint32)num / 6;
-		for(uint32 i = 0; i != numQuads; i++){
+		if(!gHudLayout){
+			AddFans2D(numQuads, v, indices);
+			return;
+		}
+		for(uint32 i = 0; i != numQuads; i++){	// each at its place
 			AddVertices2D(PRIMTYPE_TRIFAN, 4, v, indices, 0, false);
 			if(indices)
 				indices += 6;

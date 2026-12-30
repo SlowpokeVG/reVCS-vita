@@ -234,6 +234,8 @@ CurrentView()
 // Between two ticks it can be small although it is too large in both or was behind the camera: there it is never more visible than on the way from the one to the other
 const uintptr KEY_CLOUDS = 0x620, KEY_FLUFFY = 0x640, KEY_HIGHLIGHTS = 0x680, KEY_CLOUDS_END = 0x6C0;	// Clouds.cpp
 
+static bool IsCloud(uintptr key) { return key >= KEY_CLOUDS && key < KEY_CLOUDS_END; }
+
 static float
 CloudVisible(const gfx::ScreenVertex *v, uint32 num)
 {
@@ -271,6 +273,11 @@ SubmitScreen(const gfx::State &state, gfx::Primitive primitive, const gfx::Scree
 	}
 	if(numVertices == 0)
 		return;
+	if(primitive == gfx::FANS && gNumWaiting < numVertices / 4){	// not all of them have a point: those are found again by the order of the draws, so each is one
+		for(uint32 i = 0; i + 4 <= numVertices; i += 4)
+			SubmitScreen(state, gfx::TRIANGLE_FAN, &vertices[i], 4, nil, 0);
+		return;
+	}
 	sScreenDraw d;
 	d.state = state; d.primitive = primitive; d.key = gKey;
 	d.first = gNew->vertices.size(); d.num = numVertices;
@@ -280,14 +287,16 @@ SubmitScreen(const gfx::State &state, gfx::Primitive primitive, const gfx::Scree
 	if(indices)
 		gNew->indices.insert(gNew->indices.end(), indices, indices + numIndices);
 	if(gNumWaiting && !indices){
-		d.perSprite = primitive == gfx::TRIANGLE_FAN ? 4 : 6;
+		d.perSprite = primitive == gfx::TRIANGLE_FAN || primitive == gfx::FANS ? 4 : 6;
 		d.sprites = gNew->sprites.size();
 		d.key = 0;
+		const bool clouds = IsCloud(gBuffered[gFirstWaiting].key);
 		for(uint32 i = 0; i < numVertices / d.perSprite; i++){
 			sSprite none;
 			memset(&none, 0, sizeof(none));
 			gNew->sprites.push_back(i < gNumWaiting ? gBuffered[gFirstWaiting + i] : none);
-			gNew->sprites.back().visible = CloudVisible(&vertices[i * d.perSprite], d.perSprite);
+			sSprite &s = gNew->sprites.back();
+			s.visible = clouds || IsCloud(s.key) ? CloudVisible(&vertices[i * d.perSprite], d.perSprite) : 1.0f;	// only they are asked for it
 		}
 		const uint32 taken = Min(gNumWaiting, numVertices / d.perSprite);
 		gFirstWaiting += taken;
@@ -705,6 +714,12 @@ IsCut(const sView &from, const sView &to)
 
 void ReplayCut() { gCutTold = true; }
 
+bool	// DrawLastPicture: nothing of the old shot in the first picture of the new one
+ReplayIsCut()
+{
+	return gCutTold || (gReplaying && gNew->camera >= 0 && gOld->camera >= 0 && IsCut(gOld->views[gOld->camera], gNew->views[gNew->camera]));
+}
+
 // The game leaves out what its camera does not see. In between the camera still looks a little to where it came from, so more has to be there
 static float gTurn;
 
@@ -760,7 +775,7 @@ SortKeys(std::vector<sEntry> *out, const std::vector<T> &from, GetKey key)
 template<class Distance> static void
 LinkKeys(std::vector<int32> *links, uint32 num, const std::vector<sEntry> &to, const std::vector<sEntry> &from, bool byPlace, Distance distance)
 {
-	struct sPair { float distance; int32 to, from; bool operator<(const sPair &b) const { return distance < b.distance; } };
+	struct sPair { float distance; int32 to; uint32 from; bool operator<(const sPair &b) const { return distance < b.distance; } };	// from: of the entries
 	static std::vector<sPair> pairs;
 	links->assign(num, -1);
 	uint32 f = 0;
@@ -781,17 +796,17 @@ LinkKeys(std::vector<int32> *links, uint32 num, const std::vector<sEntry> &to, c
 		pairs.clear();
 		for(uint32 i = t; i < end; i++)
 			for(uint32 k = f; k < last; k++){
-				sPair p = { distance(to[i].index, from[k].index), to[i].index, from[k].index };
+				sPair p = { distance(to[i].index, from[k].index), to[i].index, k };
 				if(p.distance < JUMP * JUMP)
 					pairs.push_back(p);
 			}
 		std::sort(pairs.begin(), pairs.end());
-		static std::vector<int32> used;
-		used.clear();
+		static std::vector<uint8> used;
+		used.assign(last - f, 0);
 		for(uint32 i = 0; i < pairs.size(); i++)
-			if((*links)[pairs[i].to] < 0 && std::find(used.begin(), used.end(), pairs[i].from) == used.end()){
-				(*links)[pairs[i].to] = pairs[i].from;
-				used.push_back(pairs[i].from);
+			if((*links)[pairs[i].to] < 0 && !used[pairs[i].from - f]){
+				(*links)[pairs[i].to] = from[pairs[i].from].index;
+				used[pairs[i].from - f] = 1;
 			}
 	}
 }
@@ -1090,25 +1105,31 @@ MoveSprite(gfx::ScreenVertex *v, uint32 num, const sSprite &s, const sSprite *be
 	float p[3] = { s.world[0], s.world[1], s.world[2] };
 	if(before && DistanceSqr(before->world, p) < JUMP * JUMP)
 		for(int32 i = 0; i < 3; i++) p[i] = Mix(before->world[i], p[i], a);
-	const CVuVector q = toScreen * CVuVector(p[0], p[1], p[2], 1.0f);
-	if(q.w < 0.2f || s.w < 0.2f)
+	const float w = toScreen.right.w * p[0] + toScreen.up.w * p[1] + toScreen.at.w * p[2] + toScreen.pos.w;
+	if(w < 0.2f || s.w < 0.2f)
 		return;
-	const float x = q.x / q.w, y = q.y / q.w, size = s.flare == 1.0f ? s.w / q.w : 1.0f;
+	const float x = (toScreen.right.x * p[0] + toScreen.up.x * p[1] + toScreen.at.x * p[2] + toScreen.pos.x) / w;
+	const float y = (toScreen.right.y * p[0] + toScreen.up.y * p[1] + toScreen.at.y * p[2] + toScreen.pos.y) / w, size = s.flare == 1.0f ? s.w / w : 1.0f;
 	const float centreX = FAKERSL_PICTURE_WIDTH * 0.5f, centreY = FAKERSL_PICTURE_HEIGHT * 0.5f;
 	const float oldX = centreX + (s.x - centreX) * s.flare, oldY = centreY + (s.y - centreY) * s.flare;
 	const float newX = centreX + (x - centreX) * s.flare, newY = centreY + (y - centreY) * s.flare;
+	float from = -1.0f, to = -1.0f;	// all corners have the same depth
 	for(uint32 i = 0; i < num; i++){
 		v[i].x = newX + (v[i].x - oldX) * size;
 		v[i].y = newY + (v[i].y - oldY) * size;
-		const float inverse = (v[i].z * 16.0f - limit) / factor;	// 1 / distance that the depth was made from: not always that of the point
-		if(inverse > 1e-6f && inverse < 10.0f){
-			const float distance = Max(1.0f / inverse + q.w - s.w, 0.1f);
-			v[i].z = Clamp((limit + factor / distance) * (1.0f / 16.0f), 0.0f, 16777215.0f);
+		if(v[i].z != from){
+			from = to = v[i].z;
+			const float inverse = (from * 16.0f - limit) / factor;	// 1 / distance that the depth was made from: not always that of the point
+			if(inverse > 1e-6f && inverse < 10.0f){
+				const float distance = Max(1.0f / inverse + w - s.w, 0.1f);
+				to = Clamp((limit + factor / distance) * (1.0f / 16.0f), 0.0f, 16777215.0f);
+			}
 		}
+		v[i].z = to;
 	}
 }
 
-static double gSpriteLayers;	// how often the sprites have covered the whole picture until now, for Report
+static double gSpriteLayers;	// how often the sprites have covered the whole picture, summed over the last pictures of all ticks. For Report
 
 static void
 ReplayScreen(const sTick &t, uint32 n, float a, const cVuMatrix &toScreen, float limit, float factor)
@@ -1118,7 +1139,7 @@ ReplayScreen(const sTick &t, uint32 n, float a, const cVuMatrix &toScreen, float
 	const int32 link = !t.cut && a < 1.0f ? t.screenLinks[n] : -1;
 	static std::vector<gfx::ScreenVertex> moved;
 	const gfx::ScreenVertex *vertices = &t.vertices[d.first];
-	const bool clouds = d.sprites >= 0 && t.sprites[d.sprites].key >= KEY_CLOUDS && t.sprites[d.sprites].key < KEY_CLOUDS_END;
+	const bool clouds = d.sprites >= 0 && IsCloud(t.sprites[d.sprites].key);
 	const bool moves = !t.cut && a < 1.0f && (d.sprites >= 0 || link >= 0);
 	if(moves || clouds)
 		moved.assign(vertices, vertices + d.num);
@@ -1152,7 +1173,7 @@ ReplayScreen(const sTick &t, uint32 n, float a, const cVuMatrix &toScreen, float
 		}
 	if(moves || clouds)
 		vertices = &moved[0];
-	if(d.sprites >= 0)
+	if(d.sprites >= 0 && a >= 1.0f)
 		for(uint32 i = 0; i + d.perSprite <= d.num; i += d.perSprite){
 			float left = vertices[i].x, right = left, top = vertices[i].y, bottom = top;
 			for(uint32 k = 1; k < d.perSprite; k++){
@@ -1613,7 +1634,7 @@ Report(double game, double draw, double show, uint32 pictures, double gameWork, 
 	if(gNumStops < 400 && (game > 45.0 * ms || draw / pictures > 35.0 * ms) && start != 0.0){
 		gNumStops++;
 		PlatformLog("stop: picture %u game %.0f ms: %u reads, waited %.1f (longest read %.1f), sound %.1f, %u models %.1f, %u textures %.1f; %u pictures: drawing %.0f (worked %.0f), %u draws, %.1f layers of sprites, pipelines %.1f, showing %.0f\n", gNumPictures, game / ms, now1.numReads - old.numReads, (now1.disc - old.disc) / 1000.0, now1.longestRead / 1000.0,
-			(now1.sound - old.sound) / 1000.0, now1.numModels - old.numModels, (now1.models - old.models) / 1000.0, now1.numTextures - old.numTextures, (now1.textures - old.textures) / 1000.0, pictures, draw / ms, drawWork, draws1, (gSpriteLayers - layersBefore) / pictures, pipelines1 - pipelines, show / ms);
+			(now1.sound - old.sound) / 1000.0, now1.numModels - old.numModels, (now1.models - old.models) / 1000.0, now1.numTextures - old.numTextures, (now1.textures - old.textures) / 1000.0, pictures, draw / ms, drawWork, draws1, gSpriteLayers - layersBefore, pipelines1 - pipelines, show / ms);
 	}
 	pipelines = pipelines1;
 	layersBefore = gSpriteLayers;

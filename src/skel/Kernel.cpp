@@ -18,7 +18,13 @@ static int32 (*gHandlers[4])(int32);	// for the causes 2 and 3
 static int32 gDisabled;
 
 void PlatformLog(const char *format, ...) { va_list_ a; __builtin_va_start(a, format); vfprintf(stderr, format, a); __builtin_va_end(a); fflush(stderr); }
-void PlatformFail(const char *format, ...) { fflush(stdout); fprintf(stderr, "PLATFORM: "); va_list_ a; __builtin_va_start(a, format); vfprintf(stderr, format, a); __builtin_va_end(a); fprintf(stderr, "\n"); abort(); }
+#ifdef REVCS_TRACE
+namespace revcs::log { void now(); }
+static void LogNow() { revcs::log::now(); }
+#else
+static void LogNow() {}
+#endif
+void PlatformFail(const char *format, ...) { LogNow(); fflush(stdout); fprintf(stderr, "PLATFORM: "); va_list_ a; __builtin_va_start(a, format); vfprintf(stderr, format, a); __builtin_va_end(a); fprintf(stderr, "\n"); abort(); }
 
 // In the PC program everything the game may touch is in one block: its code and data, with the heaps in them; and the stack
 bool

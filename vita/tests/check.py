@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Run on Linux against this repository. No disc data required."""
+import random
 import re
 import subprocess
 import sys
@@ -22,12 +23,14 @@ with tempfile.TemporaryDirectory() as tmp:
 
     # Use the same names (including duplicates) as the audio module.
     table = (audio / 'iop.cpp').read_text().split('static const char *const gMusicNames')[1].split('};')[0]
+    noise = random.Random(4)  # ADPCM blocks: shift and filter, flags, 28 samples
+    music = b''.join(bytes([noise.randrange(4, 12) | noise.randrange(5) << 4, 0]) + noise.randbytes(14) for _ in range(0x90000 // 16))
     names = re.findall(r'"([^"]+)"', table)
     assert len(names) == 112
     for name in names:
         path = root / 'disc/AUDIO' / (name.replace('\\\\', '/') + '.VB')
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(b'\0' * 2048)
+        path.write_bytes(b'\0' * 2048 if not name.endswith('ESPANT') else music)
     for i in range(68):
         bank = root / f'disc/AUDIO/SET{i // 10}/SFX{i}_PS'
         bank.parent.mkdir(parents=True, exist_ok=True)

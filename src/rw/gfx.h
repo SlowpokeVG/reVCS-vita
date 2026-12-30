@@ -67,6 +67,7 @@ struct State {		// registers of one context of the GS, and the two that exist on
 
 // ----- drawing
 enum Primitive { LINES, LINE_STRIP, TRIANGLES, TRIANGLE_STRIP, TRIANGLE_FAN,
+	FANS,	// many fans of four vertices, one after the other: the particles. The same as if each of them were given alone, but the state is looked at once. No indices
 	BLUR };	// one round of the bloom in one draw: the whole target becomes the sum of seven layers of state.textureSurface. Four vertices, one for each move: s, t: the move in pixels; colour[0]: brightness of a layer; z: what is taken off the source first (0 to 255)
 struct ScreenVertex { float x, y, z, fog; float s, t, q; Byte colour[4]; };	// x, y in pixels of the target, z of the GS: 0 far, 0xFFFFFF near; fog 255: none
 void DrawScreen(const State &state, Primitive primitive, const ScreenVertex *vertices, Word numVertices, const Half *indices, Word numIndices);

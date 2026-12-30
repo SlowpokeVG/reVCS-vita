@@ -857,11 +857,17 @@ IsMixed(const State &st)	// is what was there before still to be seen? The sky i
 }
 
 static bool
+CanCoverTarget(const State &st)	// something with that state, wherever its corners are
+{
+	const Surface *t = st.target;
+	return t && IsTestOff(st.test) && !BITS(st.scissor, 0, 11) && !BITS(st.scissor, 32, 11) && BITS(st.scissor, 16, 11) >= t->width - 1 && BITS(st.scissor, 48, 11) >= t->height - 1;
+}
+
+static bool
 CoversTarget(const State &st, const ScreenVertex *v, Word numVertices, const Half *indices)
 {
 	const Surface *t = st.target;
-	if(t == nil || numVertices != 4 || indices || !IsTestOff(st.test)) return false;
-	if(BITS(st.scissor, 0, 11) || BITS(st.scissor, 32, 11) || BITS(st.scissor, 16, 11) < t->width - 1 || BITS(st.scissor, 48, 11) < t->height - 1) return false;
+	if(numVertices != 4 || indices || !CanCoverTarget(st)) return false;
 	int corners = 0;
 	for(int i = 0; i < 4; i++){
 		const bool left = v[i].x <= 0.0f, up = v[i].y <= 0.0f;
@@ -1242,29 +1248,54 @@ static bool gHold;	// nothing that waits is drawn now
 static void DrawSky();
 
 // Rain, shadows, letters, the map: many small draws one after the other with the same state. As the buffers of Vice City they wait here and become one
-static struct { bool any, lines; State state; std::vector<ScreenVertex> vertices; std::vector<Half> indices; } gJoined;
+enum { MAX_JOINED = 16384 };	// vertices
+template<class T> struct Room {	// a vector that does not fill what is written next
+	T *data;
+	Word num, size;
+	T *Add(Word n)
+	{
+		if(num + n > size){
+			size = num + n + num / 2 + 1024;
+			data = rwResizeT(T, data, size, 0);
+		}
+		num += n;
+		return data + num - n;
+	}
+};
+static struct { bool any, lines; State state; Room<ScreenVertex> vertices; Room<Half> indices; } gJoined;
+
+static bool
+CanJoinState(const State &st)
+{
+	if(!gSimple || st.target == nil || st.textureSurface || BITS(st.test, 14, 1)) return false;
+	return !BITS(st.test, 0, 1) || BITS(st.test, 1, 3) == 1 || BITS(st.test, 12, 2) == 0 || BITS(st.zbuf, 32, 1);	// one pass: the order stays
+}
 
 static bool
 CanJoin(const State &st, const ScreenVertex *v, Word numVertices, const Half *indices)
 {
-	if(!gSimple || st.target == nil || st.textureSurface || numVertices > 4096 || BITS(st.test, 14, 1) || CoversTarget(st, v, numVertices, indices)) return false;
-	return !BITS(st.test, 0, 1) || BITS(st.test, 1, 3) == 1 || BITS(st.test, 12, 2) == 0 || BITS(st.zbuf, 32, 1);	// one pass: the order stays
+	return numVertices <= 4096 && CanJoinState(st) && !CoversTarget(st, v, numVertices, indices);
+}
+
+static void
+JoinNext(const State &state, bool lines, Word numVertices)	// what comes now goes to what waits, or begins the next one
+{
+	if(gJoined.any && gJoined.lines == lines && gJoined.vertices.num + numVertices <= MAX_JOINED && IsSameState(gJoined.state, state)) return;
+	DrawWaiting();
+	gJoined.any = true; gJoined.lines = lines; gJoined.state = state;
+	gJoined.vertices.num = gJoined.indices.num = 0;
 }
 
 static void
 Join(const State &given, Primitive primitive, const ScreenVertex *vertices, Word numVertices, const Half *indices, Word numIndices)
 {
 	State state = given;
-	const bool lines = primitive == LINES || primitive == LINE_STRIP;
 	if(BITS(state.tex0, 35, 2) == 1 && IsAllOne(vertices, numVertices)) state.tex0 &= ~(3ull << 35);	// as DrawScreenNow
-	if(!gJoined.any || gJoined.lines != lines || gJoined.vertices.size() + numVertices > 16384 || !IsSameState(gJoined.state, state)){
-		DrawWaiting();
-		gJoined.any = true; gJoined.lines = lines; gJoined.state = state;
-		gJoined.vertices.clear(); gJoined.indices.clear();
-	}
-	const Word first = gJoined.vertices.size(), n = indices ? numIndices : numVertices;
-	gJoined.vertices.insert(gJoined.vertices.end(), vertices, vertices + numVertices);
-	auto add = [&](Word i){ gJoined.indices.push_back(first + (indices ? indices[i] : i)); };
+	JoinNext(state, primitive == LINES || primitive == LINE_STRIP, numVertices);
+	const Word first = gJoined.vertices.num, n = indices ? numIndices : numVertices;
+	memcpy(gJoined.vertices.Add(numVertices), vertices, numVertices * sizeof(ScreenVertex));
+	Half *to = gJoined.indices.Add(3 * n), *const begin = to;	// not more than that
+	auto add = [&](Word i){ *to++ = first + (indices ? indices[i] : i); };
 	switch(primitive){
 	case LINES: for(Word i = 0; i + 1 < n; i += 2){ add(i); add(i + 1); } break;
 	case LINE_STRIP: for(Word i = 0; i + 1 < n; i++){ add(i); add(i + 1); } break;
@@ -1272,6 +1303,7 @@ Join(const State &given, Primitive primitive, const ScreenVertex *vertices, Word
 	case TRIANGLE_STRIP: for(Word i = 0; i + 2 < n; i++){ add(i); add(i + 1); add(i + 2); } break;
 	case TRIANGLE_FAN: for(Word i = 1; i + 1 < n; i++){ add(0); add(i); add(i + 1); } break;
 	}
+	gJoined.indices.num -= 3 * n - (to - begin);
 }
 
 // VCS adds a blurred copy to the picture just before the effects: one more layer over the whole screen, for which a card reads and writes all of it again. The
@@ -1306,8 +1338,8 @@ static void
 DrawJoined()
 {
 	gJoined.any = false;	// first: drawing comes back here
-	if(gJoined.indices.size())
-		DrawScreenNow(gJoined.state, gJoined.lines ? LINES : TRIANGLES, gJoined.vertices.data(), gJoined.vertices.size(), gJoined.indices.data(), gJoined.indices.size());
+	if(gJoined.indices.num)
+		DrawScreenNow(gJoined.state, gJoined.lines ? LINES : TRIANGLES, gJoined.vertices.data, gJoined.vertices.num, gJoined.indices.data, gJoined.indices.num);
 }
 
 static void
@@ -1366,10 +1398,75 @@ IsReflection(const State &st, const ScreenVertex *vertices, Word numVertices, co
 	return how;
 }
 
+// FANS in gfx.h. An explosion or a car that rams another one makes hundreds of particles, and what DrawScreen has to ask for a draw was more work than the draw.
+// Nearly always all that happens to them is Join: then the state is looked at once and only the vertices one by one. Whatever is not so goes there alone
+static void
+DrawFans(const State &state, const ScreenVertex *vertices, Word num)
+{
+	const Surface *target = state.target;
+	const bool simple = CanJoinState(state) && target->width != 512 && target->width != 128;	// not for AddToEffect and IsReflection
+	const bool canCover = CanCoverTarget(state), hasFunction = BITS(state.tex0, 35, 2) == 1;
+#ifdef __vita__
+	const bool canVanish = NothingWithoutAlpha(state);
+#else
+	const bool canVanish = false;
+#endif
+#ifdef REVCS_TRACE
+	const TextureInfo *trim = simple && state.texture && revcs::trace::enabled(revcs::trace::TrimSprites) ? GetTextureInfo(state.texture) : nil;
+	if(trim && !canTrim(state, *trim)) trim = nil;
+#endif
+	State states[2] = { state, state };	// the second one: the texture alone, as in Join
+	states[1].tex0 &= ~(3ull << 35);
+	for(Word i = 0; i < num; i++){
+		if(simple && !gEffect.shrunk && gSky.empty() && gFresh != target){
+			int waits = -1;		// which of the states
+			IsReflection(state, nil, 4, nil);	// that it was none
+			for(; i < num; i++){
+				const ScreenVertex *v = &vertices[i * 4];
+#ifdef REVCS_TRACE
+				ScreenVertex trimmed[4];
+#endif
+				if(canVanish && IsWithoutAlpha(v)) continue;
+#ifdef REVCS_TRACE
+				if(trim){
+					for(int k = 0; k < 4; k++) trimmed[k] = v[k];
+					if(trimQuad(trimmed, 4, *trim, TRIANGLE_FAN)){
+						revcs::trace::hit(revcs::trace::TrimSprites);
+						v = trimmed;
+					}
+				}
+#endif
+				if(canCover && CoversTarget(state, v, 4, nil)) break;
+				const int which = hasFunction && IsAllOne(v, 4);
+				if(waits != which || gJoined.vertices.num + 4 > MAX_JOINED){
+					if(waits < 0){
+						gFresh = nil;
+						if(gLayers.any || gWaiting.any) DrawWaiting();
+					}
+					JoinNext(states[which], false, 4);
+					waits = which;
+				}
+				const Half first = gJoined.vertices.num;
+				ScreenVertex *to = gJoined.vertices.Add(4);
+				for(int k = 0; k < 4; k++) to[k] = v[k];
+				Half *index = gJoined.indices.Add(6);
+				index[0] = first; index[1] = first + 1; index[2] = first + 2;
+				index[3] = first; index[4] = first + 2; index[5] = first + 3;
+			}
+			if(i == num) return;
+		}
+		DrawScreen(state, TRIANGLE_FAN, &vertices[i * 4], 4, nil, 0);
+	}
+}
+
 void
 DrawScreen(const State &state, Primitive primitive, const ScreenVertex *vertices, Word numVertices, const Half *indices, Word numIndices)
 {
 	Own();
+	if(primitive == FANS){
+		DrawFans(state, vertices, numVertices / 4);
+		return;
+	}
 	if(primitive == BLUR){
 		DrawWaiting();
 		DrawBlur(state, vertices);

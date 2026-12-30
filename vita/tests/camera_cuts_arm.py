@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Cuts of the cutscene cameras: the four tracks jump in the same millisecond, and the replay is told about every jump.
+"""Cuts of the cutscene cameras: the four tracks jump in the same millisecond, and the replay is told about every jump, but not about two keys with one value.
 
     camera_cuts_arm.py <elf> [folder with the files of the disc]
 """
@@ -13,6 +13,7 @@ SIZES, NAMES = (4, 4, 10, 10), ('field of view', 'roll', 'position', 'target')
 PATH, DATA, BEFORE, NOW = 0x10020000, 0x10040000, 0x10021000, 0x10021100
 ALIGN = '_Z13AlignPathCutsP15CCamPathSplines'
 PASSED = '_Z13PassedPathCutPK15CCamPathSplinesPKjS3_'
+NEXT = '_Z11NextPathCutPK15CCamPathSplinesPj'
 single = lambda x: struct.unpack('<f', struct.pack('<f', x))[0]
 
 
@@ -70,12 +71,19 @@ class Paths:
             self.m.put(address, '4I', *(0 if k is None else 1 + s * k for k, s in zip(keys, SIZES)))
         return bool(self.m.call(PASSED, PATH, BEFORE, NOW) & 255)
 
+    def position_cuts(self):    # as CutsceneMoves.cpp asks for them
+        self.m.put(BEFORE, 'I', 0)
+        found = []
+        while cut := self.m.call(NEXT, PATH, BEFORE):
+            found.append(cut)
+        return found
 
-def shots(starts, step=0.033, start=2.5):   # key times: a piece of the length step at every cut
-    times = [start]
-    for t in starts:
-        times += [start + t, start + t + step]
-    return [(t,) for t in times + [times[-1] + 9.0]]
+
+def shots(starts, step=0.033, start=2.5, jump=1.0):     # keys: a piece of the length step at every cut, the value is another one in each shot
+    keys = [(start, 0.0)]
+    for n, t in enumerate(starts):
+        keys += [(start + t, n * jump), (start + t + step, (n + 1) * jump)]
+    return keys + [(keys[-1][0] + 9.0, keys[-1][1])]
 
 
 def check(path, disc=None):
@@ -84,7 +92,7 @@ def check(path, disc=None):
     target = shots((4 - .033, 8, 12 + .037, 16 + .038, 20 - .001), start=0.0)
     fov = shots((4, 8.012, 16), step=0.075)
     # The roll has a piece of 80 ms before a cut 20 ms late: moving it would make that piece a cut too.
-    roll = [(0.0,), (3.94,), (4.02,), (4.05,), (30.0,)]
+    roll = [(0.0, 0.0), (3.94, 0.0), (4.02, 0.0), (4.05, 0.5), (30.0, 0.5)]
     p.load((fov, roll, shots((4, 8, 12, 16, 20)), target))
     before, after = p.align()
     want = cuts(before[2])
@@ -98,7 +106,11 @@ def check(path, disc=None):
     # Markers: key 1 is the end of the first shot, key 2 the end of the short piece, key 3 the end of the second shot.
     assert not p.passed((1, 1, 1, 1), (1, 1, 1, 1)) and p.passed((1, 1, 1, 1), (1, 1, 3, 1)) and p.passed((1, 1, 1, 1), (3, 1, 1, 1))
     assert not p.passed((None,) * 4, (3, 1, 3, 3)) and not p.passed((1, 1, 1, 1), (1, 2, 1, 1)) and p.passed((1, 1, 1, 1), (1, 4, 1, 1))
-    print('camera cuts: tracks 33 ms early to 37 ms late moved, further apart or without room left alone, jumps told OK')
+    assert p.position_cuts() == want
+    # Two keys at one moment with one value: many rolls have them where nothing is cut.
+    p.load((shots((4, 8), jump=0.0), [key[:1] for key in roll], shots((4, 8)), shots((4, 8), start=0.0)))
+    assert not p.passed((1, 1, 1, 1), (3, 4, 1, 1)) and p.passed((1, 1, 1, 1), (1, 1, 1, 3))
+    print('camera cuts: tracks 33 ms early to 37 ms late moved, further apart or without room left alone, jumps told, equal keys not OK')
     if disc:
         check_disc(p, disc)
 
@@ -124,7 +136,7 @@ def check_disc(p, disc):
         scenes += 1
         want = cuts(after[2])
         total += len(want)
-        assert before[2] == after[2]
+        assert before[2] == after[2] and p.position_cuts() == [t for t in want if t], scene
         for k in (0, 1, 3):
             old, new, seen = cuts(before[k]), cuts(after[k]), jumps(tracks[k])
             assert len(old) == len(new), scene

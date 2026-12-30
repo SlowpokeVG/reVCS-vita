@@ -309,18 +309,16 @@ SkelAudioShutdown()
 }
 
 // ----- the thread of DiscFiles.cpp waits on these: the conditions of the Vita's pthread have lost a wake-up before (port of the PSP version, 0.31)
-int VitaSemaphore() { return sceKernelCreateSema("reVCS disc", 0, 0, 1000, nullptr); }
+int VitaSemaphore() { return sceKernelCreateSema("reVCS files", 0, 0, 1000, nullptr); }
 void VitaSignal(int s) { sceKernelSignalSema(s, 1); }
 void VitaDrain(int s) { sceKernelPollSema(s, 1); }
 void VitaWait(int s, unsigned int us) { sceKernelWaitSema(s, 1, us ? &us : nullptr); }
-static void *(*gStart)(void*);
-static int Started(SceSize, void *) { SetFloatMode(FLOATS_NORMAL); gStart(nullptr); return 0; }
+static int Started(SceSize, void *function) { SetFloatMode(FLOATS_NORMAL); (*(void *(**)(void*))function)(nullptr); return 0; }
 bool
-VitaStartReader(void *(*function)(void*))	// core 1, above everything there: it mostly waits for the card
+VitaStartReader(void *(*function)(void*), const char *name, bool counted)	// core 1, above everything there: it mostly waits for the card
 {
-	gStart = function;
-	const SceUID t = sceKernelCreateThread("reVCS disc", Started, 100, 64 * 1024, 0, SCE_KERNEL_CPU_MASK_USER_1, nullptr);
-	if(t < 0 || sceKernelStartThread(t, 0, nullptr) < 0) return false;
-	revcs::trace::readerThread(t);
+	const SceUID t = sceKernelCreateThread(name, Started, 100, 64 * 1024, 0, SCE_KERNEL_CPU_MASK_USER_1, nullptr);
+	if(t < 0 || sceKernelStartThread(t, sizeof(function), &function) < 0) return false;
+	if(counted) revcs::trace::readerThread(t);
 	return true;
 }

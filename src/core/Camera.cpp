@@ -1146,6 +1146,8 @@ void CCamera::Process()
 		m_mblur.ClearShakeBlur();
 
 	UpdatePlayerVehicleSpeedBlur();
+	// Ours: the edges of the picture, by which things are left out, came from the field of view of the last tick. When it jumps to a wider one, half of the new shot was missing in its first tick
+	REPLAY(if(fabsf(FOV + CSpecialFX::DrunkFOV - CDraw::GetFOV()) > 2.0f) CDraw::SetFOV(FOV + CSpecialFX::DrunkFOV);)
 	CalculateDerivedValues();
 	CDraw::SetFOV(FOV + CSpecialFX::DrunkFOV);
 

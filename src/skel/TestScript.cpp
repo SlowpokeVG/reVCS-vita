@@ -48,9 +48,12 @@
 //   N goal DX DY      like place, to the first target of the script on the radar, DX and DY beside it
 //   walk, route, drive .. : Pilot.cpp, with the pad only
 //   N varpos V        global variables V, V+1, V+2 become the position of the player
+//   N cutscene NAME X Y Z AREA SWAP NEAR   the cutscene with this name in MOCAPPS2 at its place: area (0 outside, 2 most rooms), the swap that puts the
+//                     room into its building (as in the scripts: 482; 0: none) and the near clip (0: as it is). Ends by itself
 #include "skel.h"
 #include "camera.h"
 #include "clock.h"
+#include "colstore.h"
 #include "cutscenemgr.h"
 #include "explosion.h"
 #include "game.h"
@@ -84,7 +87,7 @@ extern "C" { FILE *fopen(const char *, const char *); char *fgets(char *, int, F
 
 
 static bool gAutoWaits;	// auto: until the first mission runs
-struct sTest { uint32 picture; char name[12]; float a[7]; char text[48]; };
+struct sTest { uint32 picture; char name[12]; float a[7]; char text[48]; int32 swap; };
 static sTest gTests[1024];
 static int32 gNumTests, gNextTest;
 static uint32 gFrom; static bool gSaw;	// `text`: picture at which the words came
@@ -103,6 +106,10 @@ TestScriptInit()
 		t.text[0] = 0;
 		if(strcmp(t.name, "text") == 0) sscanf(line, "%*u %*s %47[^\n]", t.text);
 		if(strcmp(t.name, "pad") == 0) sscanf(line, "%*u %*s %f %47s %f %f %f %f", &t.a[0], t.text, &t.a[1], &t.a[2], &t.a[3], &t.a[4]);
+		if(strcmp(t.name, "cutscene") == 0){
+			t.swap = 0; t.a[4] = 0.0f;
+			sscanf(line, "%*u %*s %47s %f %f %f %f %d %f", t.text, &t.a[0], &t.a[1], &t.a[2], &t.a[3], &t.swap, &t.a[4]);
+		}
 		gNumTests++;
 	}
 	fclose(f);
@@ -128,6 +135,44 @@ Place(CPlayerPed *player, CVector pos)
 	int32 side = 0;	// those who follow the player come along
 	for(int32 i = CPools::GetPedPool()->GetSize() - 1; i >= 0; i--)
 		if(CPed *p = CPools::GetPedPool()->GetSlot(i)) if(p->m_leader == player && !p->InVehicle() && !p->DyingOrDead()){ side++; p->Teleport(pos + CVector(side & 1 ? 1.5f : -1.5f, -1.5f * (side + 1) / 2, 0.0f)); }
+}
+
+// `cutscene`: what the scripts do for one, without a mission (LOAD_CUTSCENE, wait, START_CUTSCENE, wait, CLEAR_CUTSCENE)
+static const sTest *gScene; static bool gSceneStarted;
+
+static void
+Scene(CPlayerPed *player, const sTest &t)
+{
+	CStreaming::LoadScene(CVector(t.a[0], t.a[1], t.a[2]));
+	Place(player, CVector(t.a[0], t.a[1], t.a[2]));
+	if(t.swap) WorldStream.unk_23D3A0(t.swap, 1);
+	if(t.a[4] != 0.0f) TheCamera.SetNearClipScript(t.a[4]);
+	CGame::currArea = (int32)t.a[3];
+	CStreaming::RemoveBuildingsNotInArea(CGame::currArea);
+	CColStore::RemoveAllCollision();
+	CCutsceneMgr::Instance()->LoadCutsceneData(t.text);
+	gScene = &t; gSceneStarted = false;
+}
+
+static void
+SceneGoesOn()
+{
+	CCutsceneMgr *m = CCutsceneMgr::Instance();
+	if(!gSceneStarted){
+		if(!m->HasLoaded()) return;
+		m->StartCutscene();
+		TheCamera.Fade(0.0f, 1);
+		gSceneStarted = true;
+		printf("test: picture %u cutscene %s starts\n", gNumPictures, gScene->text);
+	}else if(m->HasCutsceneFinished()){
+		printf("test: picture %u cutscene %s is over\n", gNumPictures, gScene->text);
+		m->DeleteCutsceneData();
+		if(gScene->swap) WorldStream.unk_23D3A0(gScene->swap, 0);
+		CGame::currArea = 0;
+		TheCamera.RestoreWithJumpCut();
+		TheCamera.Fade(0.0f, 1);
+		gScene = nil;
+	}
 }
 
 bool BlipPosition(const sRadarTrace &b, CVector &pos);	// Program.cpp
@@ -610,6 +655,7 @@ Run(const sTest &t)
 		}
 	}else if(Is(t, "goal")) Goal(player, t.a[0], t.a[1]);
 	else if(Is(t, "place")) Place(player, CVector(t.a[0], t.a[1], t.a[2]));
+	else if(Is(t, "cutscene")) Scene(player, t);
 	else if(Is(t, "story")) CallScript(195293, t.a, 3, 41928);	// 41928 makes the contact points, as after a mission
 	else if(Is(t, "call")) CallScript((uint32)t.a[0], &t.a[2], (uint32)t.a[1]);
 	else if(Is(t, "scripts")) CheckScripts();
@@ -815,6 +861,7 @@ TestScriptPicture()
 		}else Run(gTests[gNextTest]);
 	}
 	ScriptTestPicture();
+	if(gScene) SceneGoesOn();
 	static uint32 lastAuto;	// this runs more than once for a picture
 	if(gAuto && gNumPictures >= lastAuto + (gFollow ? gAuto / 3 : gAuto)) if(CPlayerPed *player = FindPlayerPed()){ lastAuto = gNumPictures; Auto(player); }
 	if(gKillAt && gNumPictures >= gKillAt) if(CPlayerPed *player = FindPlayerPed()) KillTarget(player);

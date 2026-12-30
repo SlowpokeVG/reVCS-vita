@@ -8,7 +8,7 @@ here = Path(__file__).resolve().parent
 root = here.parents[1]
 src = root / 'src'
 with tempfile.TemporaryDirectory() as tmp:
-    for target in ('trace_menu', 'trace_series', 'trace_hud', 'trace_sprites', 'trace_city_pages', 'trace_city', 'render_threads', 'pass_timers'):
+    for target in ('trace_menu', 'trace_series', 'trace_hud', 'trace_sprites', 'trace_city_pages', 'trace_city', 'render_threads', 'pass_timers', 'program_log'):
         exe = Path(tmp) / target
         flags = ['g++', '-std=gnu++17', '-O2', '-DREVCS_TRACE', '-Ivita/platform', '-iquote', src / 'skel', '-iquote', src / 'rw']
         if target in ('trace_city', 'trace_city_pages'):
@@ -18,7 +18,7 @@ with tempfile.TemporaryDirectory() as tmp:
                 '-Ivendor/librw', '-DLCS_64', '-DGTA_VCS', '-DGAME_ENV="VCS_"',
                 '-iquote', src / 'rsl', '-iquote', src / 'fakersl',
                 *[f'-iquote{d}' for d in sorted(src.iterdir()) if d.is_dir()], '-iquote', root / 'pc'])
-        if target == 'render_threads':
+        if target in ('render_threads', 'program_log'):
             flags.append('-pthread')
         sources = [here / (target + '.cpp')]
         if target == 'trace_city_pages':

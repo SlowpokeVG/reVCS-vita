@@ -138,6 +138,17 @@ enum { PATH_POSITION = 2, LONGEST_CUT = 75, MOST_APART = LONGEST_CUT / 2 };	// h
 
 static bool IsShort(const float *track, uint32 size, uint32 key) { return MS(track[key] - track[key - size]) <= LONGEST_CUT; }	// the piece that ends there
 
+// Often two keys with one value stand at the same time (the roll has one such pair at most cuts of the position, and more where nothing is cut): nothing jumps there
+static bool
+IsJump(const float *track, uint32 size, uint32 key)
+{
+	const uint32 values = size == 4 ? 1 : 3;
+	for(uint32 i = 1; i <= values; i++)
+		if(fabsf(track[key + i] - track[key - size + i]) > 0.01f)
+			return true;
+	return false;
+}
+
 // Has one of the tracks jumped? Markers as in CCam::Process_FlyBy: the end of the piece that is shown, 0: none
 bool
 PassedPathCut(const CCamPathSplines *path, const uint32 *before, const uint32 *now)
@@ -145,7 +156,7 @@ PassedPathCut(const CCamPathSplines *path, const uint32 *before, const uint32 *n
 	for(int32 i = 0; i < MAX_NUM_OF_SPLINETYPES; i++)
 		if(before[i] != 0)
 			for(uint32 key = before[i]; key < now[i]; key += gKeySizes[i])
-				if(IsShort(path[i].m_arr_PathData, gKeySizes[i], key))
+				if(IsShort(path[i].m_arr_PathData, gKeySizes[i], key) && IsJump(path[i].m_arr_PathData, gKeySizes[i], key))
 					return true;
 	return false;
 }
@@ -185,6 +196,19 @@ MoveCut(float *track, uint32 size, uint32 first, uint32 last, float by, uint32 w
 	if(!good)
 		for(key = first; key <= last; key += size) track[key] -= by;
 	return good;
+}
+
+// The cuts of the position one after the other, for CutsceneMoves.cpp: the first millisecond at which the camera shows the new shot. 0: no more. *key: 0 for the first one
+uint32
+NextPathCut(const CCamPathSplines *path, uint32 *key)
+{
+	const float *position = path[PATH_POSITION].m_arr_PathData;
+	const uint32 step = gKeySizes[PATH_POSITION];
+	uint32 cut = *key ? *key : 1 + step, cutEnd;
+	if(!FindCut(position, step, &cut, &cutEnd))
+		return 0;
+	*key = cutEnd + step;
+	return KeyPassed(position, cut);
 }
 
 // Once for each path: the other tracks jump when the position does

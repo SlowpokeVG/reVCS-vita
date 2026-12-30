@@ -41,13 +41,22 @@ static int countOpen()
 uint64 gNow;
 bool gRealTime = true;
 uint32 gNumPictures;
-static int semaphores[2], nextSemaphore;
+static int semaphores[4], nextSemaphore;
 bool IsOurMemory(const void *, uint32) { return true; }
 int VitaSemaphore() { return nextSemaphore++; }
-bool VitaStartReader(void *(*)(void *)) { return true; }
+bool VitaStartReader(void *(*)(void *), const char *, bool) { return true; }
 void VitaSignal(int id) { ++semaphores[id]; }
 void VitaDrain(int id) { if(semaphores[id]) --semaphores[id]; }
-void VitaWait(int id, unsigned int) { assert(semaphores[id]); VitaDrain(id); }
+static unsigned late; // the sound came for its data before the card had read them
+void VitaWait(int id, unsigned int)
+{
+	if(id == gAhead.end && !semaphores[id]){
+		++late;
+		ReadAhead();
+	}
+	assert(semaphores[id]);
+	VitaDrain(id);
+}
 
 static void runWorker()
 {
@@ -122,6 +131,57 @@ static void checkDisc()
 	SoundHostClose();
 }
 
+// The files of the sound are read before it asks for them. What is heard must not depend on it.
+static void checkAhead()
+{
+	uint8 bytes[4] = {};
+	uint32 size;
+	const int one = VitaAudioOpen("\\audio\\set0\\sfx1_ps.raw;1", &size), two = VitaAudioOpen("\\audio\\set0\\sfx2_ps.raw;1", &size);
+	gAhead.state = AHEAD_OFF;
+	VitaAudioWillRead(one, 0, 2);
+	assert(gAhead.state == AHEAD_WANTED);
+	ReadAhead();
+	assert(gAhead.state == AHEAD_DONE && VitaAudioRead(one, 0, bytes, 2) == 2 && bytes[1] == 1 && gAhead.state == AHEAD_FREE && !late);
+	VitaAudioWillRead(two, 0, 2); // not finished in time: it waits for the rest
+	assert(VitaAudioRead(two, 0, bytes, 2) == 2 && bytes[1] == 2 && late == 1);
+	VitaAudioWillRead(one, 0, 2); // nobody comes for this one
+	VitaAudioWillRead(two, 0, 2);
+	assert(gAhead.file == one && VitaAudioRead(two, 0, bytes, 2) == 2 && bytes[1] == 2 && gAhead.state == AHEAD_WANTED);
+	ReadAhead();
+	VitaAudioWillRead(two, 0, 4); // over the end of the file
+	assert(gAhead.file == two && gAhead.state == AHEAD_WANTED);
+	assert(VitaAudioRead(two, 0, bytes, 4) == 2 && gAhead.state == AHEAD_FREE);
+	VitaAudioWillRead(one, 0, AHEAD_BYTES + 1); // too much for it
+	assert(gAhead.state == AHEAD_FREE);
+
+	static int16 sound[2][2 * 48000 * 12];
+	tSoundHost host{nullptr, nullptr, nullptr, DiscPath};
+	for(int with = 0; with < 2; ++with){
+		assert(SoundHostInit(&host));
+		gAhead.state = with ? AHEAD_FREE : AHEAD_OFF;
+		gRealTime = with;
+		late = 0;
+		unsigned reads = 0;
+		int32 arg = 1, out = 0;
+		AudioRpc(AUDIO_SERVER_MUSIC, 0x80000, &arg, &out);
+		arg = 0;
+		AudioRpc(AUDIO_SERVER_MUSIC, 0x80200 | 7, &arg, &out);
+		arg = 0x3FFF3FFF;
+		AudioRpc(AUDIO_SERVER_MUSIC, 0xC00, &arg, &out);
+		for(int i = 0; i < 48000 * 12; i += 256){
+			AudioMix(sound[with] + 2 * i, 256);
+			if(gAhead.state == AHEAD_WANTED && i / 256 % 3 == 0 && reads++ % 2 == 0) ReadAhead(); // now and then in time
+		}
+		assert(!with || (late && reads > late));
+		SoundHostClose();
+	}
+	gRealTime = true;
+	bool heard = false;
+	for(int16 s : sound[0]) heard |= s != 0;
+	assert(heard && memcmp(sound[0], sound[1], sizeof(sound[0])) == 0);
+	printf("sound with files read ahead: the same, %u times too late\n", late);
+}
+
 static void checkFPS()
 {
 	namespace fps = revcs::fps;
@@ -149,4 +209,5 @@ int main()
 {
 	checkFPS();
 	checkDisc();
+	checkAhead();
 }

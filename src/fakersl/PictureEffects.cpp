@@ -182,6 +182,8 @@ DrawLastPicture(CRGBA colour)	// 0x272348
 	if(!gfx::HasEffect(gfx::EFFECT_TRAILS)) return;
 	uint32 logWidth = 0, logHeight = 0;
 	uint8 r = colour.r >> 1, g = colour.g >> 1, b = colour.b >> 1, a = colour.a >> 1;
+	if(ReplayIsCut())
+		a = 0;	// ours: the picture before is the end of another shot. The work of the card stays the same
 	int32 source = GetShownPictureAddress();
 	int32 width = GetScreenWidth();
 	int32 height = GetScreenHeight();

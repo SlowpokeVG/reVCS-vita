@@ -48,7 +48,7 @@ static void means()
 	auto looks = [&](double until){
 		for(; look <= until; look += between(900, 1180)){
 			card.write(look);
-			timers.look(Time(look), [&](const Done &d){
+			timers.look([&]{ return Time(look); }, [&](const Done &d){
 				assert(d.number == ++number && d.about.pass == (number - 1) % 5 && d.about.picture == (number - 1) / 5);
 				assert(d.about.draws == 10 * number && d.submitted == d.began + 50);
 				assert(d.vertices > d.submitted && d.vertices <= d.pixels && d.pixelsGap >= 899 && d.pixelsGap <= 1181);
@@ -98,30 +98,41 @@ static void full()
 	assert(!timers.ends(30, where, value) && !timers.ends(31, where, value));
 	std::vector<Done> done;
 	auto keep = [&](const Done &d){ done.push_back(d); };
+	auto at = [](Time time){ return [=]{ return time; }; };
 	memory[0] = memory[2] = 1; // the vertices of the first pass; the second one still has another value to come
-	timers.look(100, keep);
+	timers.look(at(100), keep);
 	assert(done.empty());
 	memory[2] = 2;
-	timers.look(1100, keep);
+	timers.look(at(1100), keep);
 	memory[1] = 1; memory[3] = 2;
-	timers.look(2100, keep);
+	timers.look(at(2100), keep);
 	assert(done.size() == 2 && done[0].number == 2 && done[1].number == 3);
 	assert(done[0].vertices == 100 && done[0].verticesGap == 0 && done[1].vertices == 1100 && done[1].verticesGap == 1000);
 	assert(done[0].pixels == 2100 && done[0].began == 10 && done[0].submitted == 20 && done[1].about.pass == 1);
 	assert(timers.ends(40, where, value) && where == memory && value == 5);
 	memory[4] = memory[5] = 3; memory[6] = memory[7] = 4;
-	timers.look(3100, keep);
+	timers.look(at(3100), keep);
 	assert(done.size() == 4 && done[3].number == 5 && done[3].vertices == 3100);
 	memory[0] = memory[1] = 5;
-	timers.look(4100, keep);
+	timers.look(at(4100), keep);
 	assert(done.size() == 5 && done[4].number == 8 && done[4].about.pass == 3);
-	timers.look(5100, keep);
+	timers.look(at(5100), keep);
 	assert(done.size() == 5);
+	// The writer takes the time, stands still, and finds a pass that began since: not done before it began, and marked by the pause
+	assert(timers.ends(9000, where, value) && where == memory + 2 && value == 6);
+	memory[2] = memory[3] = 6;
+	Time clock = 6100;
+	timers.look([&]{ const Time now = clock; clock += 9000; return now; }, keep);
+	assert(done.size() == 6 && done[5].pixels == 15100 && done[5].pixelsGap == 10000 && done[5].vertices == 15100);
+	assert(timers.ends(16000, where, value) && value == 7);
+	memory[4] = memory[5] = 7;
+	timers.look(at(16100), keep);
+	assert(done.size() == 7 && done[6].pixelsGap == 10000);	// it may have happened right after that clock
 }
 
 int main()
 {
 	means();
 	full();
-	puts("Pass timers: means over a card in arrears, idle and stalled, order, numbers, full memory OK");
+	puts("Pass timers: means over a card in arrears, idle and stalled, order, numbers, full memory, a writer that stands still OK");
 }

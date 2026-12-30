@@ -67,6 +67,14 @@ DrawScreenVertices(int32 context, uint32 primitive, const sScreenVertex *vertice
 	SubmitScreen(state, kind, to, numVertices, indices, numIndices);
 }
 
+gfx::ScreenVertex *GetFanVertices(uint32 num) { return gScreenBuffer.Get(num); }
+
+void
+DrawFanVertices(int32 context, uint32 primitive, uint32 num)
+{
+	SubmitScreen(MakeGfxState(context, primitive | PRIMTYPE_TRIFAN), gfx::FANS, gScreenBuffer.vertices, num, nil, 0);
+}
+
 // ----- in space. The vertices are few and different each time: they are moved here, not on the card. Cut in front of the near and behind the far plane;
 // the sides are cut by the card
 struct sClipVertex { CVuVector pos; float s, t, colour[4]; };	// pos: x, y of the picture and z of the GS, all times w

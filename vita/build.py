@@ -66,7 +66,7 @@ sound = abi + ['-std=gnu++17', '-O3', '-DGAME_ENV="VCS_"', '-iquote', R + '/src/
 for f in sorted(glob.glob(R + '/src/skel/audio/*.cpp')): add(f, sound)
 V = HERE + '/platform/'
 revision = subprocess.check_output(['git', 'rev-parse', '--short=12', 'HEAD'], cwd=R, text=True).strip()
-for f in ('skel_vita', 'trace_menu', 'trace_series', 'trace_vita'):
+for f in ('skel_vita', 'trace_menu', 'trace_series', 'trace_vita', 'program_log'):
 	add(V + f + '.cpp', new + abi + ['-DREVCS_VITA_VERSION="%s"' % VERSION, '-DREVCS_REVISION="%s"' % revision] + sound[len(abi):] + librw + vita + ['-iquote', R + '/src/rw'], 'vita_' + f)
 for f in ('gl3_vita', 'shaders_vita', 'render_threads', 'pass_timers'): add(V + f + '.cpp', new + abi + ['-O2'] + librw + vita + ['-iquote', R + '/src/rw', '-iquote', R + '/src/fakersl', '-iquote', R + '/src/skel', '-DGAME_ENV="VCS_"'], 'vita_' + f)
 add(V + 'fast_mem.cpp', new + abi + ['-fno-builtin'], 'vita_fast_mem')

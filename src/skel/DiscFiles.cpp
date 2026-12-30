@@ -145,11 +145,59 @@ VitaAudioOpen(const char *name, uint32 *size)
 	return i;
 }
 
+// The program of the sound says when the drive of the PS2 would begin with a read, and comes for the data when it would have finished, at least 50 ms
+// later. The card reads in between, in a thread of its own. At that moment it was too late: 256 KB of music every 7.2 seconds, read under the lock of
+// the sound, and the game and the sound both stood still for 20 ms
+int VitaSemaphore(); void VitaSignal(int); void VitaWait(int, unsigned int us); void VitaDrain(int); bool VitaStartReader(void *(*)(void*), const char *name, bool counted);	// skel_vita.cpp
+enum { AHEAD_BYTES = 0x40000 };	// the largest one: half of the memory of the music
+enum { AHEAD_OFF, AHEAD_FREE, AHEAD_WANTED, AHEAD_DONE };
+static struct { int32 state, file; uint32 offset, bytes; int32 got; uint8 *data; int start, end; } gAhead;	// state: only the thread takes it from WANTED to DONE
+
+static void
+ReadAhead()
+{
+	static VitaReadCache<4> files;
+	if(__atomic_load_n(&gAhead.state, __ATOMIC_ACQUIRE) != AHEAD_WANTED) return;
+	const int fd = files.get(gFiles[gAhead.file].path);
+	gAhead.got = fd < 0 ? -1 : (int32)pread(fd, gAhead.data, gAhead.bytes, gAhead.offset);
+	__atomic_store_n(&gAhead.state, AHEAD_DONE, __ATOMIC_RELEASE);
+	VitaSignal(gAhead.end);
+}
+static void *AheadThread(void *) { while(true){ VitaWait(gAhead.start, 0); ReadAhead(); } return nil; }
+
+void
+VitaAudioWillRead(int32 file, uint32 offset, uint32 bytes)
+{
+	if(gAhead.state == AHEAD_OFF){
+		static bool tried;
+		if(tried || !gRealTime) return;
+		tried = true;
+		gAhead.start = VitaSemaphore(); gAhead.end = VitaSemaphore();
+		gAhead.data = (uint8*)malloc(AHEAD_BYTES);
+		if(gAhead.start < 0 || gAhead.end < 0 || gAhead.data == nil || !VitaStartReader(AheadThread, "reVCS sound files", false)){ PlatformLog("audio: no thread for the files, the sound waits for each read\n"); return; }
+		gAhead.state = AHEAD_FREE;
+	}
+	if(file < 0 || file >= gNumFiles || gFiles[file].directory || bytes > AHEAD_BYTES) return;
+	if(__atomic_load_n(&gAhead.state, __ATOMIC_ACQUIRE) == AHEAD_WANTED) return;	// still at one that nobody has come for
+	VitaDrain(gAhead.end);
+	gAhead.file = file; gAhead.offset = offset; gAhead.bytes = bytes;
+	__atomic_store_n(&gAhead.state, AHEAD_WANTED, __ATOMIC_RELEASE);
+	VitaSignal(gAhead.start);
+}
+
 int32
 VitaAudioRead(int32 file, uint32 offset, void *buffer, uint32 bytes)
 {
 	static VitaReadCache<4> audio;
 	if(file < 0 || file >= gNumFiles || gFiles[file].directory) return 0;
+	if(gAhead.state >= AHEAD_WANTED && gAhead.file == file && gAhead.offset == offset && gAhead.bytes == bytes){
+		while(__atomic_load_n(&gAhead.state, __ATOMIC_ACQUIRE) == AHEAD_WANTED) VitaWait(gAhead.end, 100000);
+		gAhead.state = AHEAD_FREE;
+		if(gAhead.got >= 0){
+			memcpy(buffer, gAhead.data, gAhead.got);
+			return gAhead.got;
+		}
+	}
 	const char *path = gFiles[file].path;
 	int fd = audio.get(path);
 	if(fd < 0){
@@ -228,8 +276,6 @@ static struct {
 } gReader = { PTHREAD_MUTEX_INITIALIZER, PTHREAD_COND_INITIALIZER, PTHREAD_COND_INITIALIZER, false, false, false, -1, 0, nil, 0, 0, 0 };
 static int32 gSlow;
 #ifdef __vita__
-int VitaSemaphore(); void VitaSignal(int); void VitaWait(int, unsigned int us); bool VitaStartReader(void *(*)(void*));	// skel_vita.cpp
-void VitaDrain(int);
 static int gReadStart, gReadEnd;
 static const char *gReadPath;
 static int gOpenError;
@@ -306,7 +352,7 @@ UseReader()
 #ifdef __vita__
 		if(state){
 			gReadStart = VitaSemaphore(); gReadEnd = VitaSemaphore();
-			if(gReadStart < 0 || gReadEnd < 0 || !VitaStartReader(ReaderThread)){ PlatformLog("disc: no thread, the game waits for each read\n"); state = 0; }
+			if(gReadStart < 0 || gReadEnd < 0 || !VitaStartReader(ReaderThread, "reVCS disc", true)){ PlatformLog("disc: no thread, the game waits for each read\n"); state = 0; }
 		}
 		return state != 0;
 #endif

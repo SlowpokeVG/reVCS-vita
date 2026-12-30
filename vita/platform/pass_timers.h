@@ -78,20 +78,28 @@ public:
 		return true;
 	}
 
-	template<class Function>
-	void look(Time time, Function &&done)	// by the writer
+	// By the writer. What it finds happened after the clock before its last look and before the clock after this one: it may be
+	// stopped for long between the clock and the words
+	template<class Clock, class Function>
+	void look(Clock &&clock, Function &&done)
 	{
-		const unsigned end = head.load(std::memory_order_acquire), gap = last ? unsigned(time - last) : 0;
-		unsigned taken = tail.load(std::memory_order_relaxed);
-		last = time;
-		for(; taken != end && written(taken, 1); ++taken){
-			if(taken == seen) vertices(time, gap);
+		const Time from = clock(), before = last ? last : from;
+		last = from;
+		const unsigned end = head.load(std::memory_order_acquire);
+		unsigned taken = tail.load(std::memory_order_relaxed), pixels = taken, all = seen;
+		while(pixels != end && written(pixels, 1)) ++pixels;
+		if(int(all - pixels) < 0) all = pixels;
+		while(all != end && written(all, 0)) ++all;
+		if(all == seen && pixels == taken) return;
+		const Time time = clock();
+		const unsigned gap = unsigned(time - before);
+		while(seen != all) vertices(time, gap);
+		for(; taken != pixels; ++taken){
 			Done &pass = slots[taken % Capacity];
 			pass.pixels = time;
 			pass.pixelsGap = gap;
 			done(static_cast<const Done &>(pass));
 		}
-		while(seen != end && written(seen, 0)) vertices(time, gap);
 		tail.store(taken, std::memory_order_release);
 	}
 };
