@@ -905,7 +905,8 @@ sWorldStrips::Start(const sModelStrip *strip, uint32 part, sResource *texture)	/
 	if(!StartCity(&start, MakeGfxState(0, GetPrimitiveBits(0)), stages.bits & ~gfx::STAGE_FADE, constants))
 		return;
 	state = 1;
-	IsSameCityState(true);
+	if(!IsSameCityState(true))
+		CityStateChanges();
 	done = SubmitKept(start, mesh, part, ((sWorldObject*)texture->allocation)->object->raster);
 }
 
@@ -918,7 +919,11 @@ sWorldStrips::Draw(uint32 part, bool allowMerge)
 			DrawDirectCityStrip(mesh, part, allowMerge);
 		else
 #endif
+		{
+			CityDecal(!allowMerge && state > 0);
 			DrawMeshPart(mesh, part);
+			CityDecal(false);
+		}
 	}
 	done = false;
 }
@@ -966,9 +971,9 @@ sWorldInstance::~sWorldInstance()
 	for(int32 i = 0; i < model->numStrips; i++){
 		const sModelStrip *strip = &model->strips[i];
 		sResource *texture = strip->texture != 0xFFFF ? stream->m_level->GetResource(strip->texture) : nil;
-		if(strip->decal || texture == nil || texture->data == nil || texture->allocation == nil)
+		if(texture == nil || texture->data == nil || texture->allocation == nil)
 			return;
-		const sKeptPart part = { (uint32)i, ((sWorldObject*)texture->allocation)->object->raster, strip->texture };
+		const sKeptPart part = { (uint32)i, ((sWorldObject*)texture->allocation)->object->raster, strip->texture, strip->decal != 0 };
 		parts.push_back(part);
 	}
 	if(!parts.empty())

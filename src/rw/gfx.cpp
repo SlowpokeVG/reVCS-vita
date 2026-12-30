@@ -1408,8 +1408,6 @@ DrawFans(const State &state, const ScreenVertex *vertices, Word num)
 	const bool canCover = CanCoverTarget(state), hasFunction = BITS(state.tex0, 35, 2) == 1;
 #ifdef __vita__
 	const bool canVanish = NothingWithoutAlpha(state);
-#else
-	const bool canVanish = false;
 #endif
 #ifdef REVCS_TRACE
 	const TextureInfo *trim = simple && state.texture && revcs::trace::enabled(revcs::trace::TrimSprites) ? GetTextureInfo(state.texture) : nil;
@@ -1426,7 +1424,9 @@ DrawFans(const State &state, const ScreenVertex *vertices, Word num)
 #ifdef REVCS_TRACE
 				ScreenVertex trimmed[4];
 #endif
+#ifdef __vita__
 				if(canVanish && IsWithoutAlpha(v)) continue;
+#endif
 #ifdef REVCS_TRACE
 				if(trim){
 					for(int k = 0; k < 4; k++) trimmed[k] = v[k];
@@ -2085,6 +2085,7 @@ struct Look {
 	int numPasses;
 	struct { gl3::Shader *shader, *world; bool depth; float simple[4][4]; } passes[2];
 	Word serial;	// 0: its texture is gone
+	int base;	// that it was made with, -1: none
 	Long key;
 };
 // They never move: the last tick may still be drawn with some while the next one adds others
@@ -2103,9 +2104,13 @@ static int gIndexBuffer;
 static Mesh *gWorldIndices;
 static Word gWorldFirstIndex;
 
-struct Base { State state; float alphas[4]; Word stages; };
+// The state that the parts of a model share. A new one gets a number that never comes again, because the parts of the meshes remember it (KeepPart). A model that fades has
+// another one in each tick: those that nobody has asked for lately are given up with their looks, and nothing else. Until 0.24 the 65th made all of them go, and all
+// looks: then the whole district was worked out again in a single tick, every few seconds of a ride
+struct Base { State state; float alphas[4]; Word stages, hash, tick; int number; };
+enum { FEW_BASES = 64, MOST_BASES = 1024, BASE_TICKS = 60 };
 static std::vector<Base> gBases;
-static int gLastBase;
+static int gLastBase, gNumBases;
 
 void
 ForgetLooks()
@@ -2119,6 +2124,18 @@ ForgetLooks()
 	gLooksVersion++;
 }
 
+static void
+ForgetLook(int number)
+{
+	Look &l = GetLook(number);
+	auto range = gLookNumbers.equal_range(l.key);
+	for(auto it = range.first; it != range.second; ++it)
+		if(it->second == number){ gLookNumbers.erase(it); break; }
+	l.serial = 0;
+	gLooksVersion++;
+	gLeavingLooks.push_back(number);
+}
+
 void
 ForgetLooks(Texture *const *textures, Word num)
 {
@@ -2126,16 +2143,23 @@ ForgetLooks(Texture *const *textures, Word num)
 	static std::vector<const Texture*> gone;
 	gone.assign(textures, textures + num);
 	std::sort(gone.begin(), gone.end());
-	for(int i = 0; i < gNumLooks; i++){
-		Look &l = GetLook(i);
-		if(l.serial == 0 || !std::binary_search(gone.begin(), gone.end(), l.state.texture)) continue;
-		auto range = gLookNumbers.equal_range(l.key);
-		for(auto it = range.first; it != range.second; ++it)
-			if(it->second == i){ gLookNumbers.erase(it); break; }
-		l.serial = 0;
-		gLooksVersion++;
-		gLeavingLooks.push_back(i);
-	}
+	for(int i = 0; i < gNumLooks; i++)
+		if(GetLook(i).serial != 0 && std::binary_search(gone.begin(), gone.end(), GetLook(i).state.texture)) ForgetLook(i);
+}
+
+static void
+ForgetOldBases()
+{
+	static std::vector<int> gone;	// their numbers rise
+	gone.clear();
+	size_t left = 0;
+	for(size_t i = 0; i < gBases.size(); i++)
+		if(gTick - gBases[i].tick > BASE_TICKS) gone.push_back(gBases[i].number);
+		else gBases[left++] = gBases[i];
+	gBases.resize(left);
+	gLastBase = 0;
+	for(int i = 0; i < gNumLooks && !gone.empty(); i++)
+		if(GetLook(i).serial != 0 && std::binary_search(gone.begin(), gone.end(), GetLook(i).base)) ForgetLook(i);
 }
 
 #ifdef REVCS_TRACE
@@ -2157,7 +2181,8 @@ StartTick(bool recorded)
 		gRecorded = recorded;
 		gFirstPicture = true;
 	}
-	if(gLookNumbers.size() > 4096 || gBases.size() > 64) ForgetLooks();
+	if(gLookNumbers.size() > 4096 || gBases.size() > MOST_BASES) ForgetLooks();
+	if(gBases.size() > FEW_BASES && gTick % 8 == 0) ForgetOldBases();
 	gFreeLooks.insert(gFreeLooks.end(), gLeftLooks.begin(), gLeftLooks.end());
 	gLeftLooks.swap(gLeavingLooks);
 	gLeavingLooks.clear();
@@ -2176,12 +2201,20 @@ FindBase(const State &st, Word stages, const Constants &c)
 	b.state.texture = nil; b.state.tex0 &= ~0x7FFFFFFFFull; b.state.clamp = 0; b.state.tex1 &= 0x1E0; b.state.fogColour = 0;
 	b.alphas[0] = c.colour[3]; b.alphas[1] = c.ambient[3]; b.alphas[2] = c.diffuse[3]; b.alphas[3] = c.maximum[3];	// see FindOpaque
 	b.stages = stages;
-	auto same = [&](const Base &o){ return o.stages == b.stages && memcmp(o.alphas, b.alphas, sizeof(b.alphas)) == 0 && IsSameState(o.state, b.state); };
-	if(gLastBase < (int)gBases.size() && same(gBases[gLastBase])) return gLastBase;
-	for(size_t i = 0; i < gBases.size(); i++)
-		if(same(gBases[i])) return gLastBase = i;
-	gBases.push_back(b);
-	return gLastBase = gBases.size() - 1;
+	Word parts[10] = { stages, (Word)b.state.test, (Word)b.state.alpha, (Word)b.state.zbuf, (Word)(b.state.zbuf >> 32), (Word)b.state.prim };
+	memcpy(parts + 6, b.alphas, sizeof(b.alphas));
+	for(Word p : parts) b.hash = (b.hash ^ p) * 0x9E3779B1u, b.hash ^= b.hash >> 15;
+	auto same = [&](const Base &o){ return o.hash == b.hash && o.stages == b.stages && memcmp(o.alphas, b.alphas, sizeof(b.alphas)) == 0 && IsSameState(o.state, b.state); };
+	if(gLastBase >= (int)gBases.size() || !same(gBases[gLastBase])){
+		gLastBase = 0;
+		while(gLastBase < (int)gBases.size() && !same(gBases[gLastBase])) gLastBase++;
+		if(gLastBase == (int)gBases.size()){
+			b.number = gNumBases++;
+			gBases.push_back(b);
+		}
+	}
+	gBases[gLastBase].tick = gTick;
+	return gBases[gLastBase].number;
 }
 
 bool
@@ -2205,6 +2238,7 @@ void
 KeepPart(Mesh *mesh, Word part, int base, Texture *texture, int look, const Range &r)
 {
 	Box &box = Boxes(mesh)[part];
+	if(GetLook(look).base < 0) GetLook(look).base = base;
 	box.kept[1] = box.kept[0];
 	auto &k = box.kept[0];
 	k.base = base; k.look = look; k.serial = GetLook(look).serial; k.texture = texture; k.solid = r.solid; k.full = r.full;
@@ -2250,7 +2284,7 @@ MakeLook(const State &given, Word stages, const Constants &c, const Mesh *mesh, 
 		l.passes[0].simple[1][3] = 63.75f / 128.0f;
 		l.blend = false;
 	}
-	l.key = key; l.serial = ++gLookSerial;
+	l.key = key; l.serial = ++gLookSerial; l.base = -1;
 	int number = gNumLooks;
 	if(!gFreeLooks.empty()){
 		number = gFreeLooks.back();

@@ -611,7 +611,7 @@ MakeGfxState(int32 context, uint32 primitive)
 	return s;
 }
 
-// Everything that the parts of the city take from the state but the matrix of the model and the texture. keep: remember it; otherwise: is it the same?
+// Everything that the parts of the city take from the state but the matrix of the model and the texture. Is it the same as last time? keep: remember it
 bool
 IsSameCityState(bool keep)
 {
@@ -646,11 +646,10 @@ IsSameCityState(bool keep)
 	s.prim = GetPrimitiveBits(0);
 	s.colour = gMaterialColour;
 	s.shader = GetCurrentShader();
-	if(keep){
+	const bool same = memcmp((const void*)&last, (const void*)&s, sizeof(s)) == 0;
+	if(keep && !same)
 		last = s;
-		return true;
-	}
-	return memcmp((const void*)&last, (const void*)&s, sizeof(s)) == 0;
+	return same;
 }
 
 void

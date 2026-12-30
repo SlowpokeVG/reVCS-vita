@@ -38,16 +38,16 @@ struct sClearing { gfx::Surface *surface; bool colour, depth; };
 struct sSprite { float world[3], x, y, w, flare, visible; uintptr key; };	// a point of the world and where it lies on the screen; w 0: none. flare 1: the sprite goes with it. visible: see FadeCloud
 enum { DRAW_MESH, DRAW_CITY, DRAW_SCREEN, DRAW_WORLD, CLEAR, DRAW_JOINED, DRAW_KEPT };
 struct sJoined { int32 look, place, constants, page; uint32 first, num; };	// many parts of the city that look the same; first, num: of the indices of the tick
-struct sKeptDraw { int32 look; uint32 serial; const uint16 *indices; uint32 num; bool free; float centre[3], half[3]; };	// free: may be drawn in any order. The box lies in the coordinates of the page
+struct sKeptDraw { int32 look; uint32 serial; const uint16 *indices; uint32 num; bool free, decal; float centre[3], half[3]; };	// free: may be drawn in any order. decal: see sKeptPart. The box lies in the coordinates of the page
 struct sKeptModel {
 	gfx::Mesh *mesh; uint32 resource; cVuMatrix world; CVuVector offset;	// what it was made from
-	int32 base;
+	int32 base, decalBase;		// decalBase: of its decals, -1: it has none
 	uint32 slot, slotVersion, looksVersion, texturesVersion, tried;	// tried: tick. Another version: look whether something of this model has gone
 	std::vector<sKeptPart> parts;
 	int32 page; uint32 first, *tick;
 	std::vector<sKeptDraw> draws;		// empty: not kept
 };
-struct sKeptUse { const sKeptModel *model; int32 place, constants; };
+struct sKeptUse { const sKeptModel *model; int32 place[2], constants[2]; };	// 1: of the decals
 struct sCommand { uint32 kind, index; };
 struct sEntry { uintptr key; int32 index; bool operator<(const sEntry &b) const { return key != b.key ? key < b.key : index < b.index; } };
 struct sCityPage { gfx::Mesh *mesh; float origin[3]; };
@@ -419,10 +419,15 @@ ReplayMover(const void *thing, const float *matrix, const float *centre, const f
 
 // ----- models that do not move
 static std::unordered_map<const void*, sKeptModel> gKept;
+static std::vector<const void*> gKeptAt;	// by the slot in the page: whose instance was kept there last
 static uint32 gTexturesVersion;
-static struct { bool any; sCityStart start; } gRun;	// the last model of the city that was worked out in this tick: what follows with the same state has the same base and constants
+static struct { bool any, decals; sCityStart start, decal; } gRun;	// the last model of the city that was worked out in this tick: what follows with the same state has the same base and constants
+
+static bool gDecal;
 
 void CityTexturesGone() { gTexturesVersion++; }
+void CityStateChanges() { gRun.decals = false; }
+void CityDecal(bool on) { gDecal = on; }
 
 static bool
 IsFresh(sKeptModel &m)
@@ -444,20 +449,59 @@ IsFresh(sKeptModel &m)
 	return true;
 }
 
+static bool
+HasSameBase(const sKeptModel &m)	// as what is drawn now
+{
+	return !m.draws.empty() && m.base == gRun.start.base && (m.decalBase < 0 || (gRun.decals && m.decalBase == gRun.decal.base));
+}
+
+static bool
+IsDrawnAlready(const sKeptModel *m)	// in this tick
+{
+	for(uint32 i = 0; i < gNew->kept.size(); i++)
+		if(gNew->kept[i].model == m)
+			return true;
+	return false;
+}
+
+// The next sector has most of the houses of the one before, as instances of its own: what was worked out for the same house at the same place is right for this one, too.
+// Without that all of them would be worked out again in the tick of the change
+static sKeptModel *
+TakeOver(sKeptModel *m, const void *instance, uint32 resource, gfx::Mesh *mesh, const cVuMatrix &world, const CVuVector &offset)	// m: of the instance, nil
+{
+	uint32 slot;
+	if(!CityFindSlot(&slot, mesh, world, offset) || slot >= gKeptAt.size() || gKeptAt[slot] == nil)
+		return nil;
+	std::unordered_map<const void*, sKeptModel>::iterator it = gKept.find(gKeptAt[slot]);
+	if(it == gKept.end())
+		return nil;
+	sKeptModel &other = it->second;
+	if(!HasSameBase(other) || other.mesh != mesh || other.slot != slot || !IsFresh(other) || (m && IsDrawnAlready(m)))
+		return nil;
+	if(m == nil)
+		m = &gKept[instance];	// the other one stays where it is
+	if(m != &other)		// else this one lies where that one has been
+		*m = other;
+	m->resource = resource; m->world = world; m->offset = offset;
+	gKeptAt[slot] = instance;
+	return m;
+}
+
 bool
 DrawKeptModel(const void *instance, uint32 resource, gfx::Mesh *mesh, const cVuMatrix &world)
 {
 	if(!gRecording || gThing || !gRun.any)
 		return false;
 	std::unordered_map<const void*, sKeptModel>::iterator it = gKept.find(instance);
-	if(it == gKept.end())
+	sKeptModel *m = it == gKept.end() ? nil : &it->second;
+	const CVuVector &offset = gNew->views[gNew->places[gRun.start.place].view].offset;
+	if(m && m->mesh == mesh && m->resource == resource && memcmp((const void*)&m->world, (const void*)&world, 64) == 0 && memcmp((const void*)&m->offset, (const void*)&offset, 12) == 0){
+		if(!HasSameBase(*m) || !IsSameCityState(false) || !IsFresh(*m))
+			return false;
+	}else if((m = TakeOver(m, instance, resource, mesh, world, offset)) == nil || !IsSameCityState(false))
 		return false;
-	sKeptModel &m = it->second;
-	if(m.draws.empty() || m.mesh != mesh || m.resource != resource || m.base != gRun.start.base || memcmp((const void*)&m.world, (const void*)&world, 64) != 0 || !IsSameCityState(false) ||
-	   memcmp((const void*)&m.offset, (const void*)&gNew->views[gNew->places[gRun.start.place].view].offset, 12) != 0 || !IsFresh(m))
-		return false;
-	*m.tick = CityTick();
-	const sKeptUse use = { &m, gRun.start.place, gRun.start.constants };
+	*m->tick = CityTick();
+	const sKeptUse use = { m, { gRun.start.place, gRun.decal.place }, { gRun.start.constants, gRun.decal.constants } };
 	gNew->kept.push_back(use);
 	AddCommand(DRAW_KEPT, gNew->kept.size() - 1);
 	return true;
@@ -479,29 +523,36 @@ KeepModel(const void *instance, uint32 resource, gfx::Mesh *mesh, const cVuMatri
 	static const bool log = getenv(GAME_ENV "CITY") != nil;
 	struct sTime { double from; ~sTime() { if(log){ gCityKept++; gCityKeptMs += ThreadTime() - from; } } } time = { log ? ThreadTime() : 0.0 };
 	sKeptModel &m = gKept[instance];
-	for(uint32 i = 0; i < gNew->kept.size(); i++)
-		if(gNew->kept[i].model == &m)	// drawn in this tick already, with another state
-			return;
+	if(IsDrawnAlready(&m))	// with another state
+		return;
 	m.draws.clear();
 	m.tried = CityTick();
 	m.mesh = mesh; m.resource = resource; m.world = world;
 	m.offset = gNew->views[gNew->places[gRun.start.place].view].offset;
-	m.base = gRun.start.base;
+	m.base = gRun.start.base; m.decalBase = -1;
 	sCityPlace at;
 	if(!CityFindPlace(&at, mesh, world, m.offset))
 		return;
-	struct sPart { int look; gfx::Range range; };
+	struct sPart { int look; gfx::Range range; bool decal; };
 	static std::vector<sPart> all;
 	all.clear();
 	for(uint32 i = 0; i < num; i++){
 		if(mesh->inst[parts[i].part].numIndex == 0)
 			continue;
 		sPart p;
-		if(!gfx::FindPart(mesh, parts[i].part, m.base, parts[i].texture, &p.look, &p.range))
+		p.decal = parts[i].decal;
+		if(p.decal){
+			if(!gRun.decals)	// none was drawn with this state
+				return;
+			m.decalBase = gRun.decal.base;
+		}
+		if(!gfx::FindPart(mesh, parts[i].part, p.decal ? m.decalBase : m.base, parts[i].texture, &p.look, &p.range))
 			return;
 		bool joined = false;
 		for(uint32 k = all.size(); k-- > 0 && !joined; ){	// as in AddCity
 			sPart &o = all[k];
+			if(o.decal != p.decal)
+				break;
 			joined = o.look == p.look && (k + 1 == all.size() || (o.range.solid && p.range.solid && o.range.group && o.range.group == p.range.group)) && gfx::JoinRange(&o.range, p.range);
 			if(!o.range.solid || !p.range.solid)
 				break;
@@ -514,10 +565,13 @@ KeepModel(const void *instance, uint32 resource, gfx::Mesh *mesh, const cVuMatri
 	m.parts.assign(parts, parts + num);
 	for(uint32 i = 0; i < all.size(); i++){
 		const gfx::Range &r = all[i].range;
-		sKeptDraw d = { all[i].look, gfx::LookSerial(all[i].look), at.indices + r.firstIndex, r.numIndices, r.solid && !r.layer };
+		sKeptDraw d = { all[i].look, gfx::LookSerial(all[i].look), at.indices + r.firstIndex, r.numIndices, r.solid && !r.layer, all[i].decal };
 		GetPageBox(d.centre, d.half, r, world, m.offset, at.page);
 		m.draws.push_back(d);
 	}
+	if(at.slot >= gKeptAt.size())
+		gKeptAt.resize(at.slot + 64);
+	gKeptAt[at.slot] = instance;
 }
 
 static bool
@@ -537,6 +591,11 @@ SubmitCity(const gfx::State &given, uint32 stages, const gfx::Constants &constan
 		gfx::KeepPart(mesh, part, base, given.texture, look, range);
 	sCityStart start;
 	SetCityPlace(&start, state, constants);
+	if(gDecal && gRun.any && base >= 0){
+		gRun.decal = start;
+		gRun.decal.base = base;
+		gRun.decals = true;
+	}
 	AddCity(mesh, range, look, start);
 	return true;
 }
@@ -1365,17 +1424,17 @@ JoinCity()
 		if(c.kind == DRAW_KEPT){
 			const sKeptUse &use = t.kept[c.index];
 			const sKeptModel &m = *use.model;
-			const int32 view = t.sameView[t.places[use.place].view];
-			const sEdges *e = &edges[(view * numPages + m.page) * 3];
 			for(uint32 k = 0; k < m.draws.size(); k++){
 				const sKeptDraw &d = m.draws[k];
+				const int32 view = t.sameView[t.places[use.place[d.decal]].view];
+				const sEdges *e = &edges[(view * numPages + m.page) * 3];
 				int32 time = 0;
 				while(time < numTimes && IsOutside(e[time], d.centre, d.half))
 					time++;
 				if(time == numTimes)
 					continue;
 				const sItem item = { d.indices, d.num, m.first, 0 };
-				AddItem(d.look, use.place, use.constants, view, m.page, d.free, item);
+				AddItem(d.look, use.place[d.decal], use.constants[d.decal], view, m.page, d.free, item);
 			}
 		}else if(c.kind == DRAW_CITY && t.city[c.index].at.page >= 0){
 			const sCityDraw &d = t.city[c.index];
@@ -1579,7 +1638,7 @@ BeginRecording()
 	DirectCityStartTick();
 #endif
 	CityStartTick();
-	gRun.any = gCutTold = false;
+	gRun.any = gRun.decals = gCutTold = false;
 	if(gKept.size() > 4096)	// those of sectors that are gone
 		gKept.clear();
 	gKey = gThing = 0;

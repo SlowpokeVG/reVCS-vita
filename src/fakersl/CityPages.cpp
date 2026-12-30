@@ -274,8 +274,8 @@ SetPlace(sAtPlace *p, gfx::Mesh *mesh, const cVuMatrix &world, const CVuVector &
 
 // Two sectors that lie side by side have the same houses, each with matrices around its own middle: they are the same place, or everything would be worked out again when the game
 // changes to the other sector. nil: something else is there in this tick
-static sAtPlace *
-FindPlace(gfx::Mesh *mesh, const cVuMatrix &world, const CVuVector &offset, uint64 *foundKey = nil)
+static uint64
+PlaceKey(gfx::Mesh *mesh, const cVuMatrix &world, const CVuVector &offset)
 {
 	const float *w = &world.right.x, *o = &offset.x;
 	uint32 words[12];
@@ -288,6 +288,23 @@ FindPlace(gfx::Mesh *mesh, const cVuMatrix &world, const CVuVector &offset, uint
 		key = (key ^ ((uint64)words[i] << 32 | words[i + 1])) * 0x9E3779B97F4A7C15ull;
 		key ^= key >> 29;
 	}
+	return key;
+}
+
+static bool
+IsThatPlace(const sAtPlace &p, gfx::Mesh *mesh, const cVuMatrix &world, const CVuVector &offset)
+{
+	const float *w = &world.right.x, *o = &offset.x, *v = &p.world.right.x;
+	bool same = p.mesh == mesh;
+	for(int32 i = 0; i < 3; i++)
+		same = same && memcmp(v + i * 4, w + i * 4, 12) == 0 && fabsf((v[12 + i] - p.offset[i]) - (w[12 + i] - o[i])) < 0.001f;
+	return same;
+}
+
+static sAtPlace *
+FindPlace(gfx::Mesh *mesh, const cVuMatrix &world, const CVuVector &offset, uint64 *foundKey = nil)
+{
+	const uint64 key = PlaceKey(mesh, world, offset);
 	if(foundKey) *foundKey = key;
 	std::unordered_map<uint64, sAtPlace>::iterator it = gAtPlaces.find(key);
 	if(it == gAtPlaces.end()){
@@ -296,11 +313,7 @@ FindPlace(gfx::Mesh *mesh, const cVuMatrix &world, const CVuVector &offset, uint
 		it = gAtPlaces.insert(std::make_pair(key, p)).first;
 	}
 	sAtPlace &p = it->second;
-	const float *v = &p.world.right.x;
-	bool same = p.mesh == mesh;
-	for(int32 i = 0; i < 3; i++)
-		same = same && memcmp(v + i * 4, w + i * 4, 12) == 0 && fabsf((v[12 + i] - p.offset[i]) - (w[12 + i] - o[i])) < 0.001f;
-	if(!same){	// something that has moved a little
+	if(!IsThatPlace(p, mesh, world, offset)){	// something that has moved a little
 		if(p.tick == gTick)
 			return nil;
 		Leave(&p, WAIT);
@@ -440,4 +453,14 @@ void CityPrepare() { gPrepared++; }
 gfx::Mesh *CityPage(int32 page, float *origin) { memcpy(origin, gPages[page].origin, 12); return gPages[page].mesh; }
 int32 CityNumPages() { return gPages.size(); }
 bool CityIsThere(uint32 slot, uint32 version) { return gSlots[slot] == version; }
+
+bool
+CityFindSlot(uint32 *slot, gfx::Mesh *mesh, const cVuMatrix &world, const CVuVector &offset)	// false: not in a page
+{
+	const std::unordered_map<uint64, sAtPlace>::const_iterator it = gAtPlaces.find(PlaceKey(mesh, world, offset));
+	if(it == gAtPlaces.end() || it->second.page < 0 || !IsThatPlace(it->second, mesh, world, offset))
+		return false;
+	*slot = it->second.slot;
+	return true;
+}
 uint32 CityTick() { return gTick; }
