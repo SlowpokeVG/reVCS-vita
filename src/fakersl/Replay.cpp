@@ -61,14 +61,15 @@ struct sTick {
 	std::vector<sWorldDraw> worlds;
 	std::vector<sClearing> clears;
 	std::vector<sView> views;
-	std::vector<float> bones;	// 16 for each
+	std::vector<float> bones;	// 16 for each; all parts of a model have the same ones
+	uint32 lastBones, lastBoneSerial;	// where the last ones start and their number
 	std::vector<gfx::ScreenVertex> vertices;
 	std::vector<uint16> indices;
 	std::vector<cVertex3D> points;
 	std::vector<sSprite> sprites;
 	std::vector<sEntry> meshKeys, screenKeys, worldKeys, spriteKeys;	// sorted, for the next tick
 	int32 camera;			// view of the world, -1: none was drawn
-	void Clear() { commands.clear(); meshes.clear(); city.clear(); kept.clear(); movers.clear(); places.clear(); cityConstants.clear(); screens.clear(); worlds.clear(); clears.clear(); views.clear(); bones.clear(); vertices.clear(); indices.clear(); points.clear(); sprites.clear(); meshKeys.clear(); screenKeys.clear(); worldKeys.clear(); spriteKeys.clear(); camera = -1; }
+	void Clear() { commands.clear(); meshes.clear(); city.clear(); kept.clear(); movers.clear(); places.clear(); cityConstants.clear(); screens.clear(); worlds.clear(); clears.clear(); views.clear(); bones.clear(); vertices.clear(); indices.clear(); points.clear(); sprites.clear(); meshKeys.clear(); screenKeys.clear(); worldKeys.clear(); spriteKeys.clear(); lastBones = lastBoneSerial = 0; camera = -1; }
 };
 static sTick gTicks[2], *gNew = &gTicks[0], *gOld = &gTicks[1];
 static std::vector<int32> gMeshLinks, gScreenLinks, gWorldLinks, gSpriteLinks;	// new -> old, -1
@@ -526,8 +527,13 @@ SubmitMesh(const gfx::State &state, uint32 stages, const gfx::Constants &constan
 	d.bones = -1;
 	d.from = gFrom;
 	if(constants.bones && constants.numBones && (stages & gfx::STAGE_SKIN)){
-		d.bones = gNew->bones.size();
-		gNew->bones.insert(gNew->bones.end(), constants.bones, constants.bones + constants.numBones * 16);
+		const uint32 num = constants.numBones * 16;	// the parts of a model come one after the other: kept with the first of them
+		if(gNew->bones.size() - gNew->lastBones != num || ((!constants.boneSerial || constants.boneSerial != gNew->lastBoneSerial) && memcmp(&gNew->bones[gNew->lastBones], constants.bones, num * sizeof(float)) != 0)){
+			gNew->lastBones = gNew->bones.size();
+			gNew->bones.insert(gNew->bones.end(), constants.bones, constants.bones + num);
+		}
+		gNew->lastBoneSerial = constants.boneSerial;
+		d.bones = gNew->lastBones;
 	}
 	AddCommand(DRAW_MESH, gNew->meshes.size() - 1);
 }
@@ -891,13 +897,56 @@ GetPivot(float *out, const cVuMatrix &world, const float *p)
 	out[2] = world.right.z * p[0] + world.up.z * p[1] + world.at.z * p[2] + world.pos.z;
 }
 
+static uint32 gPicture;	// number of the picture that is drawn, for SetBones
+
+// Every vertex goes straight from one place to the other, so the parts of the body stay together
+static void
+MixBones(float *out, const float *from, const float *to, uint32 num, const float *shift, float a)
+{
+#if defined(__vita__) && defined(REVCS_TRACE)
+	const float32x4_t move = { shift[0], shift[1], shift[2], 0.0f }, part = vdupq_n_f32(a);
+	for(uint32 i = 0; i < num * 16; i += 16){
+		__builtin_prefetch(from + i + 32);
+		__builtin_prefetch(to + i + 32);
+		for(uint32 k = 0; k < 16; k += 4){
+			float32x4_t f = vld1q_f32(from + i + k);
+			if(k == 12) f = vaddq_f32(f, move);
+			vst1q_f32(out + i + k, vmlaq_f32(f, vsubq_f32(vld1q_f32(to + i + k), f), part));
+		}
+	}
+#else
+	for(uint32 i = 0; i < num * 16; i++)
+		out[i] = Mix(from[i] + ((i & 15) >= 12 && (i & 15) < 15 ? shift[(i & 15) - 12] : 0.0f), to[i], a);
+#endif
+}
+
+// A person has up to 40 parts with the same bones, one after the other: worked out for the first of them in each picture. from: in gOld->bones, -1: as they are
+static void
+SetBones(gfx::Constants *c, int32 to, int32 from, const float *shift, float a)
+{
+	static float mixed[gfx::MAX_BONES * 16];
+	static struct { const float *bones; uint32 picture, num; int32 to, from; float shift[3]; } last;
+	static gfx::Word serial = 1;	// odd: see gBoneSets
+	if(last.picture != gPicture || last.to != to || last.from != from || last.num != c->numBones || (from >= 0 && memcmp(last.shift, shift, sizeof(last.shift)) != 0)){
+		last.picture = gPicture; last.to = to; last.from = from; last.num = c->numBones;
+		last.bones = &gNew->bones[to];
+		if(from >= 0){
+			memcpy(last.shift, shift, sizeof(last.shift));
+			MixBones(mixed, &gOld->bones[from], last.bones, Min(c->numBones, (uint32)gfx::MAX_BONES), shift, a);
+			last.bones = mixed;
+		}
+		serial += 2;
+	}
+	c->bones = last.bones;
+	c->boneSerial = serial;
+}
+
 static void
 ReplayMesh(sMeshDraw &d, int32 link, float a)
 {
-	static float bones[gfx::MAX_BONES * 16];
 	gfx::Constants &c = d.constants;	// not copied, there are thousands: toScreen and bones are set each time
-	if(d.bones >= 0)
-		c.bones = &gNew->bones[d.bones];
+	int32 oldBones = -1;
+	float shift[3];
 	if(gCut || a >= 1.0f)
 		memcpy(c.toScreen, d.toScreen, sizeof(c.toScreen));
 	else{
@@ -907,17 +956,12 @@ ReplayMesh(sMeshDraw &d, int32 link, float a)
 			const sMeshDraw &old = d.from >= 0 ? d : gOld->meshes[link];
 			const cVuMatrix &oldWorld = d.from >= 0 ? gNew->movers[d.from] : old.world;
 			const CVuVector &offset = d.from >= 0 ? view.offset : gOld->views[old.view].offset;
-			const float shift[3] = { view.offset.x - offset.x, view.offset.y - offset.y, view.offset.z - offset.z };	// the origin of the coordinates may have changed
+			shift[0] = view.offset.x - offset.x; shift[1] = view.offset.y - offset.y; shift[2] = view.offset.z - offset.z;	// the origin of the coordinates may have changed
 			if(d.bones >= 0){
-				const float *to = c.bones, *from = &gOld->bones[old.bones];
+				const float *to = &gNew->bones[d.bones], *from = &gOld->bones[old.bones];
 				const float first[3] = { from[12] + shift[0], from[13] + shift[1], from[14] + shift[2] };
-				if(old.constants.numBones == c.numBones && DistanceSqr(first, to + 12) < JUMP * JUMP){
-					// every vertex goes straight from one place to the other, so the parts of the body stay together
-					const uint32 num = Min(c.numBones, (uint32)gfx::MAX_BONES);
-					for(uint32 i = 0; i < num * 16; i++)
-						bones[i] = Mix(from[i] + ((i & 15) >= 12 && (i & 15) < 15 ? shift[(i & 15) - 12] : 0.0f), to[i], a);
-					c.bones = bones;
-				}
+				if(old.constants.numBones == c.numBones && DistanceSqr(first, to + 12) < JUMP * JUMP)
+					oldBones = old.bones;
 			}else{
 				// the frame goes straight, the model turns around it: its own middle may lie beside (wheels of bikes)
 				float from[3], to[3], turned[3];
@@ -937,6 +981,8 @@ ReplayMesh(sMeshDraw &d, int32 link, float a)
 		}
 		SetScreenMatrix(&c, d.view, world);
 	}
+	if(d.bones >= 0)
+		SetBones(&c, d.bones, oldBones, shift, a);
 	gfx::DrawMesh(d.state, d.stages, c, d.mesh, d.part);
 }
 
@@ -1348,6 +1394,7 @@ Replay(float a)
 	REVCS_TIME(Replay);
 	cVuMatrix toScreen;
 	float limit = 0.0f, factor = 1.0f;
+	gPicture++;
 	MixViews(a);
 	if(gNew->camera >= 0)
 		GetPointMatrix(&toScreen, &limit, &factor, gViews[gNew->camera]);

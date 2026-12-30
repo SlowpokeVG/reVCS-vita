@@ -176,9 +176,11 @@ static int32 boneUniform = -1, boneRows;
 static uint32 boneSerial;
 
 void
-VitaSetBones(int id, const float *bones, unsigned count)
+VitaSetBones(int id, const float *bones, unsigned count, unsigned serial)
 {
-	if(id < 0 || !count) return;
+	static unsigned before; // the serial of what the registry holds, 0: not known
+	if(id < 0 || !count || (serial && serial == before)) return;
+	before = serial;
 	Uniform &u = uniformRegistry.uniforms[id];
 	const unsigned matrices = std::min(count, unsigned(u.num));
 	const size_t bytes = matrices * 16 * sizeof(float);

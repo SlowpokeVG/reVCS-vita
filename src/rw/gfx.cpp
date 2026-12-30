@@ -1649,7 +1649,7 @@ DrawMeshNow(const State &state, Word stages, const Constants &c, Mesh *mesh, gl3
 	if(stages & STAGE_SKIN){
 #if defined(__vita__) && defined(REVCS_TRACE)
 		if(revcs::trace::enabled(revcs::trace::BoneUploads))
-			gl3::VitaSetBones(u_bones, c.bones, c.numBones);
+			gl3::VitaSetBones(u_bones, c.bones, c.numBones, c.boneSerial);
 		else
 #endif
 		{

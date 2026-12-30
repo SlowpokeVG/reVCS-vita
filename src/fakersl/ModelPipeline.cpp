@@ -145,6 +145,8 @@ DrawOtherMeshes(RslGeometry *geometry, cShader *shader, int32 times)
 			DrawElementMesh(geometry, i, times);
 }
 
+uint32 gBoneSets;	// a number for the bones of the model that is drawn now, always even: those of Replay.cpp are odd
+
 static void
 SetBones(RslElement *element, RslSkin *skin, const sGeometryPlugin *data)
 {
@@ -172,6 +174,7 @@ SetBones(RslElement *element, RslSkin *skin, const sGeometryPlugin *data)
 		RslMatrixCopy(&matrices[i], (RslMatrix*)&bone);
 	}
 	GetDisplayState()->skin->SetMatrices(matrices, numBones, false);
+	if((gBoneSets += 2) == 0) gBoneSets = 2;
 }
 
 static void

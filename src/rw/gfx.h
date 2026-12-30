@@ -107,6 +107,7 @@ struct Constants {	// matrices: four columns with x, y, z, w
 	float fadeColour[4], fade[4];	// STAGE_FADE: slope, offset, smallest, largest
 	const float *bones;		// STAGE_SKIN: numBones matrices
 	Word numBones;
+	Word boneSerial;		// not 0: the same number again means the same bones, nobody has to look at them
 };
 void DrawMesh(const State &state, Word stages, const Constants &constants, Mesh *mesh, Word part);
 // For lists that are drawn several times (Replay.cpp), with the short shaders: several parts of a mesh as one draw

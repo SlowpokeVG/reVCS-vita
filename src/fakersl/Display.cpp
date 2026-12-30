@@ -724,6 +724,8 @@ FillConstants(gfx::Constants *c, const sShaderStages &stages)
 	if(stages.skin && stages.skin->matrices[0]){
 		c->bones = (const float*)stages.skin->matrices[0];
 		c->numBones = stages.skin->numMatrices;
+		extern uint32 gBoneSets;
+		c->boneSerial = gBoneSets;
 	}
 }
 
