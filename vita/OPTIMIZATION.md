@@ -1,6 +1,6 @@
 # Vita optimization notes
 
-[0.21](#021), [0.22](#022) and [0.23](#023) are described last. Everything before it records the 0.10
+[0.21](#021), [0.22](#022), [0.23](#023) and [0.24](#024) are described last. Everything before them records the 0.10
 development build and its measurements. See [0.13 timing and jump
 tests](FPS_FIXES.md) for the current clock, PSP reference and additional
 fixes. In particular the game clock now carries 33 game ms per PSP tick.
@@ -374,3 +374,106 @@ same time. That is the next thing to improve.
 This shows that the threads and the clocks work together, and roughly what the input delay
 costs. It does not say how many pictures a console makes. `trace_report.py` prints
 the same numbers for a console run.
+
+## 0.24
+
+For the GPU. In the console run of 0.21 the base showed 40 to 42 pictures a second, and
+neither thread had enough to do for that: the card needed about 24 ms for a picture. Then
+more pictures cannot come from the CPU, whatever 0.23 does there.
+
+### What a picture was made of
+
+The card of the Vita works on a picture in passes, one for each change of the target. At
+the end of a pass it writes all tiles of the target to memory, at the start of the next one
+on it reads them again. A picture of a drive had 13 of them, seven of the size of the
+screen:
+
+| Pass | Size | What for |
+| --- | --- | --- |
+| The world, first part | 640x448 | |
+| Copy | 640x448 | A copy of the picture, to soften the skyline |
+| Softening | 640x448 | Lays that copy over the sky, moved by a part of a pixel |
+| Mirror | 128x128 | What cars reflect |
+| The world, second part | 640x448 | |
+| Shrink and four blurs | 256x256 | The glow |
+| Glow | 640x448 | Adds it to the picture |
+| Filter | 640x448 | Colours of the hour, trails, then the HUD |
+| Screen | 960x544 | |
+
+Six of the seven large ones also read and wrote a depth buffer, though only one of them
+needs what another one left there. And the programs of the last passes did the sums of the
+PS2 step by step: about 50 instructions for each pixel in the filter, with four reads whose
+place was worked out in the program, so that the card could not fetch them ahead.
+
+### What changed
+
+| Switch (page GPU) | What it does |
+| --- | --- |
+| Short Filter Shaders | `platform/lean_shaders.h`: the layers of the filter and of the blur written as one sum of reads. What is the same for all pixels is worked out by the CPU, the places come from the vertex program, the values have 16 bits. The copy to the screen no longer has a `discard` |
+| Glow in the Filter | The filter adds the glow while it reads the picture. One pass and one layer over the whole screen less |
+| Lean Depth | A pass that begins with a clear does not read the old depth. Small targets and copies have none in memory |
+| Mirror Once per Tick | Unlocked only: the second and third picture of a tick use the mirror of the first one |
+| Soften the Skyline | Off by default now. See below |
+
+| | 0.23 | 0.24, first picture of a tick | 0.24, the others |
+| --- | ---: | ---: | ---: |
+| Passes | 13 | 10 | 8 |
+| of them as large as the screen | 7 | 4 | 3 |
+| Large depth buffers read or written | 12 | 4 | 2 |
+
+By a count of instructions, reads and pixels the passes behind the world should cost a
+quarter of what they did, and a picture at the base about half. That is an estimate. The
+timers below measure it.
+
+### The picture
+
+* **The filter and the glow are not the same to the bit.** The PS2 cuts off a fraction
+  after every layer. The programs of 0.23 did that in the filter but not in the glow. The
+  short ones take off once what it comes to on average. On seven pictures from three scenes,
+  against the exact sums of the PS2:
+
+  | Off by, of 255 | Mean | Root mean square | At most |
+  | --- | ---: | ---: | ---: |
+  | 0.23, filter and glow | +3.5 | 5.8 | 19 |
+  | 0.24, filter and glow | +0.1 | 1.2 | 10 |
+  | 0.24, filter alone | | 0.7 | 4 |
+
+  So the glow of 0.23 was a little too bright.
+* **Softening** moved the edges of what stands before the sky: palms and lamp posts were one
+  or two pixels wider. Nothing else is to be seen of it in the scenes that were compared, and
+  it cost a copy of the picture and two passes. The switch turns it on again.
+* Everything else is drawn as before.
+
+The compiler of these programs runs only on the console. The port therefore tries three
+ways to write them, one after the other, draws a small pattern with each program at the
+start and does the same sums on the CPU. If no way gives the right pixels the programs of
+0.23 stay. `log.txt` says which one it is: `short shaders (Cg, half reads): right`. For every
+program it also has the number of instructions for a vertex and for a pixel.
+
+### Timers of the card
+
+`platform/pass_timers.h`. GXM can write a word to memory when the vertices of a pass are done
+and another one when its pixels are. The thread that writes the trace looks at them once a
+millisecond, so nothing waits for the card. A single time is that inexact, a mean over some
+hundred pictures is not. The unit test has a model of the card and gets its times back to
+0.03 ms. In a run of the whole game on a PC, with such a model in the place of the card, a
+picture was right to 2% and each kind of pass to 0.2 ms. `trace_report.py` prints a table by
+kind of pass and a column `card` for a series.
+
+### Checks
+
+With the five switches off, the hash of everything the GPU gets, against 0.23:
+
+| Run | Pictures | Draws | Result |
+| --- | ---: | ---: | --- |
+| Drive through three districts | 1,399 | 467,043 | equal |
+| Jumps between ten places | 1,499 | 523,628 | equal |
+| Opening cutscenes, not skipped | 2,999 | 1,238,797 | equal |
+| Drive, the pause menu opened again and again | 1,699 | 461,212 | equal |
+| Drive, direct mode | 1,400 | 786,318 | equal |
+
+With them on, the draws of two pictures one by one: only the passes above are gone, nothing
+else moved. A series over all switches in both modes changes the draws only in the windows
+where it should. The race detector saw 359 million accesses of a drive in real time with the
+timers running and found nothing. The texts of the short programs were run on a PC, all three
+ways: the same pixels. What a console makes of them, and how long it needs, is not known yet.

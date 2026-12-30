@@ -23,5 +23,10 @@ struct Shader;
 void VitaDrawFPS(Shader *copyShader);
 void VitaScissor(int x, int y, int w, int h);	// in pixels of the target from its upper left corner; w 0: none
 void VitaSubtract(bool on);	// picture - source
+Shader *VitaCopyShader(bool solid);	// from one picture to another without tests, solid: with an alpha of 1. nil: there is none
+bool VitaTakesGlow();		// can drawPS2Final add the blurred copy too?
+void VitaAddGlow(Raster *glow, float factor, float x, float y);	// for the next drawPS2Final; x, y: so far it reads beside its place
+void VitaNoDepth(Raster *picture);	// what lies in its depth buffer is not used once another picture was drawn to
+void VitaPass(unsigned pass);	// what the next change of the target is for, see pass_timers.h. Without it: what the size tells
 void VitaGivePixels(Raster *raster, unsigned char *pixels);	// of a new texture; memory of malloc that the upload frees
 } }

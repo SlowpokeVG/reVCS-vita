@@ -133,6 +133,7 @@ void StartTick(bool recorded);	// before the first MakeLook of a tick. recorded:
 void ForgetLooks(Texture *const *textures, Word num);	// they go
 void ForgetLooks();		// all of them: a surface goes
 void StartPictures();		// before DrawLook: matrices and constants at the same address as before are others now
+void StartPicture(bool first);	// of those that a recorded tick gets: small pictures of its own (reflections) are only made again for the first one
 // The parts of a mesh remember their look, as reVC prepares its models when they are loaded. base: number of what the parts of a model have in common, all but the texture; -1: not possible
 int FindBase(const State &state, Word stages, const Constants &constants);
 bool FindPart(Mesh *mesh, Word part, int base, Texture *texture, int *look, Range *range);

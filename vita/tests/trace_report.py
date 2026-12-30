@@ -132,7 +132,7 @@ with tempfile.TemporaryDirectory() as tmp:
     # a tick for the unlock), on a street that gets 0.1 ms slower every window.
     # The first two ticks of a window and the ones with a disc read don't count.
     names = 'base,-renderWorker,+unlock'
-    series, us, picture, tick = [], 1000, 0, 0
+    series, shown, us, picture, tick = [], [], 1000, 0, 0
     for window in range(25):
         turn = 1 if window % 2 == 0 else 2 + window // 2 % 2
         for i in range(10):
@@ -147,6 +147,7 @@ with tempfile.TemporaryDirectory() as tmp:
                 share = 2 if turn == 3 else 1
                 us += wall // share
                 picture += 1
+                shown.append((us, picture, turn))
                 series += [frame(us, picture, tick, wall // share),
                            struct.pack('<IQ7I', 5, us, 1, 0, 0, turn, game // share, gl // share, 0)]
     run = folder / 'series.bin'
@@ -164,7 +165,32 @@ with tempfile.TemporaryDirectory() as tmp:
     assert 'game thread CPU       drawing CPU     GL thread CPU' in out, out
     rows = {line.split()[0]: line.split()[1:] for line in out.splitlines() if line.startswith(('    -', '    +'))}
     assert rows['-renderWorker'] == ['6', '+3.00', '+-0.00', '+8.00', '+-0.00', '+0.00', '+-0.00', '-12.00', '+-0.00'], out
-    assert 'Series' not in invoke(a)
+    assert 'Series' not in invoke(a) and 'Card' not in out
+
+    # The card in the same series: 8 ms of pixels a picture, 1.5 more without
+    # the worker. A pass begins when the one before it ends and its vertices
+    # are done. Those of the large one take 0.4 ms from its submission on, the
+    # other two 0.1 and 0.7 behind them, during its pixels. The way to the
+    # screen counts for itself. Every 13th picture was looked at too late, and
+    # one pass found no room.
+    def scene(at, kind, picture, size, draws, number, submitted, vertices, gap):
+        return struct.pack('<IQ10I', 7, at, kind, picture, size, draws, number, submitted + 200, submitted, vertices, 1000, gap)
+
+    card, number = [], 0
+    for at, n, turn in shown:
+        pixels, gap = 9500 if turn == 2 else 8000, 1000 if n % 13 else 5000
+        card += [scene(at + 3000, 0, n, 640 << 16 | 448, 500 * n, number + 1, pixels + 900, pixels, gap),
+                 scene(at + 3300, 1, n, 256 << 16 | 256, 500 * n + 480, number + 2, pixels + 1100, pixels + 200, gap),
+                 scene(at + 4300, 2, n, 960 << 16 | 544, 500 * n + 481, number + 3, pixels + 2000, pixels + 500, gap)]
+        number += 3 + (n == 40)
+    run.write_bytes(run.read_bytes().replace(b'phases=', b'passes=World,Blur,Screen\nphases=', 1) + b''.join(card))
+    out = invoke(run)
+    rows = {line.split()[0]: line.split()[1:] for line in out.splitlines() if line.startswith(('    -', '    +', '    World', '    Blur', '    Screen'))}
+    assert 'game thread CPU       drawing CPU     GL thread CPU              card' in out, out
+    assert rows['-renderWorker'][-2:] == ['+1.50', '+-0.00'] and rows['+unlock'][-2:] == ['+8.30', '+-0.00'], out
+    assert rows['World'][-2] == '0.40' and rows['Blur'] == ['1.00', '256x256', '1.0', '0.10', '0.30'] and rows['Screen'][-2:] == ['0.70', '1.00'], out
+    known = [turn for at, n, turn in shown if n % 13 and n not in (1, 41)]  # no pass before them to begin after
+    assert f'({len(known)} pictures)   passes {8.3 + 1.5 * known.count(2) / len(known):.2f}   to the screen, waits for it included 1.00' in out, out
 
     # That thread says which moment of the game each of its pictures shows: one
     # picture 12.683 ms on from the last, the next one 20.683, and the screen

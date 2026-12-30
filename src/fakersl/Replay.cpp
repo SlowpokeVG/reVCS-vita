@@ -1585,6 +1585,7 @@ ReplayOnce()
 	if(gRecording){
 		gNew->cut = true;
 		CompleteTick();
+		gfx::StartPicture(true);
 		Replay(*gNew, 1.0f);
 	}
 }
@@ -1675,6 +1676,7 @@ DrawTick(void *data)	// on that thread
 	if(!gRealTime){
 		const int32 parts = TestParts();
 		for(int32 i = 1; i <= parts; i++){
+			gfx::StartPicture(i == 1);
 			Replay(t, (float)i / parts);
 			if(i == parts) revcs::draw::release();
 			ShowPicture(t.surfaces, i < parts ? i : -1);
@@ -1690,6 +1692,7 @@ DrawTick(void *data)	// on that thread
 		const double from = now;
 		const float fraction = clock.Fraction();
 		revcs::trace::shows(Microseconds(t.from + fraction * t.step), Microseconds(t.begun));
+		gfx::StartPicture(t.numPictures == 0);
 		Replay(t, fraction);
 		const bool last = clock.IsLast();
 		if(last)
@@ -1801,6 +1804,7 @@ ReplayTick()
 		while((uint32)gDisplayList.m_vblanks < 2);
 		const int32 parts = TestParts();
 		for(int32 i = 1; i <= parts; i++){
+			gfx::StartPicture(i == 1);
 			Replay(*gNew, (float)i / parts);
 			ShowPicture(gNew->surfaces, i < parts ? i : -1);
 		}
@@ -1822,6 +1826,7 @@ ReplayTick()
 #ifdef REVCS_TRACE
 		revcs::trace::shows(Microseconds(gGameTime + gReplayClock.Fraction() * length), Microseconds(lastEnd));
 #endif
+		gfx::StartPicture(pictures == 0);
 		Replay(*gNew, gReplayClock.Fraction());
 		const double drawn = (double)WindowClock();
 		ShowPicture(gNew->surfaces);

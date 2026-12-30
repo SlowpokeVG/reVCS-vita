@@ -18,7 +18,8 @@ namespace {
  X(ParallelWater, parallelWater) X(ParallelCity, parallelCity) X(LazyBones, lazyBones) \
  X(AnimCache, animCache) X(ScriptArgs, scriptArgs) X(FastBoxCull, fastBoxCull) \
  X(WaveNoiseCache, waveNoiseCache) X(WaterMeshes, waterMeshes) \
- X(SkipReplaySetup, skipReplaySetup) X(CityMerge, cityMerge)
+ X(SkipReplaySetup, skipReplaySetup) X(LeanEffects, leanEffects) X(GlowInFilter, glowInFilter) \
+ X(LeanDepth, leanDepth) X(TickMirror, tickMirror) X(SoftenPicture, softenPicture) X(CityMerge, cityMerge)
 struct Switch { Experiment id; const char *key; bool Options::*field; };
 #define REVCS_SWITCH(id, field) {id, #field, &Options::field},
 constexpr Switch switches[] = { REVCS_SERIES(REVCS_SWITCH) };
@@ -28,7 +29,7 @@ enum : unsigned { FrameRate = switchCount, Everything }; // not a single switch
 
 bool chosen[switchCount], unlocked;
 unsigned turns[switchCount + 2], turnCount;
-char names[640];
+char names[768];
 bool wanted;
 unsigned now, window, ticksLeft;
 
@@ -70,10 +71,11 @@ void prepareSeries(const Options &options)
 	for(unsigned i = 0; i < switchCount; ++i){
 		const Switch &s = switches[i];
 		chosen[i] = options.*s.field;
+		if(s.id == TickMirror && !options.unlock) continue; // one picture a tick
 		// Off in the menu stays off: its thread or storage was never made.
-		// Only merging the city can be tried without preparation.
+		// Only these two can be tried without preparation.
 		if(chosen[i] ? options.renderWorker || (s.id != AsyncSwap && s.id != AsyncUploads && s.id != DrawThread) :
-		   s.id == CityMerge && options.city)
+		   s.id == SoftenPicture || (s.id == CityMerge && options.city))
 			add(i, chosen[i] ? '-' : '+', s.key);
 	}
 	unlocked = options.unlock;

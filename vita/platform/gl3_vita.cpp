@@ -30,6 +30,8 @@
 #include "fps_overlay.h"
 #include "trace_vita.h"
 #include "render_submit.h"
+#include "lean_shaders.h"
+#include "pass_timers.h"
 #include <psp2/display.h>
 
 namespace rw {
@@ -222,11 +224,21 @@ struct VkShaderData {
 	uint32 attributes;	// mask of the locations that the vertex program reads
 	bool layoutTried;
 	VkGeoBuffers *layout;
-	bool second;		// it has tex1
+	bool second, third;	// it has tex1, tex2
+	uint16 vertexSteps, pixelSteps, pixelRegisters;	// instructions, and registers for values in between
 };
 
 static const char *const gAttributes[] = { "in_pos", "in_uv", "in_colour", "in_normal", "in_weights", "in_bones" };
 enum { NUM_ATTRIBUTES = 6 };
+
+// The instructions of a program, without the part that runs once for each draw.
+// Words of the header of SceGxmProgram: 13 registers, 15 instructions
+static unsigned
+GxpWord(GLuint shader, unsigned word)
+{
+	const uint32 *gxp = (const uint32*)vglGetShaderGxp(shader);
+	return gxp && gxp[0] == 0x00505847 ? gxp[word] : 0;	// "GXP"
+}
 
 static GLuint
 Compile(GLenum stage, const std::string &source)
@@ -249,18 +261,20 @@ Compile(GLenum stage, const std::string &source)
 
 static std::string Join(const char **parts) { std::string all; for(; *parts; parts++) all += *parts; return all; }
 
-Shader *
-Shader::create(const char **vsrc, const char **fsrc)
+static Shader *
+CreateShader(const std::string &v, const std::string &f, bool cg = false, const char *name = "")	// cg: for the compiler as it is, otherwise GLSL that vitaGL translates
 {
 	const SceUInt64 from = sceKernelGetProcessTimeWide();
 	REVCS_PHASE(Shader);
-	const std::string v = Join(vsrc), f = Join(fsrc);
 	GLuint newProgram = 0;
 	VkShaderData data{};
 	const bool created = gpu::call([&]{
-		const GLuint vs = Compile(GL_VERTEX_SHADER, v);
-		const GLuint fs = vs ? Compile(GL_FRAGMENT_SHADER, f) : 0;
+		const GLuint vs = Compile(cg ? GL_CG_VERTEX_SHADER_EXT : GL_VERTEX_SHADER, v);
+		const GLuint fs = vs ? Compile(cg ? GL_CG_FRAGMENT_SHADER_EXT : GL_FRAGMENT_SHADER, f) : 0;
 		if(vs == 0 || fs == 0) return false;
+		data.vertexSteps = GxpWord(vs, 15);
+		data.pixelSteps = GxpWord(fs, 15);
+		data.pixelRegisters = GxpWord(fs, 13);
 		const GLuint program = glCreateProgram();
 		glAttachShader(program, vs);
 		glAttachShader(program, fs);
@@ -277,6 +291,8 @@ Shader::create(const char **vsrc, const char **fsrc)
 		if(at != -1) glUniform1i(at, 0);
 		at = glGetUniformLocation(program, "tex1");
 		if(at != -1){ glUniform1i(at, 1); data.second = true; }
+		at = glGetUniformLocation(program, "tex2");
+		if(at != -1){ glUniform1i(at, 2); data.third = true; }
 		data.flip = glGetUniformLocation(program, "u_flip");
 		data.flipNow = 0.0f;
 		return true;
@@ -291,8 +307,21 @@ Shader::create(const char **vsrc, const char **fsrc)
 	const float ms = Ms(from);
 	gVita.shaderMs += ms;
 	pipelineTime += ms;
+#ifdef REVCS_TRACE
+	// What a pixel costs the card, by the names that the program was made with
+	std::string names = name[0] ? std::string(" ") + name : "";
+	for(size_t at = 0; f.compare(at, 8, "#define ") == 0;){
+		const size_t end = f.find('\n', at);
+		if(end == std::string::npos) break;
+		if(f.find('(', at) > end) names += " " + f.substr(at + 8, end - at - 8);
+		at = end + 1;
+	}
+	printf("shader %u: %u instructions a vertex, %u a pixel, %u registers:%s\n", gVita.shaders, data.vertexSteps, data.pixelSteps, data.pixelRegisters, names.c_str());
+#endif
 	return s;
 }
+
+Shader *Shader::create(const char **vsrc, const char **fsrc) { return CreateShader(Join(vsrc), Join(fsrc)); }
 
 void
 Shader::destroy()
@@ -434,13 +463,15 @@ void Shader::use() { if(currentShader != this){ currentShader = this; QueueGL<gl
 
 // ----- rasters. Gl3Raster::texid and fbo; a depth buffer belongs to the FBO in vitaGL, a raster for it holds nothing
 static GLuint gDepth;	// says only that an FBO has a depth buffer with stencil
-static Raster *gCurrent[2];	// on the two texture units
+enum { NUM_UNITS = 3 };		// the last one: only for the glow in the filter
+static Raster *gCurrent[NUM_UNITS];	// on the texture units
 struct sTextureState { uint8 filter, u, v; };
-static sTextureState gWanted[2];
-static GLuint gBound[2];
+static sTextureState gWanted[NUM_UNITS];
+static GLuint gBound[NUM_UNITS];
 static int gActiveTexture = -1;
 
 static bool IsPicture(const Raster *r) { return r->type == Raster::CAMERATEXTURE; }
+enum { DEPTH_UNUSED = 1, DEPTH_DROPPED = 2 };	// in Gl3Raster::maxAnisotropy, which means nothing for a picture
 
 Raster *
 rasterCreate(Raster *raster)
@@ -584,7 +615,7 @@ DestroyNative(void *object, int32 offset, int32)
 	Raster *raster = (Raster*)object;
 	Gl3Raster *n = PLUGINOFFSET(Gl3Raster, object, offset);
 	revcs::draw::own();
-	for(int i = 0; i < 2; i++){
+	for(int i = 0; i < NUM_UNITS; i++){
 		if(gCurrent[i] == raster) gCurrent[i] = nil;
 		if(gBound[i] == n->texid) gBound[i] = 0;
 	}
@@ -777,6 +808,7 @@ Ready(bool countDraw = true)	// everything but the vertices
 	ApplyStates();
 	ApplyTexture(0);
 	if(currentShader->vk->second) ApplyTexture(1);
+	if(currentShader->vk->third) ApplyTexture(2);
 	FlushTo(currentShader, gVita.targetNow == 0 ? 1.0f : -1.0f);	// the first line of a texture is at v = 0, that of the screen at the top
 	if(countDraw){
 		gVita.draws++;
@@ -1175,11 +1207,38 @@ CloseCityIndices()
 #endif
 
 // ----- device
+// The depth of small pictures and of copies is only that of one scene. Changed between two scenes, never in one
+static void
+KeepDepth(Gl3Raster *n)
+{
+	const bool keep = !(n->maxAnisotropy & DEPTH_UNUSED) || !revcs::trace::enabled(revcs::trace::LeanDepth);
+	if(keep == !(n->maxAnisotropy & DEPTH_DROPPED)) return;
+	n->maxAnisotropy ^= DEPTH_DROPPED;
+	QueueGL<vglSetFramebufferStoreLoadMode>(GLuint(n->fbo), GLboolean(keep), GLboolean(keep));
+}
+void VitaNoDepth(Raster *r) { GETGL3RASTEREXT(r)->maxAnisotropy |= DEPTH_UNUSED; }
+
+static unsigned gPass = revcs::passes::PassCount;
+void VitaPass(unsigned pass) { gPass = pass; }
+
+static void
+DescribePass(Raster *r)	// nil: the screen
+{
+	namespace passes = revcs::passes;	// librw has a World, too
+	const unsigned width = r ? r->originalWidth : SCREEN_WIDTH, height = r ? r->originalHeight : SCREEN_HEIGHT;
+	const unsigned bySize = r == nil ? passes::Screen : width <= 160 ? passes::Mirror : width <= 320 ? passes::Shrink : passes::World;
+	const passes::About about = { gPass != passes::PassCount ? gPass : bySize, gVita.pictures + 1, width << 16 | height, gVita.draws };
+	gpu::post([=]{ passes::timers.describe(about); });
+}
+
 static void
 SetTarget(Raster *r)
 {
 	const GLuint fbo = r && IsPicture(r) ? GETGL3RASTEREXT(r)->fbo : 0;
+	if(gVita.targetNow != fbo && revcs::trace::enabled(revcs::trace::GpuTimers)) DescribePass(fbo ? r : nil);
+	gPass = revcs::passes::PassCount;
 	if(gVita.targetNow == fbo) return;
+	if(fbo) KeepDepth(GETGL3RASTEREXT(r));
 	gVita.targetNow = fbo;
 	gVita.targets++;
 	QueueGL<glBindFramebuffer>(GL_FRAMEBUFFER, fbo);
@@ -1199,6 +1258,11 @@ ClearCamera(Camera *c, RGBA *colour, uint32 mode)
 	if(mode & Camera::CLEARIMAGE){ QueueGL<glClearColor>(colour->red / 255.0f, colour->green / 255.0f, colour->blue / 255.0f, colour->alpha / 255.0f); mask |= GL_COLOR_BUFFER_BIT; }
 	if(mode & Camera::CLEARZ){ QueueGL<glEnable>(GL_DEPTH_TEST); QueueGL<glDepthMask>(GL_TRUE); QueueGL<glClearDepthf>(1.0f); mask |= GL_DEPTH_BUFFER_BIT; }
 	if(mode & Camera::CLEARSTENCIL){ QueueGL<glStencilMask>(0xFF); QueueGL<glClearStencil>(0); mask |= GL_STENCIL_BUFFER_BIT; }
+	if(mode & Camera::CLEARZ && gVita.targetNow && revcs::trace::enabled(revcs::trace::LeanDepth)){
+		// The first draw of a scene: the card need not read the old depth to have it covered
+		QueueGL<vglInvalidateFramebufferDepth>(GLuint(gVita.targetNow));
+		revcs::trace::hit(revcs::trace::LeanDepth);
+	}
 	gDirty = ALL_STATES;
 	if(mask) QueueGL<glClear>(mask);
 }
@@ -1272,6 +1336,7 @@ ShowRaster(Raster *, uint32 flags)
 	}
 #ifdef REVCS_TRACE
 	if(revcs::trace::enabled(revcs::trace::GxmVariants)) revcs::trace::hit(revcs::trace::GxmVariants);
+	if(revcs::trace::enabled(revcs::trace::GpuTimers)) revcs::trace::hit(revcs::trace::GpuTimers);
 	gCitySlot = (gCitySlot + 1) % CitySlots;
 	gCityUsed = 0;
 #endif
@@ -1318,6 +1383,7 @@ OpenVitaGL()
 		const GLboolean simple = vglInitWithCustomSizes(0, SCREEN_WIDTH, SCREEN_HEIGHT, ram, cdram, phycont, 0, SCE_GXM_MULTISAMPLE_NONE);
 #ifdef REVCS_TRACE
 		vglSetFragmentVariants(revcs::trace::enabled(revcs::trace::GxmVariants));
+		if(revcs::trace::enabled(revcs::trace::GpuTimers)) revcs::passes::start();
 #endif
 		if(threaded) ReadMemoryPools(memoryPools);
 		return simple;
@@ -1452,11 +1518,29 @@ void setPS2Effects(uint32 wanted)
 uint32 getPS2Effects() { return gEffects; }
 
 static Shader *
-WholeShader(const char *fragment, const char *defines)
+WholeShader(const char *fragment, const char *defines, const char *name)
 {
-	const char *vs[] = { gWholeVertex, nil }, *fs[] = { defines, fragment, nil };
-	return Shader::create(vs, fs);
+	return CreateShader(gWholeVertex, std::string(defines) + fragment, false, name);
 }
+
+// The short programs for the same, see lean_shaders.h
+namespace lean = revcs::lean;
+static Shader *gLean[lean::NumPrograms];	// nil: the long ones do it
+static int32 u_leanFinal, u_leanMoves, u_leanBlur;
+static float32 gLeanLift;	// for a card that cuts off what it writes to 8 bits
+static struct { Raster *raster; float32 factor, x, y; } gGlow;	// for the next drawPS2Final
+
+static Shader *
+Lean(lean::Program which)
+{
+	if(!gLean[which] || !revcs::trace::enabled(revcs::trace::LeanEffects)) return nil;
+	revcs::trace::hit(revcs::trace::LeanEffects);
+	return gLean[which];
+}
+Shader *VitaCopyShader(bool solid) { return Lean(solid ? lean::CopySolid : lean::Copy); }
+bool VitaTakesGlow() { return gLean[lean::FinalGlow] && revcs::trace::enabled(revcs::trace::LeanEffects) && revcs::trace::enabled(revcs::trace::GlowInFilter); }
+void VitaAddGlow(Raster *glow, float factor, float x, float y) { gGlow = { glow, factor, x, y }; }
+static void OpenLean();
 
 bool32
 openPS2Effects()
@@ -1464,15 +1548,18 @@ openPS2Effects()
 	u_ps2Bloom = registerUniform("u_ps2Bloom", UNIFORM_VEC4, 3);
 	u_ps2Final = registerUniform("u_ps2Final", UNIFORM_VEC4, 5);
 	u_ps2Added = registerUniform("u_ps2Added", UNIFORM_VEC4, 1);
-	gBloomShader = WholeShader(gBloomFragment, "");
-	gFinalShader = WholeShader(gFinalFragment, "");
-	gAddedShader = WholeShader(gFinalFragment, "#define ADDED\n");
-	return gBloomShader && gFinalShader && gAddedShader;
+	gBloomShader = WholeShader(gBloomFragment, "", "blur, long");
+	gFinalShader = WholeShader(gFinalFragment, "", "final, long");
+	gAddedShader = WholeShader(gFinalFragment, "#define ADDED\n", "final, long");
+	const bool made = gBloomShader && gFinalShader && gAddedShader;
+	if(made && revcs::trace::enabled(revcs::trace::LeanEffects)) OpenLean();
+	return made;
 }
 void closePS2Effects()
 {
 	if(gFPSAtlas){ gFPSAtlas->destroy(); gFPSAtlas = nil; }
 	gBloomShader = gFinalShader = gAddedShader = nil;
+	for(Shader *&s : gLean) s = nil;
 }
 
 static void
@@ -1502,6 +1589,19 @@ drawPS2Bloom(Raster *source, const PS2Bloom *b)
 {
 	if(gBloomShader == nil) return;
 	const float32 HALF = 1.0f / 64.0f;
+	if(Shader *shader = Lean(b->limit > 0.0f ? lean::BlurLimit : lean::Blur)){
+		float32 taps[4][2], rows[lean::BlurRows][4], moves[lean::BlurMoves][4];
+		for(int32 i = 0; i < 4; i++){
+			taps[i][0] = (b->moves[i][0] + HALF) / source->width;
+			taps[i][1] = (b->moves[i][1] + HALF) / source->height;
+		}
+		lean::blurValues(taps, b->brightness, b->limit, 0.5f / b->width, rows, moves);
+		for(int k = 0; k < 3; k++) rows[1][k] += gLeanLift;
+		setUniform(u_leanBlur, rows);
+		setUniform(u_leanMoves, moves);
+		DrawWhole(source, Texture::NEAREST, shader);
+		return;
+	}
 	float32 u[3][4];
 	memset(u, 0, sizeof(u));
 	for(int32 i = 0; i < 4; i++){
@@ -1513,10 +1613,43 @@ drawPS2Bloom(Raster *source, const PS2Bloom *b)
 	DrawWhole(source, Texture::NEAREST, gBloomShader);
 }
 
+static void
+DrawLeanFinal(Raster *picture, Raster *before, const PS2Final *f, Shader *shader)
+{
+	lean::FinalInput in;
+	memset(&in, 0, sizeof(in));
+	for(int32 i = 0; i < f->numLayers && i < PS2Final::MAXLAYERS; i++) in.layers[i] = { f->layers[i].x, f->layers[i].y, f->layers[i].factor };
+	memcpy(in.colour, f->colour, sizeof(in.colour));
+	memcpy(in.added, f->addedColour, sizeof(in.added));
+	if(before){ memcpy(in.trail, f->trailColour, sizeof(in.trail)); in.trailFactor = f->trailFactor; }
+	if(gGlow.raster){
+		in.glow[0] = in.glow[1] = in.glow[2] = gGlow.factor;
+		in.glowX = gGlow.x; in.glowY = gGlow.y;
+		revcs::trace::hit(revcs::trace::GlowInFilter);
+	}
+	float32 rows[lean::FinalRows][4], moves[lean::BlurMoves][4];
+	memset(moves, 0, sizeof(moves));
+	lean::finalValues(in, rows, moves);
+	for(int k = 0; k < 3; k++) rows[7][k] += gLeanLift;
+	setUniform(u_leanFinal, rows);
+	setUniform(u_leanMoves, moves);
+	gCurrent[1] = before ? before : picture;
+	gCurrent[2] = gGlow.raster;
+	gWanted[1].filter = gWanted[2].filter = Texture::LINEAR;
+	gWanted[1].u = gWanted[1].v = gWanted[2].u = gWanted[2].v = Texture::CLAMP;
+	DrawWhole(picture, Texture::LINEAR, shader);
+	gCurrent[1] = gCurrent[2] = nil;
+	gGlow.raster = nil;
+}
+
 void
 drawPS2Final(Raster *picture, Raster *before, const PS2Final *f)
 {
 	if(gFinalShader == nil) return;
+	if(Shader *shader = Lean(gGlow.raster ? lean::FinalGlow : lean::Final)){
+		DrawLeanFinal(picture, before, f, shader);
+		return;
+	}
 	float32 u[5][4];
 	memset(u, 0, sizeof(u));
 	for(int32 i = 0; i < f->numLayers && i < PS2Final::MAXLAYERS; i++){ u[i][0] = f->layers[i].x; u[i][1] = f->layers[i].y; u[i][2] = f->layers[i].factor; }
@@ -1529,6 +1662,135 @@ drawPS2Final(Raster *picture, Raster *before, const PS2Final *f)
 	gWanted[1].filter = Texture::LINEAR; gWanted[1].u = gWanted[1].v = Texture::CLAMP;
 	DrawWhole(picture, Texture::LINEAR, added ? gAddedShader : gFinalShader);
 	gCurrent[1] = nil;
+	gGlow.raster = nil;
+}
+
+// Draws with each of the short programs over small patterns and does the same sums here. What the compiler of the
+// console makes of a text cannot be seen anywhere else. -1: the card's pictures cannot be read back, 0: wrong, 1: right
+static int
+TestLean()
+{
+	enum { N = 64 };
+	static uint8 pattern[2][N][N][4];
+	Raster *target = Raster::create(N, N, 32, Raster::CAMERATEXTURE | Raster::C8888), *pictures[2];
+	uint32 seed = 1;
+	for(int i = 0; i < 2; i++){
+		for(int j = 0; j < N * N * 4; j++){
+			seed = seed * 1664525 + 1013904223;
+			pattern[i][0][0][j] = seed >> 24;
+		}
+		pictures[i] = Raster::create(N, N, 32, Raster::TEXTURE | Raster::C8888);
+		if(uint8 *pixels = pictures[i]->lock(0, Raster::LOCKWRITE | Raster::LOCKNOFETCH)){
+			memcpy(pixels, pattern[i], sizeof(pattern[i]));
+			pictures[i]->unlock(0);
+		}
+	}
+	const auto read = [](int i, int x, int y, int k){ return pattern[i][std::clamp(y, 0, N - 1)][std::clamp(x, 0, N - 1)][k] / 255.0f; };
+	float32 lifted = 0.0f;	// the result less what it should be, where it is not cut off at either end
+	int compared = 0;
+	const auto right = [&](const char *what, auto wanted){
+		const uint8 *got = target->lock(0, Raster::LOCKREAD);
+		if(!got) return false;
+		float32 most = 0.0f, sum = 0.0f;
+		int far = 0, inside = 0;
+		for(int y = 0; y < N; y++) for(int x = 0; x < N; x++) for(int k = 0; k < 4; k++){
+			const float32 value = 255.0f * wanted(x, y, k), off = got[(y * N + x) * 4 + k] - std::clamp(value, 0.0f, 255.0f);
+			most = std::max(most, fabsf(off));
+			far += fabsf(off) > 3.0f;
+			if(k < 3 && value > 4.0f && value < 251.0f){ sum += off; inside++; }
+		}
+		target->unlock(0);
+		printf("shader test: %s: off by %.2f on average, by %.1f at most, by more than 3 at %d of %d\n", what, inside ? sum / inside : 0.0f, most, far, N * N * 4);
+		lifted += sum; compared += inside;
+		return far <= N * N * 4 / 32;	// single columns may read the pixel beside: their place is on the edge of two
+	};
+
+	int result = 1;
+	SetTarget(target);
+	VitaScissor(0, 0, 0, 0);
+	float32 nothing[5][4];		// for the long program, which then only copies: if that comes out wrong, the reading back is at fault
+	memset(nothing, 0, sizeof(nothing));
+	setUniform(u_ps2Final, nothing);
+	gCurrent[1] = pictures[0];
+	DrawWhole(pictures[0], Texture::LINEAR, gFinalShader);
+	gCurrent[1] = nil;
+	if(!right("reading back", [&](int x, int y, int k){ return k == 3 ? 0.0f : read(0, x, y, k); })) result = -1;
+	lifted = 0.0f; compared = 0;
+
+	static const float32 sides[4][2] = { { -1, 0 }, { 1, 0 }, { 0, -1 }, { 0, 1 } };
+	for(int limited = 0; limited < 2 && result > 0; limited++){
+		PS2Bloom b;
+		memcpy(b.moves, sides, sizeof(b.moves));
+		b.brightness = 0x13 / 128.0f; b.limit = limited * 40; b.width = N;
+		drawPS2Bloom(pictures[0], &b);
+		if(!right(lean::programs[limited ? lean::BlurLimit : lean::Blur].name, [&](int x, int y, int k){
+			if(k == 3) return 1.0f;
+			float32 sum = -2.9f / 255.0f;
+			for(int i = 0; i < 7; i++){	// the three between two moves go from one to the other along the picture
+				const float32 *to = sides[(i + 1) >> 1], *from = sides[i >> 1], along = x / (float32)N;
+				const int u = (int)floorf(x + 0.5f + 1 / 64.0f + to[0] + (from[0] - to[0]) * along);
+				const int v = (int)floorf(y + 0.5f + 1 / 64.0f + to[1] + (from[1] - to[1]) * along);
+				sum += (std::max(read(0, u, v, k), b.limit / 255.0f) - b.limit / 255.0f) * b.brightness;
+			}
+			return sum;
+		})) result = 0;
+	}
+	for(int glow = 0; glow < 2 && result > 0; glow++){
+		PS2Final f;
+		memset(&f, 0, sizeof(f));
+		static const int moves[3][2] = { { 1, 0 }, { 0, -1 }, { -2, 1 } };
+		f.numLayers = 3;
+		for(int i = 0; i < 3; i++){ f.layers[i].x = moves[i][0] / (float32)N; f.layers[i].y = moves[i][1] / (float32)N; f.layers[i].factor = 0.25f; }
+		f.colour[0] = 0.9f; f.colour[1] = 1.0f; f.colour[2] = 0.8f;
+		f.trailColour[0] = f.trailColour[1] = f.trailColour[2] = 1.0f; f.trailFactor = 0.125f;
+		if(glow) VitaAddGlow(pictures[1], 0.75f, 1.0f / N, -1.0f / N);
+		drawPS2Final(pictures[0], pictures[1], &f);
+		if(!right(lean::programs[glow ? lean::FinalGlow : lean::Final].name, [&](int x, int y, int k){
+			if(k == 3) return 0.0f;
+			const float32 light = glow ? read(1, x + 1, y - 1, k) * 0.75f : 0.0f;
+			const auto lit = [&](int x, int y){ return std::min(read(0, x, y, k) + light, 1.0f); };
+			float32 c = lit(x, y);
+			for(int i = 0; i < 3; i++) c += (lit(x - moves[i][0], y - moves[i][1]) * f.colour[k] - c) * 0.25f;
+			return c + (read(1, x, y, k) - c) * f.trailFactor - 2.0f / 255.0f;
+		})) result = 0;
+	}
+	const int summed = compared;
+	const float32 average = summed ? lifted / summed : 0.0f;
+	for(int solid = 0; solid < 2 && result > 0; solid++){
+		DrawWhole(pictures[0], Texture::LINEAR, VitaCopyShader(solid));
+		if(!right(lean::programs[solid ? lean::CopySolid : lean::Copy].name, [&](int x, int y, int k){ return solid && k == 3 ? 1.0f : read(0, x, y, k); })) result = 0;
+	}
+	gGlow.raster = nil;
+	SetTarget(nil);
+	for(Raster *r : pictures) r->destroy();
+	target->destroy();
+	if(result > 0){
+		if(average < -0.25f) gLeanLift = 0.5f / 255.0f;
+		printf("shader test: this card %s\n", gLeanLift > 0.0f ? "cuts off what it writes" : "rounds what it writes");
+	}
+	return result;
+}
+
+static void
+OpenLean()
+{
+	u_leanFinal = registerUniform("u_leanFinal", UNIFORM_VEC4, lean::FinalRows);
+	u_leanMoves = registerUniform("u_leanMoves", UNIFORM_VEC4, lean::BlurMoves);
+	u_leanBlur = registerUniform("u_leanBlur", UNIFORM_VEC4, lean::BlurRows);
+	for(const lean::Way &way : lean::ways){
+		bool made = true;
+		for(int i = 0; made && i < lean::NumPrograms; i++){
+			const lean::Source &p = lean::programs[i];
+			const std::string head = std::string(way.defines) + p.defines;
+			gLean[i] = CreateShader(head + (way.cg ? lean::cgVertex : lean::glslVertex)[p.kind], head + (way.cg ? lean::cgFragment : lean::glslFragment)[p.kind], way.cg, p.name);
+			made = gLean[i] != nil;
+		}
+		const int result = made ? TestLean() : 0;
+		printf("short shaders (%s): %s\n", way.name, !made ? "do not compile" : result > 0 ? "right" : result < 0 ? "not tested, the card's pictures cannot be read back" : "WRONG");
+		if(made && result) return;
+		for(Shader *&s : gLean) if(s){ s->destroy(); s = nil; }
+	}
+	fprintf(stderr, "vita: no short shaders for the effects, the long ones stay\n");
 }
 
 }

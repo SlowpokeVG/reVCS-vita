@@ -24,15 +24,18 @@ SECOND = 1_000_000
 NA = 0xffffffff
 PREFIX = struct.Struct('<IQ')
 BLANK = 1001 / 60  # ms between two pictures of the screen
-FRAME, SAMPLE, SYSTEM, MARK, COUNTERS, DRAW_SAMPLE = 1, 2, 3, 4, 5, 6
+FRAME, SAMPLE, SYSTEM, MARK, COUNTERS, DRAW_SAMPLE, PASS = 1, 2, 3, 4, 5, 6, 7
 PAYLOAD = {FRAME: struct.Struct('<22I'), SAMPLE: struct.Struct('<I'),
            SYSTEM: struct.Struct('<12I'), MARK: struct.Struct('<II'),
-           DRAW_SAMPLE: struct.Struct('<I')}
+           DRAW_SAMPLE: struct.Struct('<I'), PASS: struct.Struct('<10I')}
 Frame = namedtuple('Frame', 'us picture tick frame replay swap sleep draws direct indices '
                             'targets shaders reads disc sound models textures mark vblank game scene effects link')
 System = namedtuple('System', 'us period main reader audio trace idle0 idle1 idle2 '
                               'blocks late drops heap')
 Mark = namedtuple('Mark', 'us number picture')
+# One GXM scene. us: its pixels were done. began, submitted (both by the thread
+# that owns GL) and vertices: so many microseconds before that.
+Pass = namedtuple('Pass', 'us kind picture size draws number began submitted vertices verticesGap pixelsGap')
 # Same Mark payload as v1 touch records. The high bit reserves an independent
 # sequence, so M1/M2 remain comparable to runs without a test preset.
 ARRIVAL, BEGIN, BLAST1, BLAST2, BLAST3, END, CANCEL = range(0x80000001, 0x80000008)
@@ -66,6 +69,7 @@ class Capture:
         self.counters = []
         self.frames, self.samples, self.system, self.marks = [], array('I'), [], []
         self.draw_samples = array('I')  # the thread that draws the ticks, since 0.23
+        self.passes = []  # what the card worked on, since 0.24
         with self.path.open('rb') as f:
             self.header = read_header(f)
             self.phases = self.header['phases'].split(',')
@@ -97,6 +101,8 @@ class Capture:
                     self.samples.append(fields[0])
                 elif kind == DRAW_SAMPLE:
                     self.draw_samples.append(fields[0])
+                elif kind == PASS:
+                    self.passes.append(Pass(us, *fields))
                 elif kind == SYSTEM:
                     self.system.append(System(us, *fields))
                 elif kind == COUNTERS:
@@ -108,7 +114,7 @@ class Capture:
     def describe(self, label):
         print(f'{label}  {self.path}')
         for key, value in self.header.items():
-            if key not in ('phases', 'metrics', 'functions', 'series'):
+            if key not in ('phases', 'passes', 'metrics', 'functions', 'series'):
                 print(f'  {key}  {value}')
         drops = self.system[-1].drops if self.system else 'n/a'
         gaps = sum((b.picture - a.picture - 1) & NA for a, b in zip(self.frames, self.frames[1:]))
@@ -254,6 +260,67 @@ def smooth_report(run, first, last, stats):
           f'   pad to swap {sum(swaps) / len(swaps):.1f} ms, to screen {stats["pad ms"]:.1f} ms')
 
 
+INEXACT = 4000  # the writer looks at the card about every 1000 us. A picture with a longer pause in it is left out
+Work = namedtuple('Work', 'name size draws pixels idle vertices')
+
+
+def card_pictures(run):
+    """Of each picture: when the card was done with it, and the time that each pass took.
+
+    The card draws the pixels of one pass after the other, and those of a pass
+    not before all its vertices are done. So its pixels began when both were:
+    the pixels of the pass before, its own vertices. The vertices of a pass can
+    be worked on during the pixels of the one before it."""
+    if not hasattr(run, 'card'):
+        names = run.header.get('passes', '').split(',')
+        run.card, rows, before = {}, [], None
+        for at, now in enumerate(run.passes):
+            after = run.passes[at + 1] if at + 1 < len(run.passes) else None
+            if before and now.number == before.number + 1 and rows is not None:
+                ready = now.us - now.vertices
+                begin = max(before.us, ready)
+                # Seen at a look: on average half a pause after it happened. That matters only beside a time that is exact
+                vertices = ready - now.verticesGap / 2 - max(before.us - before.vertices - before.verticesGap / 2, now.us - now.submitted)
+                draws = after.draws - now.draws if after and after.number == now.number + 1 else None
+                name = names[now.kind] if now.kind < len(names) else f'#{now.kind}'
+                if max(now.pixelsGap, now.verticesGap) > INEXACT:
+                    rows = None
+                else:
+                    rows.append(Work(name, now.size, draws, (now.us - begin) / 1000, (begin - before.us) / 1000, vertices / 1000))
+            else:
+                rows = None
+            if after is None or after.picture != now.picture:
+                if rows:
+                    run.card[now.picture] = now.us, rows
+                rows = []
+            before = now
+    return run.card
+
+
+def card_report(run, start, stop, stats):
+    pictures = {n: rows for n, (us, rows) in card_pictures(run).items() if start <= us < stop}
+    if not pictures:
+        return
+    # What the pass to the screen waits for is the display: it cannot be told from its work
+    screen = lambda row: row.name == 'Screen'
+    count = len(pictures)
+    work = sum(r.pixels for rows in pictures.values() for r in rows if not screen(r)) / count
+    idle = sum(r.idle for rows in pictures.values() for r in rows) / count
+    last = sum(r.pixels for rows in pictures.values() for r in rows if screen(r)) / count
+    stats['card/present'] = work
+    print(f'  Card, ms per picture ({count} pictures)   passes {work:.2f}   to the screen, waits for it included {last:.2f}'
+          f'   nothing to draw yet {idle:.2f}')
+    kinds = {}
+    for rows in pictures.values():
+        for r in rows:
+            kinds.setdefault(r.name, []).append(r)
+    print(f'    {"pass":<10}{"passes":>7}{"size":>10}{"draws":>8}{"vertices":>10}{"pixels":>8}')
+    for name, rows in sorted(kinds.items(), key=lambda item: -sum(r.pixels for r in item[1])):
+        size = Counter(r.size for r in rows).most_common(1)[0][0]
+        print(f'    {name:<10}{len(rows)/count:7.2f}{f"{size >> 16}x{size & 0xffff}":>10}{sum(r.draws or 0 for r in rows)/count:8.1f}'
+              f'{sum(r.vertices for r in rows)/count:10.2f}{sum(r.pixels for r in rows)/count:8.2f}')
+
+
 SETTLE = 2      # ticks at the start of a window that still carry the one before
 STALL = 2.5     # a tick that took this many medians was a disc read or the like
 
@@ -265,6 +332,7 @@ def series_report(run, start, stop):
     threads = [(key, name) for key, name in (('gameCpuUs', 'game thread'), ('drawCpuUs', 'drawing'), ('renderCpuUs', 'GL thread'))
                if key in run.metrics]
     which, *clocks = (run.metrics.index(key) for key in ('series', *(key for key, _ in threads)))
+    card = {n: sum(r.pixels for r in rows if r.name != 'Screen') for n, (us, rows) in card_pictures(run).items()}
     first, last = run.bounds(FRAME, start, stop)
     a, b = run.bounds(COUNTERS, start, stop)
     counters = dict(zip(run.times[COUNTERS][a:b], run.counters[a:b]))
@@ -276,9 +344,11 @@ def series_report(run, start, stop):
         turn = row[which] if row else 0
         if not windows or windows[-1][0] != turn:
             windows.append((turn, {}))
-        tick = windows[-1][1].setdefault(f.tick, [0] * (1 + len(clocks)))
+        tick = windows[-1][1].setdefault(f.tick, [0] * (1 + len(clocks) + bool(card)))
         for i, us in enumerate((f.frame, *(row[c] if row else 0 for c in clocks))):
             tick[i] += us / 1000
+        if card:
+            tick[-1] += card.get(f.picture, math.nan)
     settled = [(turn, list(ticks.values())[SETTLE:]) for turn, ticks in windows]
     times = sorted(t[0] for turn, ticks in settled if turn for t in ticks)
     if not times:
@@ -288,19 +358,30 @@ def series_report(run, start, stop):
     means = []
     for turn, ticks in settled:
         good = [t for t in ticks if t[0] <= limit]
-        means.append((turn, [sum(column) / len(good) for column in zip(*good)] if len(good) >= 3 else None))
+        # The time of the card is not known for every picture
+        known = [[v for v in column if v == v] for column in zip(*good)]
+        means.append((turn, [sum(column) / len(column) if column else math.nan for column in known] if len(good) >= 3 else None))
     changes = {}
     for before, (turn, mean), after in zip(means, means[1:], means[2:]):
         if turn > 1 and before[0] == after[0] == 1 and mean and before[1] and after[1]:
             changes.setdefault(turn, []).append([m - (p + n) / 2 for m, p, n in zip(mean, before[1], after[1])])
     base = [mean for turn, mean in means if turn == 1 and mean]
+
+    def average(values):
+        known = [v for v in values if v == v]
+        return sum(known) / len(known) if known else math.nan
+    columns = [name for _, name in threads] + ['card'] * bool(card)
     print('  Series   as chosen in the menu: ' + '   '.join(
-        f'{name} {sum(m[i] for m in base)/len(base):.2f} ms' for i, name in
-        enumerate(('tick', *(name for _, name in threads)))) + f'   ({len(base)} windows, {stalls} stalled ticks left out)')
+        f'{name} {average([m[i] for m in base]):.2f} ms' for i, name in
+        enumerate(('tick', *columns))) + f'   ({len(base)} windows, {stalls} stalled ticks left out)')
     print('    ms per tick more (+) or less (-) with this change, +- standard error')
-    print(f'    {"change":<24}{"windows":>7}{"tick":>16}' + ''.join(f'{name + " CPU":>18}' for _, name in threads))
+    print(f'    {"change":<24}{"windows":>7}{"tick":>16}' + ''.join(
+        f'{name if name == "card" else name + " CPU":>18}' for name in columns))
 
     def cell(values):
+        values = [v for v in values if v == v]
+        if not values:
+            return 'n/a'
         mean = sum(values) / len(values)
         if len(values) < 2:
             return f'{mean:+.2f}        '
@@ -338,6 +419,7 @@ def report(run, label, start, stop, verbose):
     first, last = run.bounds(FRAME, start, stop)
     stats = frame_report(run, first, last, verbose)
     smooth_report(run, first, last, stats)
+    card_report(run, start, stop, stats)
     series_report(run, start, stop)
     system_report(run.system[slice(*run.bounds(SYSTEM, start, stop))])
     if run.metrics[0]:

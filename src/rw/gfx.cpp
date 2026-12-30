@@ -20,6 +20,10 @@
 #ifdef REVCS_TRACE
 #include "trace_marks.h"
 #include "trace_sprites.h"
+#include "pass_timers.h"
+#define NAME_PASS(name) gl3::VitaPass(revcs::passes::name)	// before the target changes
+#else
+#define NAME_PASS(name)
 #endif
 using namespace rw;
 
@@ -42,6 +46,7 @@ Counters gCounters;
 static Word gPicture;		// number of EndFrame, for LCS_DRAWLIST
 static Word gTick;		// number of StartTick
 static bool gRecorded;		// the draws of this tick are kept, and those of the last one are drawn (Replay.cpp)
+static bool gFirstPicture = true;	// of its tick, see StartPicture
 static void DrawWaiting();	// see DrawMesh
 #ifdef REVCS_TRACE
 static inline void Own() { revcs::draw::own(); }	// before everything that draws: another thread may do that at the moment, with a tick that Replay.cpp gave it
@@ -248,6 +253,9 @@ CreateSurface(Word width, Word height, bool half, Word rasterWidth, Word rasterH
 	s->raster = Raster::create(s->rasterWidth, s->rasterHeight, 32, Raster::CAMERATEXTURE | Raster::C8888);
 	s->depth = Raster::create(s->rasterWidth, s->rasterHeight, 0, Raster::ZBUFFER);
 	s->camera = CreateCamera(s->raster, s->depth);
+#ifdef __vita__
+	if(width < 512) gl3::VitaNoDepth(s->raster);	// the reflections, the glow: drawn in one go, without tests
+#endif
 	s->copy = nil; s->spare = nil;
 	s->alphaVersion = 1; s->stencilVersion = s->sameVersion = 0; s->allOne = false;
 	ClearSurface(s, 0, true);
@@ -278,6 +286,15 @@ static bool IsScaled(const Surface *s) { return s->rasterWidth != s->width || s-
 
 static Word AlphaToCard(Word a) { return a >= 0x80 ? 255 : a * 255 / 128; }
 
+// Vita: the card may begin with an empty depth buffer instead of reading the old one and clearing it. The stencil is a part of it and empty too
+static void
+ForgetStencil(Surface *s)
+{
+#ifdef REVCS_TRACE
+	if(revcs::trace::enabled(revcs::trace::LeanDepth)) s->stencilVersion = 0;
+#endif
+}
+
 void
 ClearSurface(Surface *s, Word colour, bool depth)
 {
@@ -300,6 +317,7 @@ ClearDepth(Surface *s)
 	SetTarget(nil);
 	RGBA c = makeRGBA(0, 0, 0, 0);
 	s->camera->clear(&c, Camera::CLEARZ | (s == gStale ? Camera::CLEARIMAGE : 0));
+	ForgetStencil(s);
 	gFresh = s;
 }
 
@@ -365,6 +383,16 @@ SetBlend(bool on, uint32 source, uint32 dest)	// after the texture: librw switch
 	gl3::setAlphaBlend(on);
 }
 
+static gl3::Shader *
+GetCopyShader(bool solid)	// without a test; nil: the usual one, which looks at u_copy
+{
+#ifdef __vita__
+	return gl3::VitaCopyShader(solid);
+#else
+	return nil;
+#endif
+}
+
 struct CopyVertex { float x, y, u, v; };
 static void
 DrawCopy(Raster *source, float mode, int filter, float x = 1.0f, float y = 1.0f, gl3::Shader *shader = nil)	// into the target that is set; x, y: the part of it, around the centre
@@ -411,16 +439,22 @@ ListDraw(const char *what, const State &st, const void *mesh, Word stages, int h
 static Raster *
 CopyOf(Surface *s)	// a picture cannot be read while it is drawn to
 {
-	if(s->copy == nil) s->copy = CreateSurface(s->width, s->height, s->half, s->rasterWidth, s->rasterHeight);
+	if(s->copy == nil){
+		s->copy = CreateSurface(s->width, s->height, s->half, s->rasterWidth, s->rasterHeight);
+#ifdef __vita__
+		gl3::VitaNoDepth(s->copy->raster);
+#endif
+	}
 	Surface *before = gTarget;
 	gCounters.copies++;
+	NAME_PASS(Copy);
 	ClearSurface(s->copy, 0, true);	// nothing of the old one is read
 	SetTarget(s->copy);
 	ResetState();
 	gl3::setAlphaBlend(0);
 	SetRenderStatePtr(TEXTURERASTER, s->raster);
 	SetBlend(false, 0, 0);
-	DrawCopy(s->raster, 0, rw::Texture::NEAREST);
+	DrawCopy(s->raster, 0, rw::Texture::NEAREST, 1.0f, 1.0f, GetCopyShader(false));
 	SetTarget(before);
 	return s->copy->raster;
 }
@@ -457,11 +491,12 @@ Restore(Surface *s)
 	gStale = nil;
 	Surface *before = gTarget;
 	gCounters.copies++;
+	NAME_PASS(Copy);
 	SetTarget(s);
 	ResetState();
 	SetRenderStatePtr(TEXTURERASTER, gStaleFrom->raster);
 	SetBlend(false, 0, 0);
-	DrawCopy(gStaleFrom->raster, 0, rw::Texture::NEAREST);
+	DrawCopy(gStaleFrom->raster, 0, rw::Texture::NEAREST, 1.0f, 1.0f, GetCopyShader(false));
 	SetTarget(before);
 }
 
@@ -934,7 +969,8 @@ DrawScreenNow(const State &given, Primitive primitive, const ScreenVertex *verti
 // The blur and the colour filter of the original lay one picture over the target four times, each time a part of a pixel further: mixed with a fixed factor, at the end added.
 // All of that is target * b + picture * a, so with the short shaders it is one draw, at the mean of the places
 static Primitive gLayerPrimitive;
-static struct { bool any; int num; State state; ScreenVertex vertices[4]; float x[4], y[4], s[4], t[4], weight, a[3], b; } gLayers;
+struct sLayers { bool any; int num; State state; ScreenVertex vertices[4]; float x[4], y[4], s[4], t[4], weight, a[3], b; };
+static sLayers gLayers;
 
 static bool
 IsLayer(const State &st, Primitive primitive, const ScreenVertex *v, Word numVertices, const Half *indices)
@@ -1013,7 +1049,20 @@ static struct {
 	int numLayers;
 	struct { float x, y, factor; } layers[MAX_EFFECT_LAYERS];	// moved by, in pixels
 	Byte colour[4], addedColour[4];	// of all the layers; of the one that is added after them
+	bool hasGlow;			// the picture still has to get that, see TakeGlow
+	sLayers glow;
+	Primitive glowPrimitive;
+	float glowX, glowY;		// it is read so far beside the place of the picture
 } gEffect;
+
+static bool TakeGlow(const Surface *picture);
+static void
+DrawGlow()	// over the picture, as the game has it
+{
+	gEffect.hasGlow = false;
+	gLayers = gEffect.glow;
+	DrawLayers(gEffect.glowPrimitive);
+}
 
 static bool
 ReadsWholePicture(const State &st, const ScreenVertex *v, float width, float height, float move = 1.0f)	// width, height: what of the texture holds the picture; move: so far it may lie beside its place
@@ -1036,7 +1085,8 @@ AddToEffect(const State &st, Primitive primitive, const ScreenVertex *v, Word nu
 	if(!gSimple || numVertices != 4 || indices || (primitive != TRIANGLE_STRIP && primitive != TRIANGLE_FAN) || st.target == nil) return false;
 	if(!gEffect.shrunk){
 		if(st.target->width != 512 || !IsWholeTarget(st, v, numVertices, indices) || !ReadsWholePicture(st, v, (float)st.textureSurface->width, (float)st.textureSurface->height)) return false;
-		DrawWaiting();
+		gEffect.hasGlow = TakeGlow(st.textureSurface);
+		if(!gEffect.hasGlow) DrawWaiting();
 		gEffect.shrunk = true; gEffect.trail = gEffect.clearDepth = gEffect.added = false; gEffect.numLayers = 0;
 		gEffect.shrink = st; gEffect.primitive = primitive;
 		memcpy(gEffect.shrinkVertices, v, sizeof(gEffect.shrinkVertices));
@@ -1078,8 +1128,10 @@ AddToEffect(const State &st, Primitive primitive, const ScreenVertex *v, Word nu
 static void
 DrawEffect()	// what AddToEffect has taken
 {
-	auto e = gEffect;
 	gEffect.shrunk = false;		// first: drawing comes back here
+	if(gEffect.hasGlow && gEffect.numLayers == 0) DrawGlow();
+	auto e = gEffect;
+	gEffect.hasGlow = false;
 	if(e.numLayers == 0){
 		DrawScreenNow(e.shrink, e.primitive, e.shrinkVertices, 4, nil, 0);
 		return;
@@ -1090,6 +1142,7 @@ DrawEffect()	// what AddToEffect has taken
 	SetTarget(nil);
 	s->raster = s->spare; s->spare = from;
 	s->camera->frameBuffer = s->raster;
+	NAME_PASS(Effects);
 	RGBA c = makeRGBA(0, 0, 0, 0);
 	s->camera->clear(&c, Camera::CLEARIMAGE | (e.clearDepth ? Camera::CLEARZ : 0));
 	SetTarget(s);
@@ -1107,8 +1160,11 @@ DrawEffect()	// what AddToEffect has taken
 		if(e.trail) f.trailColour[k] = e.trailVertices[0].colour[k] / 128.0f;
 	}
 	if(e.trail) f.trailFactor = BITS(e.trailState.alpha, 32, 8) / 128.0f;
+#ifdef __vita__
+	if(e.hasGlow) gl3::VitaAddGlow(e.glow.state.textureSurface->raster, e.glow.a[0], e.glowX, e.glowY);
+#endif
 	gl3::drawPS2Final(from, e.trail ? e.trailState.textureSurface->raster : nil, &f);
-	ListDraw("effects", e.shrink, nil, e.numLayers, e.trail | e.clearDepth << 1, 6, 0);
+	ListDraw("effects", e.shrink, nil, e.numLayers, e.trail | e.clearDepth << 1 | e.hasGlow << 2, 6, 0);
 	s->alphaVersion++;
 	s->sameVersion = s->alphaVersion; s->allOne = false;
 }
@@ -1119,6 +1175,7 @@ DrawBlur(const State &st, const ScreenVertex *v)	// BLUR in gfx.h
 	Surface *s = st.target, *from = st.textureSurface;
 	if(s == nil || from == nil || s == from) return;
 	if(s == gStale) gStale = nil;
+	NAME_PASS(Blur);
 	SetTarget(s);
 	RGBA c = makeRGBA(0, 0, 0, 0);
 	s->camera->clear(&c, Camera::CLEARIMAGE);
@@ -1151,6 +1208,7 @@ IsWithoutColour(const State &st, Primitive primitive, const ScreenVertex *v, Wor
 		for(int i = 0; i < 4; i++) if(v[i].z != 0.0f) return false;
 		SetTarget(st.target);
 		st.target->camera->clear(nil, Camera::CLEARZ);
+		ForgetStencil(st.target);
 	}
 	return true;
 }
@@ -1216,6 +1274,34 @@ Join(const State &given, Primitive primitive, const ScreenVertex *vertices, Word
 	}
 }
 
+// VCS adds a blurred copy to the picture just before the effects: one more layer over the whole screen, for which a card reads and writes all of it again. The
+// shader of the effects can add it too. False: what waits is something else, or no shader here does that
+static bool
+TakeGlow(const Surface *picture)
+{
+#ifdef __vita__
+	const State &st = gLayers.state;
+	const Surface *from = st.textureSurface, *t = st.target;
+	if(!gLayers.any || gLayers.num != 1 || gJoined.any || gWaiting.any || gSky.size() || !gl3::VitaTakesGlow()) return false;
+	if(t != picture || ((Word)st.alpha & 0xFF) != 0x68 || !CoversTarget(st, gLayers.vertices, 4, nil)) return false;
+	if(from->rasterWidth != 1u << BITS(st.tex0, 26, 4) || from->rasterHeight != 1u << BITS(st.tex0, 30, 4)) return false;
+	if(gLayers.a[0] != gLayers.a[1] || gLayers.a[0] != gLayers.a[2]) return false;
+	float x = 0.0f, y = 0.0f;
+	for(int i = 0; i < 4; i++){	// all of it, moved by a part of a pixel
+		const ScreenVertex &v = gLayers.vertices[i];
+		const float moveX = v.s - v.x / t->width, moveY = v.t - v.y / t->height;
+		if(i == 0){ x = moveX; y = moveY; }
+		if(v.q != 1.0f || fabsf(moveX - x) > 0.0001f || fabsf(moveY - y) > 0.0001f) return false;
+	}
+	gEffect.glow = gLayers; gEffect.glowPrimitive = gLayerPrimitive;
+	gEffect.glowX = x - 0.5f / t->rasterWidth; gEffect.glowY = y - 0.5f / t->rasterHeight;	// a vertex at x is the middle of pixel x
+	gLayers.any = false;
+	return true;
+#else
+	return false;
+#endif
+}
+
 static void
 DrawJoined()
 {
@@ -1262,6 +1348,13 @@ IsReflection(const State &st, const ScreenVertex *vertices, Word numVertices, co
 	if(!gSimple || st.target == nil || st.target->width != 128) return how = NO_REFLECTION;
 	if(st.textureSurface && st.textureSurface->width >= 512){
 		const bool end = gEffect.shrunk && gEffect.numLayers && gEffect.shrink.textureSurface == st.textureSurface;
+#ifdef REVCS_TRACE
+		if(!end && !gFirstPicture && gReflection == st.target && revcs::trace::enabled(revcs::trace::TickMirror)){	// more pictures than ticks: that of the first one is new enough
+			revcs::trace::hit(revcs::trace::TickMirror);
+			gReflectionPicture = gPicture;
+			return how = REFLECTION_LEFT_OUT;
+		}
+#endif
 #ifdef GTA_VCS
 		how = !end ? NO_REFLECTION : gReflection == st.target && gReflectionPicture == gPicture ? REFLECTION_LEFT_OUT : REFLECTION_NOW;
 		if(!end){ gReflection = st.target; gReflectionPicture = gPicture; }
@@ -1286,6 +1379,7 @@ DrawScreen(const State &state, Primitive primitive, const ScreenVertex *vertices
 	if(const Reflection how = IsReflection(state, vertices, numVertices, indices)){
 		if(how == REFLECTION_NOW && gEffect.shrunk){
 			gHold = true;
+			if(gEffect.hasGlow) DrawGlow();
 			DrawScreenNow(state, primitive, vertices, numVertices, indices, numIndices);
 			gHold = false;
 		}
@@ -1964,6 +2058,7 @@ StartTick(bool recorded)
 	if(gRecorded != recorded){
 		Own();
 		gRecorded = recorded;
+		gFirstPicture = true;
 	}
 	if(gLookNumbers.size() > 4096 || gBases.size() > 64) ForgetLooks();
 	gFreeLooks.insert(gFreeLooks.end(), gLeftLooks.begin(), gLeftLooks.end());
@@ -1972,6 +2067,7 @@ StartTick(bool recorded)
 }
 
 void StartPictures() { gLastLook = -1; }
+void StartPicture(bool first) { gFirstPicture = first; }
 
 int
 FindBase(const State &st, Word stages, const Constants &c)
@@ -2454,7 +2550,7 @@ EndFrame(Surface *picture, bool vsync)
 		ResetState();
 		SetRenderStatePtr(TEXTURERASTER, picture->raster);
 		SetBlend(false, 0, 0);
-		DrawCopy(picture->raster, 2, gOutput.sharp ? rw::Texture::NEAREST : rw::Texture::LINEAR, x, y);
+		DrawCopy(picture->raster, 2, gOutput.sharp ? rw::Texture::NEAREST : rw::Texture::LINEAR, x, y, GetCopyShader(true));
 #ifdef __vita__
 		gl3::VitaDrawFPS(gCopyShader);
 #endif

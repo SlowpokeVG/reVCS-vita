@@ -8,8 +8,8 @@
   "vitagl": {
     "repository": "https://github.com/Rinnegatamante/vitaGL.git",
     "commit": "a226645aa83088ec6824b3e2c695c9bdf5b51217",
-    "patch": "vitagl-direct.patch",
-    "make_options": ["HAVE_SHADER_CACHE=1"]
+    "patches": ["vitagl-direct.patch", "vitagl-scenes.patch"],
+    "make_options": ["HAVE_SHADER_CACHE=1", "HAVE_SHARK_LOG=1"]
   },
   "zlib": {
     "repository": "https://github.com/madler/zlib.git",

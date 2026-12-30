@@ -84,6 +84,15 @@ constexpr Row pipeline[] = {
 	{&Options::sectorPrewarm, "sectorPrewarm", nullptr, "SECTOR PREWARM", "BUILD PRECOMPILED MATERIALS FOR THE NEXT SECTOR"},
 };
 
+constexpr Row card[] = {
+	{&Options::leanEffects, "leanEffects", nullptr, "SHORT FILTER SHADERS", "GLOW, COLOUR FILTER AND TRAILS WITH A THIRD OF THE WORK"},
+	{&Options::glowInFilter, "glowInFilter", nullptr, "GLOW IN THE FILTER", "ADD THE GLOW IN THE LAST PASS, NOT IN ONE OF ITS OWN", &Options::leanEffects},
+	{&Options::leanDepth, "leanDepth", nullptr, "LEAN DEPTH", "DO NOT LOAD AND STORE A DEPTH BUFFER THAT NOBODY READS"},
+	{&Options::tickMirror, "tickMirror", nullptr, "MIRROR ONCE PER TICK", "UNLOCKED ONLY: CARS REFLECT THE FIRST PICTURE OF A TICK"},
+	{&Options::softenPicture, "softenPicture", nullptr, "SOFTEN THE SKYLINE", "PS2 EFFECT: EDGES AGAINST THE SKY MOVE BY A PIXEL"},
+	{&Options::gpuTimers, "gpuTimers", nullptr, "GPU TIMERS", "WRITE TO TRACE.BIN HOW LONG THE CARD NEEDS FOR EACH PASS"},
+};
+
 struct Section {
 	const char *title;
 	const Row *items;
@@ -98,7 +107,7 @@ struct Section {
 };
 constexpr Section sections[] = {
 	{"CORE", core}, {"GAME", gameplay}, {"GRAPHICS", graphics},
-	{"CACHES", caches}, {"THREADS", threads}, {"RENDER", render}, {"PIPELINE", pipeline}
+	{"CACHES", caches}, {"THREADS", threads}, {"RENDER", render}, {"PIPELINE", pipeline}, {"GPU", card}
 };
 // The launcher opens on RUN: all that a normal run needs is on it.
 constexpr unsigned switchPages = sizeof(sections) / sizeof(sections[0]);
@@ -485,10 +494,13 @@ struct Canvas {
 				text(52, y + step/2 - 11, ">", amber, 3);
 			}
 			text(88, y + step/2 - 22, row.label, i == cursor ? amber : white, 3);
-			if(!row.available(options))
-				text(88, y + step/2 + 6, row.prerequisite == &Options::city ?
-				     "NEEDS CITY BATCHING ON THE CORE PAGE" : "NEEDS FPS FIX ON THE CORE PAGE", amber);
-			else text(88, y + step/2 + 6, row.hint, dim);
+			if(!row.available(options)){
+				char needs[80] = "";
+				for(auto &page : sections) for(auto &other : page)
+					if(other.field == row.prerequisite)
+						snprintf(needs, sizeof(needs), "NEEDS %s ON THE %s PAGE", other.label, page.title);
+				text(88, y + step/2 + 6, needs, amber);
+			}else text(88, y + step/2 + 6, row.hint, dim);
 			if(on != defaults.*row.field) rect(786, y + step/2 - 4, 8, 8, amber);
 			const Color state = on ? mint : dim;
 			text(808, y + step/2 - 11, "[    ]", state, 3);

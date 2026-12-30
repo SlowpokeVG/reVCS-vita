@@ -1,0 +1,134 @@
+diff --git a/source/custom_shaders.c b/source/custom_shaders.c
+index 1161829..b6ba18c 100644
+--- a/source/custom_shaders.c
++++ b/source/custom_shaders.c
+@@ -4219,6 +4219,11 @@ void vglGetShaderBinary(GLuint handle, GLsizei bufSize, GLsizei *length, void *b
+ 	serialize_shader(binary, length ? (size_t *)length : &sz, s, GL_FALSE);
+ }
+ 
++const void *vglGetShaderGxp(GLuint handle) {
++	shader *s = handle ? shaders[handle - 1] : NULL;
++	return s ? s->prog : NULL;
++}
++
+ void vglAddSemanticBinding(const GLchar *const *varying, GLint index, GLenum type) {
+ 	THREAD_SAFE()
+ 
+diff --git a/source/gxm.c b/source/gxm.c
+index b6d2671..6d0b241 100644
+--- a/source/gxm.c
++++ b/source/gxm.c
+@@ -609,10 +609,25 @@ void start_shader_patcher(void) {
+ #endif
+ }
+ 
++static void (*scene_begins)(GLuint framebuffer);
++static void (*scene_ends)(vglNotification *vertices, vglNotification *pixels);
++
++void vglSetSceneCallbacks(void (*begins)(GLuint framebuffer), void (*ends)(vglNotification *vertices, vglNotification *pixels)) {
++	scene_begins = begins;
++	scene_ends = ends;
++}
++
+ static inline __attribute__((always_inline)) void scene_end(void) {
+ 	// Ends current gxm scene
+ 	query_fence.value++;
+-	sceGxmEndScene(gxm_context, NULL, &query_fence);
++	if (scene_ends) {
++		vglNotification words[2] = {};
++		scene_ends(&words[0], &words[1]);
++		SceGxmNotification vertices = {words[0].address, words[0].value}, pixels = {words[1].address, words[1].value};
++		sceGxmEndScene(gxm_context, vertices.address ? &vertices : NULL, pixels.address ? &pixels : &query_fence);
++	} else {
++		sceGxmEndScene(gxm_context, NULL, &query_fence);
++	}
+ 	if (system_app_mode && vsync_interval) {
+ 		sceDisplayWaitVblankStartMulti(vsync_interval);
+ 	}
+@@ -692,11 +707,14 @@ void scene_reset(void) {
+ 			// If the depthbuffer is dirty, we re-gen it
+ 			if (!(active_write_fb->depthbuffer_state & DEPTHBUFFER_READY)) {
+ 				init_depth_stencil_buffer(active_write_fb->width, active_write_fb->height, &active_write_fb->depthbuffer, active_write_fb->depthbuffer_state & DEPTHBUFFER_WANTS_STENCIL, VGL_FRAMEBUFFER_MSAA(active_write_fb));
+-#ifndef STORE_DEPTH_STENCIL
+-				vglDepthStencilSurfaceSetForceStoreLoadMode(&active_write_fb->depthbuffer, active_write_fb->depthbuffer_state & DEPTHBUFFER_WANTS_STORE, active_write_fb->depthbuffer_state & DEPTHBUFFER_WANTS_LOAD);
+-#endif
+ 				active_write_fb->depthbuffer_state |= DEPTHBUFFER_READY;
+ 			}
++#ifndef STORE_DEPTH_STENCIL
++			// For every scene: one that starts clear (vglInvalidateFramebufferDepth) does not load
++			vglDepthStencilSurfaceSetForceStoreLoadMode(&active_write_fb->depthbuffer, active_write_fb->depthbuffer_state & DEPTHBUFFER_WANTS_STORE,
++				(active_write_fb->depthbuffer_state & (DEPTHBUFFER_WANTS_LOAD | DEPTHBUFFER_STARTS_CLEAR)) == DEPTHBUFFER_WANTS_LOAD);
++#endif
++			active_write_fb->depthbuffer_state &= ~DEPTHBUFFER_STARTS_CLEAR;
+ 
+ 			// If a rendertarget is not bound to the in use framebuffer, we get one for it
+ 			if (!active_write_fb->target) {
+@@ -740,6 +758,10 @@ void scene_reset(void) {
+ #endif
+ 		}
+ 
++		if (scene_begins) {
++			scene_begins((GLuint)in_use_framebuffer);
++		}
++
+ 		// Setting back current viewport if enabled cause sceGxm will reset it at sceGxmEndScene call
+ 		if (old_framebuffer != in_use_framebuffer) {
+ 			dirty_scissor_state = GL_TRUE;
+@@ -778,6 +800,16 @@ void scene_reset(void) {
+  * ------------------------------
+  */
+ 
++void vglInvalidateFramebufferDepth(GLuint id) {
++	THREAD_SAFE()
++
++	framebuffer *fb = (framebuffer *)id;
++	// The clear of a scene that is open is only one more rectangle in it
++	if (fb && (fb != in_use_framebuffer || needs_scene_reset || dirty_framebuffer)) {
++		fb->depthbuffer_state |= DEPTHBUFFER_STARTS_CLEAR;
++	}
++}
++
+ void vglSetupGarbageCollector(int priority, int affinity) {
+ 	gc_thread_priority = priority;
+ 	gc_thread_affinity = affinity;
+diff --git a/source/shared.h b/source/shared.h
+index 324ed8f..8e15c31 100644
+--- a/source/shared.h
++++ b/source/shared.h
+@@ -590,6 +590,7 @@ enum {
+ 	DEPTHBUFFER_WANTS_LOAD = 0x02,
+ 	DEPTHBUFFER_WANTS_STORE = 0x04,
+ 	DEPTHBUFFER_READY = 0x08,
++	DEPTHBUFFER_STARTS_CLEAR = 0x10, // for the next scene, vglInvalidateFramebufferDepth
+ };
+ 
+ #ifndef DEPTH_STENCIL_HACK
+diff --git a/source/vitaGL.h b/source/vitaGL.h
+index 1657737..865f5da 100644
+--- a/source/vitaGL.h
++++ b/source/vitaGL.h
+@@ -1373,6 +1373,24 @@ GLboolean vglDirectLayout(GLuint prog, const vglDirectAttribute *attributes, GLu
+ 
+ void vglDirectDrawU16(GLuint vertex_buffer, GLuint index_buffer, GLuint first, GLsizei count);
+ 
++// The depth and stencil of this framebuffer are cleared before anything else is
++// drawn. If its next scene is not open yet, it begins with 1.0 and 0 and does not
++// read them from memory (vglSetFramebufferStoreLoadMode with load).
++void vglInvalidateFramebufferDepth(GLuint id);
++
++// For a profiler, on the thread that owns GL. begins: a GXM scene has begun, 0 is
++// the screen. ends: it is about to end. The card writes value to address when the
++// vertices and when the pixels of the scene are done; address NULL: no such word.
++// Words 1 to 511 of sceGxmGetNotificationRegion are free, 0 is that of the queries.
++typedef struct {
++	volatile unsigned int *address;
++	unsigned int value;
++} vglNotification;
++void vglSetSceneCallbacks(void (*begins)(GLuint framebuffer), void (*ends)(vglNotification *vertices, vglNotification *pixels));
++
++// The compiled SceGxmProgram of a shader, NULL if there is none. It belongs to the shader.
++const void *vglGetShaderGxp(GLuint handle);
++
+ #ifdef __cplusplus
+ }
+ #endif

@@ -8,6 +8,7 @@
 #include "trace_series.h"
 #include "hud_draw.h"
 #include "gl3_vita.h"
+#include "pass_timers.h"
 #include "paths.h"
 #include "window.h"
 #include <psp2/kernel/threadmgr.h>
@@ -15,6 +16,7 @@
 #include <psp2/io/dirent.h>
 #include <psp2/io/fcntl.h>
 #include <psp2/io/stat.h>
+#include <psp2/power.h>
 #include <psp2/rtc.h>
 #include <atomic>
 #include <cstdio>
@@ -94,7 +96,7 @@ bool newFolder()
 
 // All fields on disk are LE words. Encode the 64-bit clock as two words to
 // avoid padding between the record tag and the timestamp on ARM.
-enum Kind : unsigned { Frame = 1, Sample, System, Mark, Counters, DrawSample };
+enum Kind : unsigned { Frame = 1, Sample, System, Mark, Counters, DrawSample, Pass };
 static_assert(sizeof(render::Stats) == 14 * sizeof(unsigned));
 constexpr unsigned renderAt = ExperimentCount + 6, seriesAt = renderAt + sizeof(render::Stats) / sizeof(unsigned);
 constexpr unsigned maxPayloadWords = seriesAt + 7;
@@ -256,9 +258,23 @@ void systemRecord(Clocks &last)
 	memset(bins, 0, sizeof(bins));
 }
 
+void passRecord(const passes::Done &pass)
+{
+	const unsigned values[] = {
+		pass.about.pass, pass.about.picture, pass.about.size, pass.about.draws, pass.number,
+		// How long before the end of the pixels, which is the time of the record
+		unsigned(pass.pixels - pass.began), unsigned(pass.pixels - pass.submitted), unsigned(pass.pixels - pass.vertices),
+		pass.verticesGap, pass.pixelsGap
+	};
+	Record r;
+	r.set(Pass, pass.pixels, values, sizeof(values) / sizeof(*values));
+	append(r);
+}
+
 int writer(SceSize, void *)
 {
 	SetFloatMode(FLOATS_NORMAL);
+	const bool often = sampling || enabled(GpuTimers);
 	Clocks last = snapshot();
 	Time lastWrite = last.time;
 	unsigned seed = 31;
@@ -273,6 +289,7 @@ int writer(SceSize, void *)
 				append(r);
 			}
 		}
+		passes::timers.look(now, passRecord);
 		drain();
 		if(now - last.time >= 1000000){
 			systemRecord(last);
@@ -285,7 +302,7 @@ int writer(SceSize, void *)
 		// Jitter avoids repeatedly hitting the same part of a periodic loop.
 		// Keep the game's RNG untouched. No catch-up samples after a slow write.
 		seed = seed * 1664525u + 1013904223u;
-		sceKernelDelayThread(sampling ? 872 + (seed >> 24) : 10000);
+		sceKernelDelayThread(often ? 872 + (seed >> 24) : 10000);
 	}
 	drain();
 	flush();
@@ -352,8 +369,11 @@ void start(const Options &options)
 	char path[176], settings[1024];
 	snprintf(path, sizeof(path), "%s/trace.bin", folder);
 	describeOptions(settings, sizeof(settings), options);
+	char clocks[64];
+	snprintf(clocks, sizeof(clocks), "ARM %d, bus %d, GPU %d, GPU bus %d MHz", scePowerGetArmClockFrequency(),
+	         scePowerGetBusClockFrequency(), scePowerGetGpuClockFrequency(), scePowerGetGpuXbarClockFrequency());
 	fprintf(stderr, "trace " REVCS_REVISION " %s | %s\n", folder, settings);
-	printf("reVCS TRACE " REVCS_VITA_VERSION " " REVCS_REVISION " | %s | %s\n", folder, settings);
+	printf("reVCS TRACE " REVCS_VITA_VERSION " " REVCS_REVISION " | %s | %s\nvita: clocks %s\n", folder, settings, clocks);
 	fflush(stdout);
 	if(folder[0]) file = sceIoOpen(path, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0666);
 	if(file >= 0){
@@ -374,10 +394,14 @@ void start(const Options &options)
 			while(*name) *p++ = *name++;
 		}
 		*p = 0;
-		char header[6144];
+#define REVCS_LABEL(name) #name ","
+		constexpr char cardPasses[] = REVCS_PASSES(REVCS_LABEL);
+#undef REVCS_LABEL
+		char header[8192];
 		const int n = snprintf(header, sizeof(header),
-			"REVCS_TRACE 1\nversion=" REVCS_VITA_VERSION "\ncommit=" REVCS_REVISION "\noptions=%s\nphases=%.*s\nmetrics=%s\nfunctions=%s\nseries=%s\n\n",
-			settings, int(sizeof(phases) - 2), phases, metrics, names, seriesNames());
+			"REVCS_TRACE 1\nversion=" REVCS_VITA_VERSION "\ncommit=" REVCS_REVISION "\nclocks=%s\n"
+			"options=%s\nphases=%.*s\npasses=%.*s\nmetrics=%s\nfunctions=%s\nseries=%s\n\n",
+			clocks, settings, int(sizeof(phases) - 2), phases, int(sizeof(cardPasses) - 2), cardPasses, metrics, names, seriesNames());
 		if(n > 0 && n < int(sizeof(header)) && writeAll(header, n)){
 			const unsigned cores = SCE_KERNEL_CPU_MASK_USER_1 | (options.traceFlex ? SCE_KERNEL_CPU_MASK_USER_2 : 0);
 			// The drawing thread (150) can keep CPU1 for ten milliseconds and

@@ -12,6 +12,9 @@
 #include "fakersl.h"
 #include "draw.h"
 #include "replay.h"
+#ifdef REVCS_TRACE
+#include "trace_marks.h"
+#endif
 
 int32 GetDrawnPictureAddress();
 int32 GetShownPictureAddress();
@@ -391,6 +394,12 @@ SoftenPicture(CRGBA colour)	// 0x2BA280
 void
 SoftenPicture()	// 0x2BA240
 {
+#ifdef REVCS_TRACE
+	// Only the sky is drawn over, so all that is to be seen is that what stands before it becomes one or two pixels wider to the left and to the top. For the card
+	// of the Vita that is a copy of the whole picture, and the picture with its depth written to memory and read again
+	if(!revcs::trace::enabled(revcs::trace::SoftenPicture)) return;
+	revcs::trace::hit(revcs::trace::SoftenPicture);
+#endif
 	float x, y;
 	gfx::GetSurfaceScale(GetSurface(GetDrawnPictureAddress() << 11, 0, 0, false), &x, &y);
 	if(gSoftenPicture && x == 1.0f && y == 1.0f)	// moves the picture by less than one of its pixels: nothing to do when it has more

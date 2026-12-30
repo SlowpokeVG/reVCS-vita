@@ -10,7 +10,7 @@ from render_direct_arm import Machine, hooks
 
 vita = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(vita))  # Import the actual reader, not tests/trace_report.py.
-from trace_report import Capture, COUNTERS, SAMPLE, DRAW_SAMPLE, BEGIN, END
+from trace_report import Capture, COUNTERS, SAMPLE, DRAW_SAMPLE, BEGIN, END, card_pictures
 
 TRACE = '_ZN5revcs5trace'
 # The switches of the launcher are bytes in the order of the header, then the test.
@@ -42,6 +42,8 @@ def check(elf):
         hook(name, 3, lambda d, s, n: cpu.mem_write(d, bytes(cpu.mem_read(s, n))) or d)
     for name in ('setvbuf', 'fprintf', 'printf', 'fflush', 'fwrite', 'sceIoMkdir', 'sceIoDclose'):
         hook(name, 0, lambda: 0)
+    for name, mhz in (('Arm', 444), ('Bus', 222), ('Gpu', 222), ('GpuXbar', 166)):
+        hook(f'scePowerGet{name}ClockFrequency', 0, lambda mhz=mhz: mhz)
     hook('sceKernelGetThreadId', 0, lambda: 42)
     hook('sceKernelGetProcessTimeWide', 0, clock)
     hook('sceRtcGetCurrentClockLocalTime', 1, lambda p: m.put(p, '6HI', 2026, 11, 30, 14, 19, 18, 0))
@@ -95,7 +97,7 @@ def check(elf):
     # Enable the core switches, drawTimers, traceFlex and the draw/cache experiments.
     off = {'unlock', 'lazyBones', 'animCache', 'randomRate', 'particleRate', 'pedPush', 'aiTicks', 'softAlpha',
            'trimSprites', 'scale75', 'audioFlex', 'syncDisc', 'audioOne', 'scriptArgs'}
-    assert off < set(SWITCHES) and SWITCHES[-1] == 'drawThread'
+    assert off < set(SWITCHES) and SWITCHES[-1] == 'gpuTimers'
     cpu.mem_write(args, bytes([key not in off for key in SWITCHES] + [2, 0, 0, 0, 1]))
     call('8openLogsEv')
     call('5startERKNS0_7OptionsE', args)
@@ -152,6 +154,29 @@ def check(elf):
     present(4)
     call('9testEventENS0_9TestEventEjj', END, 1500, 50000)
     call('4markEv')
+
+    # Three passes of the card, as vitaGL reports them. The card writes the
+    # words below, between two looks of the writer.
+    region, words, told = args + 0x1000, args + 0x2000, []
+    hook('sceGxmGetNotificationRegion', 0, lambda: region)
+    hook('vglSetSceneCallbacks', 2, lambda begins, ends: told.extend((begins, ends)))
+    m.put(region, 'I', 77)
+    m.call('_ZN5revcs6passes5startEv')
+    sym['pass begins'], sym['pass ends'] = told
+    timers = sym['_ZN5revcs6passes6timersE']
+    scenes = []
+    for i in range(3):
+        now += 1000
+        # Whoever draws describes the next pass: Timers::next lies behind the slots and three words
+        m.put(timers + 128 * 64 + 12, '4I', (0, 5, 6)[i], 4, 640 << 16 | 448, 400 + 10 * i)
+        m.call('pass begins', i)
+        now += 200
+        m.put(words, '4I', 0, 0, 0, 0)
+        m.call('pass ends', words, words + 8)
+        scenes += [(m.read(words), m.read(words + 4)), (m.read(words + 8), m.read(words + 12))]
+    assert scenes == [(region + 4 + 4 * i, 1 + i // 2) for i in range(6)], scenes
+    assert m.read(region) == 77 and not any(m.read(place) for place, _ in scenes)
+    m.put(scenes[0][0], 'I', scenes[0][1])
     assert len(data) == header_size  # The game thread only queued records.
 
     # Schedule the actual writer twice. Advance virtual time at its sleep,
@@ -171,6 +196,8 @@ def check(elf):
         assert len(data) > header_size
         iteration += 1
         now += 1000000
+        for place, value in scenes[1:]:
+            m.put(place, 'I', value)
         if iteration == 2:
             m.put(sym[TRACE + '12_GLOBAL__N_1L4quitE'], 'B', 1)
 
@@ -195,6 +222,7 @@ def check(elf):
         path.write_bytes(data)
         run = Capture(path)
     assert run.header['version'] == version and run.header['commit']
+    assert run.header['clocks'] == 'ARM 444, bus 222, GPU 222, GPU bus 166 MHz'
     assert len(run.header['functions'].split('|')) == len(run.phases) == 85
     assert run.header['functions'].split('|')[-6:] == [
         'PrepareDirectCity', 'FlushDirectCity', 'CalcWaves', 'Far water traversal', 'GPU submission wait', 'Wait for the next tick']
@@ -211,6 +239,12 @@ def check(elf):
     names = run.header['series'].split(',')
     assert names[0] == 'base' and names[1:3] == ['-drawThread', '-renderWorker'] and names[-3:] == ['-cityMerge', '+unlock', '-all'], names
     assert {name[1:] for name in names[1:-2]} < set(options) and 'animCache' not in run.header['series']
+    assert run.header['passes'].split(',') == ['World', 'Copy', 'Mirror', 'Shrink', 'Blur', 'Effects', 'Screen']
+    assert [tuple(p) for p in run.passes] == [
+        (1083600, 0, 4, 640 << 16 | 448, 400, 1, 1002600, 1002400, 1000000, 0, 1000000),
+        (1083600, 5, 4, 640 << 16 | 448, 410, 2, 1001400, 1001200, 0, 1000000, 1000000),
+        (1083600, 6, 4, 640 << 16 | 448, 420, 3, 1000200, 1000000, 0, 1000000, 1000000)], run.passes
+    assert not card_pictures(run)  # a second between two looks tells nothing
     assert run.metrics[-21:] == ['waterJobs', 'waterLate', 'cityJobs', 'cityLate',
                                 'waterPrepUs', 'cityPrepUs', 'renderWorkUs', 'renderWaitUs',
                                 'renderBarrierUs', 'renderBarriers', 'renderImmediateQueued', 'renderImmediateSync',
@@ -220,7 +254,7 @@ def check(elf):
         'haiti', '135', 'explosion', 'frame900')
     assert [run.phases[i] for i in run.samples] == ['Game', 'Game']
     assert [run.phases[i] for i in run.draw_samples] == ['Input', 'Input']
-    assert list(run.times[SAMPLE]) == list(run.times[DRAW_SAMPLE]) == [80000, 1080000]
+    assert list(run.times[SAMPLE]) == list(run.times[DRAW_SAMPLE]) == [83600, 1083600]
     assert run.marks == [(20000, 1, 1), (20000, BEGIN, 1), (80000, END, 4), (80000, 2, 4)]
     first, middle, last, shown = run.frames
     assert first.picture == first.tick == first.shaders == 1 and first.frame == 0
@@ -235,7 +269,7 @@ def check(elf):
         dict(drawTimers=1, glSetupUs=35, glIssueUs=77, hudUs=83, hudPage=2, series=1, gameCpuUs=1700),
         dict(series=1, gameCpuUs=1700, flip=34),
         dict(series=1, gameCpuUs=1700, drawCpuUs=600, shownUs=123456, padUs=31000, flip=35)]
-    assert run.system == [(1080000, 1000000, 4200, 1700, 1800, 2200, 1000, 2000, 3000, 0, 0, 0, 8152)]
+    assert run.system == [(1083600, 1000000, 4200, 1700, 1800, 2200, 1000, 2000, 3000, 0, 0, 0, 8152)]
     print('ARM trace to desktop reader: 4 presents, both threads, 2 ticks, button and test marks, stages, metrics, a series, overlay and CPU snapshot OK')
 
 
