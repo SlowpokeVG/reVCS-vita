@@ -12,9 +12,9 @@ header = (b'REVCS_TRACE 1\nversion=0.10-trace\noptions=direct:1 timing:1 city:1 
 na = 0xffffffff
 
 
-def frame(us, picture, tick, duration):
-    return struct.pack('<IQ22I', 1, us, picture, tick, duration,
-                       9000, 2000, 3000, 99, 81, 5432, 2, 1, 8, 400, 90, 50, 30, 1, picture + 19, 5000, 4500, 700, 350)
+def frame(us, picture, tick, duration, vblank=None):
+    return struct.pack('<IQ22I', 1, us, picture, tick, duration, 9000, 2000, 3000, 99, 81, 5432, 2, 1, 8, 400, 90, 50, 30, 1,
+                       vblank or picture + 19, 5000, 4500, 700, 350)
 
 
 def capture(interval, test_result=None):
@@ -168,21 +168,30 @@ with tempfile.TemporaryDirectory() as tmp:
 
     # That thread says which moment of the game each of its pictures shows: one
     # picture 12.683 ms on from the last, the next one 20.683, and the screen
-    # always one blank. After three pictures drawn directly it begins anew.
-    smooth, moment = [], 0xffff0000
-    for i in range(44):
-        us = 1000 + i * 16683
-        moment += 20683 if i % 2 else 12683
-        drawn = 20 <= i < 23
-        smooth += [struct.pack('<IQI', 6, us, 2 if i % 4 else 1), frame(us, i + 1, i // 2, 16683),
-                   struct.pack('<IQ6I', 5, us, 1, 3000, 2000, 9000, 0 if drawn else moment & na, 0 if drawn else 47000)]
-    run.write_bytes(header.replace(b'metrics=lazyBones,drawTimers,glIssueUs\n', b'metrics=series,gameCpuUs,renderCpuUs,drawCpuUs,shownUs,padUs\n')
-                    + b''.join(smooth))
-    out = invoke(run)
-    assert ('replayed pictures 41   the step of the game differs from that of the screen by 4.00 ms on average, p95 4.' in out and
-            'pad to picture 47.0 ms' in out), out
+    # always one blank. After three pictures drawn directly it begins anew. The
+    # picture after the next three tells which blank it was: the second one
+    # after its swap, which is 1 ms after a blank or 5 ms. (For the reader a
+    # blank begins with the first of them: 33.4 ms and 29.4 to the screen.)
+    def smooth_run(blank_of):
+        smooth, moment = [], 0xffff0000
+        for i in range(47):
+            us = 100000 + (blank_of(i) - 2) * 50050 // 3 + (5000 if i % 5 else 1000)
+            moment += (blank_of(i) - blank_of(i - 1)) * 16683 + (4000 if i % 2 else -4000)
+            drawn = 20 <= i < 23
+            smooth += [struct.pack('<IQI', 6, us, 2 if i % 4 else 1), frame(us, i + 1, i // 2, 16683, blank_of(i) - 2),
+                       struct.pack('<IQ7I', 5, us, 1, 3000, 2000, 9000, 0 if drawn else moment & na, 0 if drawn else 47000,
+                                   blank_of(i - 3) if i >= 3 else 0)]
+        run.write_bytes(header.replace(b'metrics=lazyBones,drawTimers,glIssueUs\n', b'metrics=series,gameCpuUs,renderCpuUs,drawCpuUs,shownUs,padUs,flip\n')
+                        + b''.join(smooth))
+        return invoke(run)
+
+    out = smooth_run(lambda i: 300 + i)
+    assert ('replayed pictures 41   blanks on the screen 1: 100%   the step of the game differs from that by 4.00 ms on average, p95 4.' in out and
+            'pad to swap 47.0 ms, to screen 77.1 ms' in out), out
+    held = smooth_run(lambda i: 300 + i * 3 // 2)
+    assert ('blanks on the screen 1: 51% 2: 49%   the step of the game differs from that by 4.0' in held), held
     assert 'game thread 3.00 ms   GL thread 2.00 ms   drawing thread 9.00 ms' in out, out
-    assert 'sampled drawing-thread wall time' in out and '25.00%       11  Game' in out and 'main-thread' not in out, out
+    assert 'sampled drawing-thread wall time' in out and '25.53%       12  Game' in out and 'main-thread' not in out, out
     assert 'replayed pictures' not in invoke(a)
     text = invoke(a, '--from', '0.05', '--to', '0.1', '--window', '0.025')
     assert text.count('presents 1, timed 1') == 2 and 'TPS 0.00' in text and 'TPS 40.00' in text

@@ -119,7 +119,7 @@ def check(elf):
         m.put(gl + 44, 'I', 72*picture)  # sVitaCounters.direct
         busy[42] = 5000 + 1700 * picture
         busy[43] = 9000 + 600 * picture
-        call('9presentedEyjj', now & 0xffffffff, now >> 32, 2500, 32 + picture)
+        call('9presentedEyjjj', now & 0xffffffff, now >> 32, 2500, 32 + picture, 31 + picture if drawing else 0)
 
     now += 20000
     call('4tickEv')
@@ -211,11 +211,11 @@ def check(elf):
     names = run.header['series'].split(',')
     assert names[0] == 'base' and names[1:3] == ['-drawThread', '-renderWorker'] and names[-3:] == ['-cityMerge', '+unlock', '-all'], names
     assert {name[1:] for name in names[1:-2]} < set(options) and 'animCache' not in run.header['series']
-    assert run.metrics[-20:] == ['waterJobs', 'waterLate', 'cityJobs', 'cityLate',
+    assert run.metrics[-21:] == ['waterJobs', 'waterLate', 'cityJobs', 'cityLate',
                                 'waterPrepUs', 'cityPrepUs', 'renderWorkUs', 'renderWaitUs',
                                 'renderBarrierUs', 'renderBarriers', 'renderImmediateQueued', 'renderImmediateSync',
                                 'renderPackets', 'renderCapacityWaits', 'series', 'gameCpuUs', 'renderCpuUs',
-                                'drawCpuUs', 'shownUs', 'padUs']
+                                'drawCpuUs', 'shownUs', 'padUs', 'flip']
     assert (options['place'], options['heading'], options['preset'], options['trigger']) == (
         'haiti', '135', 'explosion', 'frame900')
     assert [run.phases[i] for i in run.samples] == ['Game', 'Game']
@@ -233,8 +233,8 @@ def check(elf):
         dict(drawTimers=1, traceFlex=1, cityMerge=7, uniformMatrixCache=34, waveNoiseCache=1,
              directSetupUs=16, directIssueUs=25, **pipeline),
         dict(drawTimers=1, glSetupUs=35, glIssueUs=77, hudUs=83, hudPage=2, series=1, gameCpuUs=1700),
-        dict(series=1, gameCpuUs=1700),
-        dict(series=1, gameCpuUs=1700, drawCpuUs=600, shownUs=123456, padUs=31000)]
+        dict(series=1, gameCpuUs=1700, flip=34),
+        dict(series=1, gameCpuUs=1700, drawCpuUs=600, shownUs=123456, padUs=31000, flip=35)]
     assert run.system == [(1080000, 1000000, 4200, 1700, 1800, 2200, 1000, 2000, 3000, 0, 0, 0, 8152)]
     print('ARM trace to desktop reader: 4 presents, both threads, 2 ticks, button and test marks, stages, metrics, a series, overlay and CPU snapshot OK')
 

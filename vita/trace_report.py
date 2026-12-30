@@ -215,32 +215,43 @@ def frame_report(run, first, last, verbose):
     return stats
 
 
+FLIP_BACK = 3   # a record tells which blank showed the picture that many before it
+
+
 def smooth_report(run, first, last, stats):
-    """With more pictures than ticks: does the game move on by as much as the screen does?"""
-    if 'shownUs' not in run.metrics:
+    """With more pictures than ticks: does the game move on by as much as the screen does, and how old is what it shows?"""
+    if 'flip' not in run.metrics:
         return
-    shown, pad = run.metrics.index('shownUs'), run.metrics.index('padUs')
-    times = run.times[COUNTERS]
-    steps, waits, before = [], [], None
-    for f in run.frames[first:last]:
-        i = bisect_left(times, f.us)
-        row = run.counters[i] if i < len(times) and times[i] == f.us else None
-        if row is None or not row[pad]:
+    shown, pad, flip = (run.metrics.index(key) for key in ('shownUs', 'padUs', 'flip'))
+    a, b = run.bounds(COUNTERS, run.frames[first].us, math.inf)
+    counters = dict(zip(run.times[COUNTERS][a:b], run.counters[a:b]))
+    flips = {(f.picture - FLIP_BACK) & NA: counters[f.us][flip] for f in run.frames[first:last + FLIP_BACK] if f.us in counters}
+    frames = run.frames[first:last]
+    steps, swaps, screens, before = [], [], [], None
+    for at, f in enumerate(frames):
+        row, blank = counters.get(f.us), flips.get(f.picture)
+        if row is None or not row[pad] or not blank:
             before = None
             continue
-        waits.append(row[pad] / 1000)
-        if before and ((f.picture - before[0].picture) & NA) == 1:
+        # No record is written before the blank that it names begins, and many are right after it
+        begins = min(g.us - g.vblank * BLANK * 1000 for g in frames[max(at - 100, 0):at + 100])
+        swaps.append(row[pad] / 1000)
+        screens.append((begins + blank * BLANK * 1000 - f.us + row[pad]) / 1000)
+        if before and ((f.picture - before[0]) & NA) == 1:
             moved = ((row[shown] - before[1]) + (1 << 31)) % (1 << 32) - (1 << 31)
-            steps.append((moved / 1000, ((f.vblank - before[0].vblank) & NA) * BLANK))
-        before = f, row[shown]
-    if not steps or not sum(s for _, s in steps):
+            steps.append((moved / 1000, blank - before[2]))
+        before = f.picture, row[shown], blank
+    if not steps or not sum(n for _, n in steps):
         return
-    speed = sum(m for m, _ in steps) / sum(s for _, s in steps)
-    off = sorted(abs(m - s * speed) for m, s in steps)
+    speed = sum(m for m, _ in steps) / sum(n * BLANK for _, n in steps)
+    off = sorted(abs(m - n * BLANK * speed) for m, n in steps)
+    held = Counter(min(n, 4) for _, n in steps)
     stats['uneven ms'] = sum(off) / len(off)
-    stats['pad ms'] = sum(waits) / len(waits)
-    print(f'  replayed pictures {len(waits)}   the step of the game differs from that of the screen by {stats["uneven ms"]:.2f} ms on average, '
-          f'p95 {off[(len(off)*95 - 1)//100]:.2f}   pad to picture {stats["pad ms"]:.1f} ms')
+    stats['pad ms'] = sum(screens) / len(screens)
+    print(f'  replayed pictures {len(swaps)}   blanks on the screen '
+          + ' '.join(f'{n}{"+" if n == 4 else ""}: {100 * held[n] / len(steps):.0f}%' for n in sorted(held))
+          + f'   the step of the game differs from that by {stats["uneven ms"]:.2f} ms on average, p95 {off[(len(off)*95 - 1)//100]:.2f}'
+          f'   pad to swap {sum(swaps) / len(swaps):.1f} ms, to screen {stats["pad ms"]:.1f} ms')
 
 
 SETTLE = 2      # ticks at the start of a window that still carry the one before

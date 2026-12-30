@@ -243,7 +243,7 @@ void execute(const char *bytes, unsigned size)
 }
 
 pthread_t thread;
-SceUID work = -1, space = -1, barrier = -1, swaps = -1;
+SceUID work = -1, space = -1, barrier = -1, swaps = -1, leaving = -1;
 std::atomic<bool> exiting{}, configured{};
 std::atomic<int> threadId{-1};
 std::atomic<unsigned> published{}, consumed{}, signalled{};
@@ -293,6 +293,7 @@ void cleanup()
 	closeSemaphore(space);
 	closeSemaphore(barrier);
 	closeSemaphore(swaps);
+	closeSemaphore(leaving);
 }
 }
 
@@ -305,7 +306,8 @@ bool start()
 	space = sceKernelCreateSema("reVCS GPU space", 0, slotCount, slotCount, nullptr);
 	barrier = sceKernelCreateSema("reVCS GPU barrier", 0, 0, 1, nullptr);
 	swaps = sceKernelCreateSema("reVCS GPU swaps", 0, 0, maxSwapsAhead + 1, nullptr);
-	if(work >= 0 && space >= 0 && barrier >= 0 && swaps >= 0){
+	leaving = sceKernelCreateSema("reVCS screen", 0, 0, 1, nullptr);
+	if(work >= 0 && space >= 0 && barrier >= 0 && swaps >= 0 && leaving >= 0){
 		next = used = acknowledged = swapsAhead = 0;
 		stats = {};
 		editing = false;
@@ -469,6 +471,42 @@ void awaitSwaps(unsigned ahead)
 		}
 		--swapsAhead;
 	}
+}
+
+namespace {
+constexpr unsigned numBlanks = 8;
+std::atomic<unsigned> gone{}, blanks[numBlanks]{};
+unsigned lost; // swaps that vitaGL has not told us about; whoever has the queue
+}
+
+void goes(unsigned blank)
+{
+	const unsigned n = gone.load(std::memory_order_relaxed) + 1;
+	blanks[n % numBlanks].store(blank, std::memory_order_relaxed);
+	gone.store(n, std::memory_order_release);
+	if(leaving >= 0) sceKernelSignalSema(leaving, 1); // one is enough: it is full if nobody has looked yet
+}
+
+void awaitGoing(unsigned pictures)
+{
+	if(!active()) return;
+	const auto missing = [=]{ return int(pictures - gone.load(std::memory_order_acquire) - lost); };
+	if(missing() < -1) lost += missing() + 1; // only one more was swapped
+	if(missing() <= 0) return;
+	trace::Scope phase(trace::phase() == trace::TraceHUD ? trace::TraceHUD : trace::RenderQueueWait);
+	const Clock from = sceKernelGetProcessTimeWide();
+	for(unsigned waits = 5; missing() > 0; ){
+		SceUInt timeout = 100000;
+		if(sceKernelWaitSema(leaving, 1, &timeout) < 0 && --waits == 0) lost += missing();
+	}
+	stats.barrierUs += since(from);
+	++stats.barriers;
+}
+
+unsigned goneIn(unsigned picture)
+{
+	const unsigned n = gone.load(std::memory_order_acquire) + lost - picture;
+	return n < numBlanks - 1 ? blanks[(picture - lost) % numBlanks].load(std::memory_order_relaxed) : 0;
 }
 
 void use(bool on)

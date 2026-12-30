@@ -1212,9 +1212,14 @@ struct sSwapped {
 };
 static sSwapped gSwapped[2];
 
+static void PictureGoes(void *) { gpu::goes(sceDisplayGetVcount() + 1); }	// the display's thread
+
 static void
 ShowRaster(Raster *, uint32 flags)
 {
+	static bool told;
+	const bool tell = !told;
+	told = true;
 	static int last = -1;
 	static unsigned shown;	// swaps whose results were taken
 	const int vsync = (flags & Raster::FLIPWAITVSYNCH) != 0;
@@ -1226,6 +1231,10 @@ ShowRaster(Raster *, uint32 flags)
 	const bool threaded = gpu::active();
 	sSwapped *out = &gSwapped[gVita.pictures & 1];
 	gpu::post([=]{
+		if(tell){
+			sceGxmDisplayQueueFinish();	// the pictures of the splash screen
+			vglSetDisplayCallback(PictureGoes);
+		}
 		if(change >= 0) vglWaitVblankStart(change ? GL_TRUE : GL_FALSE);
 		out->from = sceKernelGetProcessTimeWide();
 		vglSwapBuffers(GL_FALSE);
@@ -1267,7 +1276,10 @@ ShowRaster(Raster *, uint32 flags)
 	gCityUsed = 0;
 #endif
 	gVita.swapMs += swapUs / 1000.0f;
-	revcs::trace::presented(sceKernelGetProcessTimeWide(), swapUs, sceDisplayGetVcount());
+	// The game does not wait for this thread: no need to be more than one
+	// picture ahead of the card. What is seen would only be older.
+	if(revcs::draw::here()) gpu::awaitGoing(gVita.pictures - 1);
+	revcs::trace::presented(sceKernelGetProcessTimeWide(), swapUs, sceDisplayGetVcount(), gpu::goneIn(gVita.pictures - 3));
 }
 
 #ifdef REVCS_TRACE

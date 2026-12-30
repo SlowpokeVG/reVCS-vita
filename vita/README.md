@@ -1,4 +1,4 @@
-# reVCS on the PS Vita (0.22-trace)
+# reVCS on the PS Vita (0.23-trace)
 
 Vita port of [Polarrrris/reVCS](https://github.com/Polarrrris/reVCS), based on the
 American PS2 release SLUS-21590. The Vita changes are applied directly to this
@@ -19,19 +19,28 @@ Original author credits and licensing notices remain in the [root README](../REA
 | `VERSION`, `APP_VERSION` | Release version and Vita package upgrade version |
 | `trace_report.py` | Offline analysis and comparisons of trace runs |
 
-## Diagnostic build 0.22-trace
+## Diagnostic build 0.23-trace
 
 The launcher opens on RUN. Playing and measuring need nothing but this page:
 
 | Row | Choices |
 |---|---|
 | Run | **Play**: a normal start. **Street Test**: Little Haiti at noon, 20 game seconds with one set of switches, about a minute in all. **Street Series**: the same place, every switch measured in one run, about four minutes |
-| Frame Rate | **30** draws every tick directly, the fastest mode in the console runs of 0.20. **Unlocked** records the ticks and shows pictures between them |
+| Frame Rate | **30** draws every tick directly. **Unlocked** records the ticks and shows pictures between them, since 0.23 on a core of their own |
 | Settings | **Fastest**: the defaults. **N changed**: something differs on another page, X puts the defaults back |
 
 For a log worth reading choose Run → Street Series, press START, leave the
 sticks alone until DONE and send the run's folder. The report then prints what
 each switch is worth in ms per tick (see [TRACE.md](TRACE.md)).
+
+New in 0.23, for Frame Rate → Unlocked only:
+
+* A thread on core 1 shows a tick while the game works out the next one on core 0
+  (Threads → Draw on Core 1). Until now both took turns on core 0.
+* The price is input delay, about one tick. To keep it small the game reads the pad
+  as late as it can, and no more than one finished picture waits for the card.
+* The report says how evenly the pictures move on, in blanks of the screen, and how
+  old the pad was when a picture came up.
 
 New in 0.22:
 

@@ -1,6 +1,6 @@
 # Vita optimization notes
 
-[0.21](#021) and [0.22](#022) are described last. Everything before it records the 0.10
+[0.21](#021), [0.22](#022) and [0.23](#023) are described last. Everything before it records the 0.10
 development build and its measurements. See [0.13 timing and jump
 tests](FPS_FIXES.md) for the current clock, PSP reference and additional
 fixes. In particular the game clock now carries 33 game ms per PSP tick.
@@ -305,3 +305,72 @@ given up, because the old functions never make it.
 
 What depends on the timing of threads was run in real time under a debugger, driving
 and jumping, in both modes.
+
+## 0.23
+
+Only for the unlocked frame rate. In the console run of 0.21 a tick took 18–19 ms of work
+while driving and each picture of it 10–11 ms more, all on core 0, and core 1 did nothing.
+
+### A tick is shown on core 1 while the game works out the next one
+
+`platform/draw_thread.h` has a thread for the pictures. `Replay.cpp` records a tick as
+before and hands it over, then the game goes on with the next one. There are three
+records instead of two: one that is written, one that is shown, and the one before it,
+because a picture lies between two ticks.
+
+* The queue of the vitaGL thread has one writer at a time. While a tick is with the
+  drawing thread the game cannot draw. Textures and buffers that it makes meanwhile are
+  kept as commands and go to the card before the tick that uses them. Whatever has to
+  draw on the game thread (menus, loading screens, a start of a new game) first waits
+  until everything is shown and takes the queue back.
+* The game may hand over a tick as soon as the last picture of the one before is
+  drawn. It does not wait for that picture to come to the screen.
+* There are two clocks. The pictures follow the screen and take the moment of the game
+  that belongs to them. The game follows the end of the tick that is shown: it begins the
+  next one just early enough, from the usual length of its work, and only then looks at
+  the pad. A tick that comes late makes the time stand still, and the ticks after it run
+  up to a tenth faster until the sound and the clock agree again.
+* vitaGL calls back when the card is done with a picture and the one before it is on
+  the screen (`vglSetDisplayCallback`). The next picture begins when that is so for all but
+  one. Before, up to three finished ones could wait, and they only get older there.
+
+With one core the game had to do both, so a tick of 19 ms with two pictures of 10 ms took
+39 ms. Now the longer half counts. The price is the age of the input: the tick
+is shown while the next one is worked out, not right after it was.
+
+### Checks
+
+The hash of everything the GPU gets, one thread against two, with two pictures a tick:
+
+| Run | Pictures | Draws | Result |
+| --- | ---: | ---: | --- |
+| Drive through three districts | 1,399 | 467,043 | equal |
+| Jumps between ten places | 1,499 | 523,628 | equal |
+| Opening cutscenes, not skipped | 2,999 | 1,238,797 | equal |
+| Drive, the pause menu opened again and again | 1,699 | 461,212 | equal |
+| Drive, direct mode | 1,400 | 786,318 | equal |
+
+A plugin for qemu looked at every access to memory of the drive, the start and the
+opening cutscenes, and at the order that the semaphores make: 3.7 billion accesses in
+virtual time and 1.7 billion in real time. Apart from the counters of the trace, two
+threads touch the same memory without an order in four places, all harmless: three
+counts and names for messages, and the measured time between two pictures.
+
+In real time the program runs under qemu on a PC with a model of the card and the screen:
+the queue of vitaGL with its three buffers, a card that needs so long for a picture, 59.94
+blanks a second. The same 35 seconds of a drive:
+
+| PC slowed down, card | One thread | Two threads |
+| --- | --- | --- |
+| 1.3 times, 12–13 ms | 31.3 pictures/s, uneven by 6.5 ms, pad to screen 53 ms | 59.9, 0.2 ms, 89 ms |
+| 1.8 times, 14–15 ms | 23.5 pictures/s, uneven by 8.5 ms, pad to screen 60 ms | 59.9, 0.3 ms, 106 ms |
+| 1.8 times, 24–25 ms | 26.1 pictures/s, uneven by 7.2 ms, pad to screen 70 ms | 40.4, 8.4 ms, 120 ms |
+
+Uneven is the difference between the step of the game and that of the screen from one
+picture to the next. When the card cannot keep up with the screen (the last row) the
+pictures stay on it for one blank and for two in turn, but each moves the game on by the
+same time. That is the next thing to improve.
+
+This shows that the threads and the clocks work together, and roughly what the input delay
+costs. It does not say how many pictures a console makes. `trace_report.py` prints
+the same numbers for a console run.

@@ -26,7 +26,7 @@ struct Semaphore {
 	int count, limit;
 	bool open;
 };
-static std::array<Semaphore, 9> semaphores;
+static std::array<Semaphore, 10> semaphores;
 static bool allowCore2 = true, allowRenderPriority = true;
 static int failSema = -1;
 
@@ -378,11 +378,80 @@ static void testDrawing()
 	for(const auto &sema : semaphores) assert(!sema.open);
 }
 
+// The way to the screen: whoever draws is at most one picture ahead of the card, whatever it is told
+static void testScreen()
+{
+	using namespace revcs;
+	assert(gpu::start());
+	const auto blankOf = [](unsigned n){ return 1000 + n * 3 / 2; };
+	std::atomic<unsigned> swapped{};
+	std::atomic<bool> end{};
+	std::thread screen([&]{
+		for(unsigned n = 1; ; ++n){
+			while(swapped.load(std::memory_order_acquire) < n){
+				if(end.load()) return;
+				std::this_thread::yield();
+			}
+			if(n % 7 == 0) std::this_thread::sleep_for(std::chrono::microseconds(300));
+			gpu::goes(blankOf(n));
+		}
+	});
+	unsigned known = 0;
+	for(unsigned n = 1; n <= 3000; ++n){
+		gpu::post([&swapped]{ swapped.fetch_add(1, std::memory_order_release); gpu::swapped(); });
+		gpu::awaitSwaps(1);
+		gpu::awaitGoing(n - 1);
+		assert(gpu::gone >= n - 1 && gpu::lost == 0);
+		if(n < 4) continue;
+		const unsigned blank = gpu::goneIn(n - 3);
+		assert(blank == blankOf(n - 3));
+		known += gpu::goneIn(n) != 0;
+	}
+	assert(known < 3000);
+	gpu::awaitGoing(3000);
+	end = true;
+	screen.join();
+	assert(gpu::goneIn(3000) == blankOf(3000) && !gpu::goneIn(3001) && gpu::goneIn(2994) && !gpu::goneIn(2992));
+
+	// Three swaps that never come to the screen: wait half a second, then go on without them
+	unsigned pictures = 3003;
+	const auto from = std::chrono::steady_clock::now();
+	gpu::awaitGoing(pictures);
+	const auto took = std::chrono::steady_clock::now() - from;
+	assert(took > std::chrono::milliseconds(400) && took < std::chrono::seconds(3) && gpu::lost == 3);
+	const auto next = [&](unsigned times){ // one more, which goes `times` times
+		++pictures;
+		std::thread thread([&]{
+			std::this_thread::sleep_for(std::chrono::milliseconds(2));
+			for(unsigned i = 0; i < times; ++i) gpu::goes(blankOf(pictures));
+		});
+		gpu::awaitGoing(pictures - 1);
+		assert(int(gpu::gone + gpu::lost - pictures) >= -1);
+		gpu::awaitGoing(pictures);
+		thread.join();
+	};
+	for(unsigned i = 0; i < 20; ++i){
+		next(1);
+		assert(gpu::goneIn(pictures) == blankOf(pictures) && gpu::lost == 3);
+	}
+	// More of them than pictures, as from somebody else who swaps: no more than one of these stays in the count
+	next(5);
+	for(unsigned i = 0; i < 20; ++i){
+		next(1);
+		assert(gpu::gone + gpu::lost == pictures + 1);
+	}
+	gpu::stop();
+	gpu::awaitGoing(pictures + 100); // nobody to wait for
+	gpu::goes(1);
+	for(const auto &sema : semaphores) assert(!sema.open);
+}
+
 int main()
 {
 	using namespace revcs;
 	testBackground();
 	testDrawing();
+	testScreen();
 	assert(!gpu::active());
 	assert(gpu::call([]{return core;}) == 0);
 
@@ -549,5 +618,5 @@ int main()
 	assert(render::takeStats().renderPackets == 257);
 	gpu::stop();
 	for(const auto &sema : semaphores) assert(!sema.open);
-	puts("Render threads: overlap, bounded packet wrap, captured data, barriers, swaps ahead, changes of the owner, drain, startup fallback, the orders in the background and the drawing thread OK");
+	puts("Render threads: overlap, bounded packet wrap, captured data, barriers, swaps ahead, changes of the owner, drain, startup fallback, the orders in the background, the drawing thread and its way to the screen OK");
 }

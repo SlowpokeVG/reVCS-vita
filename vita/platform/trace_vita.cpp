@@ -97,7 +97,7 @@ bool newFolder()
 enum Kind : unsigned { Frame = 1, Sample, System, Mark, Counters, DrawSample };
 static_assert(sizeof(render::Stats) == 14 * sizeof(unsigned));
 constexpr unsigned renderAt = ExperimentCount + 6, seriesAt = renderAt + sizeof(render::Stats) / sizeof(unsigned);
-constexpr unsigned maxPayloadWords = seriesAt + 6;
+constexpr unsigned maxPayloadWords = seriesAt + 7;
 static_assert(maxPayloadWords >= 22); // frame payload
 struct Record {
 	unsigned words[3 + maxPayloadWords];
@@ -365,7 +365,7 @@ void start(const Options &options)
 			"directSetupUs,directIssueUs,glSetupUs,glIssueUs,hudUs,hudPage,"
 			"waterJobs,waterLate,cityJobs,cityLate,waterPrepUs,cityPrepUs,renderWorkUs,renderWaitUs,"
 			"renderBarrierUs,renderBarriers,renderImmediateQueued,renderImmediateSync,renderPackets,renderCapacityWaits,"
-			"series,gameCpuUs,renderCpuUs,drawCpuUs,shownUs,padUs";
+			"series,gameCpuUs,renderCpuUs,drawCpuUs,shownUs,padUs,flip";
 #undef REVCS_COUNTER
 		char names[PhaseCount * 24 + 1];
 		char *p = names;
@@ -433,7 +433,7 @@ static void turnPage()
 	if(panel.page != wanted) panel.pageTo(wanted);
 }
 
-void presented(Time end, unsigned swapUs, unsigned vblank)
+void presented(Time end, unsigned swapUs, unsigned vblank, unsigned flip)
 {
 	const bool recording = worker >= 0 && !failed.load(std::memory_order_relaxed);
 	using namespace rw::gl3;
@@ -483,6 +483,7 @@ void presented(Time end, unsigned swapUs, unsigned vblank)
 		metrics[seriesAt+5] = unsigned(end) - padUs;
 		replayed = false;
 	}
+	metrics[seriesAt+6] = flip;
 	any |= metrics[seriesAt] || metrics[seriesAt+1];
 	if(any || hudPage){
 		memcpy(metrics + ExperimentCount, drawUs, sizeof(drawUs));
