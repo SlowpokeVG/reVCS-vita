@@ -1,6 +1,6 @@
 # Vita optimization notes
 
-[0.21](#021) is described last. Everything before it records the 0.10
+[0.21](#021) and [0.22](#022) are described last. Everything before it records the 0.10
 development build and its measurements. See [0.13 timing and jump
 tests](FPS_FIXES.md) for the current clock, PSP reference and additional
 fixes. In particular the game clock now carries 33 game ms per PSP tick.
@@ -215,3 +215,93 @@ keys of their own. A piece of at most 75 ms is a cut. Two things went wrong:
   left alone when moving it would change the order or the kind of its pieces.
   The piece of the track before a moved cut gets longer or shorter by the same
   milliseconds, so the camera differs slightly there as well.
+
+## 0.22
+
+### Console runs of 0.21
+
+Direct mode in Little Haiti, the same seconds after arrival as in 0.20: 45.6 → 34.7
+ms per tick at 1,300 draws. The first twenty seconds hold 30 FPS. The full street
+(1,400–1,560 draws, about 30 people and 16 cars) takes 43.1 ms, 41.2 of them
+processor time of the game thread. Core 1 is idle for 92% of the time and core 2
+for 66%.
+
+The series on that street, 206 windows, ms per tick with the change:
+
+| Change | Tick | Change | Tick |
+| --- | ---: | --- | ---: |
+| `+unlock` | +27.0 ±1.9 | `-parallelWater` | +1.3 ±0.4 |
+| `-all` | +21.5 ±0.5 | `-nativeCity` | +0.9 ±0.3 |
+| `-renderWorker` | +8.1 ±0.4 | `-asyncSwap` | +0.8 ±0.2 |
+| `+cityMerge` | +5.5 ±0.3 | `-waveNoiseCache` | +0.5 ±0.4 |
+| `-meshPassCache` | +2.1 ±0.5 | `-scriptArgs`, `-fastBoxCull` | +0.4 ±0.5 |
+| `-boneUploads` | +1.8 ±0.5 | `-prebuiltCommands` | −0.6 ±0.3 |
+| `-precompiledMaterials` | +1.7 ±0.5 | the others | within the error |
+
+The `+unlock` windows are ten ticks long, most of which go into filling the caches of
+the recorded path, so they say little about a whole run in that mode.
+
+The unlocked run showed two things that a standing test cannot. A picture of a
+cutscene took 16–18 ms to replay, nearly all of it for a handful of people. And when
+a new part of the city came up while driving, one tick took up to 182 ms.
+
+### Bones once per picture
+
+A person is drawn as many meshes that share one skeleton. The replay mixed the bones
+of the two ticks again for every mesh: 8,787 matrices per picture where 7 skeletons
+were in sight. `SetBones` now keeps the mixed set of a skeleton for the picture, and
+the mixing itself uses NEON. Counted on the host in the first cutscene: `MeshReplay`
+1.73 → 0.41 million instructions per picture, the whole game thread 4.49 → 3.16.
+
+With the scalar form of the mixing all constants are equal to 0.21 (2,700 recorded
+pictures of the cutscene with 1,053,088 draws, 1,130 of Little Haiti, and both scenes
+in direct mode). NEON always rounds to nearest where the port rounds toward zero, so
+bones between two ticks differ in the last bit, by at most 2e-6.
+
+### The next sector in the background
+
+The streamed part of the city lies in its buffer for some seconds before the game
+changes to it. The game thread used that time only when recording, six objects or 2 ms
+per tick. The rest was made in the tick of the change: strips decoded and joined, the
+search for strips that lie on others, textures converted.
+
+Now `revcs::background` carries that out: a thread below all others, on core 1 or 2. It
+gets a copy of the raw data (`WorldBuild.cpp` holds the pure functions, no game state
+and no GPU), and the game thread makes the objects from the results, at most 2 ms per
+tick, then puts the models at their places in the city pages. Both sectors that wait
+are prepared, the nearer one first. A change waits for a sector that is not ready, for
+at most 45 ticks and only while the player is within 130 m of the middle of the old
+one. An order whose buffer has been given to another sector in the meantime only
+leaves its object in the cache.
+
+* The search for strips on others looks at boxes of eight triangles at a time: a
+  quarter of the instructions, the same answer for all 2,091 models of the city and for
+  random ones in both rounding modes (`tests/world_layers_arm.py`).
+* In direct mode nothing was prepared and nothing dropped: the counter of ticks did not
+  run. It does now, so unused models and textures stay below 24 MiB.
+* A kept model checks its own looks and textures when something was destroyed. Before,
+  all of them were worked out again.
+
+Counted on the host for a drive through three districts, instructions of the game
+thread per tick: 99% of the ticks below 11.6 million (0.21: 12.9), the heaviest one
+13.7 (0.21: 16.7).
+
+Checks, a hash of everything the GPU gets for each picture:
+
+| Run | Pictures | Draws | Result |
+| --- | ---: | ---: | --- |
+| Drive, recorded, thread against the old functions | 2,100 | 818,171 | equal |
+| Jumps between ten places, recorded, the same | 2,100 | 782,266 | equal |
+| Drive, direct, the same | 1,300 | 692,369 | equal |
+| Drive, direct, switch off against the version before | 1,300 | 692,447 | equal |
+| Drive, recorded, switch off against the version before | 2,200 | 912,651 | equal but 2 |
+
+The two pictures: one model lies twice at the same place in the game's data. The old
+code dropped the second one whenever it worked everything out again. It is solid, so
+the picture on the screen is the same.
+
+In the first three runs both sides throw away what was ordered for a sector that was
+given up, because the old functions never make it.
+
+What depends on the timing of threads was run in real time under a debugger, driving
+and jumping, in both modes.

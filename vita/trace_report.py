@@ -282,7 +282,7 @@ def report(run, label, start, stop, verbose):
         worker_counts = ('waterJobs', 'waterLate', 'cityJobs', 'cityLate',
                          'renderBarriers', 'renderImmediateQueued', 'renderImmediateSync',
                          'renderPackets', 'renderCapacityWaits')
-        pipeline_counts = ('cityPrepared', 'cityFallbacks', 'cityLookMiss', 'gxmVariantHits', 'gxmRebuilds')
+        pipeline_counts = ('backgroundPrep', 'sectorWaits', 'cityPrepared', 'cityFallbacks', 'cityLookMiss', 'gxmVariantHits', 'gxmRebuilds')
         counts = [f'{k} {v}' for k, v in totals.items()
                   if k not in ('hudPage', 'series', *worker_counts, *pipeline_counts) and not k.endswith('Us')
                   and (v or k + ':1' in enabled)]
@@ -296,6 +296,9 @@ def report(run, label, start, stop, verbose):
         if 'cityMerge' in totals and first < last:
             stats['cityMerge/present'] = totals['cityMerge'] / (last - first)
             print(f'  city draws folded per present   {stats["cityMerge/present"]:.2f}')
+        if totals.get('backgroundPrep') or totals.get('sectorWaits'):
+            print(f'  Sectors in background   models and textures made {totals["backgroundPrep"]}'
+                  f'   ticks a change waited {totals["sectorWaits"]}')
         if 'cityPrepared' in totals and first < last:
             # Preparation runs at model load, often before the marked test.
             # Ratios for actual draw work use presents in this window.

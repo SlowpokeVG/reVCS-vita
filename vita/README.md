@@ -1,4 +1,4 @@
-# reVCS on the PS Vita (0.21-trace)
+# reVCS on the PS Vita (0.22-trace)
 
 Vita port of [Polarrrris/reVCS](https://github.com/Polarrrris/reVCS), based on the
 American PS2 release SLUS-21590. The Vita changes are applied directly to this
@@ -19,7 +19,7 @@ Original author credits and licensing notices remain in the [root README](../REA
 | `VERSION`, `APP_VERSION` | Release version and Vita package upgrade version |
 | `trace_report.py` | Offline analysis and comparisons of trace runs |
 
-## Diagnostic build 0.21-trace
+## Diagnostic build 0.22-trace
 
 The launcher opens on RUN. Playing and measuring need nothing but this page:
 
@@ -32,6 +32,15 @@ The launcher opens on RUN. Playing and measuring need nothing but this page:
 For a log worth reading choose Run → Street Series, press START, leave the
 sticks alone until DONE and send the run's folder. The report then prints what
 each switch is worth in ms per tick (see [TRACE.md](TRACE.md)).
+
+New in 0.22:
+
+* The next part of the city is unpacked by a thread on a free core while it waits
+  in its buffer (Sectors in Background). The game no longer builds dozens of
+  models and textures in the tick in which the part changes.
+* Unlocked: the bones of a person are mixed once per picture instead of once per
+  body part. That was nearly the whole replay time of a cutscene picture.
+* At 30 FPS, models and textures of parts left behind are dropped again.
 
 New in 0.21:
 
