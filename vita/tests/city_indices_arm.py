@@ -3,7 +3,7 @@
 import sys
 
 from game_cpu_arm import Machine
-from render_direct_arm import hooks
+from render_direct_arm import hooks, record_queue
 
 
 def check(path):
@@ -48,7 +48,8 @@ def check(path):
 
     # Use the public gfx entry point so the page draw binding and first-index
     # offset are verified as well as the mapped bytes and GPU store lifetime.
-    upload = '_ZN3gfx21SetDirectWorldIndicesEPKtj'
+    reserve = '_ZN3gfx25ReserveDirectWorldIndicesEj'
+    rebase = '_Z17RebaseCityIndicesPtPKtjj'
     bound_mesh = sym['_ZN3gfxL13gWorldIndicesE']
     first_index = sym['_ZN3gfxL16gWorldFirstIndexE']
     show = '_ZN2rw3gl3L10ShowRasterEPNS_6RasterEj'
@@ -56,9 +57,23 @@ def check(path):
     counters = sym['_ZN2rw3gl35gVitaE']
     m.put(counters + 12, 'I', 100)  # pictures; skip the first-present diagnostic
 
+    # Mesh runs and their destinations may both start at odd U16 indices.
+    # Exercise all SIMD tails and the full legal range of a rebased index.
+    for count in range(1, 34):
+        src, dest = source + 2, source + 514
+        offset = 0x5100
+        indices = [(i * 1777) % 0xaf00 for i in range(count)]
+        indices[-1] = 0xffff - offset
+        m.put(src, 'H' * count, *indices)
+        cpu.mem_write(dest - 2, b'\xa5' * (2 * count + 4))
+        assert m.call(rebase, dest, src, count, offset) == dest + 2 * count
+        assert [m.read(dest + 2 * i, 'H') for i in range(count)] == [i + offset for i in indices]
+        assert m.read(dest - 2, 'H') == m.read(dest + 2 * count, 'H') == 0xa5a5
+
     def write(count, value, expected_first):
-        cpu.mem_write(source, bytes([value]) * (2 * count))
-        assert m.call(upload, source, count) == 1
+        cpu.mem_write(source, bytes([value - 1]) * (2 * count))
+        dest = m.call(reserve, count)
+        assert dest and m.call(rebase, dest, source, count, 0x101) == dest + 2 * count
         assert m.read(first_index) == expected_first
         ibo = m.read(m.read(bound_mesh) + 40)  # rw::gl3::InstanceDataHeader::ibo
         backing = m.read(ibo)
@@ -68,16 +83,22 @@ def check(path):
         m.put(sym['vgl_framecount'], 'I', len(swaps))
         return backing
 
-    assert not m.call(upload, source, 0)
-    assert not m.call(upload, source, 0xffffffff)
-    assert not m.call(upload, 0, 3)
+    assert not m.call(reserve, 0)
+    assert not m.call(reserve, 0xffffffff)
     assert not headers
     base = write(3, 0x11, 0)
+    # The game can append eight batches without posting GL work or waiting
+    # for the render worker. The previous range is still in GPU use.
+    play = record_queue(m, hook)
     assert write(6, 0x22, 3) == base
     assert bytes(cpu.mem_read(base, 6)) == b'\x11' * 6
-    assert not m.call(upload, source, capacity - 8)
-    assert write(capacity - 9, 0x33, 9) == base
-    assert not m.call(upload, source, 1)
+    assert not m.call(reserve, capacity - 8)
+    for i in range(7):
+        assert write(3, 0x30 + i, 9 + i * 3) == base
+    assert play() == 0
+    m.put(sym['_ZN5revcs3gpu7runningE'], 'B', 0)
+    assert write(capacity - 30, 0x40, 30) == base
+    assert not m.call(reserve, 1)
     original = bytes(cpu.mem_read(base, 2 * capacity))
     assert stores == [base]
 
@@ -101,10 +122,10 @@ def check(path):
     assert finishes == [1] and not m.read(counters + 32)
 
     out_of_memory = True
-    assert not m.call(upload, source, 3)
-    assert not m.call(upload, source, 3)
+    assert not m.call(reserve, 3)
+    assert not m.call(reserve, 3)
     assert len(stores) == 5 and len(headers) == 6
-    print('City index arena: append, full slot fallback, Replay binding, five presents, fixed GPU memory and allocation failure verified')
+    print('City index arena: barrier-free appends, direct rebasing, full slot fallback, Replay binding, five presents and allocation failure verified')
 
 
 if __name__ == '__main__':

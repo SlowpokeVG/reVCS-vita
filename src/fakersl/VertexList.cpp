@@ -7,6 +7,9 @@
 #include "draw.h"
 #include "replay.h"
 #include <vector>
+#if defined(__vita__) && defined(REVCS_TRACE)
+#include "trace_marks.h"
+#endif
 
 struct sPart { const CVuVector *positions, *normals, *uvs; uint32 numVertices; };	// cVertexList::m_buffer; there is one part
 
@@ -51,49 +54,68 @@ cMatrixState::SetModelMatrix(CMatrix &matrix)
 }
 
 static gfx::Mesh *gMesh;	// of the part that is set
+static const sPart *gPendingPart;	// an offscreen grid needs no upload
 static const sPart *gJoinedPart;	// or this one: drawn at all of its places at once, in world space (short shaders, without reflection)
 static std::vector<gfx::WaterVertex> gJoinedVertices;
+
+#if defined(__vita__) && defined(REVCS_TRACE)
+static gfx::Mesh *gStreamed;
+#endif
+
+static void
+FinishMesh(gfx::Mesh *mesh)
+{
+	if(!mesh) return;
+#if defined(__vita__) && defined(REVCS_TRACE)
+	if(mesh == gStreamed){
+		gfx::FlushWaterMesh(mesh);
+		gStreamed = nil;
+		return;
+	}
+#endif
+	LaterDestroyMesh(mesh);
+}
+
+static gfx::Mesh *
+UploadWater(const gfx::WaterVertex *vertices, uint32 count, uint32 stripSize)
+{
+#if defined(__vita__) && defined(REVCS_TRACE)
+	// Recorded pictures keep the mesh until the last interpolation draw.
+	if(revcs::trace::enabled(revcs::trace::WaterMeshes) && !IsRecording()){
+		gStreamed = gfx::TryStreamWater(vertices, count, stripSize);
+		if(gStreamed) return gStreamed;
+	}
+#endif
+	return gfx::CreateWaterStrips(vertices, count, stripSize);
+}
 
 static gfx::Mesh *
 MakeMesh(const sPart *part)
 {
 	static std::vector<gfx::WaterVertex> vertices;
-	static std::vector<gfx::Half> indices;
 	vertices.resize(part->numVertices);
-	indices.clear();
 	for(uint32 i = 0; i < part->numVertices; i++){
 		gfx::WaterVertex &v = vertices[i];
 		v.position[0] = part->positions[i].x; v.position[1] = part->positions[i].y; v.position[2] = part->positions[i].z;
 		v.uv[0] = part->uvs[i].x; v.uv[1] = part->uvs[i].y;
-		v.normal[0] = v.normal[1] = v.normal[2] = 0.0f;
 		if(part->normals){
 			v.normal[0] = part->normals[i].x; v.normal[1] = part->normals[i].y; v.normal[2] = part->normals[i].z;
-		}
-		if(i >= 2)
-			for(uint32 k = i - 2; k <= i; k++)
-				indices.push_back(k);
+		}else
+			v.normal[0] = v.normal[1] = v.normal[2] = 0.0f;
 	}
-	gfx::Part all = { 0, (gfx::Word)indices.size(), nil };
-	return gfx::CreateMesh(&vertices[0], part->numVertices, &indices[0], indices.size(), &all, 1);
+	return UploadWater(vertices.data(), part->numVertices, part->numVertices);
 }
 
 static void
 DrawJoinedParts()
 {
 	if(gJoinedPart && !gJoinedVertices.empty()){
-		static std::vector<gfx::Half> indices;
-		indices.clear();
-		for(uint32 first = 0; first < gJoinedVertices.size(); first += gJoinedPart->numVertices)
-			for(uint32 i = 2; i < gJoinedPart->numVertices; i++)
-				for(uint32 k = i - 2; k <= i; k++)
-					indices.push_back(first + k);
-		gfx::Part all = { 0, (gfx::Word)indices.size(), nil };
-		gfx::Mesh *mesh = gfx::CreateMesh(&gJoinedVertices[0], gJoinedVertices.size(), &indices[0], indices.size(), &all, 1);
+		gfx::Mesh *mesh = UploadWater(gJoinedVertices.data(), gJoinedVertices.size(), gJoinedPart->numVertices);
 		cVuMatrix world;	// not CMatrix::SetUnity: that leaves the 4th number of each row as it was, and all 16 are used
 		world.SetIdentity();
 		SetWorldMatrix2((CMatrix&)world);
 		DrawMeshPart(mesh, 0);
-		LaterDestroyMesh(mesh);
+		FinishMesh(mesh);
 		gJoinedVertices.clear();
 	}
 }
@@ -104,15 +126,16 @@ void
 SetPart(void *part)
 {
 	DrawJoinedParts();
-	LaterDestroyMesh(gMesh);
+	FinishMesh(gMesh);
 	gMesh = nil;
+	gPendingPart = nil;
 	gJoinedPart = nil;
 	if(((sPart*)part)->numVertices <= 2)
 		return;
 	if(gfx::IsSimple() && ((sPart*)part)->normals == nil)
 		gJoinedPart = (sPart*)part;
 	else
-		gMesh = MakeMesh((sPart*)part);
+		gPendingPart = (sPart*)part;
 }
 
 void
@@ -133,6 +156,10 @@ DrawPart(cMatrixState *matrix)
 		}
 		return;
 	}
+	if(gPendingPart){
+		gMesh = MakeMesh(gPendingPart);
+		gPendingPart = nil;
+	}
 	if(gMesh == nil)
 		return;
 	SetWorldMatrix2(*(CMatrix*)matrix->m_matrix);
@@ -144,6 +171,7 @@ EndParts()
 {
 	DrawJoinedParts();
 	gJoinedPart = nil;
-	LaterDestroyMesh(gMesh);
+	gPendingPart = nil;
+	FinishMesh(gMesh);
 	gMesh = nil;
 }

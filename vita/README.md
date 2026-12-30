@@ -1,4 +1,4 @@
-# reVCS on the PS Vita (0.18-trace)
+# reVCS on the PS Vita (0.19-trace)
 
 Vita port of [Polarrrris/reVCS](https://github.com/Polarrrris/reVCS), based on the
 American PS2 release SLUS-21590. The Vita changes are applied directly to this
@@ -19,7 +19,14 @@ Original author credits and licensing notices remain in the [root README](../REA
 | `VERSION`, `APP_VERSION` | Release version and Vita package upgrade version |
 | `trace_report.py` | Offline analysis and comparisons of trace runs |
 
-## Diagnostic build 0.18-trace
+## Diagnostic build 0.19-trace
+
+Press L twice from Core to open Render. Mesh Pass Cache, Fast Box Cull,
+Water Mesh Cache, Deep Queue and Bone Uploads default to on. The five-frame
+water buffer ring uses up to 632 KiB. Deep Queue selects four packet slots
+when Render on Core 2 is active. The trace report shows packets, waits for
+queue space and barriers per present. The city merge experiment now appends
+indices directly to persistent buffers in the pinned vitaGL build.
 
 The Caches page in the current source defaults to Skip Replay Setup, Matrix
 Cache and Wave Noise Cache. Script Arguments, Lazy Bones and Animation Cache

@@ -40,7 +40,6 @@ void gpuFlush();
 float HalfToFloat(uint16 half);	// 0x1459D8, name ours
 void AreaCallback(cUmdRequest *request);	// 0x2413F8, names of these ours
 void SectorCallback(cUmdRequest *request);	// 0x241440
-void ScaleV4(RslV4 *v, float scale);	// 0x2BB658, names of these ours
 void SetTextureScale(float u, float v);	// 0x1FE3C8
 uint16 FloatToHalf(float value);	// 0x145A28, name ours
 class cGuList { public: int32 unk_0[6]; cGuList(); };	// 0x192E80
@@ -1544,14 +1543,13 @@ bool cWorldStream::RenderModel(sModelData *model, bool clip)
 	while(strip != end){
 		if(clip){
 			RslV4 bound[2];
-			bound[0].x = strip->boundMin[0];
-			bound[0].y = strip->boundMin[1];
-			bound[0].z = strip->boundMin[2];
-			bound[1].x = strip->boundMax[0];
-			bound[1].y = strip->boundMax[1];
-			bound[1].z = strip->boundMax[2];
-			ScaleV4(&bound[0], 1.0f / 32768.0f);
-			ScaleV4(&bound[1], 1.0f / 32768.0f);
+			const float scale = 1.0f / 32768.0f;
+			bound[0].x = strip->boundMin[0] * scale;
+			bound[0].y = strip->boundMin[1] * scale;
+			bound[0].z = strip->boundMin[2] * scale;
+			bound[1].x = strip->boundMax[0] * scale;
+			bound[1].y = strip->boundMax[1] * scale;
+			bound[1].z = strip->boundMax[2] * scale;
 			bound[0].w = 1.0f;
 			bound[1].w = 1.0f;
 			int32 visible = TestBound(bound, 1);

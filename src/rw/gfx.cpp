@@ -12,6 +12,7 @@
 #include "shaders.h"
 #include "pipelines.inc"	// pipeShaders, pipeDefaults
 #ifdef __vita__
+#include "../skel/window.h"
 #include "gl3_vita.h"
 #include "sprite_skip.h"
 #endif
@@ -64,7 +65,6 @@ NotSupported(const char *what, Word value)
 Texture *
 CreateTexture(Word width, Word height, Word numLevels, const Word *const *levels)
 {
-	std::vector<Word> small;	// the level that was made last
 	Raster *r = Raster::create(width, height, 32, Raster::TEXTURE | Raster::C8888 | (numLevels > 1 ? Raster::MIPMAP : 0));
 	TextureInfo *info = GetTextureInfo(r);
 	memset(info, 0, sizeof(*info));
@@ -73,24 +73,38 @@ CreateTexture(Word width, Word height, Word numLevels, const Word *const *levels
 	info->numLevels = numLevels;
 	info->minAlpha = 255;
 	Word full = numLevels > 1 ? r->getNumLevels() : 1;
+	// Opacity depends on all supplied levels. Sprite bounds and softness only
+	// depend on the base image.
+	const Word *base = levels[0];
+	Word soft = 0;
+	for(Word k = 0; k < width * height; k++){
+		const Word alpha = base[k] >> 24;
+		if(alpha < info->minAlpha) info->minAlpha = alpha;
+		soft += alpha >= 8 && alpha < 0x78;
+	}
+	info->soft = soft * 100 / (width * height);
+	for(Word i = 1; i < full && i < numLevels && info->minAlpha; i++){
+		const Word w = width >> i ? width >> i : 1, h = height >> i ? height >> i : 1;
+		for(Word k = 0; k < w * h && info->minAlpha; k++)
+			if(levels[i][k] >> 24 < info->minAlpha) info->minAlpha = levels[i][k] >> 24;
+	}
+#ifdef REVCS_TRACE
+	if(revcs::trace::enabled(revcs::trace::TrimSprites))
+		measureSprite(*info, width, height, base);
+#endif
+#ifdef __vita__
+	// rasterUnlock uploads only level zero and asks vitaGL to build the chain.
+	uint8 *to = r->lock(0, Raster::LOCKWRITE | Raster::LOCKNOFETCH);
+	memcpy(to, base, width * height * 4);
+	r->unlock(0);
+#else
+	std::vector<Word> small;	// the level that was made last
 	for(Word i = 0; i < full; i++){		// librw always has all levels down to 1 x 1; those that the game does not have are never used
 		Word w = width >> i ? width >> i : 1, h = height >> i ? height >> i : 1;
 		uint8 *to = r->lock(i, Raster::LOCKWRITE | Raster::LOCKNOFETCH);
 		if(i < numLevels){
 			small.assign(levels[i], levels[i] + w * h);
-			for(Word k = 0; k < w * h; k++)
-				if(small[k] >> 24 < info->minAlpha) info->minAlpha = small[k] >> 24;
-			if(i == 0){
-				Word soft = 0;
-				for(Word k = 0; k < w * h; k++) soft += small[k] >> 24 >= 8 && small[k] >> 24 < 0x78;
-				info->soft = soft * 100 / (w * h);
-#ifdef REVCS_TRACE
-				if(revcs::trace::enabled(revcs::trace::TrimSprites))
-					measureSprite(*info, w, h, small.data());
-#endif
-			}
-		}
-		else{	// not there in the game: the level before, half as large (the card may take it, see gSimpleFragmentSource)
+		}else{	// not there in the game: the level before, half as large (the card may take it, see gSimpleFragmentSource)
 			Word fromW = width >> (i - 1) ? width >> (i - 1) : 1, stepX = fromW > 1, stepY = (height >> (i - 1)) > 1 ? fromW : 0;
 			std::vector<Word> large;
 			large.swap(small);
@@ -107,6 +121,7 @@ CreateTexture(Word width, Word height, Word numLevels, const Word *const *levels
 		memcpy(to, small.data(), w * h * 4);
 		r->unlock(i);
 	}
+#endif
 	gCounters.uploads++;
 	return r;
 }
@@ -398,6 +413,31 @@ struct Prepared {
 };
 #define BITS(r, at, n) ((Word)((r) >> (at)) & ((1u << (n)) - 1))
 
+static void
+BindPrepared(const State &st, Raster *raster, const Prepared &p)
+{
+	SetTarget(st.target);
+	SetRenderStatePtr(TEXTURERASTER, raster);
+#ifdef __vita__
+	SetScissor(st);
+#endif
+	if(p.linear){
+		SetRenderState(TEXTUREFILTER, rw::Texture::LINEARMIPLINEAR);
+		SetRenderState(rw::TEXTUREADDRESSU, p.wrapU);
+		SetRenderState(rw::TEXTUREADDRESSV, p.wrapV);
+#ifdef __vita__
+	}else if(p.pixel[0][2] != 0.0f){
+		SetRenderState(TEXTUREFILTER, BITS(st.tex1, 5, 1) ? rw::Texture::LINEAR : rw::Texture::NEAREST);
+		SetRenderState(rw::TEXTUREADDRESSU, p.pixel[1][2] == 0.0f ? rw::Texture::WRAP : rw::Texture::CLAMP);
+		SetRenderState(rw::TEXTUREADDRESSV, p.pixel[1][3] == 0.0f ? rw::Texture::WRAP : rw::Texture::CLAMP);
+#endif
+	}else
+		SetRenderState(TEXTUREFILTER, rw::Texture::NEAREST);
+	SetRenderState(CULLMODE, CULLNONE);
+	SetRenderState(ZTESTENABLE, p.zTest);
+	gl3::setUniform(u_target, p.place);
+}
+
 // The registers -> constants of the shader and passes. False: nothing would be drawn
 static bool
 Prepare(const State &st, bool cut, float nearZ, float farZ, Prepared *p, bool exact = false, bool dry = false)	// dry: only p, nothing is set
@@ -535,19 +575,6 @@ Prepare(const State &st, bool cut, float nearZ, float farZ, Prepared *p, bool ex
 		target->alphaVersion++;
 
 	p->raster = raster;
-	if(!dry){
-		SetTarget(target);
-		SetRenderStatePtr(TEXTURERASTER, raster);
-		SetRenderState(TEXTUREFILTER, rw::Texture::NEAREST);
-#ifdef __vita__
-		SetScissor(st);
-		if(textured){	// the complete shader reads the texture once as well, so the card has to know the nearest thing
-			SetRenderState(TEXTUREFILTER, BITS(st.tex1, 5, 1) ? rw::Texture::LINEAR : rw::Texture::NEAREST);
-			SetRenderState(rw::TEXTUREADDRESSU, f[1][2] == 0.0f ? rw::Texture::WRAP : rw::Texture::CLAMP);
-			SetRenderState(rw::TEXTUREADDRESSV, f[1][3] == 0.0f ? rw::Texture::WRAP : rw::Texture::CLAMP);
-		}
-#endif
-	}
 	// More pixels than the game knows: nobody compares them with those of the GS. The card filters by itself, one read in place of eight, and finer
 	Word mag = BITS(st.tex1, 5, 1), min = BITS(st.tex1, 6, 3);
 	if(textured && (gSimple || IsScaled(target)) && mag == 1 && (min == 1 || min >= 4) && f[1][2] < 2 && f[1][3] < 2 && f[4][2] != 0.0f){
@@ -556,21 +583,12 @@ Prepare(const State &st, bool cut, float nearZ, float farZ, Prepared *p, bool ex
 		p->wrapU = f[1][2] == 0 ? rw::Texture::WRAP : rw::Texture::CLAMP;
 		p->wrapV = f[1][3] == 0 ? rw::Texture::WRAP : rw::Texture::CLAMP;
 	}
-	if(p->linear && !dry){
-		SetRenderState(TEXTUREFILTER, rw::Texture::LINEARMIPLINEAR);
-		SetRenderState(rw::TEXTUREADDRESSU, p->wrapU);
-		SetRenderState(rw::TEXTUREADDRESSV, p->wrapV);
-	}
-	if(!dry){
-		SetRenderState(CULLMODE, CULLNONE);
-		SetRenderState(ZTESTENABLE, p->zTest);
-	}
 	p->replaceAlpha = writeAlpha && f[7][0] != 2.0f;
 	bool scaled = IsScaled(target);
 	float t[4] = { 2.0f / target->width, 2.0f / target->height, scaled ? 0.5f / target->scaleX : 0.5f, scaled ? 0.5f / target->scaleY : 0.5f };
 	if(scaled && t[2] == 0.5f && t[3] == 0.5f) t[2] = 0.50001f;
 	memcpy(p->place, t, sizeof(t));
-	if(!dry) gl3::setUniform(u_target, t);
+	if(!dry) BindPrepared(st, raster, *p);
 	return true;
 }
 
@@ -1316,6 +1334,72 @@ CreateMesh(const WaterVertex *vertices, Word numVertices, const Half *indices, W
 
 void DestroyMesh(Mesh *m) { if(gWaiting.any && gWaiting.mesh == m) DrawWaitingMesh(); if(m) gl3::destroyInstanceData(m); }
 
+Mesh *
+CreateWaterStrips(const WaterVertex *vertices, Word count, Word stripSize)
+{
+	static std::vector<Half> indices;
+	indices.clear();
+	for(Word first = 0; first < count; first += stripSize)
+		for(Word i = 2; i < stripSize; ++i)
+			for(Word k = i - 2; k <= i; ++k)
+				indices.push_back(first + k);
+	const Part all = { 0, (Word)indices.size(), nil, 0 };
+	return CreateMesh(vertices, count, indices.data(), indices.size(), &all, 1);
+}
+
+#if defined(__vita__) && defined(REVCS_TRACE)
+// The four flat blocks consist of independent quads. The lit grid is a
+// single strip, including the duplicated vertices between rows. Keep the
+// topology on the GPU and rotate vertex stores past vitaGL's four swaps.
+static constexpr Word WaterFrames = 5, FlatBlocks = 4;
+static constexpr Word MaxFlatVertices = 24 * 1024 / sizeof(WaterVertex);
+static constexpr Word WaveVertices = 2 * (16 * 17 + 15);
+static Mesh *gWaterMeshes[WaterFrames][FlatBlocks + 1];
+
+Mesh *
+TryStreamWater(const WaterVertex *vertices, Word count, Word stripSize)
+{
+	static Word lastPicture, flatCount;
+	static bool usedWaves;
+	const Word picture = gl3::gVita.pictures;
+	if(picture != lastPicture){
+		lastPicture = picture;
+		flatCount = 0;
+		usedWaves = false;
+	}
+	Word slot, capacity;
+	if(stripSize == 4){
+		if(flatCount == FlatBlocks || !count || count % 4 || count > MaxFlatVertices) return nil;
+		slot = flatCount++;
+		capacity = MaxFlatVertices;
+	}else{
+		if(usedWaves || count != WaveVertices || stripSize != WaveVertices) return nil;
+		usedWaves = true;
+		slot = FlatBlocks;
+		capacity = WaveVertices;
+	}
+	Mesh *&mesh = gWaterMeshes[picture % WaterFrames][slot];
+	if(!mesh){
+		mesh = CreateWaterStrips(nil, capacity, stripSize);
+		if(!mesh || !mesh->vbo || !mesh->ibo){
+			DestroyMesh(mesh);
+			mesh = nil;
+			return nil;
+		}
+	}
+	mesh->inst->numIndex = 3 * (stripSize - 2) * (count / stripSize);
+	mesh->inst->numVertices = count;
+	gl3::updateInstanceVertices(mesh, 0, count * sizeof(WaterVertex), vertices);
+	revcs::trace::hit(revcs::trace::WaterMeshes);
+	return mesh;
+}
+
+void FlushWaterMesh(Mesh *mesh)
+{
+	if(gWaiting.any && gWaiting.mesh == mesh) DrawWaitingMesh();
+}
+#endif
+
 static gl3::Shader *
 MakeShader(const char *defines, const char *vertex, const char *fragment)
 {
@@ -1429,46 +1513,126 @@ SetShine(const State &state, const Constants &c)
 	return true;
 }
 
+#if defined(__vita__) && defined(REVCS_TRACE)
+// The short model shaders sample ordinary textures in normalized coordinates.
+// Once dimensions agree, their passes depend on GS modes, not the texture
+// address or the mip bias. Target, clip rectangle and geometry are bound live.
+struct MeshPassCacheEntry {
+	struct Key {
+		Word test, blend, writeMask, modes, fog, floatMode;
+		Word width, height, rasterWidth, rasterHeight;
+	} key;
+	Prepared prepared;
+	int how[2];
+	float simple[2][4][4];
+};
+
+static MeshPassCacheEntry *
+FindMeshPass(const State &st, const Constants &c)
+{
+	if(!revcs::trace::enabled(revcs::trace::MeshPassCache) || !st.target || !st.texture ||
+	   st.textureSurface || !(st.prim & 0x10) || BITS(st.test, 14, 1) || (st.clamp & 0xa) ||
+	   st.texture->width != 1 << BITS(st.tex0, 26, 4) || st.texture->height != 1 << BITS(st.tex0, 30, 4))
+		return nil;
+	const Word minFilter = BITS(st.tex1, 6, 3);
+	if(!BITS(st.tex1, 5, 1) || (minFilter != 1 && minFilter < 4)) return nil;
+	const Surface &t = *st.target;
+	const Word modes = BITS(st.clamp, 0, 4) | BITS(st.tex0, 34, 3) << 4 |
+	                   BITS(st.prim, 5, 2) << 7 | BITS(st.zbuf, 32, 1) << 9;
+	const MeshPassCacheEntry::Key key = {
+		BITS(st.test, 0, 19), BITS(st.alpha, 0, 8) | BITS(st.alpha, 32, 8) << 8,
+		Word(st.frame >> 32), modes, BITS(st.fogColour, 0, 24),
+		FloatMode() & (FLOATS_NORMAL ^ FLOATS_PS2),
+		t.width, t.height, t.rasterWidth, t.rasterHeight
+	};
+	static MeshPassCacheEntry cache[64];
+	const Word hash = key.test * 31 + key.blend * 17 + key.modes + (key.writeMask >> 24);
+	MeshPassCacheEntry &entry = cache[(hash * 2654435761u) >> 26];
+	if(entry.prepared.numPasses && memcmp(&entry.key, &key, sizeof(key)) == 0){
+		revcs::trace::hit(revcs::trace::MeshPassCache);
+		return &entry;
+	}
+
+	Prepared p;
+	if(!Prepare(st, true, c.nearZ, c.farZ, &p, false, true) || !p.linear || p.numPasses > 2) return nil;
+	// Finish validation in scratch storage. A rejected second pass must
+	// never overwrite a valid first pass belonging to another key.
+	int how[2];
+	float simple[2][4][4];
+	for(int i = 0; i < p.numPasses; ++i){
+		if(!p.passes[i].colour) return nil;
+		how[i] = SimplePass(st, p, i, simple[i]);
+		if(how[i] < 0) return nil;
+	}
+	p.raster = nil;
+	entry.key = key;
+	entry.prepared = p;
+	memcpy(entry.how, how, p.numPasses * sizeof(int));
+	memcpy(entry.simple, simple, p.numPasses * sizeof(entry.simple[0]));
+	return &entry;
+}
+#endif
+
 static bool
 DrawMeshNow(const State &state, Word stages, const Constants &c, Mesh *mesh, gl3::InstanceData *inst, const State *shine = nil)	// false: nothing was drawn
 {
 	WriteAlpha(state);
-	Prepared p;
+	Prepared local;
 	if(shine && !SetShine(*shine, c)) return false;
 	if(mesh->numAttribs < 6) stages &= ~STAGE_SKIN;
 	if(mesh->numAttribs == 3) stages = stages & ~(STAGE_COLOUR | STAGE_LIGHTS) | STAGE_WATER;
 	if(IsPlain(mesh)) stages |= STAGE_PLAIN;
 	gl3::Shader *shader = gSimple ? nil : GetMeshShader(stages);
-	if((shader == nil && !gSimple) || !Prepare(state, true, c.nearZ, c.farZ, &p)) return false;
+	if(shader == nil && !gSimple) return false;
+#if defined(__vita__) && defined(REVCS_TRACE)
+	MeshPassCacheEntry *cached = gSimple && !shine ? FindMeshPass(state, c) : nil;
+	if(cached){
+		Restore(state.target);
+		if(state.frame >> 56 != 0xff) state.target->alphaVersion++;
+		BindPrepared(state, state.texture, cached->prepared);
+		static float unitPlace[4] = {1, 1, 0, 0};
+		gl3::setUniform(u_place, unitPlace);
+	}
+	Prepared &p = cached ? cached->prepared : local;
+#else
+	Prepared &p = local;
+#endif
+	if(&p == &local && !Prepare(state, true, c.nearZ, c.farZ, &local)) return false;
 	if(shine && (p.numPasses != 1 || p.destAlpha)) return false;
 	float v[28][4];
-	memset(v, 0, sizeof(v));
-	memcpy(v[0], c.toScreen, 64);
-	memcpy(v[4], c.positionScale, 16); memcpy(v[5], c.positionOffset, 16);
-	memcpy(v[6], c.uv, 48);
-	v[9][0] = c.fogScale; v[9][1] = c.fogOffset; v[9][2] = c.nearZ; v[9][3] = p.pixel[0][2] != 0.0f && p.pixel[0][0] == 1.0f;
+	// Constants mirrors the shader rows except for the reflection flag.
+	static_assert(offsetof(Constants, bones) == sizeof(v) && offsetof(Constants, farZ) == 39 * sizeof(float));
+	memcpy(v, &c, sizeof(v));
+	v[9][3] = p.pixel[0][2] != 0.0f && p.pixel[0][0] == 1.0f;
 	float nearFog = c.nearZ * c.fogScale + c.fogOffset;
 	p.pixel[9][2] = nearFog < 0.0f ? 0.0f : nearFog > 255.0f ? 255.0f : nearFog;
-	memcpy(v[10], c.colour, 16);
-	memcpy(v[11], c.ambient, 16); memcpy(v[12], c.diffuse, 16); memcpy(v[13], c.maximum, 16);
-	memcpy(v[14], c.lightDirs, 48);
-	memcpy(v[17], c.lightColours, 64);
-	memcpy(v[21], c.lightAmbient, 16); memcpy(v[22], c.lightMaximum, 16);
-	memcpy(v[23], c.reflection, 48);
-	memcpy(v[26], c.fadeColour, 16); memcpy(v[27], c.fade, 16);
 	gl3::setUniform(u_vertex, v);
 	if(stages & STAGE_SKIN){
-		static float bones[MAX_BONES][16];
-		Word n = c.numBones < (Word)MAX_BONES ? c.numBones : (Word)MAX_BONES;
-		memcpy(bones, c.bones, n * 64);
-		gl3::setUniform(u_bones, bones);
+#if defined(__vita__) && defined(REVCS_TRACE)
+		if(revcs::trace::enabled(revcs::trace::BoneUploads))
+			gl3::VitaSetBones(u_bones, c.bones, c.numBones);
+		else
+#endif
+		{
+			static float bones[MAX_BONES][16];
+			Word n = c.numBones < (Word)MAX_BONES ? c.numBones : (Word)MAX_BONES;
+			memcpy(bones, c.bones, n * 64);
+			gl3::setUniform(u_bones, bones);
+		}
 	}
 	gl3::setupVertexInput(mesh);
 	if(shader) shader->use();
 	for(int i = 0; i < p.numPasses; i++){
 		SetPass(&p, i);
 		if(gSimple){
-			int how = SimplePass(state, p, i);
+			int how;
+#if defined(__vita__) && defined(REVCS_TRACE)
+			if(cached){
+				how = cached->how[i];
+				gl3::setUniform(u_simple, cached->simple[i]);
+			}else
+#endif
+				how = SimplePass(state, p, i);
 			gCounters.complete += how < 0;
 			if(shine){
 				if((how & ~SIMPLE_TEXTURED) != SIMPLE_DIRECT) return false;
@@ -1851,17 +2015,14 @@ SetWorldIndices(const Half *indices, Word num)
 }
 
 #ifdef REVCS_TRACE
-bool
-SetDirectWorldIndices(const Half *indices, Word num)
+Half *
+ReserveDirectWorldIndices(Word num)
 {
 #ifdef __vita__
-	Mesh *buffer = gl3::VitaAppendCityIndices(indices, num, gWorldFirstIndex);
-	if(buffer){
-		gWorldIndices = buffer;
-		return true;
-	}
+	return gl3::VitaReserveCityIndices(num, gWorldIndices, gWorldFirstIndex);
+#else
+	return nil;
 #endif
-	return false;
 }
 #endif
 
@@ -1968,6 +2129,13 @@ Shutdown()
 {
 	if(getenv(GAME_ENV "RATE")) fprintf(stderr, "pipelines: %.1f ms while drawing\n", gl3::pipelineTime);	// what pipelines.inc and the cache did not prevent
 	DrawWaiting();
+#if defined(__vita__) && defined(REVCS_TRACE)
+	for(auto &frame : gWaterMeshes)
+		for(Mesh *&mesh : frame){
+			DestroyMesh(mesh);
+			mesh = nil;
+		}
+#endif
 	SetTarget(nil);
 	for(int i = 0; i < 256; i++)
 		if(gMeshShaders[i]){ gMeshShaders[i]->destroy(); gMeshShaders[i] = nil; }

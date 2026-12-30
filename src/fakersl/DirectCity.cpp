@@ -12,21 +12,26 @@
 
 bool gDirectCityModel;
 struct sDirectConstants { float rows[gfx::CITY_ROWS][4]; };
-struct sDirectRange { const uint16 *indices; uint32 num, base; };
 struct sCityRect { float low[2], high[2]; };
 struct sDirectPart {
 	gfx::State state;
 	gfx::Constants constants;
 	gfx::Mesh *mesh;
-	uint32 stages, part, firstIndex;
-	sDirectRange item;
-	int32 next;
+	uint32 stages, part;
+	gfx::Range range;
+	const uint16 *indices;
+	uint32 base;
+	int32 next = -1;
+
+	sDirectPart(const gfx::State &s, const gfx::Constants &c, gfx::Mesh *m, uint32 bits, uint32 strip)
+		: state(s), constants(c), mesh(m), stages(bits), part(strip), range{}, indices(nil), base(0) {}
 };
 struct sDirectGroup {
 	int32 look, page, first, last;
 	sDirectConstants uniforms;
 	sCityRect rect;
 	uint32 folds, firstIndex, count;
+	bool boundsReady;
 };
 static std::vector<sDirectPart> gDirectParts;
 static std::vector<sDirectGroup> gDirectGroups;
@@ -76,18 +81,39 @@ CityRectsDisjoint(const sCityRect &a, const sCityRect &b)
 	return false;
 }
 
-static int32
-DirectCityGroup(int32 look, int32 page, const sDirectConstants &uniforms, const sCityRect &rect)
+static const sCityRect &
+GroupBounds(sDirectGroup &group)
 {
-	// A later strip may cross only groups whose pixels it cannot touch. Compare
-	// full uniform bytes. Position rows are identical for every accepted strip.
+	if(group.boundsReady) return group.rect;
+	const sDirectPart &first = gDirectParts[group.first];
+	group.rect = CityScreenBounds(first.range, first.constants);
+	for(int32 i = first.next; i >= 0; i = gDirectParts[i].next){
+		const sDirectPart &p = gDirectParts[i];
+		const sCityRect rect = CityScreenBounds(p.range, p.constants);
+		for(int j = 0; j < 2; j++){
+			group.rect.low[j] = Min(group.rect.low[j], rect.low[j]);
+			group.rect.high[j] = Max(group.rect.high[j], rect.high[j]);
+		}
+	}
+	group.boundsReady = true;
+	return group.rect;
+}
+
+static int32
+DirectCityGroup(int32 look, int32 page, const sDirectConstants &uniforms, const gfx::Range &range, const gfx::Constants &c)
+{
+	// Project boxes only when a matching strip would cross another group.
+	// Adjacent joins and unique looks never need screen-space division.
 	const int32 last = (int32)gDirectGroups.size() - 1;
 	for(int32 i = last; i >= 0 && last - i < 8; i--){
 		const sDirectGroup &g = gDirectGroups[i];
 		if(g.look < 0) break; // original mesh submission is a strict ordering barrier
-		if(g.look == look && g.page == page && memcmp(&g.uniforms, &uniforms, sizeof(uniforms)) == 0)
-			return i;
-		if(!CityRectsDisjoint(g.rect, rect)) break;
+		if(g.look != look || g.page != page || memcmp(&g.uniforms, &uniforms, sizeof(uniforms))) continue;
+		if(i == last) return i;
+		const sCityRect rect = CityScreenBounds(range, c);
+		for(int32 j = last; j > i; j--)
+			if(!CityRectsDisjoint(GroupBounds(gDirectGroups[j]), rect)) return -1;
+		return i;
 	}
 	return -1;
 }
@@ -96,22 +122,13 @@ void FlushDirectCity()
 {
 	if(gDirectParts.empty()) return;
 	REVCS_PHASE(DirectCityFlush);
-	static std::vector<uint16> indices;
-	indices.clear();
-	for(size_t k = 0; k < gDirectGroups.size(); k++){
-		sDirectGroup &g = gDirectGroups[k];
-		if(!g.folds) continue;
-		g.firstIndex = indices.size();
-		indices.resize(indices.size() + g.count);
-		uint16 *out = &indices[g.firstIndex];
-		for(int32 i = g.first; i >= 0; i = gDirectParts[i].next){
-			const sDirectRange &s = gDirectParts[i].item;
-			out = RebaseCityIndices(out, s.indices, s.num, s.base);
-		}
-	}
+	uint32 count = 0;
+	for(const sDirectGroup &g : gDirectGroups)
+		if(g.folds) count += g.count;
 	cVuMatrix camera;
-	if(!indices.empty()){
-		if(!gfx::SetDirectWorldIndices(&indices[0], indices.size())){
+	if(count){
+		uint16 *indices = gfx::ReserveDirectWorldIndices(count);
+		if(!indices){
 			// The bounded GPU index arena is full. Preserve the complete original
 			// sequence and let DrawMesh do its usual adjacent-strip batching.
 			for(const sDirectPart &p : gDirectParts)
@@ -119,6 +136,15 @@ void FlushDirectCity()
 			gDirectUploads = MAX_DIRECT_UPLOADS;
 			gDirectParts.clear(); gDirectGroups.clear();
 			return;
+		}
+		uint16 *out = indices;
+		for(sDirectGroup &g : gDirectGroups){
+			if(!g.folds) continue;
+			g.firstIndex = out - indices;
+			for(int32 i = g.first; i >= 0; i = gDirectParts[i].next){
+				const sDirectPart &p = gDirectParts[i];
+				out = RebaseCityIndices(out, p.indices, p.range.numIndices, p.base);
+			}
 		}
 		gDirectUploads++;
 		GetScreenMatrix(&camera, gDirectView);
@@ -172,29 +198,28 @@ QueueDirectCity(const gfx::State &state, uint32 stages, const gfx::Constants &c,
 	if(gDirectParts.empty()) gDirectView = view;
 	sDirectConstants uniforms;
 	gfx::GetLookConstants(uniforms.rows, state, c);
-	const sCityRect rect = CityScreenBounds(r, c);
-	int32 group = DirectCityGroup(look, at.page, uniforms, rect);
+	int32 group = DirectCityGroup(look, at.page, uniforms, r, c);
 	const int32 index = gDirectParts.size();
-	sDirectPart p = {state, c, mesh, stages, part, r.firstIndex, {at.indices + r.firstIndex, r.numIndices, at.first}, -1};
 	if(group < 0){
-		sDirectGroup g = {look, at.page, index, index, uniforms, rect, 0, 0, r.numIndices};
+		sDirectGroup g = {look, at.page, index, index, uniforms, {}, 0, 0, r.numIndices, false};
 		gDirectGroups.push_back(g);
 	}else{
 		sDirectGroup &g = gDirectGroups[group];
 		sDirectPart &previous = gDirectParts[g.last];
 		// Native DrawMesh already combines consecutive adjacent ranges on the
 		// same model. Count only joins beyond what that submission can do.
-		if(g.last != index - 1 || previous.mesh != mesh || previous.item.base != at.first ||
-		   previous.firstIndex + previous.item.num != r.firstIndex) g.folds++;
+		if(g.last != index - 1 || previous.mesh != mesh || previous.base != at.first ||
+		   previous.range.firstIndex + previous.range.numIndices != r.firstIndex) g.folds++;
 		previous.next = index;
 		g.last = index;
 		g.count += r.numIndices;
-		for(int i = 0; i < 2; i++){
-			g.rect.low[i] = Min(g.rect.low[i], rect.low[i]);
-			g.rect.high[i] = Max(g.rect.high[i], rect.high[i]);
-		}
+		g.boundsReady = false;
 	}
-	gDirectParts.push_back(p);
+	gDirectParts.emplace_back(state, c, mesh, stages, part);
+	sDirectPart &p = gDirectParts.back();
+	p.range = r;
+	p.indices = at.indices + r.firstIndex;
+	p.base = at.first;
 	return true;
 }
 
@@ -213,10 +238,8 @@ void DrawDirectCityStrip(gfx::Mesh *mesh, uint32 part, bool allowMerge)
 		// packet. Skin data and reflection passes have caller-owned state.
 		if(!(bits & gfx::STAGE_SKIN) && !gDirectParts.empty() && gDirectParts.front().state.target == state.target){
 			const int32 index = gDirectParts.size();
-			sDirectPart p = {state, c, mesh, bits, part};
-			p.next = -1;
 			sDirectGroup barrier = {-1, -1, index, index};
-			gDirectParts.push_back(p);
+			gDirectParts.emplace_back(state, c, mesh, bits, part);
 			gDirectGroups.push_back(barrier);
 		}else{
 			FlushDirectCity();

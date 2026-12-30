@@ -12,6 +12,7 @@ struct Options {
 	bool scriptArgs = true, cityMerge = false, skipReplaySetup = true;
 	bool waveNoiseCache = true, uniformMatrixCache = true;
 	bool parallelWater = false, parallelCity = false, renderWorker = false;
+	bool meshPassCache = true, deepQueue = true, fastBoxCull = true, waterMeshes = true, boneUploads = true;
 	TestSetup test;
 };
 

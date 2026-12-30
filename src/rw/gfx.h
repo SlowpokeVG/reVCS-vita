@@ -78,6 +78,11 @@ Mesh *CreateMesh(const MeshVertex *vertices, Word numVertices, const Half *indic
 Mesh *CreateMesh(const SkinVertex *vertices, Word numVertices, const Half *indices, Word numIndices, const Part *parts, Word numParts);
 Mesh *CreateMesh(const PlainVertex *vertices, Word numVertices, const Half *indices, Word numIndices, const Part *parts, Word numParts);
 Mesh *CreateMesh(const WaterVertex *vertices, Word numVertices, const Half *indices, Word numIndices, const Part *parts, Word numParts);
+Mesh *CreateWaterStrips(const WaterVertex *vertices, Word numVertices, Word stripSize);
+#if defined(__vita__) && defined(REVCS_TRACE)
+Mesh *TryStreamWater(const WaterVertex *vertices, Word numVertices, Word stripSize);
+void FlushWaterMesh(Mesh *mesh);
+#endif
 void DestroyMesh(Mesh *mesh);	// also when it was drawn in this picture
 
 enum Stage {	// parts of the vertex program, as in the lists of stages of the original
@@ -129,7 +134,8 @@ Mesh *CreateWorldPage(Word numVertices);
 void SetWorldVertices(Mesh *page, Word first, const WorldVertex *vertices, Word num);
 void SetWorldIndices(const Half *indices, Word num);	// for the draws after it, until the next call; those of the four calls before stay whole
 #ifdef REVCS_TRACE
-bool SetDirectWorldIndices(const Half *indices, Word num); // false: use the original mesh draws
+// Append-only until present. Fill the returned range before drawing the page.
+Half *ReserveDirectWorldIndices(Word num); // nil: use the original mesh draws
 #endif
 Word LooksVersion();	// another one: some looks or bases are gone
 void DrawLookOfPage(int look, const float *toScreen, const float (*rows)[4], Mesh *page, Word first, Word num);

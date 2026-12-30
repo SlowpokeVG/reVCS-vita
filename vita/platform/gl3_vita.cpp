@@ -100,6 +100,27 @@ registerUniform(const char *name, UniformType type, int32 num)
 	return i;
 }
 
+#ifdef REVCS_TRACE
+// Only the game thread writes the registry. Keep the unused tail from the
+// previous pose, exactly as the padded array in DrawMeshNow does.
+static int32 boneUniform = -1, boneRows;
+static uint32 boneSerial;
+
+void
+VitaSetBones(int id, const float *bones, unsigned count)
+{
+	if(id < 0 || !count) return;
+	Uniform &u = uniformRegistry.uniforms[id];
+	const unsigned matrices = std::min(count, unsigned(u.num));
+	const size_t bytes = matrices * 16 * sizeof(float);
+	if(memcmp(u.data, bones, bytes) == 0) return;
+	memcpy(u.data, bones, bytes);
+	boneUniform = id;
+	boneRows = matrices * 4;
+	boneSerial = ++u.serialNum;
+}
+#endif
+
 void
 setUniform(int32 id, void *data)
 {
@@ -309,8 +330,17 @@ FlushTo(Shader *s, float flip)
 		auto &p = d->places[i];
 		const Uniform &u = uniformRegistry.uniforms[p.id];
 		if(p.serial == u.serialNum) continue;
+		int32 rows = u.num * (u.type == UNIFORM_MAT4 ? 4 : 1);
+#ifdef REVCS_TRACE
+		// A new shader, or one that missed a pose, needs the complete array.
+		// Only a shader holding the preceding version has the correct tail.
+		if(p.id == boneUniform && u.serialNum == boneSerial && p.serial &&
+		   p.serial + 1 == u.serialNum && boneRows < rows){
+			rows = boneRows;
+			revcs::trace::hit(revcs::trace::BoneUploads);
+		}
+#endif
 		p.serial = u.serialNum;
-		const int32 rows = u.num * (u.type == UNIFORM_MAT4 ? 4 : 1);
 		if(p.rows) batch.add(p.at, std::min(p.rows, rows), u.data);
 		if(p.rowsVertex) batch.add(p.atVertex, std::min(p.rowsVertex, rows), u.data);
 	}
@@ -881,13 +911,11 @@ static GLuint
 MakeBuffer(GLenum target, uint32 size, const void *data)
 {
 	if(size == 0) return 0;
-	return gpu::call([=]{
-		GLuint b = 0;
-		glGenBuffers(1, &b);
-		glBindBuffer(target, b);
-		glBufferData(target, size, data, GL_STATIC_DRAW);
-		return b;
-	});
+	GLuint b = 0;
+	glGenBuffers(1, &b);
+	glBindBuffer(target, b);
+	glBufferData(target, size, data, GL_STATIC_DRAW);
+	return b;
 }
 
 InstanceDataHeader *
@@ -906,8 +934,11 @@ createInstanceData(PrimitiveType type, AttribDesc *attribs, int32 numAttribs, co
 	h->inst = rwNewT(InstanceData, 1, MEMDUR_EVENT | ID_GEOMETRY);
 	memset(h->inst, 0, sizeof(InstanceData));
 	h->inst->numIndex = numIndices; h->inst->numVertices = numVertices;
-	h->vbo = MakeBuffer(GL_ARRAY_BUFFER, numVertices * attribs[0].stride, vertices);
-	h->ibo = MakeBuffer(GL_ELEMENT_ARRAY_BUFFER, numIndices * 2, indices);
+	// Borrow both input arrays for one trip to the GL owner.
+	gpu::call([&]{
+		h->vbo = MakeBuffer(GL_ARRAY_BUFFER, numVertices * attribs[0].stride, vertices);
+		h->ibo = MakeBuffer(GL_ELEMENT_ARRAY_BUFFER, numIndices * 2, indices);
+	});
 	gInput = nil;
 	gVita.meshes++;
 	gVita.meshBytes += numVertices * attribs[0].stride + numIndices * 2;
@@ -935,7 +966,13 @@ static void
 Update(GLuint buffer, uint32 offset, uint32 size, const void *data)
 {
 	if(buffer == 0 || size == 0) return;
-	gpu::call([=]{ glNamedBufferSubData(buffer, offset, size, data); });
+	// Water and streamed models reuse their source arrays immediately.
+	// The worker owns an exact copy until vitaGL has consumed this update.
+	const auto upload = [=](const void *bytes){ glNamedBufferSubData(buffer, offset, size, bytes); };
+	if(size <= 24 * 1024)
+		gpu::postCopy(upload, data, size);
+	else
+		gpu::call([&]{ upload(data); });
 }
 void updateInstanceVertices(InstanceDataHeader *h, uint32 offset, uint32 size, const void *data) { Update(h->vbo, offset, size, data); }
 void updateInstanceIndices(InstanceDataHeader *h, uint32 offset, uint32 size, const uint16 *data) { Update(h->ibo, offset, size, data); }
@@ -945,62 +982,69 @@ void updateInstanceIndices(InstanceDataHeader *h, uint32 offset, uint32 size, co
 // Replay buckets. vitaGL retains stores for four presents. A slot is appended
 // to within one present and cannot be reused until the fifth completed swap.
 enum { CitySlots = 5, CityIndicesPerSlot = 192 * 1024 };
-static InstanceDataHeader gCityIndices[CitySlots];
+struct CitySlot {
+	InstanceDataHeader mesh;
+	uint16 *indices;
+};
+static CitySlot gCityIndices[CitySlots];
 static unsigned gCitySlot, gCityUsed;
 static bool gCityAllocationFailed;
 
-InstanceDataHeader *
-VitaAppendCityIndices(const uint16 *indices, unsigned count, unsigned &first)
+// The pinned vitaGL maps the actual GPU allocation. Both draw paths read it
+// directly and unmapping only resets the usage stamp. This slot owns its
+// storage until device close, with no SubData or invalidating maps.
+static uint16 *
+OpenCitySlot(GLuint &ibo)
 {
-	if(!indices || !count || count > CityIndicesPerSlot - gCityUsed) return nil;
-	return gpu::call([&]() -> InstanceDataHeader *{
-		InstanceDataHeader &slot = gCityIndices[gCitySlot];
+	return gpu::call([&]() -> uint16 *{
 		const unsigned slotBytes = CityIndicesPerSlot * sizeof(uint16);
-		if(!slot.ibo){
-			if(gCityAllocationFailed) return nil;
-			glGenBuffers(1, &slot.ibo);
-			if(!slot.ibo){
-				gCityAllocationFailed = true;
-				return nil;
-			}
-			glNamedBufferData(slot.ibo, slotBytes, nil, GL_STATIC_DRAW);
-		}
-		// WRITE without INVALIDATE maps existing storage in the pinned vitaGL.
-		// SubData would copy the entire store when earlier draws still use it.
-		void *dst = glMapNamedBufferRange(slot.ibo, gCityUsed * sizeof(uint16), count * sizeof(uint16), GL_MAP_WRITE_BIT);
+		glGenBuffers(1, &ibo);
+		if(!ibo) return nil;
+		glNamedBufferData(ibo, slotBytes, nil, GL_STATIC_DRAW);
+		void *dst = glMapNamedBufferRange(ibo, 0, slotBytes, GL_MAP_WRITE_BIT);
 		if(!dst){
-			if(!slot.totalNumIndex){
-				glDeleteBuffers(1, &slot.ibo);
-				slot.ibo = 0;
-				gCityAllocationFailed = true;
-			}
+			glDeleteBuffers(1, &ibo);
+			ibo = 0;
+		}
+		return static_cast<uint16 *>(dst);
+	});
+}
+
+uint16 *
+VitaReserveCityIndices(unsigned count, InstanceDataHeader *&buffer, unsigned &first)
+{
+	if(!count || count > CityIndicesPerSlot - gCityUsed) return nil;
+	CitySlot &slot = gCityIndices[gCitySlot];
+	if(!slot.indices){
+		if(gCityAllocationFailed) return nil;
+		slot.indices = OpenCitySlot(slot.mesh.ibo);
+		if(!slot.indices){
+			gCityAllocationFailed = true;
 			return nil;
 		}
-		if(!slot.totalNumIndex){
-			slot.totalNumIndex = CityIndicesPerSlot;
-			gVita.meshBytes += slotBytes;
-			gVita.meshes++;
-		}
-		memcpy(dst, indices, count * sizeof(uint16));
-		glUnmapNamedBuffer(slot.ibo);
-		first = gCityUsed;
-		gCityUsed += count;
-		return &slot;
-	});
+		slot.mesh.totalNumIndex = CityIndicesPerSlot;
+		gVita.meshBytes += CityIndicesPerSlot * sizeof(uint16);
+		gVita.meshes++;
+	}
+	// The producer fills a fresh range before publishing its draw packet.
+	// Only the initial allocation needs a round trip to the GL owner.
+	buffer = &slot.mesh;
+	first = gCityUsed;
+	gCityUsed += count;
+	return slot.indices + first;
 }
 
 static void
 CloseCityIndices()
 {
-	// Unmapping clears vitaGL's last-use flag even if a later draw was
-	// skipped. Finish pending draws before retiring the persistent arenas.
 	gpu::call([]{
 		bool finished = false;
 		for(auto &slot : gCityIndices){
-			if(!slot.ibo) continue;
+			if(!slot.indices) continue;
 			if(!finished){ glFinish(); finished = true; }
-			glDeleteBuffers(1, &slot.ibo);
-			gVita.meshBytes -= slot.totalNumIndex * sizeof(uint16);
+			glUnmapNamedBuffer(slot.mesh.ibo);
+			glDeleteBuffers(1, &slot.mesh.ibo);
+			gVita.meshBytes -= slot.mesh.totalNumIndex * sizeof(uint16);
 			gVita.meshes--;
 			slot = {};
 		}
@@ -1055,7 +1099,10 @@ ShowRaster(Raster *, uint32 flags)
 		end = sceKernelGetProcessTimeWide();
 		if(refreshPools) ReadMemoryPools();
 	});
-	if(gpu::active()) revcs::trace::hit(revcs::trace::RenderWorker);
+	if(gpu::active()){
+		revcs::trace::hit(revcs::trace::RenderWorker);
+		if(revcs::trace::enabled(revcs::trace::DeepQueue)) revcs::trace::hit(revcs::trace::DeepQueue);
+	}
 #ifdef REVCS_TRACE
 	gCitySlot = (gCitySlot + 1) % CitySlots;
 	gCityUsed = 0;

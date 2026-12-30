@@ -1,0 +1,134 @@
+"""Compare Vita GS pass setup and texture metadata on the linked ARM code."""
+from pathlib import Path
+import re
+import struct
+import sys
+
+from unicorn import UC_HOOK_CODE
+from unicorn.arm_const import UC_ARM_REG_FPSCR
+from render_direct_arm import Machine, hooks
+
+
+def renderer(elf, cache):
+    m = Machine(elf)
+    cpu, sym, hook = m.cpu, m.symbols, hooks(m)
+    gfx, gl = '_ZN3gfxL', '_ZN2rw3gl3'
+    state, c, mesh, part, target, tex, shader = (0x10020000 + 4096*i for i in range(7))
+    m.put(sym[gfx + '7gSimpleE'], 'B', 1)
+    m.put(sym[gfx + '5gHoldE'], 'B', 1)
+    m.put(sym[gfx + '7gTargetE'], 'I', target)
+    m.put(sym[gfx + '18gTextureInfoOffsetE'], 'I', 128)
+    m.put(part, 'I', 24)
+    m.put(target, '4I2f', 640, 448, 640, 448, 1, 1)
+    m.put(target + 44, 'I', 1)  # Surface::alphaVersion
+    m.put(c, '112f', *[i + 0.125 for i in range(112)])
+    metrics = re.search(rb'lazyBones,animCache,[A-Za-z0-9,]+\x00', Path(elf).read_bytes())[0][:-1].split(b',')
+    if b'meshPassCache' in metrics:
+        option = metrics.index(b'meshPassCache')
+        m.put(sym['_ZN5revcs5trace11experimentsE'] + option, 'B', cache)
+        hits = sym['_ZN5revcs5trace4hitsE'] + option * 4
+    else:
+        assert not cache
+    hook('sceClibMemcpy', 3, lambda d, s, n: cpu.mem_write(d, bytes(cpu.mem_read(s, n))) or d)
+    hook('sceClibMemset', 3, lambda d, v, n: cpu.mem_write(d, bytes([v & 255])*n) or d)
+    hook('sceClibMemcmp', 3, lambda a, b, n: cpu.mem_read(a, n) != cpu.mem_read(b, n))
+    hook('getenv', 0, lambda: 0)
+    values, uniforms, draws = {}, {}, []
+    for name in ('_ZN2rw14SetRenderStateEij', '_ZN2rw17SetRenderStatePtrEiPv'):
+        hook(name, 2, lambda k, v: values.update({k: v}))
+    for name in ('12VitaSubtractEb', '13setAlphaBlendEi', '15setAlphaReplaceEi'):
+        hook(gl + name, 1, lambda v, key=name: values.update({key: v}))
+    hook(gl + '11VitaScissorEiiii', 4, lambda *rect: values.update(scissor=rect))
+    hook(gfx + '13GetMeshShaderEji', 2, lambda stages, how: values.update(stages=stages, how=how) or shader)
+    hook(gl + '6Shader3useEv', 0, lambda: 0)
+    sizes = {'target': 16, 'place': 16, 'simple': 64, 'vertex': 448, 'pixel': 192}
+    for i, name in enumerate(sizes):
+        m.put(sym[gfx + str(len(name)+2) + 'u_' + name + 'E'], 'I', i)
+
+    def uniform(i, ptr):
+        name = list(sizes)[i]
+        uniforms[name] = bytes(cpu.mem_read(ptr, sizes[name]))
+
+    def draw():
+        block = 'pixel' if values['how'] == 0xffffffff else 'simple'
+        draws.append((values.copy(), [uniforms[k] for k in ('target', 'place', 'vertex', block)],
+                      m.read(target + 44)))
+
+    hook(gl + '10setUniformEiPv', 2, uniform)
+    hook(gl + '15drawInst_simpleEPNS0_18InstanceDataHeaderEPNS0_12InstanceDataE', 0, draw)
+    submit = next(name for name in sym if name.startswith(gfx + '11DrawMeshNow'))
+
+    def render(test=0x50000, alpha=0x44, z=0, mask=0, clamp=0, blend=False, fog=0x121415,
+               size=6, texture=0, filter_mode=0x120, mode=1, crop=0):
+        raster = tex + texture*256
+        m.put(raster + 20, '2I', 1 << size, 1 << size)
+        m.put(raster + 128 + 3, 'B', 3)
+        tex0 = (size << 26) | (size << 30) | (mode << 34)
+        clip = crop | (639 << 16) | (447 << 48)
+        m.put(state, '9Q4I', test, alpha, z << 32, mask << 32, clamp, tex0, filter_mode, clip, fog,
+              0x30 | (blend << 6), raster, 0, target)
+        m.put(c, 'f', len(draws) * 0.25)
+        m.put(c + 38*4, 'f', 0.4 + texture)
+        assert m.call(submit, state, 1, c, mesh, part, 0) == 1
+
+    # Include two-pass alpha, changing clip, streamed texture addresses, wrap,
+    # depth, fixed alpha, scaled surfaces, complete shader and cache evictions.
+    for scale in (1.0, 0.75, 1.0):
+        m.put(target, '4I2f', 640, 448, int(640*scale), int(448*scale), scale, scale)
+        for test in (0x50000, 0x50c0b, 0x5180d, 0x50000):
+            for mask in (0, 0xff000000):
+                for clamp in (0, 1, 4, 5):
+                    for i in range(3):
+                        render(test, mask=mask, clamp=clamp, texture=i, size=6+i, crop=i)
+        for alpha in (0x44, 0x48, 0x4000000064):
+            for i in range(3):
+                render(alpha=alpha, blend=True, z=1, texture=i, mode=2, fog=0x313b65)
+        render(filter_mode=0)
+        render(clamp=2)
+        render(mode=3)
+        for fpscr in (0, 0x01c00000, 0x01c00000, 0):
+            cpu.reg_write(UC_ARM_REG_FPSCR, fpscr)
+            render(fog=0x313b65)
+    render()
+    count = 0
+
+    def count_instruction(*_):
+        nonlocal count
+        count += 1
+
+    cpu.hook_add(UC_HOOK_CODE, count_instruction)
+    cpu.ctl_flush_tb()
+    render(texture=1)
+    if cache:
+        assert m.read(hits) >= 180, m.read(hits)
+    return draws, count
+
+
+def texture(elf):
+    m = Machine(elf)
+    hook, sym, cpu = hooks(m), m.symbols, m.cpu
+    tex, ptrs, pixels, uploaded = (0x10050000 + 4096*i for i in range(4))
+    locks = []
+    m.put(sym['_ZN3gfxL18gTextureInfoOffsetE'], 'I', 128)
+    hook('_ZN2rw6Raster6createEiiiii', 0, lambda: tex)
+    hook('_ZN2rw6Raster12getNumLevelsEv', 0, lambda: 4)
+    hook('_ZN2rw6Raster4lockEii', 2, lambda _, level: locks.append(level) or uploaded)
+    hook('_ZN2rw6Raster6unlockEi', 0, lambda: 0)
+    hook('sceClibMemcpy', 3, lambda d, s, n: cpu.mem_write(d, bytes(cpu.mem_read(s, n))) or d)
+    m.put(ptrs, '2I', pixels, pixels + 256)
+    base = struct.pack('<64I', *([0x60408051, 0x80515151]*32))
+    cpu.mem_write(pixels, base + bytes([0x37])*64)
+    m.call('_ZN3gfx13CreateTextureEjjjPKPKj', 8, 8, 2, ptrs)
+    assert locks == [0] and cpu.mem_read(uploaded, 256) == base
+    assert cpu.mem_read(tex + 128, 8) == bytes([3, 3, 0, 2, 0, 0, 0x37, 50])
+    print('Texture upload: base level only, lower-level min alpha and base softness preserved')
+
+
+if __name__ == '__main__':
+    original, before = renderer(sys.argv[1], False)
+    cached, after = renderer(sys.argv[1], True)
+    assert original == cached and after < before, (before, after)
+    if len(sys.argv) > 2:
+        assert original == renderer(sys.argv[2], False)[0]
+    print(f'Mesh pass cache: {len(cached)} ARM draws matched, warm draw {before} -> {after} instructions')
+    texture(sys.argv[1])

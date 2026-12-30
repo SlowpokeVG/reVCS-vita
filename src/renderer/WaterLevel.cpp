@@ -364,6 +364,12 @@ CWaterLevel::UpdateTextureOffsets()
 template<class Visitor>
 static void VisitFarWater(float fCamX, float fCamY, float fHugeSectorMaxRenderDistSqr, Visitor &visit)
 {
+	// The original compares a distance to a *squared* range. With a camera
+	// inside the map guard and tile centres within 3600 m of each axis,
+	// even the farthest corner is less than 20000 m away. Keep the original
+	// test for smaller/custom ranges instead of changing the cutoff.
+	const bool allInRange = fHugeSectorMaxRenderDistSqr >= 20000.0f &&
+		Abs(fCamX) < 10000.0f && Abs(fCamY) < 10000.0f;
 	float fCentreX, fCentreY;
 	int32 i, j;
 	for(i = 0; i < 26; i++){
@@ -373,15 +379,13 @@ static void VisitFarWater(float fCamX, float fCamY, float fHugeSectorMaxRenderDi
 			{
 				fCentreX = fX + EXTRAHUGE_SECTOR_SIZE/2 - WATER_OFFSET_X;
 				fCentreY = fY + EXTRAHUGE_SECTOR_SIZE/2;
-				const float fDist = Sqrt(SQR(fCentreX - fCamX) + SQR(fCentreY - fCamY));
-				if(fDist <= fHugeSectorMaxRenderDistSqr)
+				if(allInRange || Sqrt(SQR(fCentreX - fCamX) + SQR(fCentreY - fCamY)) <= fHugeSectorMaxRenderDistSqr)
 					visit(fCentreX - EXTRAHUGE_SECTOR_SIZE/2, fCentreY - EXTRAHUGE_SECTOR_SIZE/2);
 			}
 			{
 				fCentreX = fX + EXTRAHUGE_SECTOR_SIZE/2 - WATER_OFFSET_X;
 				fCentreY = -(fY + EXTRAHUGE_SECTOR_SIZE/2);
-				const float fDist = Sqrt(SQR(fCentreX - fCamX) + SQR(fCentreY - fCamY));
-				if(fDist <= fHugeSectorMaxRenderDistSqr)
+				if(allInRange || Sqrt(SQR(fCentreX - fCamX) + SQR(fCentreY - fCamY)) <= fHugeSectorMaxRenderDistSqr)
 					visit(fCentreX - EXTRAHUGE_SECTOR_SIZE/2, fCentreY - EXTRAHUGE_SECTOR_SIZE/2);
 			}
 		}
@@ -394,16 +398,14 @@ static void VisitFarWater(float fCamX, float fCamY, float fHugeSectorMaxRenderDi
 			{
 				fCentreX = fX + EXTRAHUGE_SECTOR_SIZE/2 - WATER_OFFSET_X;
 				fCentreY = fY + EXTRAHUGE_SECTOR_SIZE/2;
-				const float fDist = Sqrt(SQR(fCentreX - fCamX) + SQR(fCentreY - fCamY));
-				if(fDist <= fHugeSectorMaxRenderDistSqr)
+				if(allInRange || Sqrt(SQR(fCentreX - fCamX) + SQR(fCentreY - fCamY)) <= fHugeSectorMaxRenderDistSqr)
 					visit(fCentreX - EXTRAHUGE_SECTOR_SIZE/2, fCentreY - EXTRAHUGE_SECTOR_SIZE/2);
 			}
 			{
 				float fX2 = -j * EXTRAHUGE_SECTOR_SIZE + WATER_OFFSET + 1280.0f;
 				fCentreX = fX2 - EXTRAHUGE_SECTOR_SIZE/2 - WATER_OFFSET_X;
 				fCentreY = fY + EXTRAHUGE_SECTOR_SIZE/2;
-				const float fDist = Sqrt(SQR(fCentreX - fCamX) + SQR(fCentreY - fCamY));
-				if(fDist <= fHugeSectorMaxRenderDistSqr)
+				if(allInRange || Sqrt(SQR(fCentreX - fCamX) + SQR(fCentreY - fCamY)) <= fHugeSectorMaxRenderDistSqr)
 					visit(fCentreX - EXTRAHUGE_SECTOR_SIZE/2, fCentreY - EXTRAHUGE_SECTOR_SIZE/2);
 			}
 		}
@@ -876,9 +878,8 @@ CWaterLevel::RenderTransparentWater()
 				fCY = fPY + HUGE_SECTOR_SIZE/2;
 				fDist = SQR(fCamX - fCX) + SQR(fCamY - fCY);
 
-				if(fDist < fHugeSectorMaxRenderDistSqr &&
-				   TheCamera.IsSphereVisible(CVector(fCX, fCY, 0.0f), HUGE_SECTOR_SIZE * 1.42f)){
-					if(fDist < SQR(fHugeSectorDist)){
+				if(fDist < fHugeSectorMaxRenderDistSqr && fDist < SQR(fHugeSectorDist)){
+					if(TheCamera.IsSphereVisible(CVector(fCX, fCY, 0.0f), HUGE_SECTOR_SIZE * 1.42f)){
 						for(int32 x2 = 2*x; x2 <= 2*x+1; x2++){
 							for(int32 y2 = 2*y; y2 <= 2*y+1; y2++){
 								if(!(mspInst->aWaterBlockList[x2][y2] & NO_WATER)){

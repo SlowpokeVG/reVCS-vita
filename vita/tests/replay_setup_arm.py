@@ -88,6 +88,24 @@ def check(elf):
     m.call(init, strips, mesh)
     m.put(shader + 0x20, 'II', 4, material)  # Reflection already bypasses replay setup.
     assert not run_setup() and m.read(hits) == 1
+
+    # Only recording needs a retained world instance. A single-picture
+    # recording still needs it when gReplaying is false.
+    instance, retained, obj, kept = (0x10024000 + 4096 * i for i in range(4))
+    m.put(instance, 'I', 60)  # Static, owned transform.
+    m.put(instance + 16, '16f', *range(16))
+    m.put(resource + 4, 'I', obj)
+    m.put(obj, 'I', kept)
+    m.put(kept + 12, 'I', mesh)
+    m.put(symbols['gReplaying'], 'B', 0)
+    for recording in (False, True):
+        m.put(symbols['_ZL10gRecording'], 'B', recording)
+        m.call('_ZN14sWorldInstanceC1EP9sInstanceP9sResource', retained, instance, resource)
+        assert m.read(retained) == (instance if recording else 0)
+        if recording:
+            assert m.read(retained + 4) == mesh
+            assert cpu.mem_read(retained + 16, 64) == cpu.mem_read(instance + 16, 64)
+        m.call('_ZN14sWorldInstanceD1Ev', retained)
     print('Replay setup: immediate skip, equal draw inputs with either merge setting, recording and exceptions OK')
 
 

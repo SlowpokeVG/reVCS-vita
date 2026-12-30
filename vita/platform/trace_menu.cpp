@@ -63,6 +63,14 @@ constexpr Row threads[] = {
 	{&Options::renderWorker, "renderWorker", nullptr, "RENDER ON CORE 2", "SEND ORDERED GRAPHICS COMMANDS TO A SEPARATE THREAD"},
 };
 
+constexpr Row render[] = {
+	{&Options::meshPassCache, "meshPassCache", nullptr, "MESH PASS CACHE", "REUSE BLEND AND DEPTH SETTINGS FOR MATCHING MATERIALS"},
+	{&Options::fastBoxCull, "fastBoxCull", nullptr, "FAST BOX CULL", "STOP BOX TESTS EARLY WHEN VISIBILITY IS KNOWN"},
+	{&Options::waterMeshes, "waterMeshes", nullptr, "WATER MESH CACHE", "REUSE WATER BUFFERS. CHECK WAVES AND SHORELINES"},
+	{&Options::deepQueue, "deepQueue", nullptr, "DEEP QUEUE", "WITH RENDER ON CORE 2 USE FOUR SLOTS INSTEAD OF TWO"},
+	{&Options::boneUploads, "boneUploads", nullptr, "BONE UPLOADS", "SEND ONLY THE CHANGED BONE RANGE TO A CURRENT SHADER"},
+};
+
 struct Section {
 	const char *title;
 	const Row *items;
@@ -77,7 +85,7 @@ struct Section {
 };
 constexpr Section sections[] = {
 	{"CORE", core}, {"GAMEPLAY", gameplay}, {"GRAPHICS", graphics},
-	{"CACHES", caches}, {"THREADS", threads}
+	{"CACHES", caches}, {"THREADS", threads}, {"RENDER", render}
 };
 constexpr unsigned testsPage = sizeof(sections) / sizeof(sections[0]);
 constexpr unsigned sectionsCount = testsPage + 1;
@@ -300,7 +308,7 @@ struct Canvas {
 			}
 			const unsigned before = changes;
 			for(auto &row : sections[i]) changes += options.*row.field != defaults.*row.field;
-			if(changes != before) rect(x + tabWidth - 9, 75, 7, 7, amber);
+			if(changes != before) rect(x + tabWidth - 10, 63, 7, 7, amber);
 		}
 
 		if(selected == testsPage) drawTests(options.test, cursor);

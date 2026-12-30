@@ -78,7 +78,7 @@ def check(elf):
 
     args = 0x10010000
     # Enable the first five core switches, drawTimers, traceFlex and the draw/cache experiments.
-    cpu.mem_write(args, bytes([1]*5 + [0]*9 + [1, 0, 1, 0, 0, 0, 1, 1, 1, 1] + [1]*3 + [2, 0, 0, 0]))
+    cpu.mem_write(args, bytes([1]*5 + [0]*9 + [1, 0, 1, 0, 0, 0, 1, 1, 1, 1] + [1]*8 + [2, 0, 0, 0]))
     call('8openLogsEv')
     call('5startERKNS0_7OptionsE', args)
     assert files == [folder + '/' + name for name in ('log.txt', 'errors.txt', 'trace.bin')], files
@@ -179,9 +179,11 @@ def check(elf):
     assert options['drawTimers'] == options['traceFlex'] == options['cityMerge'] == options['skipReplaySetup'] == '1' and options['syncDisc'] == '0'
     assert options['uniformMatrixCache'] == options['waveNoiseCache'] == '1'
     assert options['parallelWater'] == options['parallelCity'] == options['renderWorker'] == '1'
-    assert run.metrics[-12:] == ['waterJobs', 'waterLate', 'cityJobs', 'cityLate',
+    assert all(options[key] == '1' for key in ('meshPassCache', 'deepQueue', 'fastBoxCull', 'waterMeshes', 'boneUploads'))
+    assert run.metrics[-14:] == ['waterJobs', 'waterLate', 'cityJobs', 'cityLate',
                                 'waterPrepUs', 'cityPrepUs', 'renderWorkUs', 'renderWaitUs',
-                                'renderBarrierUs', 'renderBarriers', 'renderImmediateQueued', 'renderImmediateSync']
+                                'renderBarrierUs', 'renderBarriers', 'renderImmediateQueued', 'renderImmediateSync',
+                                'renderPackets', 'renderCapacityWaits']
     assert (options['place'], options['heading'], options['preset'], options['trigger']) == (
         'haiti', '135', 'explosion', 'frame900')
     assert [run.phases[i] for i in run.samples] == ['Game', 'Game']

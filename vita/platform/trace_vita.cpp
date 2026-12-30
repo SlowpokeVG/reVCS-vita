@@ -74,7 +74,7 @@ bool newFolder()
 // All fields on disk are LE words. Encode the 64-bit clock as two words to
 // avoid padding between the record tag and the timestamp on ARM.
 enum Kind : unsigned { Frame = 1, Sample, System, Mark, Counters };
-static_assert(sizeof(render::Stats) == 12 * sizeof(unsigned));
+static_assert(sizeof(render::Stats) == 14 * sizeof(unsigned));
 constexpr unsigned maxPayloadWords = ExperimentCount + 6 + sizeof(render::Stats) / sizeof(unsigned);
 static_assert(maxPayloadWords >= 22); // frame payload
 struct Record {
@@ -301,7 +301,7 @@ void start(const Options &options)
 	#define REVCS_CONFIG(id, field) experiments[id] = options.field;
 	REVCS_EXPERIMENTS(REVCS_CONFIG)
 #undef REVCS_CONFIG
-	char path[176], settings[512];
+	char path[176], settings[640];
 	snprintf(path, sizeof(path), "%s/trace.bin", folder);
 	describeOptions(settings, sizeof(settings), options);
 	fprintf(stderr, "trace " REVCS_REVISION " %s | %s\n", folder, settings);
@@ -316,7 +316,7 @@ void start(const Options &options)
 		constexpr char metrics[] = REVCS_EXPERIMENTS(REVCS_COUNTER)
 			"directSetupUs,directIssueUs,glSetupUs,glIssueUs,hudUs,hudPage,"
 			"waterJobs,waterLate,cityJobs,cityLate,waterPrepUs,cityPrepUs,renderWorkUs,renderWaitUs,"
-			"renderBarrierUs,renderBarriers,renderImmediateQueued,renderImmediateSync";
+			"renderBarrierUs,renderBarriers,renderImmediateQueued,renderImmediateSync,renderPackets,renderCapacityWaits";
 #undef REVCS_COUNTER
 		char names[PhaseCount * 24 + 1];
 		char *p = names;
@@ -325,7 +325,7 @@ void start(const Options &options)
 			while(*name) *p++ = *name++;
 		}
 		*p = 0;
-		char header[4096];
+		char header[5120];
 		const int n = snprintf(header, sizeof(header),
 			"REVCS_TRACE 1\nversion=" REVCS_VITA_VERSION "\ncommit=" REVCS_REVISION "\noptions=%s\nphases=%.*s\nmetrics=%s\nfunctions=%s\n\n",
 			settings, int(sizeof(phases) - 2), phases, metrics, names);

@@ -12,8 +12,9 @@ struct sVitaCounters {	// for the line in the log once in a while
 extern sVitaCounters gVita;
 void VitaMemoryPools(unsigned (&capacity)[3], unsigned (&free)[3]);
 #ifdef REVCS_TRACE
+void VitaSetBones(int id, const float *bones, unsigned count);
 struct InstanceDataHeader;
-InstanceDataHeader *VitaAppendCityIndices(const unsigned short *indices, unsigned count, unsigned &first);
+unsigned short *VitaReserveCityIndices(unsigned count, InstanceDataHeader *&buffer, unsigned &first);
 #endif
 struct Shader;
 void VitaDrawFPS(Shader *copyShader);

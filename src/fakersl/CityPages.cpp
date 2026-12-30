@@ -38,6 +38,7 @@ double gCityKeptMs;
 #ifdef REVCS_TRACE
 static bool gDirectPositions;
 static std::vector<uint64> gDirectRequests;
+static sAtPlace *gDirectLastPlace;
 static void PrepareDirectCity();
 #endif
 static uint32 gTick, gLeft;	// gLeft: vertices that may still be worked out in this tick
@@ -57,6 +58,9 @@ CityKeepModel(gfx::Mesh *mesh, std::vector<gfx::PlainVertex> &vertices, std::vec
 static void
 Leave(sAtPlace *p, uint32 wait)
 {
+#ifdef REVCS_TRACE
+	if(gDirectLastPlace == p) gDirectLastPlace = nil;
+#endif
 	if(p->page >= 0){
 		gVersion++;
 		sHole hole = { p->first, p->num, gTick + wait };
@@ -85,6 +89,9 @@ static bool IsBefore(const sHole &a, const sHole &b) { return a.first < b.first;
 void
 CityStartTick()
 {
+#ifdef REVCS_TRACE
+	gDirectLastPlace = nil;
+#endif
 	static const bool log = getenv(GAME_ENV "CITY") != nil;
 	if(log){
 		static uint32 version;
@@ -422,8 +429,14 @@ bool CityFindDirectPlace(sCityPlace *out, gfx::Mesh *mesh, const cVuMatrix &worl
 	auto model = gModels.find(mesh);
 	// A coplanar overlay and its base must use the same transformation path.
 	if(model == gModels.end() || model->second.hasLayers) return false;
+	// Neighbouring strips of a static instance share the exact transform.
+	// Skip the sector-independent hash and lookup only for a resident page.
+	// unordered_map keeps element addresses stable across rehashes.
+	sAtPlace *p = gDirectLastPlace;
 	uint64 key;
-	sAtPlace *p = FindPlace(mesh, world, offset, &key);
+	if(!p || p->page < 0 || p->mesh != mesh || memcmp(&p->world, &world, sizeof(world)) ||
+	   memcmp(p->offset, &offset.x, sizeof(p->offset)))
+		p = FindPlace(mesh, world, offset, &key);
 	if(!p) return false;
 	p->tick = gTick;
 	if(p->page < 0){
@@ -433,6 +446,7 @@ bool CityFindDirectPlace(sCityPlace *out, gfx::Mesh *mesh, const cVuMatrix &worl
 		}
 		return false;
 	}
+	gDirectLastPlace = p;
 	out->page = p->page;
 	out->first = p->first;
 	out->indices = model->second.indices.data();

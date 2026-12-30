@@ -8,6 +8,9 @@
 #include "native.h"
 #include "replay.h"
 #include "../skel/phase.h"
+#ifdef REVCS_TRACE
+#include "../skel/window.h"
+#endif
 
 void VuSetPlanes(uint32 program, const cVuMatrix *planes);	// VuMath.cpp: the tests of visibility
 void VuSetMatrix(uint32 program, const cVuMatrix *matrix);
@@ -785,6 +788,7 @@ IsSphereInFrustum(const CVuVector *sphere, int32 mode)
 
 #ifdef REVCS_TRACE
 void VuCopyWorldPlanes(cVuMatrix *planes);
+int32 VuClassifyBox(uint32 program, const CVuVector *box);
 #endif
 
 static inline int32 BoxVisibility(int32 outside, int32 inside)
@@ -812,7 +816,14 @@ TestBound(const RslV4 *bound, int32 isBox)
 	int32 outside, inside;
 	if(gCullingDirty)
 		UpdateCulling();
-	VuTestBox(isBox == 0 ? VU0_TEST_BOX : VU0_TEST_BOX2, (const CVuVector*)bound, &outside, &inside);
+	const uint32 program = isBox == 0 ? VU0_TEST_BOX : VU0_TEST_BOX2;
+#ifdef REVCS_TRACE
+	if(revcs::trace::enabled(revcs::trace::FastBoxCull)){
+		revcs::trace::hit(revcs::trace::FastBoxCull);
+		return gVisibility = VuClassifyBox(program, (const CVuVector*)bound);
+	}
+#endif
+	VuTestBox(program, (const CVuVector*)bound, &outside, &inside);
 	return gVisibility = BoxVisibility(outside, inside);
 }
 
@@ -876,6 +887,29 @@ cGSDevice::SetRegion(int32 u, int32 v, int32 minU, int32 maxU, int32 minV, int32
 	}
 }
 
+// A GS flush invalidates texture state on every city strip. The camera's
+// mip scale usually stays constant across all those flushes. Cache only
+// the pure calculation, still applying each strip's bias to TEX1.
+static int32 MipmapLog(float factor)
+{
+#ifdef REVCS_TRACE
+	if(revcs::trace::enabled(revcs::trace::MeshPassCache)){
+		static uint32 lastBits, lastMode = ~0u;
+		static int32 value;
+		const uint32 mode = FloatMode() & (FLOATS_NORMAL ^ FLOATS_PS2);
+		uint32 bits;
+		memcpy(&bits, &factor, sizeof(bits));
+		if(bits != lastBits || mode != lastMode){
+			value = Log2(factor) * 16.0f;
+			lastBits = bits;
+			lastMode = mode;
+		}
+		return value;
+	}
+#endif
+	return Log2(factor) * 16.0f;
+}
+
 void
 cGSDevice::SetShaderConstantArrayVec4F(int32 bias)
 {
@@ -883,7 +917,7 @@ cGSDevice::SetShaderConstantArrayVec4F(int32 bias)
 		m_mipmapBias = bias;
 		if(gMipmapFactor != m_mipmapFactor){
 			m_mipmapFactor = gMipmapFactor;
-			m_mipmapFactorLog = Log2(gMipmapFactor) * 16.0f;
+			m_mipmapFactorLog = MipmapLog(gMipmapFactor);
 		}
 		SetMipmapBias(0, 0, bias + m_mipmapFactorLog, 0);
 	}

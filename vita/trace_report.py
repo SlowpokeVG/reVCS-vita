@@ -220,7 +220,8 @@ def report(run, label, start, stop, verbose):
             for name, n in zip(run.metrics, row):
                 totals[name] += n
         worker_counts = ('waterJobs', 'waterLate', 'cityJobs', 'cityLate',
-                         'renderBarriers', 'renderImmediateQueued', 'renderImmediateSync')
+                         'renderBarriers', 'renderImmediateQueued', 'renderImmediateSync',
+                         'renderPackets', 'renderCapacityWaits')
         counts = [f'{k} {v}' for k, v in totals.items() if k not in ('hudPage', *worker_counts) and not k.endswith('Us')
                   and (v or k + ':1' in enabled)]
         if counts:
@@ -250,6 +251,11 @@ def report(run, label, start, stop, verbose):
                     full = max(0, totals['renderWaitUs'] - barriers)
                     print(f'  GPU queue   barrier {barriers/duration:.2f} ms/present ({totals["renderBarriers"]} waits)'
                           f'   full queue {full/duration:.2f} ms/present')
+                    if 'renderPackets' in totals:
+                        frames = last - first
+                        print(f'  Queue per present   packets {totals["renderPackets"]/frames:.2f}'
+                              f'   full waits {totals["renderCapacityWaits"]/frames:.2f}'
+                              f'   barriers {totals["renderBarriers"]/frames:.2f}')
                     print(f'  Immediate draws   queued {totals["renderImmediateQueued"]}'
                           f'   synchronous {totals["renderImmediateSync"]}')
         if 'hudPage' in totals and 'hudUs' in totals:

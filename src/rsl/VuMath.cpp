@@ -239,6 +239,29 @@ Multiply(cVuMatrix *r, const cVuMatrix &a, const cVuMatrix &b)	// r may be a or 
 	Store(&r->at, Transform(m, n.at));
 	Store(&r->pos, Transform(m, n.pos));
 }
+#else
+// The Vita's scalar VFP honours the game's round-towards-zero mode.
+// Write each column to its destination without a vector-return ABI round
+// trip or an intermediate matrix. The destination must be distinct.
+static inline void
+TransformColumn(CVuVector &r, const cVuMatrix &m, const CVuVector &v)
+{
+	r.x = m.right.x * v.x + m.up.x * v.y + m.at.x * v.z + m.pos.x * v.w;
+	r.y = m.right.y * v.x + m.up.y * v.y + m.at.y * v.z + m.pos.y * v.w;
+	r.z = m.right.z * v.x + m.up.z * v.y + m.at.z * v.z + m.pos.z * v.w;
+	r.w = m.right.w * v.x + m.up.w * v.y + m.at.w * v.z + m.pos.w * v.w;
+}
+
+#ifdef REVCS_TRACE
+static inline void
+Multiply(cVuMatrix *__restrict__ r, const cVuMatrix &a, const cVuMatrix &b)
+{
+	TransformColumn(r->right, a, b.right);
+	TransformColumn(r->up, a, b.up);
+	TransformColumn(r->at, a, b.at);
+	TransformColumn(r->pos, a, b.pos);
+}
+#endif
 #endif
 
 cVuMatrix &
@@ -255,7 +278,7 @@ cVuMatrix
 operator*(const cVuMatrix &a, const cVuMatrix &b)
 {
 	cVuMatrix r;
-#ifdef LCS_64
+#if defined(LCS_64) || defined(REVCS_TRACE)
 	Multiply(&r, a, b);
 #else
 	r.right = a * b.right;
@@ -273,10 +296,7 @@ operator*(const cVuMatrix &m, const CVuVector &v)
 #ifdef LCS_64
 	Store(&r, Transform(LoadRows(m), Load(&v)));
 #else
-	r.x = m.right.x * v.x + m.up.x * v.y + m.at.x * v.z + m.pos.x * v.w;
-	r.y = m.right.y * v.x + m.up.y * v.y + m.at.y * v.z + m.pos.y * v.w;
-	r.z = m.right.z * v.x + m.up.z * v.y + m.at.z * v.z + m.pos.z * v.w;
-	r.w = m.right.w * v.x + m.up.w * v.y + m.at.w * v.z + m.pos.w * v.w;
+	TransformColumn(r, m, v);
 #endif
 	return r;
 }
@@ -680,6 +700,53 @@ VuTestBox(uint32 program, const CVuVector *box, int32 *outside, int32 *inside)
 }
 
 #ifdef REVCS_TRACE
+// TestBound needs only the final class. Check one plane at a time so an
+// outside box can stop immediately. Keep the VU order of the corner dot
+// product and the three displacements, including edges exactly on a plane.
+static inline void
+ExpandRange(float delta, float &nearDistance, float &farDistance)
+{
+	if(delta < 0.0f)
+		nearDistance += delta;
+	else
+		farDistance += delta;
+}
+
+static inline int32
+ClassifyPlane(const cVuMatrix &planes, int row, const CVuVector &corner, const CVuVector &size)
+{
+	const float x = (&planes.right.x)[row];
+	const float y = (&planes.up.x)[row];
+	const float z = (&planes.at.x)[row];
+	float nearDistance = x * corner.x + y * corner.y + z * corner.z + (&planes.pos.x)[row];
+	float farDistance = nearDistance;
+	ExpandRange(x * size.x, nearDistance, farDistance);
+	ExpandRange(y * size.y, nearDistance, farDistance);
+	ExpandRange(z * size.z, nearDistance, farDistance);
+	if(!(nearDistance < 0.0f)) return 0;
+	return farDistance < 0.0f ? 1 : 2;
+}
+
+int32
+VuClassifyBox(uint32 program, const CVuVector *box)
+{
+	const cVuMatrix *planes = gVu0Planes[program == VU0_TEST_BOX ? 1 : 2];
+	const CVuVector size(box[1].x - box[0].x, box[1].y - box[0].y, box[1].z - box[0].z, 0.0f);
+	// Low six bits of VuTestBox are the frustum. Its high six are needed
+	// only when the box intersects the frustum and might need clipping.
+	bool inside = true;
+	for(int i = 6; i < 12; ++i){
+		const int32 side = ClassifyPlane(planes[i / 4], i % 4, box[0], size);
+		if(side == 0) return 0;
+		if(side == 2) inside = false;
+	}
+	if(inside) return 1;
+	for(int i = 0; i < 6; ++i)
+		if(ClassifyPlane(planes[i / 4], i % 4, box[0], size) != 1)
+			return 2;
+	return 1;
+}
+
 void VuCopyWorldPlanes(cVuMatrix *planes)
 {
 	for(int i = 0; i < 3; ++i)
@@ -690,13 +757,8 @@ void VuTestWorldBox(const cVuMatrix *planes, const cVuMatrix &matrix, const CVuV
                     int32 *outside, int32 *inside)
 {
 	cVuMatrix local[3];
-	for(int i = 0; i < 3; ++i){
-#ifdef LCS_64
+	for(int i = 0; i < 3; ++i)
 		Multiply(&local[i], planes[i], matrix);
-#else
-		local[i] = planes[i] * matrix;
-#endif
-	}
 	TestBoxPlanes(local, box, outside, inside);
 }
 #endif
@@ -714,7 +776,7 @@ VuSetMatrix(uint32 program, const cVuMatrix *matrix)
 {
 	int32 from = program == VU0_SET_VIEW ? 0 : 1;
 	for(int32 i = 0; i < 3; i++)
-#ifdef LCS_64
+#if defined(LCS_64) || defined(REVCS_TRACE)
 		Multiply(&gVu0Planes[from + 1][i], gVu0Planes[from][i], *matrix);
 #else
 		gVu0Planes[from + 1][i] = gVu0Planes[from][i] * *matrix;

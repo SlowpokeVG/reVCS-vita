@@ -31,8 +31,8 @@ def record_queue(m, hook):
     commands = []
 
     def reserve(execute, size):
-        address = 0x10090000 + len(commands) * 512
-        assert 0 < size <= 512
+        address = 0x10090000 + len(commands) * 8192
+        assert 0 < size <= 8192
         commands.append((execute, address))
         return address
 
@@ -230,6 +230,58 @@ def packets(path):
     print('queued mesh submission: batched uniform bytes, handles and draw order survive producer reuse')
 
 
+def bone_uploads(path):
+    """Switch shader programs and poses, then replay after the source is gone."""
+    m = Machine(path)
+    cpu, sym, hook = m.cpu, m.symbols, hooks(m)
+    gl = '_ZN2rw3gl3'
+    mesh, part, values, pose, a, b = [0x10040000 + 8192 * i for i in range(6)]
+    m.put(mesh + 16, 'I', 4)
+    m.put(part, 'I', 3)
+    registry = sym[gl + '15uniformRegistryE']
+    m.put(registry, '6I', 1, 0, 3, 1, 64, values)
+    for loc, shader in enumerate((a, b)):
+        data = shader + 128
+        m.put(shader, 'I12xI', 7 + loc, data)
+        m.put(data, '5iI', 55 + loc, -1, 256, 0, 0, 0)
+        m.put(data + 64 * 24, '2Ii', 1, 1, -1)
+    for name in ('glEnable', 'glDisable', 'glDepthMask', 'glDepthFunc', 'glBindBuffer', 'glDrawElements'):
+        hook(name, 0, lambda: 0)
+    hook('sceClibMemcpy', 3, lambda d, s, n: cpu.mem_write(d, bytes(cpu.mem_read(s, n))) or d)
+    hook('sceClibMemcmp', 3, lambda a, b, n: cpu.mem_read(a, n) != cpu.mem_read(b, n))
+    uploads = []
+    hook('glUniform4fv', 3, lambda loc, rows, src: uploads.append((loc, bytes(cpu.mem_read(src, rows*16)))))
+    play = record_queue(m, hook)
+    set_bones = next(name for name in sym if 'VitaSetBones' in name)
+    reference = bytearray(4096)
+    expected = []
+
+    def draw(shader, value, matrices, expected_matrices):
+        data = bytes([value]) * (64 * matrices)
+        cpu.mem_write(pose, data)
+        reference[:min(4096, len(data))] = data[:4096]
+        m.call(set_bones, 0, pose, matrices)
+        assert cpu.mem_read(values, 4096) == reference
+        m.put(sym[gl + '13currentShaderE'], 'I', shader)
+        m.call(gl + '15drawInst_simpleEPNS0_18InstanceDataHeaderEPNS0_12InstanceDataE', mesh, part)
+        if expected_matrices:
+            expected.append((55 + (shader == b), bytes(reference[:64*expected_matrices])))
+
+    draw(a, 1, 64, 64)
+    draw(a, 2, 12, 12)
+    draw(a, 2, 12, 0)
+    draw(b, 3, 5, 64)   # new program
+    draw(a, 4, 6, 64)   # missed a pose
+    draw(a, 5, 30, 30)
+    draw(a, 6, 65, 64)  # bounded by uniform capacity
+    draw(a, 0, 0, 0)
+    assert not uploads
+    cpu.mem_write(values, bytes(4096))
+    play()
+    assert uploads == expected
+    print('Bone uploads: 12/64 and 30/64 poses, full refresh on shader changes, tail and queued data OK')
+
+
 def texture_units(path):
     m = Machine(path)
     hook, sym = hooks(m), m.symbols
@@ -329,5 +381,6 @@ def immediate(path):
 if __name__ == '__main__':
     check(sys.argv[1])
     packets(sys.argv[1])
+    bone_uploads(sys.argv[1])
     texture_units(sys.argv[1])
     immediate(sys.argv[1])

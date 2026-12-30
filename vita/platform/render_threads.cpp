@@ -124,7 +124,8 @@ void late(Job job) { jobs[job].missed++; }
 namespace revcs::gpu {
 bool running;
 namespace {
-constexpr unsigned slotCount = 2, bytesPerSlot = 32 * 1024, flushAt = 8 * 1024;
+constexpr unsigned maxSlots = 4, bytesPerSlot = 32 * 1024, flushAt = 8 * 1024;
+unsigned slotMask; // capacity is a power of two, fixed before the worker starts
 struct Record {
 	void (*execute)(const void *);
 	unsigned size;
@@ -134,7 +135,7 @@ struct Slot {
 	unsigned size, fp;
 	alignas(8) char bytes[bytesPerSlot];
 };
-Slot slots[slotCount];
+Slot slots[maxSlots];
 
 pthread_t thread;
 SceUID work = -1, space = -1, barrier = -1;
@@ -144,6 +145,7 @@ std::atomic<unsigned> workUs{};
 unsigned next, used, acknowledged;
 struct SubmissionStats {
 	unsigned capacityUs, barrierUs, barriers, immediateQueued, immediateSync;
+	unsigned packets, capacityWaits;
 } stats;
 bool editing;
 bool signalOnComplete; // GPU worker only
@@ -163,7 +165,7 @@ void *worker(void *)
 			if(exiting.load(std::memory_order_acquire)) return nullptr;
 			std::abort();
 		}
-		Slot &slot = slots[read % slotCount];
+		Slot &slot = slots[read & slotMask];
 		const Clock from = sceKernelGetProcessTimeWide();
 		SetFloatMode(slot.fp);
 		for(unsigned offset = 0; offset < slot.size; ){
@@ -193,6 +195,8 @@ void cleanup()
 bool start()
 {
 	if(running) return true;
+	const unsigned slotCount = trace::enabled(trace::DeepQueue) ? maxSlots : 2;
+	slotMask = slotCount - 1;
 	work = sceKernelCreateSema("reVCS GPU work", 0, 0, slotCount + 1, nullptr);
 	space = sceKernelCreateSema("reVCS GPU space", 0, slotCount, slotCount, nullptr);
 	barrier = sceKernelCreateSema("reVCS GPU barrier", 0, 0, 1, nullptr);
@@ -226,9 +230,10 @@ bool start()
 void flush()
 {
 	if(!editing || !used) return;
-	Slot &slot = slots[next % slotCount];
+	Slot &slot = slots[next & slotMask];
 	slot.size = used;
 	slot.fp = fp;
+	++stats.packets;
 	published.store(++next, std::memory_order_release);
 	give(work);
 	used = 0;
@@ -247,13 +252,14 @@ void *reserve(void (*execute)(const void *), unsigned bytes)
 			const Clock from = sceKernelGetProcessTimeWide();
 			take(space);
 			stats.capacityUs += since(from);
+			++stats.capacityWaits;
 		}
 		// Pair with the consumer before reusing its packet, including at wraparound.
-		if(next - consumed.load(std::memory_order_acquire) >= slotCount) std::abort();
+		if(next - consumed.load(std::memory_order_acquire) > slotMask) std::abort();
 		editing = true;
 		fp = mode;
 	}
-	char *record = slots[next % slotCount].bytes + used;
+	char *record = slots[next & slotMask].bytes + used;
 	new (record) Record{execute, size};
 	used += size;
 	return record + headerSize;
@@ -299,6 +305,8 @@ void takeStats(render::Stats &result)
 	result.renderBarriers = stats.barriers;
 	result.renderImmediateQueued = stats.immediateQueued;
 	result.renderImmediateSync = stats.immediateSync;
+	result.renderPackets = stats.packets;
+	result.renderCapacityWaits = stats.capacityWaits;
 	stats = {};
 }
 }
@@ -308,7 +316,7 @@ Stats takeStats()
 {
 	Stats stats{jobs[WaterJob].submitted, jobs[WaterJob].missed, jobs[CityJob].submitted, jobs[CityJob].missed,
 	            jobs[WaterJob].time.exchange(0, std::memory_order_relaxed),
-	            jobs[CityJob].time.exchange(0, std::memory_order_relaxed), 0, 0, 0, 0, 0, 0};
+	            jobs[CityJob].time.exchange(0, std::memory_order_relaxed)};
 	gpu::takeStats(stats);
 	for(auto &job : jobs) job.submitted = job.missed = 0;
 	return stats;

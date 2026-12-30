@@ -26,6 +26,7 @@ void PrepareNextSector();		// WorldModels.cpp
 // CityPages.cpp: the models of the city at their places, all in one system of coordinates
 #ifdef REVCS_TRACE
 #include <stdlib.h>
+bool IsRecording();
 bool SkipCityReplaySetup();
 bool DirectCityPassEnabled();
 void DirectCityStartTick();

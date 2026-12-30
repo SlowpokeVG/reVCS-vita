@@ -6,7 +6,7 @@ import struct
 import sys
 
 from unicorn import UC_HOOK_CODE
-from unicorn.arm_const import UC_ARM_REG_S0
+from unicorn.arm_const import UC_ARM_REG_FPSCR, UC_ARM_REG_S0
 from render_direct_arm import Machine, hooks
 
 
@@ -105,6 +105,34 @@ def trial(elf, index, enabled):
     return snapshots, warm_ops
 
 
+def mipmaps(elf, index):
+    m = Machine(elf)
+    cpu, sym = m.cpu, m.symbols
+    if 'sceClibMemset' in sym:
+        hooks(m)('sceClibMemset', 3, lambda dst, val, n: cpu.mem_write(dst, bytes([val & 255]) * n) or dst)
+    calls = []
+    log = sym['_Z4Log2f'] & ~1
+    cpu.hook_add(UC_HOOK_CODE, lambda *_: calls.append(log), begin=log, end=log)
+
+    def draw(cached):
+        m.put(sym['_ZN5revcs5trace11experimentsE'] + index, 'B', cached)
+        states = []
+        calls.clear()
+        for mode in (0x01c00000, 0):
+            cpu.reg_write(UC_ARM_REG_FPSCR, mode)
+            for i, factor in enumerate([0.001, 0.001, 0.003, 0.003, 0.001]):
+                m.call('_ZN9cGSDevice5FlushEv', sym['gGSDevice'])
+                m.put(sym['gMipmapBias'], 'f', factor)
+                m.call('_ZN9cGSDevice27SetShaderConstantArrayVec4FEi', sym['gGSDevice'], i * 7)
+                states.append((m.read(sym['gGSDevice'] + 0x18, 'i'), m.read(sym['_ZL5gTex1'], 'Q')))
+        return states, len(calls)
+
+    plain, baseline = draw(False)
+    fast, cached = draw(True)
+    assert plain == fast and (baseline, cached) == (10, 6)
+    print('Mipmap bias: GS flush, TEX1, scale and rounding changes matched, 10 -> 6 logarithms')
+
+
 def check(elf):
     counters = re.search(rb'lazyBones,animCache,[A-Za-z0-9,]+\x00', Path(elf).read_bytes())
     index = counters.group(0)[:-1].split(b',').index(b'uniformMatrixCache')
@@ -113,6 +141,7 @@ def check(elf):
     assert baseline == cached, [key for key in baseline if baseline[key] != cached[key]]
     assert new_ops < old_ops, (old_ops, new_ops)
     print(f'Uniform matrix cache: all {len(cached)} ARM snapshots identical, warm FillConstants {old_ops} -> {new_ops} instructions')
+    mipmaps(elf, counters.group(0)[:-1].split(b',').index(b'meshPassCache'))
 
 
 if __name__ == '__main__':

@@ -6,6 +6,7 @@ import re
 import struct
 import sys
 
+from unicorn import UC_HOOK_CODE
 from unicorn.arm_const import UC_ARM_REG_FPSCR, UC_ARM_REG_S0, UC_ARM_REG_S1, UC_ARM_REG_S2
 
 from render_direct_arm import Machine, hooks
@@ -38,6 +39,63 @@ def option(m, name, value):
 
 def hits(m, name):
     return m.read(m.symbols['_ZN5revcs5trace4hitsE'] + 4 * EXPERIMENTS.index(name))
+
+
+def boxes(path):
+    m = Machine(path)
+    rng = random.Random(149)
+    cpu, box = m.cpu, 0x10010000
+    planes = data(m, 'gVu0Planes')
+    m.put(data(m, 'gCullingDirty'), 'I', 0)
+    option_name = 'FastBoxCull'
+    checked = 0
+    seen = set()
+
+    def classify(fast, model):
+        option(m, option_name, fast)
+        result = m.call('_Z9TestBoundPK5RslV4i', box, model)
+        assert m.call('_Z20GetCurrentVisibilityv') == result
+        return result
+
+    for mode in (0x01c00000, 0):
+        cpu.reg_write(UC_ARM_REG_FPSCR, mode)
+        for model in (0, 1):
+            # Use separate world and model planes. Rotate the ambiguous
+            # distance through every bit of the frustum and guard band.
+            base = planes + (model + 1) * 192
+            for i in range(200):
+                if i < 48:
+                    m.put(box, '8f', -1, -1, -1, 1, 1, 1, 1, 1)
+                    for group in range(3):
+                        m.put(base + 64*group, '16f', *IDENTITY[:12], -3, -3, -3, -3)
+                    m.put(base + 176, 'f', 0)  # intersect one frustum plane
+                    group, row = divmod(i // 4, 4)
+                    m.put(base + 64*group + 48 + 4*row, 'f',
+                          (-1.00000012, -1, 0, 1)[i%4])
+                else:
+                    m.put(base, '48f', *(rng.uniform(-3, 3) for _ in range(48)))
+                    low = [rng.uniform(-2, 0) for _ in range(3)]
+                    high = [x + rng.uniform(0, 3) for x in low]
+                    m.put(box, '8f', *low, 1, *high, 1)
+                expected = classify(False, model)
+                assert classify(True, model) == expected, (mode, model, i)
+                seen.add(expected)
+                checked += 1
+    assert seen == {0, 1, 2} and hits(m, option_name) == checked
+
+    instructions = []
+    handle = cpu.hook_add(UC_HOOK_CODE, lambda uc, addr, *_: instructions.append(addr))
+    cpu.ctl_flush_tb()
+    for group in range(3):
+        m.put(base + 64*group, '16f', *IDENTITY[:12], -3, -3, -3, -3)
+    m.put(box, '8f', -1, -1, -1, 1, 1, 1, 1, 1)
+    assert classify(False, 1) == 1
+    old = len(instructions)
+    instructions.clear()
+    assert classify(True, 1) == 1
+    cpu.hook_del(handle)
+    assert len(instructions) < old
+    print(f'ARM box culling: {checked} class and visibility results equal, inside {old} -> {len(instructions)} instructions')
 
 
 def fixture(path):
@@ -191,5 +249,6 @@ def city(path):
 
 
 if __name__ == '__main__':
+    boxes(sys.argv[1])
     water(sys.argv[1])
     city(sys.argv[1])

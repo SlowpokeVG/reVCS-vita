@@ -93,9 +93,14 @@ int main()
     assert(CityFindDirectPlace(&at, &mesh, world, offset) && uploads == 2);
     assert(at.first != oldFirst); // the GPU may still be drawing from the retired region
     assert(CityFindPlace(&retained, &mesh, world, offset));
+    assert(gDirectLastPlace && CityFindDirectPlace(&at, &mesh, world, offset));
+    assert(at.first == retained.first && at.indices == retained.indices);
+    const CVuVector otherOffset(3, 1, 3, 0);
+    assert(!CityFindDirectPlace(&at, &mesh, world, otherOffset));
     ++world.pos.x;
     assert(!CityFindDirectPlace(&at, &mesh, world, offset));
     CityForgetModel(&mesh); // retire a resident placement and discard a pending request
+    assert(!gDirectLastPlace);
     assert(!CityIsThere(retained.slot, retained.version));
     CityStartTick();
     assert(!CityFindDirectPlace(&at, &mesh, world, offset) && uploads == 2);

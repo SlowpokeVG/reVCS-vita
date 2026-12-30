@@ -19,6 +19,9 @@
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
+#if defined(__vita__) && defined(REVCS_TRACE)
+#include <arm_neon.h>
+#endif
 
 void WaitForVBlank();
 void PlatformSpend(uint64 cycles);
@@ -1291,22 +1294,35 @@ JoinCity()
 }
 
 uint16*
-RebaseCityIndices(uint16 *to, const uint16 *from, uint32 num, uint32 base)	// four at a time: a sum never needs more than 16 bits
+RebaseCityIndices(uint16 *to, const uint16 *from, uint32 num, uint32 base)
 {
-	const uint64 all = (uint64)base * 0x0001000100010001ull;
 	uint32 i = 0;
+#if defined(__vita__) && defined(REVCS_TRACE)
+	// Both Replay and direct draws append to fresh, halfword-aligned storage.
+	const uint16x8_t offset = vdupq_n_u16(base);
+	for(; i + 8 <= num; i += 8)
+		vst1q_u16(to + i, vaddq_u16(vld1q_u16(from + i), offset));
+	if(i + 4 <= num){
+		vst1_u16(to + i, vadd_u16(vld1_u16(from + i), vget_low_u16(offset)));
+		i += 4;
+	}
+#else
+	const uint64 all = (uint64)base * 0x0001000100010001ull;
 	for(; i + 4 <= num; i += 4){
 		uint64 four;
 		memcpy(&four, from + i, 8);
 		four += all;
 		memcpy(to + i, &four, 8);
 	}
+#endif
 	for(; i < num; i++)
 		to[i] = from[i] + base;
 	return to + num;
 }
 
 #ifdef REVCS_TRACE
+bool IsRecording() { return gRecording; }
+
 bool SkipCityReplaySetup()
 {
 	if(gRecording || !revcs::trace::enabled(revcs::trace::SkipReplaySetup))

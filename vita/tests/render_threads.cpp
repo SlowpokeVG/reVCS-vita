@@ -210,6 +210,7 @@ int main()
 	assert(stats.renderWorkUs > 0 && stats.renderWaitUs > 0);
 	assert(stats.renderWaitUs >= stats.renderBarrierUs && stats.renderBarriers > 1);
 	assert(stats.renderImmediateQueued == 1 && stats.renderImmediateSync == 1);
+	assert(stats.renderPackets > stats.renderBarriers && stats.renderCapacityWaits <= stats.renderPackets);
 	const auto cleared = render::takeStats();
 	assert(cleared.cityJobs == 0 && cleared.renderBarriers == 0 && cleared.renderImmediateQueued == 0);
 
@@ -229,8 +230,16 @@ int main()
 	allowRenderPriority = false;
 	assert(!gpu::start() && gpu::call([]{return core;}) == 0);
 	allowRenderPriority = true;
+	trace::experiments[trace::DeepQueue] = true;
 	assert(gpu::start());
-	assert(gpu::call([]{return core;}) == 2);
+	assert(semaphores[gpu::space].limit == 4);
+	unsigned serial = 0;
+	for(unsigned i = 0; i < 256; ++i){
+		gpu::post([&serial, i]{ assert(core == 2 && serial++ == i); });
+		gpu::flush();
+	}
+	assert(gpu::call([&]{return serial;}) == 256);
+	assert(render::takeStats().renderPackets == 257);
 	gpu::stop();
 	for(const auto &sema : semaphores) assert(!sema.open);
 	puts("Render threads: overlap, bounded packet wrap, captured data, barriers, drain and startup fallback OK");

@@ -58,7 +58,12 @@ Range GetRange(State *, Word, const Constants &, Mesh *, Word part)
 int MakeLook(const State &s, Word, const Constants &, const Mesh *, bool){ return s.clamp; }
 bool IsSingleOpaqueCityLook(int n){return n >= 0;}
 void InvalidateCityUniforms(){}
-bool SetDirectWorldIndices(const Half *p, Word n){if(!indexRoom) return false; uploaded.assign(p, p+n); return true;}
+Half *ReserveDirectWorldIndices(Word n)
+{
+	if(!indexRoom) return nullptr;
+	uploaded.resize(n);
+	return uploaded.data();
+}
 void DrawLookOfPage(int look, const float *, const float (*)[4], Mesh *, Word first, Word n)
 {
 	assert(first+n <= uploaded.size());
@@ -116,6 +121,12 @@ static void TestDirectCity(bool batching)
 	emitted.clear(); uploaded.clear(); revcs::trace::hits[revcs::trace::CityMerge] = 0;
 	assert(queue(1,1,0) && queue(2,2,1) && queue(1,3,0));
 	finish({-1,-2,-3}, 0); // potentially shared pixels preserve submission order
+	assert(queue(1,1,0) && queue(2,2,100));
+	assert(!gDirectGroups[0].boundsReady && !gDirectGroups[1].boundsReady);
+	assert(queue(1,3,0) && gDirectGroups[1].boundsReady);
+	assert(queue(2,4,0) && !gDirectGroups[1].boundsReady);
+	assert(queue(1,5,0));
+	finish({1,2,-5}, 2); // a newly extended group covers the previous gap
 	assert(queue(1,1,0,0) && queue(1,1,0,1));
 	finish({-1,-1}, 0); // contiguous ranges already join in ordinary DrawMesh
 	assert(queue(1,1,0));

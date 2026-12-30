@@ -27,7 +27,9 @@
  X(AudioFlex, audioFlex) X(TraceFlex, traceFlex) X(SyncDisc, syncDisc) X(AudioOne, audioOne) \
  X(ScriptArgs, scriptArgs) X(CityMerge, cityMerge) X(SkipReplaySetup, skipReplaySetup) \
  X(WaveNoiseCache, waveNoiseCache) X(UniformMatrixCache, uniformMatrixCache) \
- X(ParallelWater, parallelWater) X(ParallelCity, parallelCity) X(RenderWorker, renderWorker)
+ X(ParallelWater, parallelWater) X(ParallelCity, parallelCity) X(RenderWorker, renderWorker) \
+ X(MeshPassCache, meshPassCache) X(DeepQueue, deepQueue) X(FastBoxCull, fastBoxCull) X(WaterMeshes, waterMeshes) \
+ X(BoneUploads, boneUploads)
 
 namespace revcs { namespace trace {
 #define REVCS_OPTION(id, field) id,

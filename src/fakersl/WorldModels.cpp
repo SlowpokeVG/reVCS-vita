@@ -519,6 +519,12 @@ sWorldStrips::Draw(uint32 part, bool allowMerge)
 // ----- a whole model that does not move
 sWorldInstance::sWorldInstance(sInstance *i, sResource *resource) : instance(nil), mover(false), drawn(false), kept(false)
 {
+#ifdef REVCS_TRACE
+	// The native draw obtains the mesh and transform from the game object.
+	// Copies here are only for replay's retained-model and mover lists.
+	if(!IsRecording())
+		return;
+#endif
 	if(i->matrix || resource->allocation == nil)
 		return;
 	mesh = ((sWorldObject*)resource->allocation)->object->mesh;
