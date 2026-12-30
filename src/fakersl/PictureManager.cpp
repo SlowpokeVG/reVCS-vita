@@ -226,12 +226,19 @@ FollowWindow()
 	SetPictureRaster(w, h);
 }
 
+void
+GetPictureSurfaces(sPictureSurfaces *out)
+{
+	out->drawn = GetPicture(gScreen.drawnPage);
+	out->shown = GetPicture(0);
+}
+
 // Shows the picture that was drawn: once for a tick, or several times (Replay.cpp)
 void
-ShowPicture(int32 part)
+ShowPicture(const sPictureSurfaces &surfaces, int32 part)
 {
 	REVCS_PHASE(Present);
-	gfx::Surface *drawn = GetPicture(gScreen.drawnPage), *shown = GetPicture(0);
+	gfx::Surface *drawn = surfaces.drawn, *shown = surfaces.shown;
 	if(gfx::ShowSurface(drawn, shown)) drawn = shown;
 	else CopyToShownPicture(drawn, shown);
 	SavePicture(drawn, part);

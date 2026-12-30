@@ -212,9 +212,9 @@ int main(int argc,char **argv){
   GetBoxes();
   JoinCity();
   assert(revcs::trace::phase()==revcs::trace::Game);
-  assert(gCommands.size()==2);
+  assert(gNew->drawn.size()==2);
   for(int i=0;i<2;i++){
-    assert(gCommands[i].kind==DRAW_CITY && gCommands[i].index==(unsigned)i);
+    assert(gNew->drawn[i].kind==DRAW_CITY && gNew->drawn[i].index==(unsigned)i);
     const sCityDraw &d = gNew->city[i];
     assert(d.centre[0]==13 && d.half[0]==10 && d.at.page<0);
   }

@@ -68,7 +68,7 @@ FinishMesh(gfx::Mesh *mesh)
 	if(!mesh) return;
 #if defined(__vita__) && defined(REVCS_TRACE)
 	if(mesh == gStreamed){
-		gfx::FlushWaterMesh(mesh);
+		if(!IsRecording()) gfx::FlushWaterMesh(mesh);	// else it is not drawn yet
 		gStreamed = nil;
 		return;
 	}

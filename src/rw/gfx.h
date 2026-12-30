@@ -29,7 +29,7 @@ struct TextureData {
 void DecodeTexture(const TextureData &data, Word level, Word *out);
 Texture *CreateTexture(const TextureData &data);
 Texture *CreateTexture(Word width, Word height, Word numLevels, const Word *const *levels);	// decoded already
-void DestroyTexture(Texture *texture);
+void DestroyTexture(Texture *texture);	// after ForgetLooks
 struct TextureInfo {
 	Byte logWidth, logHeight, depth, numLevels, wrapU, wrapV, minAlpha, soft;
 #ifdef REVCS_TRACE
@@ -46,7 +46,7 @@ Texture *CreateTexture(PreparedTexture *prepared);
 // half: the game has it with 16 bits a pixel; it is kept with 32, but read as 5551.
 // rasterWidth, rasterHeight: pixels that it really has, 0: as many as the game thinks. Coordinates, scissor and texture coordinates stay those of the game
 Surface *CreateSurface(Word width, Word height, bool half = false, Word rasterWidth = 0, Word rasterHeight = 0);
-void DestroySurface(Surface *surface);
+void DestroySurface(Surface *surface);	// after ForgetLooks()
 void GetSurfaceSize(const Surface *surface, Word *width, Word *height);
 void GetRasterSize(const Surface *surface, Word *width, Word *height);
 void GetSurfaceScale(const Surface *surface, float *x, float *y);	// pixels for one of the game
@@ -129,7 +129,10 @@ bool IsSingleOpaqueCityLook(int look);
 int CityCommand(const State &state, Word stages, const Constants &constants, Mesh *mesh, Word part, bool full);
 void InvalidateCityUniforms(); // direct batches reuse matrix and constant storage between flushes
 #endif
-void StartLooks();	// before the first MakeLook of a tick
+void StartTick(bool recorded);	// before the first MakeLook of a tick. recorded: its draws are kept until its end. A look that is forgotten during a tick can still be drawn in it and in the next one
+void ForgetLooks(Texture *const *textures, Word num);	// they go
+void ForgetLooks();		// all of them: a surface goes
+void StartPictures();		// before DrawLook: matrices and constants at the same address as before are others now
 // The parts of a mesh remember their look, as reVC prepares its models when they are loaded. base: number of what the parts of a model have in common, all but the texture; -1: not possible
 int FindBase(const State &state, Word stages, const Constants &constants);
 bool FindPart(Mesh *mesh, Word part, int base, Texture *texture, int *look, Range *range);
@@ -140,7 +143,8 @@ void DrawLook(int look, const float *toScreen, const float (*rows)[4], Mesh *mes
 // Vertices of many meshes in one buffer, and their indices written new for each picture: DrawLook for all parts with one look
 Mesh *CreateWorldPage(Word numVertices);
 void SetWorldVertices(Mesh *page, Word first, const WorldVertex *vertices, Word num);
-void SetWorldIndices(const Half *indices, Word num);	// for the draws after it, until the next call; those of the four calls before stay whole
+Mesh *MakeWorldIndices(const Half *indices, Word num);	// those of the four calls before stay whole
+void SetWorldIndices(Mesh *indices);	// for the draws after it, until the next call
 #ifdef REVCS_TRACE
 // Append-only until present. Fill the returned range before drawing the page.
 Half *ReserveDirectWorldIndices(Word num); // nil: use the original mesh draws

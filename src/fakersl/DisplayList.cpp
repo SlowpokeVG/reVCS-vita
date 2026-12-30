@@ -80,8 +80,10 @@ sDisplayList::EndFrame()
 	m_vblanks = 0;
 	m_ready = m_building;
 	if(!shown){
+		sPictureSurfaces surfaces;
 		ReplayOnce();
-		ShowPicture();
+		GetPictureSurfaces(&surfaces);
+		ShowPicture(surfaces);
 	}
 	NextPicture();
 	m_building = -1;

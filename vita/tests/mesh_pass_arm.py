@@ -109,6 +109,9 @@ def renderer(elf, cache, reuse=False, city=None):
         m.put(table, '4IfII', table + 24, 1, 0, 0, 1., 0, 0)
         pool = iter(range(0x10060000, 0x10160000, 4096))
         hook('_Znwj', 1, lambda n: next(pool) if n <= 4096 else 0)
+        looks = 0x12000000  # one block of them, see GetLook
+        cpu.mem_map(looks, 0x10000)
+        hook('_Znaj', 1, lambda n: looks if n <= 0x10000 else 0)
         hook('_ZdlPv', 1, lambda *_: 0)
         opt = metrics.index(b'prebuiltCommands')
         m.put(sym['_ZN5revcs5trace11experimentsE'] + opt, 'B', city)

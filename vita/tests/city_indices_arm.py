@@ -110,7 +110,8 @@ def check(path):
          7, lambda *args: mesh)
     hook('_ZN2rw3gl321updateInstanceIndicesEPNS0_18InstanceDataHeaderEjjPKt',
          4, lambda *args: None)
-    m.call('_ZN3gfx15SetWorldIndicesEPKtj', source, 3)
+    assert m.call('_ZN3gfx16MakeWorldIndicesEPKtj', source, 3) == mesh
+    m.call('_ZN3gfx15SetWorldIndicesEPN2rw3gl318InstanceDataHeaderE', mesh)
     assert m.read(bound_mesh) == mesh and m.read(first_index) == 0
     # Four presents of vitaGL, and the game may be one ahead of the GL owner.
     for frame in range(1, 7):

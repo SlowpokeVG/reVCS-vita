@@ -19,7 +19,9 @@ void SetDrawnThing(const void *element, const float *position = nil, const float
 void BeginRecording();			// a new picture starts
 bool ReplayTick();			// the end of a tick: shows its pictures until the next one is due. false: no world in it, to be shown once
 void ReplayOnce();			// draws what was kept as it is
-void ShowPicture(int32 part = -1);	// PictureManager.cpp: copy for the trails, file, window
+struct sPictureSurfaces { gfx::Surface *drawn, *shown; };
+void GetPictureSurfaces(sPictureSurfaces *out);	// PictureManager.cpp
+void ShowPicture(const sPictureSurfaces &surfaces, int32 part = -1);	// copy for the trails, file, window
 void NextPicture();
 void PrepareNextSector();		// WorldModels.cpp
 #ifdef REVCS_TRACE

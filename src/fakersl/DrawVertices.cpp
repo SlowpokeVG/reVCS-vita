@@ -4,18 +4,19 @@
 #include "draw.h"
 #include "replay.h"
 
-static gfx::ScreenVertex *gBuffer;
-static uint32 gBufferSize;
-
-static gfx::ScreenVertex *
-GetBuffer(uint32 num)
-{
-	if(num > gBufferSize){
-		gBufferSize = num + 1024;
-		gBuffer = rwResizeT(gfx::ScreenVertex, gBuffer, gBufferSize, 0);
+struct sBuffer {
+	gfx::ScreenVertex *vertices;
+	uint32 size;
+	gfx::ScreenVertex *Get(uint32 num)
+	{
+		if(num > size){
+			size = num + 1024;
+			vertices = rwResizeT(gfx::ScreenVertex, vertices, size, 0);
+		}
+		return vertices;
 	}
-	return gBuffer;
-}
+};
+static sBuffer gScreenBuffer, gWorldBuffer;	// the second one: DrawWorldNow draws the last tick while the first is filled for the next (Replay.cpp)
 
 static bool
 GetPrimitive(uint32 type, gfx::Primitive *out)
@@ -46,7 +47,7 @@ DrawScreenVertices(int32 context, uint32 primitive, const sScreenVertex *vertice
 	if((primitive & 7) == PRIMTYPE_SPRITE){		// two corners; colour, z and fog of the second one count
 		static const uint8 corners[6] = { 0, 1, 2, 2, 1, 3 };
 		uint32 num = (indices ? numIndices : numVertices) / 2;
-		gfx::ScreenVertex *to = GetBuffer(num * 6);
+		gfx::ScreenVertex *all = gScreenBuffer.Get(num * 6), *to = all;
 		for(uint32 i = 0; i < num; i++){
 			const sScreenVertex &a = vertices[indices ? indices[i * 2] : i * 2], &b = vertices[indices ? indices[i * 2 + 1] : i * 2 + 1];
 			for(int32 k = 0; k < 6; k++, to++){
@@ -55,12 +56,12 @@ DrawScreenVertices(int32 context, uint32 primitive, const sScreenVertex *vertice
 				if(!(corners[k] & 2)){ to->y = a.y; to->t = a.t; }
 			}
 		}
-		SubmitScreen(state, gfx::TRIANGLES, gBuffer, num * 6, nil, 0);
+		SubmitScreen(state, gfx::TRIANGLES, all, num * 6, nil, 0);
 		return;
 	}
 	if(!GetPrimitive(primitive, &kind))
 		return;
-	gfx::ScreenVertex *to = GetBuffer(numVertices);
+	gfx::ScreenVertex *to = gScreenBuffer.Get(numVertices);
 	for(uint32 i = 0; i < numVertices; i++)
 		Convert(&to[i], vertices[i]);
 	SubmitScreen(state, kind, to, numVertices, indices, numIndices);
@@ -135,7 +136,7 @@ DrawWorldNow(const gfx::State &state, const gfx::Constants &constants, uint32 pr
 	bool lines = type == PRIMTYPE_LINE || type == PRIMTYPE_LINESTRIP;
 	int32 corners = lines ? 2 : 3;
 	int32 step = type == PRIMTYPE_LINE ? 2 : type == PRIMTYPE_TRIANGLE ? 3 : 1;
-	GetBuffer(num * (lines ? 2 : 9));	// a triangle has five corners at most when it is cut
+	gfx::ScreenVertex *out = gWorldBuffer.Get(num * (lines ? 2 : 9));	// a triangle has five corners at most when it is cut
 	for(uint32 i = 0; i + corners <= num; i += step){
 		sClipVertex a[8], b[8];
 		for(int32 k = 0; k < corners; k++){
@@ -154,20 +155,20 @@ DrawWorldNow(const gfx::State &state, const gfx::Constants &constants, uint32 pr
 					p[k] = b[0];
 				}
 			}
-			Project(&gBuffer[n++], p[0], c);
-			Project(&gBuffer[n++], p[1], c);
+			Project(&out[n++], p[0], c);
+			Project(&out[n++], p[1], c);
 			continue;
 		}
 		int32 left = Cut(b, Cut(a, 3, b, c.nearZ, 1.0f), a, c.farZ, -1.0f);
 		for(int32 k = 2; k < left; k++){
-			Project(&gBuffer[n++], a[0], c);
-			Project(&gBuffer[n++], a[k - 1], c);
-			Project(&gBuffer[n++], a[k], c);
+			Project(&out[n++], a[0], c);
+			Project(&out[n++], a[k - 1], c);
+			Project(&out[n++], a[k], c);
 		}
 	}
 	const uint32 most = 65535 / 6 * 6;	// indices have 16 bits
 	for(uint32 i = 0; i < n; i += most)
-		gfx::DrawScreen(state, lines ? gfx::LINES : gfx::TRIANGLES, gBuffer + i, Min(most, n - i), nil, 0);
+		gfx::DrawScreen(state, lines ? gfx::LINES : gfx::TRIANGLES, out + i, Min(most, n - i), nil, 0);
 }
 
 void

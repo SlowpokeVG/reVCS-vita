@@ -30,7 +30,9 @@ void AddVBlankCallback(int32 (*)(void*), void*) {}
 void WaitForVBlank() { waits++; gDisplayList.VBlank(); }
 void PlatformSpend(uint64) {}
 void FlushState() {}
-void ShowPicture(int32) {}
+struct sPictureSurfaces;
+void GetPictureSurfaces(sPictureSurfaces*) {}
+void ShowPicture(const sPictureSurfaces&, int32) {}
 void NextPicture() {}
 void ReplayOnce() {}
 bool ReplayTick() { return false; }

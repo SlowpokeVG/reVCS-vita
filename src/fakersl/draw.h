@@ -33,6 +33,7 @@ struct sView {
 };
 void GetView(sView *view);
 void GetScreenMatrix(cVuMatrix *out, const sView &view);	// times the matrix of the model: gfx::Constants::toScreen
-void GetPointMatrix(cVuMatrix *toScreen, float *limit, float *factor, const sView &view);	// for points without the offset, as CSprite projects them; z of the GS = limit + factor / distance
+void GetPointViewport(cVuMatrix *out);		// as it is set now, for:
+void GetPointMatrix(cVuMatrix *toScreen, float *limit, float *factor, const sView &view, const cVuMatrix &viewport);	// for points without the offset, as CSprite projects them; z of the GS = limit + factor / distance
 void RefreshCulling();
 void DrawMeshPart(gfx::Mesh *mesh, uint32 part);	// with the state that is set: CallDisplayList of the original

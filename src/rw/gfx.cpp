@@ -7,6 +7,7 @@
 #include <stddef.h>
 #include <math.h>
 #include <vector>
+#include <algorithm>
 #include <unordered_map>
 #include "gfx.h"
 #include "shaders.h"
@@ -39,6 +40,8 @@ struct Surface {
 
 Counters gCounters;
 static Word gPicture;		// number of EndFrame, for LCS_DRAWLIST
+static Word gTick;		// number of StartTick
+static bool gRecorded;		// the draws of this tick are kept, and those of the last one are drawn (Replay.cpp)
 static void DrawWaiting();	// see DrawMesh
 static SDL_Window *gWindow;
 static Camera *gWindowCamera;
@@ -170,8 +173,7 @@ CreateTexture(PreparedTexture *p)
 }
 #endif
 
-static void ForgetLooks(const Texture *texture);	// nil: all of them
-void DestroyTexture(Texture *t) { DrawWaiting(); if(t){ ForgetLooks(t); t->destroy(); } }
+void DestroyTexture(Texture *t) { DrawWaiting(); if(t) t->destroy(); }
 TextureInfo *GetTextureInfo(Texture *t) { return PLUGINOFFSET(TextureInfo, t, gTextureInfoOffset); }
 
 // ----- pictures
@@ -237,7 +239,6 @@ DestroySurface(Surface *s)
 {
 	DrawWaiting();
 	if(s == nil) return;
-	ForgetLooks(nil);
 	if(gStaleFrom == s) Restore(gStale);
 	if(gStale == s) gStale = nil;
 	if(gFresh == s) gFresh = nil;
@@ -663,13 +664,12 @@ SetPass(Prepared *p, int i)
 	gCounters.draws++;
 }
 
-static float gSimplePlace[4];	// and u_place
-static float gSimpleNow[4][4];	// the constants that SimplePass made last
+static float gSimpleNow[4][4];	// the constants that SimplePass has set last
 
 // The usual cases with the short shader, when the program wants that: hardware filter, modulation, no part of the target cut off, no test of the alpha of the picture.
 // Gives which of the shaders (SIMPLE_...) after setting its constants, or -1: the complete one has to do it
 static int
-SimplePass(const State &st, const Prepared &p, int i, float (*out)[4] = nil)	// out: for the constants, instead of setting them
+SimplePass(const State &st, const Prepared &p, int i, float (*out)[4] = nil, float *outPlace = nil)	// out, outPlace: for the constants (u_simple, u_place), instead of setting them. Then it changes nothing else
 {
 	const float (*f)[4] = p.pixel;
 	const Surface *target = st.target;
@@ -698,8 +698,8 @@ SimplePass(const State &st, const Prepared &p, int i, float (*out)[4] = nil)	// 
 			SetRenderState(rw::TEXTUREADDRESSU, f[1][2] == 0 ? rw::Texture::WRAP : rw::Texture::CLAMP);
 			SetRenderState(rw::TEXTUREADDRESSV, f[1][3] == 0 ? rw::Texture::WRAP : rw::Texture::CLAMP);
 		}else if(f[7][1] == 0.0f || (int)f[1][0] != st.texture->width || (int)f[1][1] != st.texture->height) return -1;	// not filtered by the card
-		memcpy(gSimplePlace, place, sizeof(place));
 		if(out == nil) gl3::setUniform(u_place, place);
+		else if(outPlace) memcpy(outPlace, place, sizeof(place));
 		how |= SIMPLE_TEXTURED;
 		s[1][0] = f[0][1] == 0.0f; s[1][1] = f[0][1] != 0.0f ? f[4][2] / 128.0f : 0.0f;
 		if(f[4][1] >= 4.0f && f[4][3] == 0.0f){	// levels; not for models, there the card finds them
@@ -715,9 +715,11 @@ SimplePass(const State &st, const Prepared &p, int i, float (*out)[4] = nil)	// 
 	}
 	s[3][0] = f[6][0] / 255.0f; s[3][1] = f[6][1] / 255.0f; s[3][2] = f[6][2] / 255.0f;
 	if(s[0][0] == 1.0f && s[0][1] == 0.0f && s[0][2] == 0.0f && s[0][3] == 1.0f) how |= SIMPLE_DIRECT;
-	memcpy(gSimpleNow, s, sizeof(s));
 	if(out) memcpy(out, s, sizeof(s));
-	else gl3::setUniform(u_simple, s);
+	else{
+		memcpy(gSimpleNow, s, sizeof(s));
+		gl3::setUniform(u_simple, s);
+	}
 	return how;
 }
 
@@ -1415,16 +1417,15 @@ CreateWaterStrips(const WaterVertex *vertices, Word count, Word stripSize)
 static constexpr Word WaterFrames = 5, FlatBlocks = 4;
 static constexpr Word MaxFlatVertices = 24 * 1024 / sizeof(WaterVertex);
 static constexpr Word WaveVertices = 2 * (16 * 17 + 15);
-static Mesh *gWaterMeshes[WaterFrames][FlatBlocks + 1];
+static Mesh *gWaterMeshes[WaterFrames][FlatBlocks + 1];	// each tick is shown at least once
 
 Mesh *
 TryStreamWater(const WaterVertex *vertices, Word count, Word stripSize)
 {
-	static Word lastPicture, flatCount;
+	static Word lastTick, flatCount;
 	static bool usedWaves;
-	const Word picture = gl3::gVita.pictures;
-	if(picture != lastPicture){
-		lastPicture = picture;
+	if(gTick != lastTick){
+		lastTick = gTick;
 		flatCount = 0;
 		usedWaves = false;
 	}
@@ -1439,7 +1440,7 @@ TryStreamWater(const WaterVertex *vertices, Word count, Word stripSize)
 		slot = FlatBlocks;
 		capacity = WaveVertices;
 	}
-	Mesh *&mesh = gWaterMeshes[picture % WaterFrames][slot];
+	Mesh *&mesh = gWaterMeshes[gTick % WaterFrames][slot];
 	if(!mesh){
 		mesh = CreateWaterStrips(nil, capacity, stripSize);
 		if(!mesh || !mesh->vbo || !mesh->ibo){
@@ -1558,11 +1559,11 @@ static bool
 SetShine(const State &state, const Constants &c)
 {
 	Prepared p;
-	float s[4][4];
+	float s[4][4], place[4];
 	if(!Prepare(state, true, c.nearZ, c.farZ, &p) || p.numPasses != 1 || p.destAlpha) return false;
-	const int how = SimplePass(state, p, 0, s);
+	const int how = SimplePass(state, p, 0, s, place);
 	if(how < 0 || (how & (SIMPLE_TEXTURED | SIMPLE_TEST)) != SIMPLE_TEXTURED) return false;
-	const float shine[3][4] = { { gSimplePlace[0], gSimplePlace[1], gSimplePlace[2], gSimplePlace[3] }, { s[0][0], s[1][2], (float)(p.pixel[0][0] == 1.0f), 0.0f }, { s[1][0], s[1][1], 0.0f, 0.0f } };
+	const float shine[3][4] = { { place[0], place[1], place[2], place[3] }, { s[0][0], s[1][2], (float)(p.pixel[0][0] == 1.0f), 0.0f }, { s[1][0], s[1][1], 0.0f, 0.0f } };
 	gl3::setUniform(u_shine, shine);
 	static rw::Texture *texture = rw::Texture::create(nil);
 	texture->raster = p.raster;
@@ -1867,13 +1868,17 @@ struct Look {
 	Word serial;	// 0: its texture is gone
 	Long key;
 };
-static std::vector<Look> gLooks;
+// They never move: the last tick may still be drawn with some while the next one adds others
+enum { LOOKS_PER_BLOCK = 64, MAX_LOOK_BLOCKS = 256 };
+static Look *gLookBlocks[MAX_LOOK_BLOCKS];
+static int gNumLooks;
+static inline Look &GetLook(int number) { return gLookBlocks[number / LOOKS_PER_BLOCK][number % LOOKS_PER_BLOCK]; }
 static std::unordered_multimap<Long, int> gLookNumbers;
 
-static std::vector<int> gFreeLooks;
+static std::vector<int> gFreeLooks, gLeftLooks, gLeavingLooks;	// a number that is given up can still be drawn in the last tick: it belongs to something else from the next one on
 static Word gLookSerial, gLooksVersion;
 Word LooksVersion() { return gLooksVersion; }
-Word LookSerial(int look) { return gLooks[look].serial; }
+Word LookSerial(int look) { return GetLook(look).serial; }
 static Mesh *gIndexBuffers[5];	// of the joined city: the card may still draw with those of the ticks before
 static int gIndexBuffer;
 static Mesh *gWorldIndices;
@@ -1883,26 +1888,34 @@ struct Base { State state; float alphas[4]; Word stages; };
 static std::vector<Base> gBases;
 static int gLastBase;
 
-static void
-ForgetLooks(const Texture *texture)
+void
+ForgetLooks()
 {
-	gLastLook = -1;
-	if(texture == nil){
-		for(size_t i = 0; i < gLooks.size(); i++) if(gLooks[i].serial) gFreeLooks.push_back(i);
-		for(Look &l : gLooks) l.serial = 0;
-		gLookNumbers.clear(); gBases.clear(); gLastBase = 0;
-		gLooksVersion++;
-		return;
-	}
-	for(size_t i = 0; i < gLooks.size(); i++){
-		Look &l = gLooks[i];
-		if(l.serial == 0 || l.state.texture != texture) continue;
+	for(int i = 0; i < gNumLooks; i++)
+		if(GetLook(i).serial){
+			GetLook(i).serial = 0;
+			gLeavingLooks.push_back(i);
+		}
+	gLookNumbers.clear(); gBases.clear(); gLastBase = 0;
+	gLooksVersion++;
+}
+
+void
+ForgetLooks(Texture *const *textures, Word num)
+{
+	if(num == 0) return;
+	static std::vector<const Texture*> gone;
+	gone.assign(textures, textures + num);
+	std::sort(gone.begin(), gone.end());
+	for(int i = 0; i < gNumLooks; i++){
+		Look &l = GetLook(i);
+		if(l.serial == 0 || !std::binary_search(gone.begin(), gone.end(), l.state.texture)) continue;
 		auto range = gLookNumbers.equal_range(l.key);
 		for(auto it = range.first; it != range.second; ++it)
-			if(it->second == (int)i){ gLookNumbers.erase(it); break; }
+			if(it->second == i){ gLookNumbers.erase(it); break; }
 		l.serial = 0;
 		gLooksVersion++;
-		gFreeLooks.push_back(i);
+		gLeavingLooks.push_back(i);
 	}
 }
 
@@ -1910,18 +1923,24 @@ ForgetLooks(const Texture *texture)
 bool IsSingleOpaqueCityLook(int number)
 {
 	if(number < 0) return false;
-	const Look &l = gLooks[number];
+	const Look &l = GetLook(number);
 	return l.solid && l.numPasses == 1 && l.zTest && l.passes[0].depth && !l.blend;
 }
 void InvalidateCityUniforms() { gLastLook = -1; }
 #endif
 
 void
-StartLooks()
+StartTick(bool recorded)
 {
-	gLastLook = -1;
-	if(gLooks.size() - gFreeLooks.size() > 4096 || gBases.size() > 64) ForgetLooks(nil);
+	gTick++;
+	gRecorded = recorded;
+	if(gLookNumbers.size() > 4096 || gBases.size() > 64) ForgetLooks();
+	gFreeLooks.insert(gFreeLooks.end(), gLeftLooks.begin(), gLeftLooks.end());
+	gLeftLooks.swap(gLeavingLooks);
+	gLeavingLooks.clear();
 }
+
+void StartPictures() { gLastLook = -1; }
 
 int
 FindBase(const State &st, Word stages, const Constants &c)
@@ -1947,7 +1966,7 @@ FindPart(Mesh *mesh, Word part, int base, Texture *texture, int *look, Range *r)
 	const Box &box = Boxes(mesh)[part];
 	for(int i = 0; i < 2; i++){
 		const auto &k = box.kept[i];
-		if(k.serial == 0 || k.base != base || k.texture != texture || gLooks[k.look].serial != k.serial) continue;
+		if(k.serial == 0 || k.base != base || k.texture != texture || GetLook(k.look).serial != k.serial) continue;
 		const gl3::InstanceData *inst = &mesh->inst[part];
 		r->firstIndex = inst->offset / sizeof(Half); r->numIndices = inst->numIndex; r->group = inst->minVert;
 		r->solid = k.solid; r->full = k.full; r->layer = inst->program != 0;
@@ -1964,7 +1983,7 @@ KeepPart(Mesh *mesh, Word part, int base, Texture *texture, int look, const Rang
 	Box &box = Boxes(mesh)[part];
 	box.kept[1] = box.kept[0];
 	auto &k = box.kept[0];
-	k.base = base; k.look = look; k.serial = gLooks[look].serial; k.texture = texture; k.solid = r.solid; k.full = r.full;
+	k.base = base; k.look = look; k.serial = GetLook(look).serial; k.texture = texture; k.solid = r.solid; k.full = r.full;
 }
 
 int
@@ -1983,7 +2002,7 @@ MakeLook(const State &given, Word stages, const Constants &c, const Mesh *mesh, 
 	for(Long l : parts) key = (key ^ l) * 0x9E3779B97F4A7C15ull, key ^= key >> 29;
 	auto range = gLookNumbers.equal_range(key);
 	for(auto it = range.first; it != range.second; ++it)
-		if(gLooks[it->second].full == full && IsSameState(gLooks[it->second].state, st)) return it->second;
+		if(GetLook(it->second).full == full && IsSameState(GetLook(it->second).state, st)) return it->second;
 	Prepared p;
 	if(!Prepare(st, true, c.nearZ, c.farZ, &p, false, true) || p.before || p.numPasses > 2 || (p.raster && !p.linear)) return -1;
 	Look l;
@@ -2008,9 +2027,16 @@ MakeLook(const State &given, Word stages, const Constants &c, const Mesh *mesh, 
 		l.blend = false;
 	}
 	l.key = key; l.serial = ++gLookSerial;
-	int number = gLooks.size();
-	if(gFreeLooks.empty()) gLooks.push_back(l);
-	else{ number = gFreeLooks.back(); gFreeLooks.pop_back(); gLooks[number] = l; }
+	int number = gNumLooks;
+	if(!gFreeLooks.empty()){
+		number = gFreeLooks.back();
+		gFreeLooks.pop_back();
+	}else{
+		if(gNumLooks == LOOKS_PER_BLOCK * MAX_LOOK_BLOCKS) return -1;
+		if(gNumLooks % LOOKS_PER_BLOCK == 0) gLookBlocks[gNumLooks / LOOKS_PER_BLOCK] = new Look[LOOKS_PER_BLOCK];
+		gNumLooks++;
+	}
+	GetLook(number) = l;
 	gLookNumbers.insert({ key, number });
 	return number;
 }
@@ -2034,7 +2060,7 @@ CityCommand(const State &st, Word stages, const Constants &c, Mesh *mesh, Word p
 	key.fogColour = 0;
 	for(const auto &k : box.kept){
 		if(!k.serial || k.base != tag || k.full != full || k.texture != st.texture) continue;
-		const Look &l = gLooks[k.look];
+		const Look &l = GetLook(k.look);
 		if(k.serial == l.serial && IsSameState(l.state, key)){
 			revcs::trace::hit(revcs::trace::PrebuiltCommands);
 			return k.look;
@@ -2044,7 +2070,7 @@ CityCommand(const State &st, Word stages, const Constants &c, Mesh *mesh, Word p
 	const int number = MakeLook(key, stages, c, mesh, full);
 	if(IsSingleOpaqueCityLook(number)){
 		box.kept[1] = box.kept[0];
-		box.kept[0] = {tag, number, gLooks[number].serial, st.texture, true, full};
+		box.kept[0] = {tag, number, GetLook(number).serial, st.texture, true, full};
 	}
 	return number;
 }
@@ -2068,7 +2094,7 @@ DrawLook(int number, const float *toScreen, const float (*rows)[4], Mesh *mesh, 
 	static float vertex[28][4];
 	static const float *lastToScreen, (*lastRows)[4];
 	static float one[4] = { 1.0f, 1.0f, 0.0f, 0.0f };
-	Look &l = gLooks[number];
+	Look &l = GetLook(number);
 	gFresh = nil;
 	if(gLayers.any || gEffect.shrunk || gJoined.any || (gSky.size() && !(l.solid && l.state.target == gSky[0].state.target))) DrawWaiting();
 	DrawWaitingMesh();
@@ -2081,7 +2107,7 @@ DrawLook(int number, const float *toScreen, const float (*rows)[4], Mesh *mesh, 
 		gLastLook = -1;
 	}
 	if(gLastLook != number){
-		const Look *last = gLastLook < 0 ? nil : &gLooks[gLastLook];
+		const Look *last = gLastLook < 0 ? nil : &GetLook(gLastLook);
 		SetRenderStatePtr(TEXTURERASTER, l.raster);
 		if(l.raster){
 			SetRenderState(TEXTUREFILTER, rw::Texture::LINEARMIPLINEAR);
@@ -2132,6 +2158,7 @@ DrawLook(int number, const float *toScreen, const float (*rows)[4], Mesh *mesh, 
 static bool
 DrawPrebuiltCity()
 {
+	if(gRecorded) return false;	// the looks belong to the tick that is recorded now. Those parts of the city have theirs already
 	const State &s = gWaiting.state;
 	const Word group = gWaiting.inst.minVert;
 	// MakeModel's material groups reserve low bits 1 and 2 for ordinary
@@ -2172,8 +2199,8 @@ CreateWorldPage(Word numVertices)
 }
 void SetWorldVertices(Mesh *page, Word first, const WorldVertex *vertices, Word num) { gl3::updateInstanceVertices(page, first * sizeof(WorldVertex), num * sizeof(WorldVertex), vertices); }
 
-void
-SetWorldIndices(const Half *indices, Word num)
+Mesh *
+MakeWorldIndices(const Half *indices, Word num)
 {
 	gIndexBuffer = (gIndexBuffer + 1) % 5;
 	Mesh *&m = gIndexBuffers[gIndexBuffer];
@@ -2183,7 +2210,13 @@ SetWorldIndices(const Half *indices, Word num)
 		m = gl3::createInstanceData(PRIMTYPETRILIST, &a, 1, nil, 1, nil, (num + num / 4 + 0x7FFF) & ~0x7FFFu);
 	}
 	gl3::updateInstanceIndices(m, 0, num * sizeof(Half), indices);
-	gWorldIndices = m;
+	return m;
+}
+
+void
+SetWorldIndices(Mesh *indices)
+{
+	gWorldIndices = indices;
 	gWorldFirstIndex = 0;
 }
 

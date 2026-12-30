@@ -11,7 +11,7 @@ from render_direct_arm import Machine, hooks
 def check(elf):
     m = Machine(elf)
     cpu, sym, hook = m.cpu, m.symbols, hooks(m)
-    picture = sym['_ZN2rw3gl35gVitaE'] + 12
+    tick = sym['_ZN3gfxL5gTickE']
     part, matrix = 0x10020000, 0x10020040
     positions, normals, uv = 0x10030000, 0x10040000, 0x10050000
     heap = 0x10080000
@@ -80,7 +80,7 @@ def check(elf):
     assert len(flat) == 1 and len(waves) == 2
     assert len(retired) == 2 and not hits(m, 'WaterMeshes')
     # A recorded tick is drawn before the next is recorded: the same slots.
-    m.put(picture, 'I', 7)
+    m.put(tick, 'I', 7)
     assert waves == render(True, 2, True, True)
     assert len(retired) == 2 and hits(m, 'WaterMeshes') == 1
 
@@ -88,7 +88,7 @@ def check(elf):
     # flat uploads and one animated strip, reused only after five presents.
     slots = []
     for frame in range(6):
-        m.put(picture, 'I', frame)
+        m.put(tick, 'I', frame)
         for _ in range(4):
             assert render(False, 7, True) == flat
             slots.append(draws[0][0])
@@ -99,7 +99,7 @@ def check(elf):
     assert render(True, 2, True) == waves and render(False, 7, True) == flat
     assert len(retired) == 4 and hits(m, 'WaterMeshes') == 31
 
-    m.put(picture, 'I', 6)
+    m.put(tick, 'I', 6)
     for tiles in (1, 192, 193):
         expected = render(False, tiles, False)
         assert expected == render(False, tiles, True)
@@ -114,7 +114,7 @@ def check(elf):
 
     counter = cpu.hook_add(UC_HOOK_CODE, step)
     cpu.ctl_flush_tb()
-    m.put(picture, 'I', 7)
+    m.put(tick, 'I', 7)
     assert render(True, 2, False) == waves
     uncached = ops
     ops = 0
@@ -134,7 +134,7 @@ def check(elf):
 
     hook('_ZN5revcs3gpu7reserveEPFvPKvEj', 2, reserve)
     m.put(sym['_ZN5revcs3gpu7runningE'], 'B', 1)
-    m.put(picture, 'I', 8)
+    m.put(tick, 'I', 8)
     source = bytes(range(256)) * 96
     cpu.mem_write(positions, source)
     mesh = m.call('_ZN3gfx14TryStreamWaterEPKNS_11WaterVertexEjj', positions, 768, 4)

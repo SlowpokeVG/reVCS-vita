@@ -281,12 +281,17 @@ GetScreenMatrix(cVuMatrix *out, const sView &v)
 }
 
 void
-GetPointMatrix(cVuMatrix *toScreen, float *limit, float *factor, const sView &v)
+GetPointViewport(cVuMatrix *out)
 {
-	cVuMatrix projection, viewport;
-	projection.SetProjection(v.nearZ, v.farZ, v.width, v.height);
 	float maxZ = (1 << gDepthBits) - 1;
-	viewport.SetViewport(-gDepthNear[0] * maxZ + maxZ, -gDepthFar[0] * maxZ + maxZ, &gViewport, 0.0f, 0.0f);
+	out->SetViewport(-gDepthNear[0] * maxZ + maxZ, -gDepthFar[0] * maxZ + maxZ, &gViewport, 0.0f, 0.0f);
+}
+
+void
+GetPointMatrix(cVuMatrix *toScreen, float *limit, float *factor, const sView &v, const cVuMatrix &viewport)
+{
+	cVuMatrix projection;
+	projection.SetProjection(v.nearZ, v.farZ, v.width, v.height);
 	cVuMatrix all = viewport * projection;
 	*limit = all.at.z;
 	*factor = all.pos.z;
