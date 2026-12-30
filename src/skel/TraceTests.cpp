@@ -10,7 +10,7 @@
 namespace revcs::trace {
 namespace {
 constexpr int carModel = 270;
-constexpr unsigned captureMs = 20000;
+constexpr unsigned captureMs = 20000, seriesMs = 180000;
 enum class Step { Off, Intro, Fade, Waiting, Measuring, Done, Cancelled };
 
 struct Run {
@@ -305,7 +305,7 @@ void processTest()
 			explodeNext();
 			return;
 		}
-		if(now - run.startMs >= captureMs){
+		if(now - run.startMs >= (run.setup.series ? seriesMs : captureMs)){
 			run.step = Step::Done;
 			event(EndTest);
 		}

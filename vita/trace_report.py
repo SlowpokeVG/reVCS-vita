@@ -5,6 +5,9 @@
     python3 vita/trace_report.py logs/run --from 30 --to 90 --window 10
     python3 vita/trace_report.py logs/run --between 1 2 --compare logs/run_b
 
+A run with a series (launcher: RUN / STREET SERIES) also gets a table of what
+each switch is worth. Every turned window is compared with the two around it.
+
 Times are seconds since launch. Intervals belong to the window in which they
 end. Sampled main-thread phases include waits. Kernel CPU times are independent.
 """
@@ -100,7 +103,7 @@ class Capture:
     def describe(self, label):
         print(f'{label}  {self.path}')
         for key, value in self.header.items():
-            if key not in ('phases', 'metrics', 'functions'):
+            if key not in ('phases', 'metrics', 'functions', 'series'):
                 print(f'  {key}  {value}')
         drops = self.system[-1].drops if self.system else 'n/a'
         gaps = sum((b.picture - a.picture - 1) & NA for a, b in zip(self.frames, self.frames[1:]))
@@ -207,10 +210,67 @@ def frame_report(run, first, last, verbose):
     return stats
 
 
+SETTLE = 2      # ticks at the start of a window that still carry the one before
+STALL = 2.5     # a tick that took this many medians was a disc read or the like
+
+
+def series_report(run, start, stop):
+    names = run.header.get('series', '').split(',')
+    if not names[0] or 'series' not in run.metrics:
+        return
+    which, *clocks = (run.metrics.index(key) for key in ('series', 'gameCpuUs', 'renderCpuUs'))
+    first, last = run.bounds(FRAME, start, stop)
+    a, b = run.bounds(COUNTERS, start, stop)
+    counters = dict(zip(run.times[COUNTERS][a:b], run.counters[a:b]))
+    # A tick has one picture when drawn directly and any number when replayed.
+    # So everything is per tick, whatever the window does with the frame rate.
+    windows = []
+    for f in run.frames[first:last]:
+        row = counters.get(f.us)
+        turn = row[which] if row else 0
+        if not windows or windows[-1][0] != turn:
+            windows.append((turn, {}))
+        tick = windows[-1][1].setdefault(f.tick, [0, 0, 0])
+        for i, us in enumerate((f.frame, *(row[c] if row else 0 for c in clocks))):
+            tick[i] += us / 1000
+    settled = [(turn, list(ticks.values())[SETTLE:]) for turn, ticks in windows]
+    times = sorted(t[0] for turn, ticks in settled if turn for t in ticks)
+    if not times:
+        return
+    limit = STALL * times[len(times) // 2]
+    stalls = sum(t > limit for t in times)
+    means = []
+    for turn, ticks in settled:
+        good = [t for t in ticks if t[0] <= limit]
+        means.append((turn, [sum(column) / len(good) for column in zip(*good)] if len(good) >= 3 else None))
+    changes = {}
+    for before, (turn, mean), after in zip(means, means[1:], means[2:]):
+        if turn > 1 and before[0] == after[0] == 1 and mean and before[1] and after[1]:
+            changes.setdefault(turn, []).append([m - (p + n) / 2 for m, p, n in zip(mean, before[1], after[1])])
+    base = [mean for turn, mean in means if turn == 1 and mean]
+    print('  Series   as chosen in the menu: ' + '   '.join(
+        f'{name} {sum(m[i] for m in base)/len(base):.2f} ms' for i, name in
+        enumerate(('tick', 'game thread', 'GL thread'))) + f'   ({len(base)} windows, {stalls} stalled ticks left out)')
+    print('    ms per tick more (+) or less (-) with this change, +- standard error')
+    print(f'    {"change":<24}{"windows":>7}{"tick":>16}{"game thread CPU":>18}{"GL thread CPU":>18}')
+
+    def cell(values):
+        mean = sum(values) / len(values)
+        if len(values) < 2:
+            return f'{mean:+.2f}        '
+        error = math.sqrt(sum((v - mean) ** 2 for v in values) / (len(values) - 1) / len(values))
+        return f'{mean:+.2f} +-{error:.2f}'
+    for turn, rows in sorted(changes.items(), key=lambda item: -sum(r[0] for r in item[1]) / len(item[1])):
+        name = names[turn - 1] if turn <= len(names) else f'unknown #{turn}'
+        tick, game, gl = (cell(column) for column in zip(*rows))
+        print(f'    {name:<24}{len(rows):>7}{tick:>16}{game:>18}{gl:>18}')
+
+
 def report(run, label, start, stop, verbose):
     print(f'\n{label}  [{start/SECOND:.6f}, {stop/SECOND:.6f}) s')
     first, last = run.bounds(FRAME, start, stop)
     stats = frame_report(run, first, last, verbose)
+    series_report(run, start, stop)
     system_report(run.system[slice(*run.bounds(SYSTEM, start, stop))])
     if run.metrics[0]:
         a, b = run.bounds(COUNTERS, start, stop)
@@ -224,10 +284,15 @@ def report(run, label, start, stop, verbose):
                          'renderPackets', 'renderCapacityWaits')
         pipeline_counts = ('cityPrepared', 'cityFallbacks', 'cityLookMiss', 'gxmVariantHits', 'gxmRebuilds')
         counts = [f'{k} {v}' for k, v in totals.items()
-                  if k not in ('hudPage', *worker_counts, *pipeline_counts) and not k.endswith('Us')
+                  if k not in ('hudPage', 'series', *worker_counts, *pipeline_counts) and not k.endswith('Us')
                   and (v or k + ':1' in enabled)]
         if counts:
             print('  experiment hits   ' + '  '.join(counts))
+        if 'gameCpuUs' in totals and first < last:
+            for key, name in (('gameCpuUs', 'gameCpu'), ('renderCpuUs', 'glCpu')):
+                stats[name + '/present'] = totals[key] / (last - first) / 1000
+            print(f'  CPU time per present   game thread {stats["gameCpu/present"]:.2f} ms'
+                  f'   GL thread {stats["glCpu/present"]:.2f} ms')
         if 'cityMerge' in totals and first < last:
             stats['cityMerge/present'] = totals['cityMerge'] / (last - first)
             print(f'  city draws folded per present   {stats["cityMerge/present"]:.2f}')

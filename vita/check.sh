@@ -13,7 +13,9 @@ python3 vita/tests/jump_arm.py "$elf"
 python3 vita/tests/flight_arm.py "$elf"
 python3 vita/tests/vehicle.py
 python3 vita/tests/float_abi_arm.py
+python3 vita/tests/fast_mem_arm.py "$elf"
 python3 vita/tests/startup_arm.py "$elf"
+python3 vita/tests/camera_cuts_arm.py "$elf"
 python3 vita/tests/power_arm.py "$elf"
 python3 vita/tests/render_buffers_arm.py "$elf"
 python3 vita/tests/scale_arm.py "$elf"

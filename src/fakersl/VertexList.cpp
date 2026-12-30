@@ -80,8 +80,9 @@ static gfx::Mesh *
 UploadWater(const gfx::WaterVertex *vertices, uint32 count, uint32 stripSize)
 {
 #if defined(__vita__) && defined(REVCS_TRACE)
-	// Recorded pictures keep the mesh until the last interpolation draw.
-	if(revcs::trace::enabled(revcs::trace::WaterMeshes) && !IsRecording()){
+	// A recorded tick is drawn before the next one is recorded, so its mesh
+	// is written again no sooner than in the direct mode.
+	if(revcs::trace::enabled(revcs::trace::WaterMeshes)){
 		gStreamed = gfx::TryStreamWater(vertices, count, stripSize);
 		if(gStreamed) return gStreamed;
 	}

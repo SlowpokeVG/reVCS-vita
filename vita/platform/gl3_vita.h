@@ -13,6 +13,7 @@ extern sVitaCounters gVita;
 void VitaMemoryPools(unsigned (&capacity)[3], unsigned (&free)[3]);
 #ifdef REVCS_TRACE
 void VitaSetBones(int id, const float *bones, unsigned count);
+void VitaFragmentVariants(bool on);
 struct InstanceDataHeader;
 unsigned short *VitaReserveCityIndices(unsigned count, InstanceDataHeader *&buffer, unsigned &first);
 #endif

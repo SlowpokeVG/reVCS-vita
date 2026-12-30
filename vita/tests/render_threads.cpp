@@ -25,7 +25,7 @@ struct Semaphore {
 	int count, limit;
 	bool open;
 };
-static std::array<Semaphore, 4> semaphores;
+static std::array<Semaphore, 5> semaphores;
 static bool allowCore2 = true, allowRenderPriority = true;
 static int failSema = -1;
 
@@ -104,6 +104,7 @@ static int sceKernelChangeThreadCpuAffinityMask(int, unsigned mask)
 	core = 2;
 	return allowCore2 ? 0 : -1;
 }
+static int sceKernelGetThreadId() { return 40 + core; }
 static int sceKernelChangeThreadPriority(int, int priority)
 {
 	assert(core == 2 && priority == 142);
@@ -214,9 +215,71 @@ int main()
 	const auto cleared = render::takeStats();
 	assert(cleared.cityJobs == 0 && cleared.renderBarriers == 0 && cleared.renderImmediateQueued == 0);
 
+	// The swap is an ordinary command. One may be outstanding: the producer
+	// goes on while the owner still presents, and stops at the second.
+	std::atomic<unsigned> presents{};
+	std::atomic<bool> releaseSwap{};
+	const auto swap = [&presents, &releaseSwap]{
+		while(!releaseSwap.load(std::memory_order_acquire)) std::this_thread::yield();
+		presents.fetch_add(1, std::memory_order_release);
+		gpu::swapped();
+	};
+	gpu::post(swap);
+	gpu::awaitSwaps(1);
+	assert(presents == 0);
+	releaseSwap = true;
+	gpu::post(swap);
+	gpu::awaitSwaps(1);
+	assert(presents >= 1);
+	for(unsigned i = 0; i < 300; ++i){
+		gpu::post(swap);
+		gpu::awaitSwaps(1);
+		assert(presents >= i + 2);
+	}
+	gpu::post(swap); // as when the option is turned off: nothing outstanding
+	gpu::awaitSwaps(0);
+	assert(presents == 303);
+	gpu::post(swap);
+	gpu::awaitSwaps(0);
+	assert(presents == 304);
+
+	// A series gives the GL calls to the game thread for a few pictures. The
+	// worker has finished everything by then, also the swap that ran ahead.
+	assert(render::glThread() == 42);
+	gpu::post(swap);
+	gpu::awaitSwaps(1);
+	gpu::post([&]{ ++commands; });
+	gpu::use(false);
+	assert(!gpu::active() && presents == 305 && commands == submitted + 1);
+	gpu::post([&]{ assert(core == 0); ++commands; });
+	gpu::awaitSwaps(1);
+	gpu::use(false);
+	assert(commands == submitted + 2 && gpu::call([]{return core;}) == 0);
+	gpu::use(true);
+	assert(gpu::active() && gpu::call([]{return core;}) == 2);
+	for(unsigned i = 0; i < 400; ++i){
+		const unsigned before = commands;
+		gpu::use(i & 1);
+		gpu::post([&commands, before, i]{ assert(core == (i & 1 ? 2 : 0) && commands++ == before); });
+		if(gpu::active()){
+			gpu::post(swap);
+			gpu::awaitSwaps(i & 2 ? 1 : 0);
+		}
+		gpu::use(false);
+		assert(commands == before + 1);
+	}
+	assert(presents == 505);
+	gpu::use(true);
 	gpu::post([&]{ ++commands; });
 	gpu::stop();
-	assert(commands == submitted + 1 && !gpu::active());
+	assert(commands == submitted + 403 && !gpu::active() && render::glThread() == -1);
+	gpu::use(true); // there is no worker any more
+	assert(!gpu::active());
+	gpu::awaitSwaps(1);
+	assert(gpu::start());
+	gpu::use(false);
+	gpu::stop(); // also while the game thread draws
+	assert(!gpu::active());
 	render::stop();
 	assert(!render::reusable(render::WaterJob));
 
@@ -242,5 +305,5 @@ int main()
 	assert(render::takeStats().renderPackets == 257);
 	gpu::stop();
 	for(const auto &sema : semaphores) assert(!sema.open);
-	puts("Render threads: overlap, bounded packet wrap, captured data, barriers, drain and startup fallback OK");
+	puts("Render threads: overlap, bounded packet wrap, captured data, barriers, swaps ahead, changes of the owner, drain and startup fallback OK");
 }

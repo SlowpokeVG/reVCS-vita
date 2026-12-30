@@ -73,6 +73,7 @@ struct sTick {
 static sTick gTicks[2], *gNew = &gTicks[0], *gOld = &gTicks[1];
 static std::vector<int32> gMeshLinks, gScreenLinks, gWorldLinks, gSpriteLinks;	// new -> old, -1
 static bool gRecording, gCut;
+static bool gCutTold;		// ReplayCut: the game knows that its camera jumps, also if it does not go far
 bool gReplaying;
 
 static const float JUMP = 5.0f;		// units in a tick (150 a second): not a movement
@@ -646,6 +647,8 @@ IsCut(const sView &from, const sView &to)
 	return DistanceSqr(a.position, b.position) > CAMERA_JUMP * CAMERA_JUMP || Dot3(a.axes.at, b.axes.at) < CAMERA_TURN || Dot3(a.axes.up, b.axes.up) < CAMERA_TURN;
 }
 
+void ReplayCut() { gCutTold = true; }
+
 // The game leaves out what its camera does not see. In between the camera still looks a little to where it came from, so more has to be there
 static float gTurn;
 
@@ -673,7 +676,7 @@ ReplayScene()
 	float turn = 0.0f;
 	if(gOld->camera >= 0){
 		const sView &from = gOld->views[gOld->camera], &to = gNew->views[gNew->camera];
-		if(!IsCut(from, to)){
+		if(!gCutTold && !IsCut(from, to)){
 			sPose a, b;
 			GetPose(&a, from);
 			GetPose(&b, to);
@@ -751,7 +754,7 @@ Link()
 	SortKeys(&gNew->screenKeys, gNew->screens, [](const sScreenDraw &d){ return d.key; });
 	SortKeys(&gNew->worldKeys, gNew->worlds, [](const sWorldDraw &d){ return d.key; });
 	SortKeys(&gNew->spriteKeys, gNew->sprites, [](const sSprite &s){ return s.w > 0.0f ? s.key : (uintptr)0; });
-	gCut = gNew->camera < 0 || gOld->camera < 0 || IsCut(gOld->views[gOld->camera], gNew->views[gNew->camera]);
+	gCut = gCutTold || gNew->camera < 0 || gOld->camera < 0 || IsCut(gOld->views[gOld->camera], gNew->views[gNew->camera]);
 	if(gCut)
 		return;
 	LinkKeys(&gMeshLinks, gNew->meshes.size(), gNew->meshKeys, gOld->meshKeys, false, [](int32 a, int32 b){ return DistanceSqr(&MeshPosition(*gNew, a).x, &MeshPosition(*gOld, b).x); });
@@ -1428,7 +1431,7 @@ BeginRecording()
 	DirectCityStartTick();
 #endif
 	CityStartTick();
-	gRun.any = false;
+	gRun.any = gCutTold = false;
 	if(gKept.size() > 4096)	// those of sectors that are gone
 		gKept.clear();
 	gKey = gThing = 0;

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Round-trip a capture from the linked ARM recorder through the desktop reader."""
 from pathlib import Path
+import re
 import sys
 import tempfile
 
@@ -12,6 +13,9 @@ sys.path.insert(0, str(vita))  # Import the actual reader, not tests/trace_repor
 from trace_report import Capture, COUNTERS, SAMPLE, BEGIN, END
 
 TRACE = '_ZN5revcs5trace'
+# The switches of the launcher are bytes in the order of the header, then the test.
+SWITCHES = re.findall(r'(\w+) = (?:true|false)', (vita / 'platform/trace_menu.h').read_text()
+                      .split('struct Options {', 1)[1].split('TestSetup test;', 1)[0])
 
 
 def check(elf):
@@ -76,9 +80,23 @@ def check(elf):
     for name in ('sceKernelWaitThreadEnd', 'sceKernelDeleteThread', 'sceIoClose'):
         hook(name, 1, lambda ident: closed.append(ident))
 
+    # Processor time by thread: the game thread is busy during its pictures, all
+    # of them during the periods of the writer.
+    busy = {}
+    iteration = 0
+
+    def thread_info(tid, out):
+        assert m.read(out) == 0x80
+        m.put(out + 96, 'Q', busy.get(tid, 0) + tid * iteration * 100)  # SceKernelThreadInfo.runClocks
+
+    hook('sceKernelGetThreadInfo', 2, thread_info)
+
     args = 0x10010000
-    # Enable the first five core switches, drawTimers, traceFlex and the draw/cache experiments.
-    cpu.mem_write(args, bytes([1]*5 + [0]*9 + [1, 0, 1, 0, 0, 0, 1, 1, 1, 1] + [1]*14 + [2, 0, 0, 0]))
+    # Enable the core switches, drawTimers, traceFlex and the draw/cache experiments.
+    off = {'unlock', 'lazyBones', 'animCache', 'randomRate', 'particleRate', 'pedPush', 'aiTicks', 'softAlpha',
+           'trimSprites', 'scale75', 'audioFlex', 'syncDisc', 'audioOne', 'scriptArgs'}
+    assert off < set(SWITCHES) and SWITCHES[-1] == 'asyncUploads'
+    cpu.mem_write(args, bytes([key not in off for key in SWITCHES] + [2, 0, 0, 0, 1]))
     call('8openLogsEv')
     call('5startERKNS0_7OptionsE', args)
     assert files == [folder + '/' + name for name in ('log.txt', 'errors.txt', 'trace.bin')], files
@@ -93,6 +111,7 @@ def check(elf):
         gl = sym['_ZN2rw3gl35gVitaE']
         m.put(gl, '5I', 100*picture, 600*picture, 3*picture, picture, 1)
         m.put(gl + 44, 'I', 72*picture)  # sVitaCounters.direct
+        busy[42] = 5000 + 1700 * picture
         call('9presentedEyjj', now & 0xffffffff, now >> 32, 2500, 32 + picture)
 
     now += 20000
@@ -104,7 +123,9 @@ def check(elf):
     assert call('10hudVisibleEv')
     call('4markEv')
     call('7hudCostEj', 83)
+    call('8nextTickEv')
     call('9testEventENS0_9TestEventEjj', BEGIN, 900, 30000)
+    call('8nextTickEv')  # The series starts here. The test itself is no switch.
     # Replay clears gStops for its periodic text log between two presents.
     # A trace frame must include both the old tail and the new head.
     m.put(sym['gStops'], '4QI', 110, 220, 330, 440, 2)
@@ -130,11 +151,6 @@ def check(elf):
     call('12readerThreadEi', 17)
     call('11audioThreadEi', 18)
     m.put(sym[TRACE + '7currentE'], 'I', 1)
-    iteration = 0
-
-    def thread_info(tid, out):
-        assert m.read(out) == 0x80
-        m.put(out + 96, 'Q', tid * iteration * 100)  # SceKernelThreadInfo.runClocks
 
     def system_info(out):
         assert m.read(out) == 0x48
@@ -150,7 +166,6 @@ def check(elf):
         if iteration == 2:
             m.put(sym[TRACE + '12_GLOBAL__N_1L4quitE'], 'B', 1)
 
-    hook('sceKernelGetThreadInfo', 2, thread_info)
     hook('sceKernelGetSystemInfo', 1, system_info)
     hook('mallinfo', 1, lambda dst: m.put(dst + 28, 'I', 1024 * 8152) or dst)
     hook('sceKernelDelayThread', 1, delay)
@@ -180,14 +195,18 @@ def check(elf):
     assert options['drawTimers'] == options['traceFlex'] == options['cityMerge'] == options['skipReplaySetup'] == '1' and options['syncDisc'] == '0'
     assert options['uniformMatrixCache'] == options['waveNoiseCache'] == '1'
     assert options['parallelWater'] == options['parallelCity'] == options['renderWorker'] == '1'
+    assert options['asyncSwap'] == options['asyncUploads'] == options['series'] == '1' and options['unlock'] == '0'
     assert all(options[key] == '1' for key in ('meshPassCache', 'deepQueue', 'fastBoxCull', 'waterMeshes', 'boneUploads'))
     assert all(options[key] == '1' for key in ('precompiledMaterials', 'nativeCity', 'staticUniforms',
                                                'gxmVariants', 'prebuiltCommands', 'sectorPrewarm'))
     assert not (options.keys() & pipeline.keys())
-    assert run.metrics[-14:] == ['waterJobs', 'waterLate', 'cityJobs', 'cityLate',
+    names = run.header['series'].split(',')
+    assert names[0] == 'base' and names[1] == '-renderWorker' and names[-3:] == ['-cityMerge', '+unlock', '-all'], names
+    assert {name[1:] for name in names[1:-2]} < set(options) and 'animCache' not in run.header['series']
+    assert run.metrics[-17:] == ['waterJobs', 'waterLate', 'cityJobs', 'cityLate',
                                 'waterPrepUs', 'cityPrepUs', 'renderWorkUs', 'renderWaitUs',
                                 'renderBarrierUs', 'renderBarriers', 'renderImmediateQueued', 'renderImmediateSync',
-                                'renderPackets', 'renderCapacityWaits']
+                                'renderPackets', 'renderCapacityWaits', 'series', 'gameCpuUs', 'renderCpuUs']
     assert (options['place'], options['heading'], options['preset'], options['trigger']) == (
         'haiti', '135', 'explosion', 'frame900')
     assert [run.phases[i] for i in run.samples] == ['Game', 'Game']
@@ -198,13 +217,14 @@ def check(elf):
     assert middle == (40000, 2, 1, 20000, 5000, 2500, 501, 100, 72, 600, 3, 0,
                       5, 210, 320, 430, 540, 1, 34, 1000, 2000, 3000, 4000), middle
     assert (last.tick, last.sleep, last.reads, last.disc, last.game, last.replay) == (2, 0, 0, 0, 0, 0)
-    assert list(run.times[COUNTERS]) == [20000, 40000]
+    assert list(run.times[COUNTERS]) == [20000, 40000, 60000]
     assert [{k: v for k, v in zip(run.metrics, row) if v} for row in run.counters] == [
         dict(drawTimers=1, traceFlex=1, cityMerge=7, uniformMatrixCache=34, waveNoiseCache=1,
              directSetupUs=16, directIssueUs=25, **pipeline),
-        dict(drawTimers=1, glSetupUs=35, glIssueUs=77, hudUs=83, hudPage=2)]
+        dict(drawTimers=1, glSetupUs=35, glIssueUs=77, hudUs=83, hudPage=2, series=1, gameCpuUs=1700),
+        dict(series=1, gameCpuUs=1700)]
     assert run.system == [(1060000, 1000000, 4200, 1700, 1800, 2200, 1000, 2000, 3000, 0, 0, 0, 8152)]
-    print('ARM trace to desktop reader: 3 presents, 2 ticks, button and test marks, stages, metrics, overlay and CPU snapshot OK')
+    print('ARM trace to desktop reader: 3 presents, 2 ticks, button and test marks, stages, metrics, a series, overlay and CPU snapshot OK')
 
 
 if __name__ == '__main__':

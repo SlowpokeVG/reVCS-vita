@@ -3,7 +3,9 @@
 
 namespace revcs::trace {
 
+// The defaults are the fastest known set. TRIANGLE in the launcher returns to them.
 struct Options {
+	bool unlock = false; // pictures between the ticks, otherwise 30 FPS drawn directly
 	bool direct = true, timing = true, city = true, overlay = true, sample = true;
 	bool lazyBones = true, animCache = true;
 	bool randomRate = true, particleRate = true, pedPush = true, aiTicks = true;
@@ -11,10 +13,11 @@ struct Options {
 	bool audioFlex = false, traceFlex = false, syncDisc = false, audioOne = false;
 	bool scriptArgs = true, cityMerge = false, skipReplaySetup = true;
 	bool waveNoiseCache = true, uniformMatrixCache = true;
-	bool parallelWater = false, parallelCity = false, renderWorker = false;
+	bool parallelWater = true, parallelCity = true, renderWorker = true;
 	bool meshPassCache = true, deepQueue = true, fastBoxCull = true, waterMeshes = true, boneUploads = true;
-	bool precompiledMaterials = true, nativeCity = false, staticUniforms = true;
-	bool gxmVariants = false, prebuiltCommands = true, sectorPrewarm = true;
+	bool precompiledMaterials = true, nativeCity = true, staticUniforms = true;
+	bool gxmVariants = true, prebuiltCommands = true, sectorPrewarm = true;
+	bool asyncSwap = true, asyncUploads = true;
 	TestSetup test;
 };
 

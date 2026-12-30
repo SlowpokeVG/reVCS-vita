@@ -78,8 +78,11 @@ def check(elf):
     flat = render(False, 7, False)
     waves = render(True, 2, False)
     assert len(flat) == 1 and len(waves) == 2
+    assert len(retired) == 2 and not hits(m, 'WaterMeshes')
+    # A recorded tick is drawn before the next is recorded: the same slots.
+    m.put(picture, 'I', 7)
     assert waves == render(True, 2, True, True)
-    assert len(retired) == 3 and not hits(m, 'WaterMeshes')
+    assert len(retired) == 2 and hits(m, 'WaterMeshes') == 1
 
     # The same quad prefix is valid for smaller blocks. Each frame has four
     # flat uploads and one animated strip, reused only after five presents.
@@ -92,15 +95,15 @@ def check(elf):
         assert render(True, 2, True) == waves
         slots.append(draws[0][0])
     assert len(set(slots[:25])) == 25 and slots[25:] == slots[:5]
-    assert hits(m, 'WaterMeshes') == 30 and len(retired) == 3
+    assert hits(m, 'WaterMeshes') == 31 and len(retired) == 2
     assert render(True, 2, True) == waves and render(False, 7, True) == flat
-    assert len(retired) == 5 and hits(m, 'WaterMeshes') == 30
+    assert len(retired) == 4 and hits(m, 'WaterMeshes') == 31
 
     m.put(picture, 'I', 6)
     for tiles in (1, 192, 193):
         expected = render(False, tiles, False)
         assert expected == render(False, tiles, True)
-    assert hits(m, 'WaterMeshes') == 32
+    assert hits(m, 'WaterMeshes') == 33
     # Count only the CPU strip preparation and mesh setup. GPU entry points
     # above are intercepted so their cost is excluded from both measurements.
     ops = 0

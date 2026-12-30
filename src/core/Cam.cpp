@@ -749,6 +749,7 @@ void CCam::Process()
 
 void FindSplinePathPositionFloat(float *out, float *spline, uint32 time, uint32 &marker);	// not in Cam.cpp
 void FindSplinePathPositionVector(CVector *out, float *spline, uint32 time, uint32 &marker);
+REPLAY(void AlignPathCuts(CCamPathSplines *path); bool PassedPathCut(const CCamPathSplines *path, const uint32 *before, const uint32 *now);)
 
 // 27aea0
 void CCam::Process_1stPerson(const CVector &cameraTarget, float targetOrientation, float, float)
@@ -1099,10 +1100,12 @@ void CCam::Process_FlyBy(const CVector &, float, float, float)
 		ArrayMarkerUp = 5;
 		ArrayMarkerFOV = 5;
 		PsuedoFOV = FirstFOVValue = TheCamera.m_arrPathArray[0].m_arr_PathData[2];
+		REPLAY(AlignPathCuts(TheCamera.m_arrPathArray); ReplayCut();)
 	}else
 		m_fTimeElapsedFloat = CCutsceneMgr::Instance()->GetCutsceneTimeInMilleseconds();
 
 	uint32 uiTime = m_fTimeElapsedFloat;
+	REPLAY(const uint32 markers[] = { ArrayMarkerFOV, ArrayMarkerUp, ArrayMarkerSource, ArrayMarkerFront };)
 	if(uiTime < m_uiFinishTime){
 		TheCamera.m_fPositionAlongSpline = (float)uiTime / m_uiFinishTime;
 
@@ -1124,6 +1127,8 @@ void CCam::Process_FlyBy(const CVector &, float, float, float)
 		while((TheCamera.m_arrPathArray[0].m_arr_PathData[ArrayMarkerFOV] - TheCamera.m_arrPathArray[0].m_arr_PathData[1]) * 1000.0f <= uiTime)
 			ArrayMarkerFOV += 4;
 		FindSplinePathPositionFloat(&PsuedoFOV, TheCamera.m_arrPathArray[0].m_arr_PathData, uiTime, ArrayMarkerFOV);
+		REPLAY(const uint32 now[] = { ArrayMarkerFOV, ArrayMarkerUp, ArrayMarkerSource, ArrayMarkerFront };
+		if(PassedPathCut(TheCamera.m_arrPathArray, markers, now)) ReplayCut();)
 
 		m_cvecTargetCoorsForFudgeInter = Front;
 		Front = Front - Source;
@@ -1146,6 +1151,8 @@ void CCam::Process_FlyBy(const CVector &, float, float, float)
 		Up.z = Sin(UpAngle);
 		FindSplinePathPositionFloat(&PsuedoFOV, TheCamera.m_arrPathArray[0].m_arr_PathData, uiTime, ArrayMarkerFOV);
 		TheCamera.m_fPositionAlongSpline = 1.0f;
+		REPLAY(const uint32 now[] = { ArrayMarkerFOV + 4, ArrayMarkerUp + 4, ArrayMarkerSource + 10, ArrayMarkerFront + 10 };	// the last key is shown
+		if(PassedPathCut(TheCamera.m_arrPathArray, markers, now)) ReplayCut();)
 		ArrayMarkerSource = 0;
 		ArrayMarkerFront = 0;
 		ArrayMarkerUp = 0;

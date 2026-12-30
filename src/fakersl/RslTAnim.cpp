@@ -172,8 +172,7 @@ RslTAnimAnimationDestroy(RslTAnimAnimation *anim)
 RslMatrix *RslTAnimTreeGetMatrixArray(RslTAnimTree *tree)
 {
 #ifdef REVCS_TRACE
-	if(revcs::trace::enabled(revcs::trace::LazyBones))
-		Materialize(tree);
+	Materialize(tree);	// also a pose from before the switch was turned off
 #endif
 	return tree->matrices;
 }
@@ -211,7 +210,9 @@ RslTAnimTreeUpdateMatrices(RslTAnimTree *tree)
 	}
 
 #ifdef REVCS_TRACE
-	if(revcs::trace::enabled(revcs::trace::LazyBones) && Defer(tree, root))
+	if(!revcs::trace::enabled(revcs::trace::LazyBones))
+		ReVCSForgetPose(tree);
+	else if(Defer(tree, root))
 		return 1;
 #endif
 	RslMatrix *matrix = tree->matrices;

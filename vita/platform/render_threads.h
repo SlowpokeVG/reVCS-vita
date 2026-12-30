@@ -9,4 +9,5 @@ struct Stats {
 	unsigned renderPackets, renderCapacityWaits;
 };
 Stats takeStats();
+int glThread(); // id of the vitaGL worker, -1: none
 }

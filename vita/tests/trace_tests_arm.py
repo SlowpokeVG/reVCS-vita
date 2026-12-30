@@ -98,10 +98,10 @@ def check(elf):
     hook('_ZN11CAutomobile9BlowUpCarEP7CEntityb', 3, blast)
     hook('_ZN5revcs5trace9testEventENS0_9TestEventEjj', 3, lambda e, f, ms: events.append((e-0x80000000, f, ms)))
 
-    def start(preset=0, place=0, heading=0, trigger=0):
+    def start(preset=0, place=0, heading=0, trigger=0, series=0):
         for items in (log, events, positions, blasts, hours):
             items.clear()
-        m.put(settings, '4B', preset, place, heading, trigger)
+        m.put(settings, '5B', preset, place, heading, trigger, series)
         m.put(weather, 'h', -1)
         m.put(pool, 'IIIi', cars, flags, 4, -1)
         cpu.mem_write(flags, b'\x80'*4)
@@ -190,6 +190,16 @@ def check(elf):
     advance(902, 50000)
     assert events[-1] == (6, 902, 50000) and status() == b'DONE'
 
+    # A series takes nine times as long.
+    start(9, place=2, heading=4, trigger=3, series=1)
+    arrive()
+    advance(1200, 40000)
+    assert events[-1] == (2, 1200, 40000) and hours == [(12, 0)]
+    advance(6599, 219999)
+    assert events[-1][0] == 2 and status() == b'TEST'
+    advance(6600, 220000)
+    assert events[-1] == (6, 6600, 220000) and status() == b'DONE'
+
     # All PSP menu points and five additional outdoor test points.
     for i in range(1, 18):
         start(place=i, heading=7, trigger=4)
@@ -252,7 +262,7 @@ def check(elf):
         advance(1080, 36000)
         assert status() == b'STOP' and not blasts and events[-1][0] == 7
     assert not any(absolute_z)
-    print('ARM presets: intro, 17 destinations, last mark, headings, frame 900, delays, touch, weather, cars and cancellation OK')
+    print('ARM presets: intro, 17 destinations, last mark, headings, frame 900, delays, series, touch, weather, cars and cancellation OK')
 
 
 if __name__ == '__main__':

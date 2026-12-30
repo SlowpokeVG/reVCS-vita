@@ -1,4 +1,4 @@
-# reVCS on the PS Vita (0.20-trace)
+# reVCS on the PS Vita (0.21-trace)
 
 Vita port of [Polarrrris/reVCS](https://github.com/Polarrrris/reVCS), based on the
 American PS2 release SLUS-21590. The Vita changes are applied directly to this
@@ -19,52 +19,75 @@ Original author credits and licensing notices remain in the [root README](../REA
 | `VERSION`, `APP_VERSION` | Release version and Vita package upgrade version |
 | `trace_report.py` | Offline analysis and comparisons of trace runs |
 
-## Diagnostic build 0.20-trace
+## Diagnostic build 0.21-trace
 
-Press L twice from Core to open Pipeline. Precompiled Materials and Sector
-Prewarm move static texture setup into model loading. Prebuilt Commands
-reuse opaque city pass settings after the first draw. Static Uniforms
-allows Mesh Pass Cache to track fog changes separately. These four options
-default to on. Native City Path and GXM Pipeline Cache are opt-in experiments.
-See [Pipeline](PIPELINE.md) for counters, trade-offs and follow-up work.
+The launcher opens on RUN. Playing and measuring need nothing but this page:
 
-Press L three times from Core to open Render. Mesh Pass Cache, Fast Box Cull,
-Water Mesh Cache, Deep Queue and Bone Uploads default to on. The five-frame
-water buffer ring uses up to 632 KiB. Deep Queue selects four packet slots
-when Render on Core 2 is active. The trace report shows packets, waits for
-queue space and barriers per present. The city merge experiment now appends
-indices directly to persistent buffers in the pinned vitaGL build.
+| Row | Choices |
+|---|---|
+| Run | **Play**: a normal start. **Street Test**: Little Haiti at noon, 20 game seconds with one set of switches, about a minute in all. **Street Series**: the same place, every switch measured in one run, about four minutes |
+| Frame Rate | **30** draws every tick directly, the fastest mode in the console runs of 0.20. **Unlocked** records the ticks and shows pictures between them |
+| Settings | **Fastest**: the defaults. **N changed**: something differs on another page, X puts the defaults back |
 
-The Caches page in the current source defaults to Skip Replay Setup, Matrix
-Cache and Wave Noise Cache. Script Arguments, Lazy Bones and Animation Cache
-also default to on. The 3/4 Resolution switch logs the actual scene raster
-dimensions on Vita. Saved menu choices take precedence over the defaults.
+For a log worth reading choose Run → Street Series, press START, leave the
+sticks alone until DONE and send the run's folder. The report then prints what
+each switch is worth in ms per tick (see [TRACE.md](TRACE.md)).
+
+New in 0.21:
+
+* Every switch that is meant to save time is on by default, including Render on
+  Core 2, Native City Path, GXM Pipeline Cache and both visibility jobs on core 1.
+  City merging, resolution, sprite and timer experiments stay off. A
+  `launch.txt` from an older version is ignored once.
+* The game may run one picture ahead of the vitaGL thread instead of waiting at
+  every swap (Async Swap), and uploads above 24 KiB travel in the queue (Async
+  Uploads). New buffers and textures take names that were made ahead.
+* `memcmp` and `memset` use NEON instead of newlib's plain C.
+* Camera cuts of cutscenes: no picture between two shots when unlocked, and the
+  tracks of a path jump at the same millisecond in both modes.
+
+[Optimization notes](OPTIMIZATION.md) have the details, counts and proofs.
+
+The other pages hold the single switches. From RUN press L for Tests, twice for
+Pipeline, three times for Render.
+
+Pipeline: Precompiled Materials and Sector Prewarm move static texture setup
+into model loading. Prebuilt Commands reuse opaque city pass settings after the
+first draw. Static Uniforms allows Mesh Pass Cache to track fog changes
+separately. See [Pipeline](PIPELINE.md) for counters, trade-offs and follow-up work.
+
+Render: the five-frame water buffer ring uses up to 632 KiB. Deep Queue selects
+four packet slots when Render on Core 2 is active. The trace report shows
+packets, waits for queue space and barriers per present. The city merge
+experiment appends indices directly to persistent buffers in the pinned vitaGL build.
 
 Graphics → Merge City Draws enables the direct renderer's experiment for
-opaque static buildings and roads. It defaults to off. The console and
-display stay awake during idle gameplay and in the trace launcher.
+opaque static buildings and roads. It defaults to off, a series tries it anyway.
+The 3/4 Resolution switch logs the actual scene raster dimensions on Vita. The
+console and display stay awake during idle gameplay and in the trace launcher.
 
 Caches offers independent switches for far water and static city visibility
 on core 1. Threads → Render on Core 2 gives vitaGL an ordered command queue.
-These three experiments default to off. The trace records how often the game
-uses the visibility results and separates barrier waits from queue capacity
-waits. Small immediate draws and uniforms travel in ordered packets.
+The trace records how often the game uses the visibility results and separates
+barrier waits from queue capacity waits. Small immediate draws and uniforms
+travel in ordered packets.
 
 [0.13 FPS fixes](FPS_FIXES.md) documents jump measurements against PSP
 Recomp, the scaled game clock and a console comparison procedure.
 [Optimization notes](OPTIMIZATION.md) cover the changes adapted from the PSP
 port, the timing model, reproducible tests and console comparison procedure.
 See [TRACE.md](TRACE.md) for the launcher, experimental paths, log folders and
-report. Saved menu choices take precedence over env.txt for the core options.
+report. Saved menu choices take precedence over env.txt for the core options
+and the frame rate.
 Touch is reserved for trace diagnostics. Tap the center to cycle seven HUD pages.
 Tap the lower center to hide or restore the current page. SELECT + R adds a trace mark and saves an outdoor
 position for Tests → Start At → Last Mark. The reporter separates the
 diagnostic HUD from sampled game phases. Frame times include its real cost.
 
-From Core press L for Tests. Pick a named starting point, camera heading and
-an optional preset. Rain and Explosion default to the PSP Little Haiti view.
-Tests bypass save autoload and mark the next 20 game seconds after the chosen
-trigger. Use `python3 vita/trace_report.py RUN_A --test --compare RUN_B`.
+On Tests pick a named starting point, camera heading, an optional preset and
+the length: 20 game seconds, or a series of three minutes. Rain and Explosion
+default to the PSP Little Haiti view. Tests bypass save autoload and mark the
+measured stretch after the chosen trigger. Use `python3 vita/trace_report.py RUN_A --test --compare RUN_B`.
 Square on the Tests page clears the test without resetting the optimizations.
 
 ## Build and check

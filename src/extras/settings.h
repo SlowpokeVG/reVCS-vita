@@ -20,6 +20,7 @@ enum { SCALE_HALF, SCALE_THREE_QUARTERS, SCALE_FULL, NUM_SCALES };	// full: as m
 void SettingsInit(const char *directory, bool realTime);	// with the virtual clock (tests) everything is as on the PS2 unless the environment says otherwise
 int GetSetting(eSetting which);
 void SetSetting(eSetting which, int value);	// writes the file
+void SetSettingForNow(eSetting which, int value);	// as the environment does: the file keeps its value
 int FrameRateIndex();	// for the menu: 30, 40, 60, 90, 120, screen
 void SetFrameRateIndex(int index);
 inline bool SettingWide() { return GetSetting(SETTING_WIDE) != 0; }

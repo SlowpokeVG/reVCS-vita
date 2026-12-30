@@ -21,6 +21,7 @@
 #include <psp2/io/stat.h>
 #include <string>
 #include <vector>
+#include <atomic>
 #include <algorithm>
 #include <string.h>
 #include <stdlib.h>
@@ -52,26 +53,94 @@ int32 nativeRasterOffset;
 enum { SCREEN_WIDTH = 960, SCREEN_HEIGHT = 544 };
 static float Ms(SceUInt64 from) { return (sceKernelGetProcessTimeWide() - from) / 1000.0f; }
 
-static struct {
-	unsigned capacity[3], free[3];
-} memoryPools;
+// ----- what lets the game thread go on without the GL owner
+
+// Names of buffers and textures, made ahead by the GL owner at every swap. A
+// new model or texture then needs no round trip. One producer, one consumer.
+struct NamePool {
+	enum { Size = 64 };
+	void (*const make)(GLsizei, GLuint *);
+	GLuint names[Size];
+	std::atomic<unsigned> made, taken;
+
+	void fill() // GL owner
+	{
+		unsigned at = made.load(std::memory_order_relaxed);
+		while(at - taken.load(std::memory_order_acquire) < Size){
+			GLuint name = 0;
+			make(1, &name);
+			if(!name) return;
+			names[at % Size] = name;
+			made.store(++at, std::memory_order_release);
+		}
+	}
+
+	GLuint take() // game thread
+	{
+		GLuint name = 0;
+		if(!gpu::active()){
+			make(1, &name);
+			return name;
+		}
+		const unsigned at = taken.load(std::memory_order_relaxed);
+		if(at == made.load(std::memory_order_acquire)) gpu::call([this]{ fill(); });
+		if(at == made.load(std::memory_order_acquire)) return 0;
+		name = names[at % Size];
+		taken.store(at + 1, std::memory_order_release);
+		return name;
+	}
+};
+static NamePool gBufferNames{[](GLsizei n, GLuint *names){ glGenBuffers(n, names); }, {}, {}, {}};
+static NamePool gTextureNames{[](GLsizei n, GLuint *names){ glGenTextures(n, names); }, {}, {}, {}};
+
+// Input that belongs to a queued command: the GL owner frees it. The bound
+// keeps a loading screen from holding many megabytes of copies; past it the
+// caller waits for the queue instead, as it always did.
+static std::atomic<unsigned> gStaged;
+enum { MaxStaged = 4 * 1024 * 1024 };
+static bool
+Hand(unsigned bytes)
+{
+	if(!gpu::active() || !revcs::trace::enabled(revcs::trace::AsyncUploads) || bytes > MaxStaged ||
+	   gStaged.load(std::memory_order_relaxed) > MaxStaged - bytes) return false;
+	gStaged.fetch_add(bytes, std::memory_order_relaxed);
+	revcs::trace::hit(revcs::trace::AsyncUploads);
+	return true;
+}
+static uint8 *
+Stage(unsigned bytes)
+{
+	if(!Hand(bytes)) return nil;
+	uint8 *memory = (uint8*)malloc(bytes);
+	if(!memory) gStaged.fetch_sub(bytes, std::memory_order_relaxed);
+	return memory;
+}
+static void
+Release(void *memory, unsigned bytes) // GL owner
+{
+	free(memory);
+	gStaged.fetch_sub(bytes, std::memory_order_relaxed);
+}
+
+struct sMemoryPools { unsigned capacity[3], free[3]; };
+static sMemoryPools memoryPools;
 static bool memoryPoolsRequested;
 
-static void ReadMemoryPools()
+static void ReadMemoryPools(sMemoryPools &out)
 {
 	const vglMemType pools[] = { VGL_MEM_RAM, VGL_MEM_VRAM, VGL_MEM_PHYCONT };
 	for(unsigned i = 0; i < 3; ++i){
-		memoryPools.capacity[i] = vglMemTotal(pools[i]);
-		memoryPools.free[i] = memoryPools.capacity[i] ? vglMemFree(pools[i]) : 0;
+		out.capacity[i] = vglMemTotal(pools[i]);
+		out.free[i] = out.capacity[i] ? vglMemFree(pools[i]) : 0;
 	}
 }
 
 void VitaMemoryPools(unsigned (&capacity)[3], unsigned (&free)[3])
 {
-	// In threaded mode the next present refreshes this cache while the game
-	// is already waiting for the GL owner. HUD polling adds no queue barrier.
+	// In threaded mode the next present brings new numbers with its results.
+	// HUD polling adds no queue barrier.
 	if(gpu::active()) memoryPoolsRequested = true;
-	else ReadMemoryPools();
+	else ReadMemoryPools(memoryPools);
 	memcpy(capacity, memoryPools.capacity, sizeof(capacity));
 	memcpy(free, memoryPools.free, sizeof(free));
 }
@@ -376,7 +445,7 @@ rasterCreate(Raster *raster)
 	case Raster::NORMAL:
 	case Raster::TEXTURE:
 		if(raster->format & Raster::MIPMAP) n->numLevels = Raster::calculateNumLevels(raster->width, raster->height);
-		gpu::call([&]{ glGenTextures(1, (GLuint*)&n->texid); });
+		n->texid = gTextureNames.take();
 		break;
 	case Raster::CAMERATEXTURE: {
 		gpu::call([&]{
@@ -445,12 +514,18 @@ rasterUnlock(Raster *raster, int32 level)
 	revcs::trace::Scope phase(raster == gFPSAtlas ? revcs::trace::TraceHUD : revcs::trace::Texture);
 	Gl3Raster *n = GETGL3RASTEREXT(raster);
 	if(raster->privateFlags & Raster::LOCKWRITE && level == 0 && n->texid && raster->pixels){	// the smaller levels: made by vitaGL out of this one
-		gpu::call([&]{
+		const auto upload = [id = GLuint(n->texid), w = raster->width, h = raster->height, levels = n->numLevels, pixels = raster->pixels]{
 			glActiveTexture(GL_TEXTURE0);
-			glBindTexture(GL_TEXTURE_2D, n->texid);
-			glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, raster->width, raster->height, 0, GL_RGBA, GL_UNSIGNED_BYTE, raster->pixels);
-			if(n->numLevels > 1) glGenerateMipmap(GL_TEXTURE_2D);
-		});
+			glBindTexture(GL_TEXTURE_2D, id);
+			glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+			if(levels > 1) glGenerateMipmap(GL_TEXTURE_2D);
+		};
+		const unsigned bytes = raster->width * raster->height * 4;
+		if(Hand(bytes)){	// rasterLock made this block for the one upload
+			gpu::post([=, pixels = raster->pixels]{ upload(); Release(pixels, bytes); });
+			raster->pixels = nil;
+		}else
+			gpu::call(upload);
 		gActiveTexture = 0;
 		gBound[0] = n->texid;
 		n->filterMode = 0xFF;	// the parameters are set when it is used
@@ -776,7 +851,8 @@ QueueImmediate(GLenum mode, const AttribDesc *attribs, int32 numAttribs, const v
                const uint16 *indices, int32 numIndices)
 {
 	// Reserve space for the command and alignment inside a 32 KiB packet.
-	constexpr unsigned maxBytes = 24 * 1024;
+	// Longer input travels in a block of its own.
+	constexpr unsigned packetBytes = 24 * 1024, maxBytes = 1024 * 1024;
 	const unsigned wanted = currentShader->vk->attributes;
 	if(numAttribs <= 0 || numAttribs > NUM_ATTRIBUTES || numVertices <= 0 || numIndices <= 0 ||
 	   !attribs || !vertices || !indices || !(wanted & 1) || attribs[0].index != 0 || attribs[0].offset != 0)
@@ -830,11 +906,19 @@ QueueImmediate(GLenum mode, const AttribDesc *attribs, int32 numAttribs, const v
 	draw.changed = draw.enabled ^ gEnabled;
 	// This vitaGL build copies client arrays and U16 indices into its own
 	// mapped storage during glDrawElements. The packet can retire afterwards.
-	const unsigned indexBytes = unsigned(numIndices) * sizeof(*indices);
-	gpu::postWithData(draw, indexOffset + indexBytes, [&](char *payload){
+	const unsigned indexBytes = unsigned(numIndices) * sizeof(*indices), bytes = indexOffset + indexBytes;
+	const auto fill = [&](char *payload){
 		memcpy(payload, vertices, vertexBytes);
 		memcpy(payload + indexOffset, indices, indexBytes);
-	});
+	};
+	if(bytes <= packetBytes)
+		gpu::postWithData(draw, bytes, fill);
+	else{
+		uint8 *block = Stage(bytes);
+		if(!block) return false;
+		fill((char*)block);
+		gpu::post([=]{ draw(block); Release(block, bytes); });
+	}
 	gEnabled = draw.enabled;
 	return true;
 }
@@ -907,17 +991,6 @@ VitaDrawFPS(Shader *copyShader)
 	revcs::trace::hudCost(sceKernelGetProcessTimeWide() - now);
 }
 
-static GLuint
-MakeBuffer(GLenum target, uint32 size, const void *data)
-{
-	if(size == 0) return 0;
-	GLuint b = 0;
-	glGenBuffers(1, &b);
-	glBindBuffer(target, b);
-	glBufferData(target, size, data, GL_STATIC_DRAW);
-	return b;
-}
-
 InstanceDataHeader *
 createInstanceData(PrimitiveType type, AttribDesc *attribs, int32 numAttribs, const void *vertices, int32 numVertices, const uint16 *indices, int32 numIndices)
 {
@@ -934,14 +1007,24 @@ createInstanceData(PrimitiveType type, AttribDesc *attribs, int32 numAttribs, co
 	h->inst = rwNewT(InstanceData, 1, MEMDUR_EVENT | ID_GEOMETRY);
 	memset(h->inst, 0, sizeof(InstanceData));
 	h->inst->numIndex = numIndices; h->inst->numVertices = numVertices;
-	// Borrow both input arrays for one trip to the GL owner.
-	gpu::call([&]{
-		h->vbo = MakeBuffer(GL_ARRAY_BUFFER, numVertices * attribs[0].stride, vertices);
-		h->ibo = MakeBuffer(GL_ELEMENT_ARRAY_BUFFER, numIndices * 2, indices);
-	});
-	gInput = nil;
+	const unsigned vertexBytes = numVertices * attribs[0].stride, indexBytes = numIndices * 2;
+	if(vertexBytes) h->vbo = gBufferNames.take();
+	if(indexBytes) h->ibo = gBufferNames.take();
+	const auto upload = [=, vbo = GLuint(h->vbo), ibo = GLuint(h->ibo)](const void *v, const void *i){
+		if(vbo) glNamedBufferData(vbo, vertexBytes, v, GL_STATIC_DRAW);
+		if(ibo) glNamedBufferData(ibo, indexBytes, i, GL_STATIC_DRAW);
+	};
+	const unsigned first = vertices ? vertexBytes : 0, copied = first + (indices ? indexBytes : 0);
+	if(!copied)
+		gpu::post([=]{ upload(nil, nil); });
+	else if(uint8 *block = Stage(copied)){
+		if(vertices) memcpy(block, vertices, vertexBytes);
+		if(indices) memcpy(block + first, indices, indexBytes);
+		gpu::post([=, v = vertices ? block : nil, i = indices ? block + first : nil]{ upload(v, i); Release(block, copied); });
+	}else	// borrow both input arrays for one trip to the GL owner
+		gpu::call([&]{ upload(vertices, indices); });
 	gVita.meshes++;
-	gVita.meshBytes += numVertices * attribs[0].stride + numIndices * 2;
+	gVita.meshBytes += vertexBytes + indexBytes;
 	return h;
 }
 
@@ -971,7 +1054,10 @@ Update(GLuint buffer, uint32 offset, uint32 size, const void *data)
 	const auto upload = [=](const void *bytes){ glNamedBufferSubData(buffer, offset, size, bytes); };
 	if(size <= 24 * 1024)
 		gpu::postCopy(upload, data, size);
-	else
+	else if(uint8 *block = Stage(size)){
+		memcpy(block, data, size);
+		gpu::post([=]{ upload(block); Release(block, size); });
+	}else
 		gpu::call([&]{ upload(data); });
 }
 void updateInstanceVertices(InstanceDataHeader *h, uint32 offset, uint32 size, const void *data) { Update(h->vbo, offset, size, data); }
@@ -981,7 +1067,8 @@ void updateInstanceIndices(InstanceDataHeader *h, uint32 offset, uint32 size, co
 // Keep the dynamic direct-city draws separate from the renderer's persistent
 // Replay buckets. vitaGL retains stores for four presents. A slot is appended
 // to within one present and cannot be reused until the fifth completed swap.
-enum { CitySlots = 5, CityIndicesPerSlot = 192 * 1024 };
+// The game may be one swap ahead of the GL owner, hence one more slot.
+enum { CitySlots = 6, CityIndicesPerSlot = 192 * 1024 };
 struct CitySlot {
 	InstanceDataHeader mesh;
 	uint16 *indices;
@@ -1083,46 +1170,76 @@ ClearCamera(Camera *c, RGBA *colour, uint32 mode)
 	if(mask) QueueGL<glClear>(mask);
 }
 
+// Results of a swap, written by the GL owner before it reports the swap.
+struct sSwapped {
+	SceUInt64 from, end;
+	GLuint variantHits, rebuilds;
+	sMemoryPools pools;
+	bool hasPools;
+};
+static sSwapped gSwapped[2];
+
 static void
 ShowRaster(Raster *, uint32 flags)
 {
 	static int last = -1;
+	static unsigned shown;	// swaps whose results were taken
 	const int vsync = (flags & Raster::FLIPWAITVSYNCH) != 0;
+	const int change = last != vsync ? vsync : -1;
+	last = vsync;
 	const bool refreshPools = memoryPoolsRequested;
 	memoryPoolsRequested = false;
 	REVCS_PHASE(Swap);
-	SceUInt64 from, end;
-#ifdef REVCS_TRACE
-	GLuint variantHits, rebuilds;
-#endif
-	gpu::call([&]{
-		if(last != vsync) vglWaitVblankStart((last = vsync) ? GL_TRUE : GL_FALSE);
-		from = sceKernelGetProcessTimeWide();
+	const bool threaded = gpu::active();
+	sSwapped *out = &gSwapped[gVita.pictures & 1];
+	gpu::post([=]{
+		if(change >= 0) vglWaitVblankStart(change ? GL_TRUE : GL_FALSE);
+		out->from = sceKernelGetProcessTimeWide();
 		vglSwapBuffers(GL_FALSE);
-		end = sceKernelGetProcessTimeWide();
+		out->end = sceKernelGetProcessTimeWide();
 #ifdef REVCS_TRACE
-		vglTakeFragmentStats(&variantHits, &rebuilds);
+		vglTakeFragmentStats(&out->variantHits, &out->rebuilds);
 #endif
-		if(refreshPools) ReadMemoryPools();
+		out->hasPools = refreshPools;
+		if(refreshPools) ReadMemoryPools(out->pools);
+		if(threaded){
+			gBufferNames.fill();
+			gTextureNames.fill();
+			gpu::swapped();
+		}
 	});
-	if(gpu::active()){
+	gVita.pictures++;
+	// One picture ahead: the results of this swap are read at the next one.
+	const bool ahead = threaded && revcs::trace::enabled(revcs::trace::AsyncSwap);
+	gpu::awaitSwaps(ahead);
+	if(ahead) revcs::trace::hit(revcs::trace::AsyncSwap);
+	unsigned swapUs = 0;
+	while(shown < gVita.pictures - ahead){
+		const sSwapped &done = gSwapped[shown & 1];
+		swapUs += unsigned(done.end - done.from);
+#ifdef REVCS_TRACE
+		revcs::trace::hits[revcs::trace::GxmVariantHits] += done.variantHits;
+		revcs::trace::hits[revcs::trace::GxmRebuilds] += done.rebuilds;
+#endif
+		if(done.hasPools) memoryPools = done.pools;
+		if(++shown == 1) fprintf(stderr, "vita: first buffer swap complete\n");
+	}
+	if(threaded){
 		revcs::trace::hit(revcs::trace::RenderWorker);
 		if(revcs::trace::enabled(revcs::trace::DeepQueue)) revcs::trace::hit(revcs::trace::DeepQueue);
 	}
 #ifdef REVCS_TRACE
-	// The GL owner accumulates counters. Publish only at the existing swap
-	// barrier so neither path needs per-draw atomics or another round trip.
-	revcs::trace::hits[revcs::trace::GxmVariantHits] += variantHits;
-	revcs::trace::hits[revcs::trace::GxmRebuilds] += rebuilds;
 	if(revcs::trace::enabled(revcs::trace::GxmVariants)) revcs::trace::hit(revcs::trace::GxmVariants);
 	gCitySlot = (gCitySlot + 1) % CitySlots;
 	gCityUsed = 0;
 #endif
-	gVita.swapMs += (end - from) / 1000.0f;
-	gVita.pictures++;
-	revcs::trace::presented(end, end - from, sceDisplayGetVcount());
-	if(gVita.pictures == 1) fprintf(stderr, "vita: first buffer swap complete\n");
+	gVita.swapMs += swapUs / 1000.0f;
+	revcs::trace::presented(sceKernelGetProcessTimeWide(), swapUs, sceDisplayGetVcount());
 }
+
+#ifdef REVCS_TRACE
+void VitaFragmentVariants(bool on) { gpu::post([=]{ vglSetFragmentVariants(on); }); }
+#endif
 
 static int DeviceCall(DeviceReq request, void *, int32);
 Device renderdevice = {
@@ -1157,7 +1274,7 @@ OpenVitaGL()
 #ifdef REVCS_TRACE
 		vglSetFragmentVariants(revcs::trace::enabled(revcs::trace::GxmVariants));
 #endif
-		if(threaded) ReadMemoryPools();
+		if(threaded) ReadMemoryPools(memoryPools);
 		return simple;
 	});
 	if(const char *value = getenv("VCS_GL_DIRECT")) gDirect = atoi(value) != 0;

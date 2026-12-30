@@ -61,6 +61,7 @@ constexpr Row threads[] = {
 	{&Options::syncDisc, "syncDisc", nullptr, "SYNCHRONOUS DISC", "READ ON THE GAME THREAD. MAY STALL DURING STREAMING"},
 	{&Options::audioOne, "audioOne", nullptr, "LOCK AUDIO TO CORE 1", "MOVE AUDIO FROM CORE 2 TO 1. DISABLES FLEXIBLE AUDIO"},
 	{&Options::renderWorker, "renderWorker", nullptr, "RENDER ON CORE 2", "SEND ORDERED GRAPHICS COMMANDS TO A SEPARATE THREAD"},
+	{&Options::asyncSwap, "asyncSwap", nullptr, "ASYNC SWAP", "WITH RENDER ON CORE 2. START A FRAME DURING THE SWAP"},
 };
 
 constexpr Row render[] = {
@@ -69,6 +70,7 @@ constexpr Row render[] = {
 	{&Options::waterMeshes, "waterMeshes", nullptr, "WATER MESH CACHE", "REUSE WATER BUFFERS. CHECK WAVES AND SHORELINES"},
 	{&Options::deepQueue, "deepQueue", nullptr, "DEEP QUEUE", "WITH RENDER ON CORE 2 USE FOUR SLOTS INSTEAD OF TWO"},
 	{&Options::boneUploads, "boneUploads", nullptr, "BONE UPLOADS", "SEND ONLY THE CHANGED BONE RANGE TO A CURRENT SHADER"},
+	{&Options::asyncUploads, "asyncUploads", nullptr, "ASYNC UPLOADS", "WITH RENDER ON CORE 2. LARGE UPLOADS WITHOUT WAITING"},
 };
 
 constexpr Row pipeline[] = {
@@ -93,13 +95,21 @@ struct Section {
 	const Row *end() const { return items + count; }
 };
 constexpr Section sections[] = {
-	{"CORE", core}, {"GAMEPLAY", gameplay}, {"GRAPHICS", graphics},
+	{"CORE", core}, {"GAME", gameplay}, {"GRAPHICS", graphics},
 	{"CACHES", caches}, {"THREADS", threads}, {"RENDER", render}, {"PIPELINE", pipeline}
 };
-constexpr unsigned testsPage = sizeof(sections) / sizeof(sections[0]);
-constexpr unsigned sectionsCount = testsPage + 1;
+// The launcher opens on RUN: all that a normal run needs is on it.
+constexpr unsigned switchPages = sizeof(sections) / sizeof(sections[0]);
+constexpr unsigned runPage = 0, testsPage = switchPages + 1, pageCount = switchPages + 2;
+constexpr const char *title(unsigned page)
+{
+	return page == runPage ? "RUN" : page == testsPage ? "TESTS" : sections[page - 1].title;
+}
 constexpr char path[] = REVCS_ROOT "/launch.txt";
+// Counts up when the defaults change: older files must not bring back the old ones.
+constexpr char profile[] = "settings=2";
 constexpr char pointPath[] = REVCS_ROOT "/last-mark.bin";
+constexpr char rateVariable[] = "VCS_FRAMERATE"; // 30: every tick is drawn directly, 0: as many pictures as fit
 
 struct Point {
 	unsigned version;
@@ -140,7 +150,67 @@ void readChoice(unsigned char &index, const T (&items)[N], const char *value)
 		if(!strcmp(value, items[i].key)) index = i;
 }
 
-enum TestRow { PresetRow, PlaceRow, HeadingRow, TriggerRow, TestRows };
+enum RunRow { ModeRow, RateRow, SettingsRow, RunRows };
+enum TestRow { PresetRow, PlaceRow, HeadingRow, TriggerRow, LengthRow, TestRows };
+
+template<class T, unsigned N>
+constexpr unsigned char find(const T (&items)[N], const char *key)
+{
+	for(unsigned i = 0; i < N; ++i){
+		const char *a = items[i].key, *b = key;
+		while(*a && *a == *b) ++a, ++b;
+		if(*a == *b) return i;
+	}
+	return 0xff;
+}
+
+constexpr TestSetup street(const char *delay, bool series)
+{
+	return {find(presets, "noon"), find(places, "haiti"), find(directions, "135"), find(triggers, delay), series};
+}
+struct Mode { const char *label, *hint; TestSetup test; };
+constexpr Mode modes[] = {
+	{"PLAY", "NORMAL START / LOAD MOST RECENT SAVE IF AVAILABLE", {}},
+	{"STREET TEST", "LITTLE HAITI AT NOON. STAND STILL UNTIL DONE / 1 MINUTE", street("10s", false)},
+	{"STREET SERIES", "SAME PLACE, EACH SWITCH OFF IN TURN. STAND STILL / 4 MINUTES", street("30s", true)},
+};
+constexpr unsigned modeCount = sizeof(modes) / sizeof(modes[0]);
+static_assert(modes[1].test.preset != 0xff && modes[1].test.place == Haiti && modes[1].test.heading != 0xff &&
+              modes[1].test.trigger != 0xff && modes[2].test.trigger != 0xff);
+
+unsigned modeOf(const TestSetup &t) // modeCount: something else from the tests page
+{
+	unsigned i = 0;
+	while(i < modeCount && !(modes[i].test == t)) ++i;
+	return i;
+}
+
+unsigned changes(const Options &options)
+{
+	const Options defaults{};
+	unsigned n = 0;
+	for(auto &section : sections) for(auto &row : section) n += options.*row.field != defaults.*row.field;
+	return n;
+}
+
+void changeRun(Options &options, unsigned row, bool left)
+{
+	switch(row){
+	case ModeRow: {
+		const unsigned now = modeOf(options.test);
+		options.test = modes[now == modeCount ? 0 : (now + (left ? modeCount - 1 : 1)) % modeCount].test;
+		break;
+	}
+	case RateRow: options.unlock = !options.unlock; break;
+	case SettingsRow: {
+		Options defaults;
+		defaults.test = options.test;
+		defaults.unlock = options.unlock;
+		options = defaults;
+		break;
+	}
+	}
+}
 
 void changeTest(TestSetup &t, unsigned row, bool left)
 {
@@ -159,7 +229,9 @@ void changeTest(TestSetup &t, unsigned row, bool left)
 		break;
 	case HeadingRow: if(t.active()) cycle(t.heading, directions); break;
 	case TriggerRow: if(t.active()) cycle(t.trigger, triggers); break;
+	case LengthRow: if(t.active()) t.series = !t.series; break;
 	}
+	if(!t.active()) t.series = false;
 }
 
 void normalize(Options &options)
@@ -187,11 +259,18 @@ void load(Options &options)
 	for(auto &row : core) if(row.variable)
 		if(const char *s = getenv(row.variable))
 			if(!strcmp(s, "0") || !strcmp(s, "1")) options.*row.field = (*s == '1');
+	if(const char *s = getenv(rateVariable)) options.unlock = atoi(s) != 30;
 	FILE *f = fopen(path, "r");
 	if(!f) return normalize(options);
 	char line[80];
+	bool first = true;
 	while(fgets(line, sizeof(line), f)){
 		line[strcspn(line, "\r\n")] = 0;
+		if(first && strcmp(line, profile)){
+			fprintf(stderr, "trace: launch.txt is from an older version, starting with the defaults\n");
+			break;
+		}
+		first = false;
 		char *value = strchr(line, '=');
 		if(!value) continue;
 		*value++ = 0;
@@ -200,11 +279,13 @@ void load(Options &options)
 		if(!strcmp(line, "heading")) readChoice(options.test.heading, directions, value);
 		if(!strcmp(line, "trigger")) readChoice(options.test.trigger, triggers, value);
 		if(strcmp(value, "0") && strcmp(value, "1")) continue;
+		if(!strcmp(line, "series")) options.test.series = *value == '1';
+		if(!strcmp(line, "unlock")) options.unlock = *value == '1';
 		for(auto &section : sections) for(auto &row : section)
 			if(!strcmp(line, row.key)) options.*row.field = (*value == '1');
 	}
 	fclose(f);
-	if(options.test.place == LastMark && lastMark.heading < 0) options.test = {};
+	if(!options.test.active() || (options.test.place == LastMark && lastMark.heading < 0)) options.test = {};
 	normalize(options);
 }
 
@@ -212,11 +293,12 @@ bool save(const Options &options)
 {
 	FILE *f = fopen(path, "w");
 	if(!f) return false;
+	fprintf(f, "%s\nunlock=%d\n", profile, options.unlock);
 	for(auto &section : sections) for(auto &row : section)
 		fprintf(f, "%s=%d\n", row.key, options.*row.field);
 	const auto &t = options.test;
-	fprintf(f, "preset=%s\nplace=%s\nheading=%s\ntrigger=%s\n", presets[t.preset].key,
-	        places[t.place].key, directions[t.heading].key, triggers[t.trigger].key);
+	fprintf(f, "preset=%s\nplace=%s\nheading=%s\ntrigger=%s\nseries=%d\n", presets[t.preset].key,
+	        places[t.place].key, directions[t.heading].key, triggers[t.trigger].key, t.series);
 	const bool ok = !ferror(f);
 	return fclose(f) == 0 && ok;
 }
@@ -247,6 +329,42 @@ struct Canvas {
 		}
 	}
 
+	// A page of choices: name and hint on the left, what is chosen on the right.
+	struct Value { const char *name, *value, *hint; bool editable; };
+	template<unsigned N>
+	void drawValues(const Value (&rows)[N], unsigned cursor)
+	{
+		constexpr int step = N > 3 ? 294 / N : 90;
+		for(unsigned i = 0; i < N; ++i){
+			const Value &row = rows[i];
+			const int y = 110 + step*i, line = y + step/2 - 22;
+			if(i == cursor){
+				rect(32, y, 896, step-3, highlight);
+				rect(32, y, 5, step-3, amber);
+				text(52, line, ">", amber, 3);
+			}
+			text(88, line, row.name, i == cursor ? amber : white, 3);
+			text(888 - 18*int(strlen(row.value)), line, row.value, row.editable ? mint : dim, 3);
+			text(88, line+28, row.hint, dim);
+		}
+	}
+
+	void drawRun(const Options &options, unsigned changed, unsigned cursor)
+	{
+		const unsigned mode = modeOf(options.test);
+		char count[16];
+		snprintf(count, sizeof(count), "%u CHANGED", changed);
+		const Value rows[RunRows] = {
+			{"RUN", mode < modeCount ? modes[mode].label : "OWN TEST",
+			 mode < modeCount ? modes[mode].hint : "AS SET ON THE TESTS PAGE", true},
+			{"FRAME RATE", options.unlock ? "UNLOCKED" : "30", options.unlock ?
+			 "PICTURES BETWEEN THE TICKS. SMOOTH ONLY WITH TIME TO SPARE" : "EVERY TICK IS DRAWN DIRECTLY. THE FASTEST KNOWN MODE", true},
+			{"SETTINGS", changed ? count : "FASTEST", changed ?
+			 "X PUTS THE FASTEST KNOWN SET BACK" : "THE FASTEST KNOWN SET. OTHER PAGES ARE FOR EXPERIMENTS", changed != 0},
+		};
+		drawValues(rows, cursor);
+	}
+
 	void drawTests(const TestSetup &t, unsigned cursor)
 	{
 		const auto &preset = presets[t.preset];
@@ -258,28 +376,22 @@ struct Canvas {
 		char coords[64];
 		if(t.marked()) snprintf(coords, sizeof(coords), "X %.2f  Y %.2f  Z %.2f / NEW GAME", place.x, place.y, place.z);
 		const char *inactive = "SELECT A PLACE OR PRESET FIRST";
-		auto row = [&](unsigned i, const char *name, const char *value, const char *hint, bool editable){
-			const int y = 110 + i * 73;
-			if(i == cursor){
-				rect(32, y, 896, 70, highlight);
-				rect(32, y, 5, 70, amber);
-				text(52, y+12, ">", amber, 3);
-			}
-			text(88, y+12, name, i == cursor ? amber : white, 3);
-			text(888 - 18*int(strlen(value)), y+12, value, editable ? mint : dim, 3);
-			text(88, y+44, hint, dim);
+		const Value rows[TestRows] = {
+			{"PRESET", preset.label, preset.hint, true},
+			{"START AT", place.label, preset.fixedPlace ?
+			 "FIXED BY EXPLOSION COORDINATES / CHANGE PRESET TO UNLOCK" :
+			 t.marked() ? coords :
+			 active ? "NEW GAME / SKIP INTRO / KEEP SAVE FILES" : "NORMAL START / LOAD MOST RECENT SAVE IF AVAILABLE",
+			 !preset.fixedPlace},
+			{"HEADING", !active ? "-" : t.heading ? directions[t.heading].label : direction,
+			 t.marked() ? "SAVED HEADING OR A FIXED TURN IN STEPS OF 45 DEGREES" :
+			 active ? "PSP DEFAULT OR A FIXED TURN IN STEPS OF 45 DEGREES" : inactive, active},
+			{"START TEST", active ? triggers[t.trigger].label : "-",
+			 active ? triggers[t.trigger].hint : inactive, active},
+			{"LENGTH", !active ? "-" : t.series ? "3 MIN SERIES" : "20 S", !active ? inactive : t.series ?
+			 "EACH SWITCH OFF FOR A MOMENT, IN TURN. MEASURES THEM ALL" : "ONE SET OF SWITCHES", active},
 		};
-		row(PresetRow, "PRESET", preset.label, preset.hint, true);
-		row(PlaceRow, "START AT", place.label, preset.fixedPlace ?
-		    "FIXED BY EXPLOSION COORDINATES / CHANGE PRESET TO UNLOCK" :
-		    t.marked() ? coords :
-		    active ? "NEW GAME / SKIP INTRO / KEEP SAVE FILES" : "NORMAL START / LOAD MOST RECENT SAVE IF AVAILABLE",
-		    !preset.fixedPlace);
-		row(HeadingRow, "HEADING", !active ? "-" : t.heading ? directions[t.heading].label : direction,
-		    t.marked() ? "SAVED HEADING OR A FIXED TURN IN STEPS OF 45 DEGREES" :
-		    active ? "PSP DEFAULT OR A FIXED TURN IN STEPS OF 45 DEGREES" : inactive, active);
-		row(TriggerRow, "START TEST", active ? triggers[t.trigger].label : "-",
-		    active ? triggers[t.trigger].hint : inactive, active);
+		drawValues(rows, cursor);
 	}
 
 	void draw(const Options &options, unsigned selected, unsigned cursor)
@@ -299,42 +411,40 @@ struct Canvas {
 		text(44, 72, "[L]", amber);
 		text(880, 72, "[R]", amber);
 		const Options defaults{};
-		unsigned changes = 0;
 		// Give each title the same padding on both sides, including the
 		// eight-letter tabs that would touch in a fixed-width strip.
-		int pad = 768 - 12 * int(strlen("TESTS"));
-		for(auto &section : sections) pad -= 12 * int(strlen(section.title));
-		pad /= sectionsCount;
+		int pad = 768;
+		for(unsigned i = 0; i < pageCount; ++i) pad -= 12 * int(strlen(title(i)));
+		pad /= int(pageCount);
 		int nextX = 96;
-		for(unsigned i = 0; i < sectionsCount; i++){
+		for(unsigned i = 0; i < pageCount; i++){
 			const int x = nextX;
 			const bool active = i == selected;
-			const char *tab = i == testsPage ? "TESTS" : sections[i].title;
-			const int tabWidth = pad + 12 * int(strlen(tab));
+			const int tabWidth = pad + 12 * int(strlen(title(i)));
 			nextX += tabWidth;
 			if(active){
 				rect(x, 60, tabWidth, 38, highlight);
 				rect(x, 95, tabWidth, 3, mint);
 			}
-			text(x + pad/2, 72, tab, active ? mint : dim);
-			if(i == testsPage){
-				if(options.test.active()) rect(x + tabWidth - 10, 63, 7, 7, amber);
-				continue;
-			}
-			const unsigned before = changes;
-			for(auto &row : sections[i]) changes += options.*row.field != defaults.*row.field;
-			if(changes != before) rect(x + tabWidth - 10, 63, 7, 7, amber);
+			text(x + pad/2, 72, title(i), active ? mint : dim);
+			bool changed = i == testsPage && options.test.active();
+			if(i != runPage && i != testsPage)
+				for(auto &row : sections[i-1]) changed |= options.*row.field != defaults.*row.field;
+			if(changed) rect(x + tabWidth - 10, 63, 7, 7, amber);
 		}
 
-		if(selected == testsPage) drawTests(options.test, cursor);
-		else drawSwitches(options, sections[selected], cursor);
+		const unsigned changed = changes(options);
+		if(selected == runPage) drawRun(options, changed, cursor);
+		else if(selected == testsPage) drawTests(options.test, cursor);
+		else drawSwitches(options, sections[selected-1], cursor);
 
-		char status[80];
-		snprintf(status, sizeof(status), "A/B  %u CHANGED", changes);
-		text(44, 420, status, changes ? amber : mint);
-		text(262, 420, options.test.active() ? "AUTO TEST / 20 GAME SECONDS" : "TEST ONE CHANGE AT A TIME", white);
-		text(676, 420, "UX0:DATA/REVCS/LOGS/", dim);
 		const auto &t = options.test;
+		char status[80];
+		snprintf(status, sizeof(status), "A/B  %u CHANGED", changed);
+		text(44, 420, status, changed ? amber : mint);
+		text(262, 420, !t.active() ? "TEST ONE CHANGE AT A TIME" : t.series ? "SERIES / 180 GAME SECONDS" :
+		     "AUTO TEST / 20 GAME SECONDS", white);
+		text(676, 420, "UX0:DATA/REVCS/LOGS/", dim);
 		if(t.active()){
 			char angle[12] = "KEEP";
 			if(t.degrees() >= 0) snprintf(angle, sizeof(angle), "%d DEG", t.degrees());
@@ -345,7 +455,7 @@ struct Canvas {
 		rect(44, 476, 872, 2, highlight);
 		text(44, 503, "UP/DOWN", amber);
 		text(140, 503, "MOVE", white);
-		if(selected == testsPage){
+		if(selected == runPage || selected == testsPage){
 			text(210, 503, "LEFT/RIGHT", amber);
 			text(342, 503, "SET", white);
 		}else{
@@ -391,7 +501,7 @@ bool choose(Options &options, Color *pixels)
 	sceCtrlSetSamplingMode(SCE_CTRL_MODE_DIGITAL);
 	SceCtrlData pad{};
 	unsigned previous = ~0u; // ignore buttons held while leaving LiveArea
-	unsigned selected = 0, cursors[sectionsCount]{}, missed = 0, back = 0;
+	unsigned selected = runPage, cursors[pageCount]{}, missed = 0, back = 0;
 	unsigned powerTickIn = 0;
 	bool dirty = true;
 	for(;;){
@@ -424,17 +534,18 @@ bool choose(Options &options, Color *pixels)
 		previous = pad.buttons;
 		if(!pressed) continue;
 		if(pressed & SCE_CTRL_START) return true;
-		const unsigned count = selected == testsPage ? unsigned(TestRows) : sections[selected].count;
+		const unsigned count = selected == runPage ? unsigned(RunRows) : selected == testsPage ? unsigned(TestRows) : sections[selected-1].count;
 		unsigned &cursor = cursors[selected];
 		if(pressed & SCE_CTRL_TRIANGLE) options = Options{};
 		else if(selected == testsPage && (pressed & SCE_CTRL_SQUARE)) options.test = {};
-		else if(pressed & SCE_CTRL_LTRIGGER) selected = (selected + sectionsCount-1) % sectionsCount;
-		else if(pressed & SCE_CTRL_RTRIGGER) selected = (selected + 1) % sectionsCount;
+		else if(pressed & SCE_CTRL_LTRIGGER) selected = (selected + pageCount-1) % pageCount;
+		else if(pressed & SCE_CTRL_RTRIGGER) selected = (selected + 1) % pageCount;
 		else if(pressed & SCE_CTRL_UP) cursor = (cursor + count-1) % count;
 		else if(pressed & SCE_CTRL_DOWN) cursor = (cursor + 1) % count;
 		else if(pressed & (SCE_CTRL_CROSS | SCE_CTRL_CIRCLE | SCE_CTRL_LEFT | SCE_CTRL_RIGHT)){
-			if(selected == testsPage) changeTest(options.test, cursor, pressed & SCE_CTRL_LEFT);
-			else toggle(options, sections[selected].items[cursor]);
+			if(selected == runPage) changeRun(options, cursor, pressed & SCE_CTRL_LEFT);
+			else if(selected == testsPage) changeTest(options.test, cursor, pressed & SCE_CTRL_LEFT);
+			else toggle(options, sections[selected-1].items[cursor]);
 		}else continue;
 		dirty = true;
 	}
@@ -493,10 +604,13 @@ int describeOptions(char *out, unsigned capacity, const Options &options)
 		length += n;
 	}
 	const auto &t = options.test;
-	if(!t.active()) return length;
+	char last[160];
+	int n = snprintf(last, sizeof(last), " unlock:%d", options.unlock);
+	if(t.active())
+		n += snprintf(last + n, sizeof(last) - n, " place:%s heading:%d preset:%s trigger:%s series:%d",
+		              t.destination().key, t.degrees(), presets[t.preset].key, triggers[t.trigger].key, t.series);
 	const unsigned room = unsigned(length) < capacity ? capacity - length : 0;
-	const int n = snprintf(room ? out + length : nullptr, room, " place:%s heading:%d preset:%s trigger:%s",
-	                       t.destination().key, t.degrees(), presets[t.preset].key, triggers[t.trigger].key);
+	n = snprintf(room ? out + length : nullptr, room, "%s", last);
 	return n < 0 ? -1 : length + n;
 }
 
@@ -519,6 +633,11 @@ void launchMenu(Options &options)
 		options.*row.field = !s || (row.field == &Options::direct ? atoi(s) != 0 :
 		                            row.field == &Options::overlay ? strcmp(s, "0") != 0 : *s != '0');
 		fprintf(stderr, "trace: could not set %s, using %d\n", row.variable, options.*row.field);
+	}
+	if(setenv(rateVariable, options.unlock ? "0" : "30", 1)){
+		const char *s = getenv(rateVariable);
+		options.unlock = !s || atoi(s) != 30;
+		fprintf(stderr, "trace: could not set %s, unlock is %d\n", rateVariable, options.unlock);
 	}
 	normalize(options);
 	if(confirmed && !save(options)) fprintf(stderr, "trace: could not save " REVCS_ROOT "/launch.txt\n");

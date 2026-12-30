@@ -26,7 +26,7 @@ def check(path):
         if out_of_memory:
             return 0
         address = region + size * len(stores)
-        assert len(stores) < 5
+        assert len(stores) < 6
         stores.append(address)
         return address
 
@@ -55,7 +55,9 @@ def check(path):
     show = '_ZN2rw3gl3L10ShowRasterEPNS_6RasterEj'
     device = '_ZN2rw3gl3L10DeviceCallENS_9DeviceReqEPvi'
     counters = sym['_ZN2rw3gl35gVitaE']
-    m.put(counters + 12, 'I', 100)  # pictures; skip the first-present diagnostic
+    # Pictures and the swaps whose results were read; skip the first-present diagnostic.
+    m.put(counters + 12, 'I', 100)
+    m.put(sym['_ZZN2rw3gl3L10ShowRasterEPNS_6RasterEjE5shown'], 'I', 100)
 
     # Mesh runs and their destinations may both start at odd U16 indices.
     # Exercise all SIMD tails and the full legal range of a rebased index.
@@ -110,22 +112,23 @@ def check(path):
          4, lambda *args: None)
     m.call('_ZN3gfx15SetWorldIndicesEPKtj', source, 3)
     assert m.read(bound_mesh) == mesh and m.read(first_index) == 0
-    for frame in range(1, 6):
+    # Four presents of vitaGL, and the game may be one ahead of the GL owner.
+    for frame in range(1, 7):
         m.call(show, 0, 0)
         assert len(swaps) == frame
         backing = write(3, 0x70 + frame, 0)
-        assert (backing == base) == (frame == 5)
-        if frame < 5:
+        assert (backing == base) == (frame == 6)
+        if frame < 6:
             assert bytes(cpu.mem_read(base, len(original))) == original
-    assert len(stores) == 5 and m.read(counters + 32) == capacity * 2 * 5
+    assert len(stores) == 6 and m.read(counters + 32) == capacity * 2 * 6
     m.call(device, 3, 0, 0)  # DEVICECLOSE
     assert finishes == [1] and not m.read(counters + 32)
 
     out_of_memory = True
     assert not m.call(reserve, 3)
     assert not m.call(reserve, 3)
-    assert len(stores) == 5 and len(headers) == 6
-    print('City index arena: barrier-free appends, direct rebasing, full slot fallback, Replay binding, five presents and allocation failure verified')
+    assert len(stores) == 6 and len(headers) == 7
+    print('City index arena: barrier-free appends, direct rebasing, full slot fallback, Replay binding, six presents and allocation failure verified')
 
 
 if __name__ == '__main__':

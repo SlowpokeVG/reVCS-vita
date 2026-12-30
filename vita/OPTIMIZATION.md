@@ -1,6 +1,7 @@
-# Vita 0.10 development build
+# Vita optimization notes
 
-This document records the 0.10 measurements. See [0.13 timing and jump
+[0.21](#021) is described last. Everything before it records the 0.10
+development build and its measurements. See [0.13 timing and jump
 tests](FPS_FIXES.md) for the current clock, PSP reference and additional
 fixes. In particular the game clock now carries 33 game ms per PSP tick.
 
@@ -142,3 +143,75 @@ game time, drawing time and buffer-swap time.
 
 Remove the lines to restore the defaults. None of these toggles requires
 changing the game data or deleting saves.
+
+## 0.21
+
+The console runs of 0.20 at one place and equal load gave 44 ms per tick for the
+best direct run (23 FPS) and 45–47 ms for the recorded ones, with the GPU idle
+part of the time and core 1 idle for more than nine tenths of it. The game
+thread was the limit. The changes below take work or waiting away from it.
+
+| Change | How it works | Counted on the host |
+| --- | --- | --- |
+| `memcmp`, `memset` (`platform/fast_mem.cpp`) | newlib compares and clears a word a step in plain C, and the renderer compares constant blocks and clears tables for every draw. NEON versions replace both at link time | 10.6% fewer instructions on the game thread in direct mode, 8.9% when recording |
+| Async Swap | The swap is a command in the queue of the vitaGL thread. The game waits only when that thread is more than one picture behind. Results of a swap are read one picture later. When the vitaGL thread is the slower side this adds up to one picture of input delay | Barriers per present 0.13 instead of 7 per picture in the console runs of 0.20 |
+| Async Uploads | Textures, models and updates above 24 KiB travel as copies that the vitaGL thread frees, at most 4 MiB on the way. Beyond that the old path waits. Names of buffers and textures are made ahead, 64 of each | No synchronous immediate draw left in Little Haiti |
+| Water buffers when unlocked | The five-frame ring also serves recorded ticks: a recorded tick is drawn before the next one is recorded | Same draws |
+| City index slots | Six instead of five, since the game may be one swap ahead | Same draws |
+
+Comparing the two builds: the linked ELF runs under qemu-arm on the real game
+files with a recording sceGxm in the place of the GPU. It hashes the programs,
+every constant the shader text reads, the vertices in the order of the indices,
+textures, states and targets of each draw. Little Haiti up to game frame 1130,
+0.20 against 0.21:
+
+| Mode | Frames | Draws | Result |
+| --- | ---: | ---: | --- |
+| 30, everything on the game thread | 1130 | 547,926 | equal |
+| 30, three workers, swap and uploads queued | 1129 | 546,971 | equal |
+| 30, three workers, swap and uploads waiting | 1130 | 547,926 | equal |
+| Unlocked, two pictures a tick, workers, queued | 1129 | 240,724 | equal |
+| Unlocked, two pictures a tick, workers, waiting | 1129 | 240,724 | equal |
+
+This proves what is sent to the GPU, not the time it takes and not vitaGL's or
+the GPU's own behavior on a console.
+
+### A series of switches in one run
+
+`platform/trace_series.cpp` turns the switches while a test runs. Windows of ten
+ticks alternate between the options of the menu and the same options with one
+switch turned. The switch point is after the last picture of a tick and before
+the first draw of the next. The number of the window travels in the metric
+`series`, the names are in the trace header, and `trace_report.py` compares
+every turned window with the two around it. From the scatter of 0.20's console
+windows the expected error is 0.2–0.3 ms per switch after three minutes. This is
+an estimate until the first real series.
+
+Two switches needed work before they could be turned in flight. Lazy Bones
+finishes a pose that was put off before it is switched off, and turning Render
+on Core 2 off hands the GL context back to the game thread once its queue is
+empty. Check: runs to picture 1600 with a series and without, all 23 turns seen,
+1.36 million draws in each. All windows are equal except `+cityMerge` (fewer
+draws, as intended) and `+unlock` (a recorded picture batches differently).
+
+The trace also records the processor time of the game thread and of the vitaGL
+thread per present (`gameCpuUs`, `renderCpuUs`). Waiting does not count, so two
+settings that both reach the 30 FPS limit can still be told apart.
+
+### Camera cuts of cutscenes
+
+A cutscene camera has four tracks (field of view, roll, position, target) with
+keys of their own. A piece of at most 75 ms is a cut. Two things went wrong:
+
+* **Unlocked** recognised a cut only by the distance the camera moved. A cut to
+  a near place was blended, which showed pictures from between the two shots. Now
+  the camera code reports the cut (`ReplayCut`) and no picture is made between
+  the ticks around it.
+* **Both modes:** at eight of the 868 cuts of the 49 cutscenes on the disc one
+  track jumps apart from the position, at 106.4 s of JERA1 by 33 ms and at the
+  others by 1 ms. A tick that falls between shows one shot from the place of the
+  other. `AlignPathCuts` moves the keys of the other tracks to the millisecond at
+  which the position jumps, once when a path starts. All eight move. A cut is
+  left alone when moving it would change the order or the kind of its pieces.
+  The piece of the track before a moved cut gets longer or shorter by the same
+  milliseconds, so the camera differs slightly there as well.

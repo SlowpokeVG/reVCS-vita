@@ -1198,6 +1198,7 @@ void CCamera::Process()
 	LODDistMultiplier *= CRenderer::ms_lodDistScale;
 
 	// Keep track of speed
+	REPLAY(if(m_bJust_Switched) ReplayCut();)
 	if(m_bJustInitalised == true || m_bJust_Switched == true){
 		m_PreviousCameraPosition.x = px;
 		m_PreviousCameraPosition.y = py;

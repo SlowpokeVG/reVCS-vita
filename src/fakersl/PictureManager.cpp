@@ -260,6 +260,9 @@ NextPicture()
 	}
 #endif
 	ResetGsContexts(gScreen.drawnPage, gScreen.depthPage);
+#ifdef REVCS_TRACE
+	revcs::trace::nextTick();	// all pictures of the last one are shown and nothing of the next is drawn yet
+#endif
 	BeginRecording();
 	SubmitClear(drawn, (gScreen.clear & CLEAR_COLOUR) != 0, (gScreen.clear & CLEAR_DEPTH) != 0);
 	PlatformShowPicture();

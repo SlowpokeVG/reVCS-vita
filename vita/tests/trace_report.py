@@ -128,6 +128,38 @@ with tempfile.TemporaryDirectory() as tmp:
     assert 'barrier 1.25 ms/present (7 waits)   full queue 0.75 ms/present' in out, out
     assert 'packets 25.00   full waits 3.00   barriers 1.75' in out, out
     assert 'Immediate draws   queued 28   synchronous 3' in out and 'renderImmediateQueued' not in out, out
+    # A series: ten ticks a window, the change costs 3 ms a tick (two pictures
+    # a tick for the unlock), on a street that gets 0.1 ms slower every window.
+    # The first two ticks of a window and the ones with a disc read don't count.
+    names = 'base,-renderWorker,+unlock'
+    series, us, picture, tick = [], 1000, 0, 0
+    for window in range(25):
+        turn = 1 if window % 2 == 0 else 2 + window // 2 % 2
+        for i in range(10):
+            tick += 1
+            wall = 40000 + 100*window + (3000 if turn == 2 else 1000 if turn == 3 else 0)
+            if i < 2:
+                wall += 7000
+            if window in (4, 7) and i == 5:
+                wall += 200000
+            game, gl = (wall - 5000, 0) if turn == 2 else (wall - 10000, 12000)
+            for part in range(2 if turn == 3 else 1):
+                share = 2 if turn == 3 else 1
+                us += wall // share
+                picture += 1
+                series += [frame(us, picture, tick, wall // share),
+                           struct.pack('<IQ7I', 5, us, 1, 0, 0, turn, game // share, gl // share, 0)]
+    run = folder / 'series.bin'
+    run.write_bytes(header.replace(b'glIssueUs\n', b'glIssueUs,series,gameCpuUs,renderCpuUs,renderWorker\n').replace(
+        b'run=A\n', b'series=' + names.encode() + b'\n') + b''.join(series))
+    out = invoke(run)
+    assert '(13 windows, 2 stalled ticks left out)' in out, out
+    rows = {line.split()[0]: line.split()[1:] for line in out.splitlines() if line.startswith(('    -', '    +'))}
+    assert rows == {'-renderWorker': ['6', '+3.00', '+-0.00', '+8.00', '+-0.00', '-12.00', '+-0.00'],
+                    '+unlock': ['6', '+1.00', '+-0.00', '+1.00', '+-0.00', '+0.00', '+-0.00']}, out
+    assert out.index('-renderWorker  ') < out.index('+unlock  '), out
+    assert 'CPU time per present   game thread' in out and 'series ' not in out.split('experiment hits')[1].splitlines()[0], out
+    assert 'Series' not in invoke(a)
     text = invoke(a, '--from', '0.05', '--to', '0.1', '--window', '0.025')
     assert text.count('presents 1, timed 1') == 2 and 'TPS 0.00' in text and 'TPS 40.00' in text
     assert 'FPS n/a   TPS n/a' in invoke(a, '--to', '0.001')

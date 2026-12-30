@@ -9,6 +9,9 @@
 namespace revcs::gpu {
 bool start();
 void stop();
+// Who makes the GL calls from now on, the worker or the game thread itself.
+// Between two pictures only. Nothing happens if there is no worker.
+void use(bool worker);
 extern bool running; // game thread only
 inline bool active() { return running; }
 void *reserve(void (*execute)(const void *), unsigned bytes);
@@ -16,6 +19,10 @@ void flush();
 void wait();
 void signal();
 void countImmediate(bool queued);
+// The swap is a command like any other. swapped() is its last statement; the
+// game thread then waits until at most `ahead` of its swaps are outstanding.
+void swapped();
+void awaitSwaps(unsigned ahead);
 
 template<class Task>
 void post(Task task)

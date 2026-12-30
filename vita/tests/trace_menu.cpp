@@ -86,18 +86,20 @@ int main()
 	fs::current_path(root);
 	fs::create_directories(REVCS_ROOT);
 	for(auto &row : core) if(row.variable) unsetenv(row.variable);
+	unsetenv(rateVariable);
 	for(auto &section : sections) for(auto &row : section){
 		assert(strlen(row.label) <= 38 && strlen(row.hint) <= 57);
 	}
+	for(auto &mode : modes) assert(strlen(mode.label) <= 22 && strlen(mode.hint) <= 69);
 
 	const Options defaults{};
 	const char *expected = "direct:1 timing:1 city:1 overlay:1 scriptArgs:1 sample:1 lazyBones:1 animCache:1 "
 		"randomRate:1 particleRate:1 pedPush:1 aiTicks:1 softAlpha:0 trimSprites:0 scale75:0 "
 		"drawTimers:0 cityMerge:0 skipReplaySetup:1 uniformMatrixCache:1 waveNoiseCache:1 "
-		"parallelWater:0 parallelCity:0 audioFlex:0 traceFlex:0 syncDisc:0 audioOne:0 renderWorker:0 "
-		"meshPassCache:1 fastBoxCull:1 waterMeshes:1 deepQueue:1 boneUploads:1 "
-		"precompiledMaterials:1 nativeCity:0 staticUniforms:1 gxmVariants:0 prebuiltCommands:1 sectorPrewarm:1";
-	char text[768], shortText[8];
+		"parallelWater:1 parallelCity:1 audioFlex:0 traceFlex:0 syncDisc:0 audioOne:0 renderWorker:1 asyncSwap:1 "
+		"meshPassCache:1 fastBoxCull:1 waterMeshes:1 deepQueue:1 boneUploads:1 asyncUploads:1 "
+		"precompiledMaterials:1 nativeCity:1 staticUniforms:1 gxmVariants:1 prebuiltCommands:1 sectorPrewarm:1 unlock:0";
+	char text[1024], shortText[8];
 	const int size = describeOptions(text, sizeof(text), defaults);
 	assert(size == (int)strlen(expected) && !strcmp(text, expected));
 	assert(describeOptions(nullptr, 0, defaults) == size);
@@ -107,11 +109,12 @@ int main()
 	setenv("VCS_GL_DIRECT", "0", 1);
 	Options current;
 	current.timing = false;
-	input = {SCE_CTRL_CROSS, SCE_CTRL_CROSS, 0, SCE_CTRL_UP, SCE_CTRL_CROSS,
+	input = {SCE_CTRL_CROSS, SCE_CTRL_CROSS, 0, SCE_CTRL_RTRIGGER, SCE_CTRL_UP, SCE_CTRL_CROSS,
 	         SCE_CTRL_CROSS, SCE_CTRL_DOWN, 0, SCE_CTRL_DOWN, 0, SCE_CTRL_DOWN,
 	         SCE_CTRL_RIGHT, SCE_CTRL_START};
 	launchMenu(current);
-	assert(input.empty() && shown == 7 && memory.empty());
+	assert(input.empty() && shown == 8 && memory.empty());
+	assert(!current.unlock && !strcmp(getenv(rateVariable), "30"));
 	assert(!current.direct && !current.timing && !current.city && current.overlay && !current.sample);
 	for(auto &row : core){
 		if(!row.variable) continue;
@@ -133,18 +136,18 @@ int main()
 	// on a disabled experiment. Each page retains its own cursor.
 	const unsigned L = SCE_CTRL_LTRIGGER, R = SCE_CTRL_RTRIGGER, X = SCE_CTRL_CROSS;
 	const unsigned up = SCE_CTRL_UP, down = SCE_CTRL_DOWN;
-	input = {0, R, up, X, R, down, X, L, X, SCE_CTRL_START};
+	input = {0, R, 0, R, up, X, R, down, X, L, X, SCE_CTRL_START};
 	launchMenu(current);
 	assert(!current.timing && !current.aiTicks && current.trimSprites);
-	input = {0, down, X, R, up, X, up, X, up, X, up, X, SCE_CTRL_START};
+	input = {0, R, down, X, R, up, X, up, X, up, X, up, X, SCE_CTRL_START};
 	launchMenu(current);
 	assert(current.timing && current.aiTicks && current.randomRate && current.particleRate && current.pedPush);
-	input = {0, down, X, SCE_CTRL_START};
+	input = {0, R, down, X, SCE_CTRL_START};
 	launchMenu(current);
 	assert(!current.aiTicks && !current.randomRate && !current.particleRate && !current.pedPush);
 
 	// Switching audio affinity in either direction clears the other choice.
-	input = {0, L, 0, L, 0, L, 0, L, X, up, 0, up, X, SCE_CTRL_START};
+	input = {0, L, 0, L, 0, L, 0, L, X, up, 0, up, 0, up, X, SCE_CTRL_START};
 	launchMenu(current);
 	assert(!current.audioFlex && current.audioOne && current.trimSprites);
 	input = {0, L, 0, L, 0, L, 0, L, X, SCE_CTRL_START};
@@ -158,14 +161,14 @@ int main()
 
 	// Change graphics and cache options, relaunch with saved options, then
 	// restore the baseline before selecting an automatic test.
-	input = {0, R, 0, R, up, X, R, X, down, X, down, X, SCE_CTRL_START};
+	input = {0, R, 0, R, 0, R, up, X, R, X, down, X, down, X, SCE_CTRL_START};
 	launchMenu(current);
 	assert(current.cityMerge && !current.skipReplaySetup && !current.uniformMatrixCache && !current.waveNoiseCache);
 	Options saved;
 	input = {0, SCE_CTRL_START};
 	launchMenu(saved);
 	assert(saved.cityMerge && !saved.skipReplaySetup && !saved.uniformMatrixCache && !saved.waveNoiseCache);
-	input = {0, down, 0, down, X, R, 0, R, up, X, SCE_CTRL_START};
+	input = {0, R, down, 0, down, X, R, 0, R, up, X, SCE_CTRL_START};
 	launchMenu(current);
 	assert(!current.city && !current.cityMerge);
 	input = {0, SCE_CTRL_TRIANGLE, SCE_CTRL_START};
@@ -174,21 +177,55 @@ int main()
 
 	// The new switches can be combined and their saved profile survives a launch.
 	input = {0, L, 0, L, X, down, X, down, X, down, X, down, X, down, X,
-	         L, X, down, X, down, X, down, X, down, X, L, up, X, L, up, X, up, X, SCE_CTRL_START};
+	         L, X, down, X, down, X, down, X, down, X, down, X, L, up, X, up, X, L, up, X, up, X, SCE_CTRL_START};
 	launchMenu(current);
-	assert(current.parallelWater && current.parallelCity && current.renderWorker);
+	assert(!current.parallelWater && !current.parallelCity && !current.renderWorker && !current.asyncSwap);
 	input = {0, SCE_CTRL_START};
 	launchMenu(saved);
-	assert(saved.parallelWater && saved.parallelCity && saved.renderWorker);
-	assert(!saved.meshPassCache && !saved.fastBoxCull && !saved.waterMeshes && !saved.deepQueue && !saved.boneUploads);
+	assert(!saved.parallelWater && !saved.parallelCity && !saved.renderWorker && !saved.asyncSwap);
+	assert(!saved.meshPassCache && !saved.fastBoxCull && !saved.waterMeshes && !saved.deepQueue &&
+	       !saved.boneUploads && !saved.asyncUploads);
 	for(auto &row : pipeline) assert(saved.*row.field != defaults.*row.field);
 	input = {0, SCE_CTRL_TRIANGLE, SCE_CTRL_START};
 	launchMenu(current);
-	assert(!current.parallelWater && !current.parallelCity && !current.renderWorker);
-	assert(current.meshPassCache && current.fastBoxCull && current.waterMeshes && current.deepQueue && current.boneUploads);
+	assert(current.parallelWater && current.parallelCity && current.renderWorker && current.asyncSwap);
+	assert(current.meshPassCache && current.fastBoxCull && current.waterMeshes && current.deepQueue &&
+	       current.boneUploads && current.asyncUploads);
 	for(auto &row : pipeline) assert(current.*row.field == defaults.*row.field);
 
-	// Tests is one L press from Core. Choose Rain, then select an independent
+	// RUN is the page the launcher opens on. The street test and the series
+	// are two presses away and survive a relaunch, as does the frame rate.
+	assert(modeOf(current.test) == 0 && !changes(current));
+	input = {0, X, SCE_CTRL_START};
+	launchMenu(current);
+	assert(modeOf(current.test) == 1 && current.test.active() && !current.test.series);
+	assert(current.test.degrees() == 135 && &current.test.destination() == &places[Haiti]);
+	assert(presets[current.test.preset].hour == 12 && triggers[current.test.trigger].delayMs == 10000);
+	input = {0, X, 0, down, X, SCE_CTRL_START};
+	launchMenu(saved);
+	assert(modeOf(saved.test) == 2 && saved.test.series && triggers[saved.test.trigger].delayMs == 30000);
+	assert(saved.unlock && !strcmp(getenv(rateVariable), "0"));
+	describeOptions(text, sizeof(text), saved);
+	assert(strstr(text, " sectorPrewarm:1 unlock:1 place:haiti heading:135 preset:noon trigger:30s series:1"));
+	// Changing the length on the tests page makes it a test of one's own.
+	// SETTINGS returns only the switches to the defaults.
+	input = {0, L, up, X, SCE_CTRL_START};
+	launchMenu(saved);
+	assert(modeOf(saved.test) == modeCount && !saved.test.series && saved.unlock);
+	input = {0, R, X, SCE_CTRL_START};
+	launchMenu(saved);
+	assert(!saved.direct && changes(saved) == 1);
+	input = {0, up, X, SCE_CTRL_START};
+	launchMenu(saved);
+	assert(saved.direct && !changes(saved) && saved.unlock && saved.test.place == Haiti);
+	input = {0, X, 0, down, X, SCE_CTRL_START};
+	launchMenu(saved);
+	assert(!saved.test.active() && modeOf(saved.test) == 0 && !saved.unlock);
+	input = {0, SCE_CTRL_LEFT, SCE_CTRL_TRIANGLE, SCE_CTRL_START};
+	launchMenu(current);
+	assert(modeOf(current.test) == 0 && !changes(current));
+
+	// Tests is one L press from there. Choose Rain, then select an independent
 	// place, heading and trigger. Explosions pin the correct location.
 	const unsigned left = SCE_CTRL_LEFT, right = SCE_CTRL_RIGHT;
 	input = {0, L, X, down, right, down, left, down, left, SCE_CTRL_START};
@@ -202,7 +239,7 @@ int main()
 	assert(&pinned.test.destination() == &places[Haiti]);
 	const auto actual = describeOptions(text, sizeof(text), pinned);
 	assert(actual == int(strlen(text)) && actual == describeOptions(nullptr, 0, pinned));
-	assert(strstr(text, " place:haiti heading:135 preset:explosion trigger:tap"));
+	assert(strstr(text, " place:haiti heading:135 preset:explosion trigger:tap series:0"));
 	assert(describeOptions(shortText, sizeof(shortText), pinned) == actual);
 	fail = 3;
 	Options fallback;
@@ -213,7 +250,7 @@ int main()
 	Options resumed;
 	launchMenu(resumed);
 	assert(resumed.test.place == 3 && resumed.test.preset == 1 && resumed.test.degrees() == -1);
-	input = {0, X, L, SCE_CTRL_SQUARE, SCE_CTRL_START};
+	input = {0, R, X, L, 0, L, SCE_CTRL_SQUARE, SCE_CTRL_START};
 	launchMenu(resumed);
 	assert(!resumed.direct && !resumed.test.active() && !resumed.test.trigger && !resumed.test.heading);
 	input = {0, L, SCE_CTRL_TRIANGLE, SCE_CTRL_START};
@@ -269,7 +306,7 @@ int main()
 	assert(!t.active());
 	FILE *f = fopen(path, "w");
 	assert(f);
-	fputs("direct=0\r\nsample=1x\ncity=\nunknown=0\ntiming=0\naiTicks=1\naudioOne=1\naudioFlex=1\n"
+	fputs("settings=2\r\ndirect=0\r\nsample=1x\ncity=\nunknown=0\ntiming=0\naiTicks=1\naudioOne=1\naudioFlex=1\n"
 	      "animCache=0\nskipReplaySetup=0\n", f);
 	fputs("place=not_a_key\npreset=999\ntrigger=5s5\nheading=-45\n", f);
 	fclose(f);
@@ -281,6 +318,19 @@ int main()
 	assert(!current.aiTicks && current.audioOne && !current.audioFlex);
 	assert(current.lazyBones && current.scriptArgs && current.uniformMatrixCache && current.waveNoiseCache);
 	assert(!current.animCache && !current.skipReplaySetup);
+	// A file of an older version must not bring its defaults back.
+	f = fopen(path, "w");
+	assert(f);
+	fputs("direct=0\nrenderWorker=0\nnativeCity=0\npreset=noon\nplace=haiti\n", f);
+	fclose(f);
+	unsetenv("VCS_TRACE_SAMPLE");
+	setenv(rateVariable, "60", 1);
+	input = {0, SCE_CTRL_START};
+	Options fresh;
+	for(auto &row : core) if(row.variable) unsetenv(row.variable);
+	launchMenu(fresh);
+	assert(!changes(fresh) && !fresh.test.active() && fresh.unlock && !strcmp(getenv(rateVariable), "0"));
+	current = fresh;
 	// Keep an unchanged launcher awake on vblanks 1, 61 and 121.
 	const unsigned ticksBefore = powerTicks, shownBefore = shown;
 	input.assign(120, 0u);
@@ -289,6 +339,6 @@ int main()
 	assert(shown == shownBefore + 1 && powerTicks == ticksBefore + 3);
 	fs::current_path(old);
 	fs::remove_all(root);
-	puts("Trace menu: eight pages, test presets, overrides, dependencies, header, persistence, env, reset, display and fallback OK");
+	puts("Trace menu: nine pages, run modes, frame rate, test presets, overrides, dependencies, header, persistence, env, reset, display and fallback OK");
 	return 0;
 }

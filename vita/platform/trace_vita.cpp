@@ -4,6 +4,7 @@
 #include "trace_vita.h"
 #include "render_threads.h"
 #include "trace_menu.h"
+#include "trace_series.h"
 #include "hud_draw.h"
 #include "gl3_vita.h"
 #include "paths.h"
@@ -75,7 +76,8 @@ bool newFolder()
 // avoid padding between the record tag and the timestamp on ARM.
 enum Kind : unsigned { Frame = 1, Sample, System, Mark, Counters };
 static_assert(sizeof(render::Stats) == 14 * sizeof(unsigned));
-constexpr unsigned maxPayloadWords = ExperimentCount + 6 + sizeof(render::Stats) / sizeof(unsigned);
+constexpr unsigned renderAt = ExperimentCount + 6, seriesAt = renderAt + sizeof(render::Stats) / sizeof(unsigned);
+constexpr unsigned maxPayloadWords = seriesAt + 3;
 static_assert(maxPayloadWords >= 22); // frame payload
 struct Record {
 	unsigned words[3 + maxPayloadWords];
@@ -176,6 +178,18 @@ Clocks snapshot()
 	now.blocks = blocks.load(std::memory_order_relaxed);
 	now.late = late.load(std::memory_order_relaxed);
 	return now;
+}
+
+// Processor time of a thread between two presents. Waits don't count, so it
+// also tells two frames apart that both end at the 30 FPS limit.
+unsigned spent(int thread, Time &last)
+{
+	SceKernelThreadInfo info{};
+	info.size = sizeof(info);
+	if(thread <= 0 || sceKernelGetThreadInfo(thread, &info) < 0) return 0;
+	const unsigned us = last ? unsigned(info.runClocks - last) : 0;
+	last = info.runClocks;
+	return us;
 }
 
 void systemRecord(Clocks &last)
@@ -298,10 +312,11 @@ void start(const Options &options)
 	panel.timers = options.drawTimers;
 	panel.pageTo(options.overlay ? hud::Compact : hud::Hidden);
 	configureTest(options.test);
-	#define REVCS_CONFIG(id, field) experiments[id] = options.field;
+	prepareSeries(options);
+#define REVCS_CONFIG(id, field) experiments[id] = options.field;
 	REVCS_EXPERIMENTS(REVCS_CONFIG)
 #undef REVCS_CONFIG
-	char path[176], settings[768];
+	char path[176], settings[1024];
 	snprintf(path, sizeof(path), "%s/trace.bin", folder);
 	describeOptions(settings, sizeof(settings), options);
 	fprintf(stderr, "trace " REVCS_REVISION " %s | %s\n", folder, settings);
@@ -316,7 +331,8 @@ void start(const Options &options)
 		constexpr char metrics[] = REVCS_EXPERIMENTS(REVCS_COUNTER) REVCS_STATISTICS(REVCS_COUNTER)
 			"directSetupUs,directIssueUs,glSetupUs,glIssueUs,hudUs,hudPage,"
 			"waterJobs,waterLate,cityJobs,cityLate,waterPrepUs,cityPrepUs,renderWorkUs,renderWaitUs,"
-			"renderBarrierUs,renderBarriers,renderImmediateQueued,renderImmediateSync,renderPackets,renderCapacityWaits";
+			"renderBarrierUs,renderBarriers,renderImmediateQueued,renderImmediateSync,renderPackets,renderCapacityWaits,"
+			"series,gameCpuUs,renderCpuUs";
 #undef REVCS_COUNTER
 		char names[PhaseCount * 24 + 1];
 		char *p = names;
@@ -325,10 +341,10 @@ void start(const Options &options)
 			while(*name) *p++ = *name++;
 		}
 		*p = 0;
-		char header[5120];
+		char header[6144];
 		const int n = snprintf(header, sizeof(header),
-			"REVCS_TRACE 1\nversion=" REVCS_VITA_VERSION "\ncommit=" REVCS_REVISION "\noptions=%s\nphases=%.*s\nmetrics=%s\nfunctions=%s\n\n",
-			settings, int(sizeof(phases) - 2), phases, metrics, names);
+			"REVCS_TRACE 1\nversion=" REVCS_VITA_VERSION "\ncommit=" REVCS_REVISION "\noptions=%s\nphases=%.*s\nmetrics=%s\nfunctions=%s\nseries=%s\n\n",
+			settings, int(sizeof(phases) - 2), phases, metrics, names, seriesNames());
 		if(n > 0 && n < int(sizeof(header)) && writeAll(header, n)){
 			const unsigned cores = SCE_KERNEL_CPU_MASK_USER_1 | (options.traceFlex ? SCE_KERNEL_CPU_MASK_USER_2 : 0);
 			worker = sceKernelCreateThread("reVCS trace", writer, 174, 64 * 1024, 0, cores, nullptr);
@@ -409,12 +425,14 @@ void presented(Time end, unsigned swapUs, unsigned vblank)
 		metrics[i] = hits[i];
 		hits[i] = 0;
 	}
-	if(enabled(ParallelWater) || enabled(ParallelCity) || enabled(RenderWorker)){
-		const auto work = render::takeStats();
-		memcpy(metrics + ExperimentCount + 6, &work, sizeof(work));
-		any |= work.waterJobs || work.waterLate || work.cityJobs || work.cityLate ||
-		       work.waterPrepUs || work.cityPrepUs || work.renderWorkUs || work.renderWaitUs || work.renderBarriers;
-	}
+	const auto work = render::takeStats();
+	memcpy(metrics + renderAt, &work, sizeof(work));
+	for(unsigned i = renderAt; i < seriesAt; ++i) any |= metrics[i] != 0;
+	static Time gameClock, renderClock;
+	metrics[seriesAt] = seriesNow();
+	metrics[seriesAt+1] = spent(game, gameClock);
+	metrics[seriesAt+2] = spent(render::glThread(), renderClock);
+	any |= metrics[seriesAt] || metrics[seriesAt+1];
 	if(any || hudPage){
 		memcpy(metrics + ExperimentCount, drawUs, sizeof(drawUs));
 		metrics[ExperimentCount+4] = overhead;
@@ -471,6 +489,7 @@ void testEvent(TestEvent event, unsigned frame, unsigned gameMs)
 	printf("test: %s at %llu ms picture %u game frame %u game time %u ms\n",
 	       names[event - Arrived], (now - epoch) / 1000, mark[1], frame, gameMs);
 	if(event == Arrived || event == EndTest || event == CancelTest) fflush(stdout);
+	if(event == BeginTest || event == EndTest || event == CancelTest) runSeries(event == BeginTest);
 }
 
 bool hudVisible() { return panel.page != hud::Hidden; }

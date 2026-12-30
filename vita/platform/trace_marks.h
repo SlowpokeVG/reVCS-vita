@@ -18,7 +18,8 @@
  X(WorldReplay) X(ScreenReplay) X(TraceHUD) X(DirectCityPrep) X(DirectCityFlush) \
  X(WaterWaves) X(WaterFar) X(RenderQueueWait)
 
-// All experiments are selected once before GameMain and remain immutable.
+// Experiments are selected once before GameMain. Only a series of a test turns
+// some of them, always between two ticks (trace_series.cpp).
 // The counters are owned by the game thread and published at the next swap.
 #define REVCS_EXPERIMENTS(X) \
  X(LazyBones, lazyBones) X(AnimCache, animCache) X(RandomRate, randomRate) \
@@ -31,7 +32,7 @@
  X(MeshPassCache, meshPassCache) X(DeepQueue, deepQueue) X(FastBoxCull, fastBoxCull) X(WaterMeshes, waterMeshes) \
  X(BoneUploads, boneUploads) X(PrecompiledMaterials, precompiledMaterials) X(NativeCity, nativeCity) \
  X(StaticUniforms, staticUniforms) X(GxmVariants, gxmVariants) X(PrebuiltCommands, prebuiltCommands) \
- X(SectorPrewarm, sectorPrewarm)
+ X(SectorPrewarm, sectorPrewarm) X(AsyncSwap, asyncSwap) X(AsyncUploads, asyncUploads)
 
 // Statistics share the per-frame hit array but have no launcher switch.
 #define REVCS_STATISTICS(X) \
@@ -65,6 +66,7 @@ struct StageTimer {
 	~StageTimer();
 };
 void tick();
+void nextTick(); // everything of the last tick is shown, nothing of the next is drawn
 struct Stops {
 	unsigned reads, disc, sound, models, textures;
 };

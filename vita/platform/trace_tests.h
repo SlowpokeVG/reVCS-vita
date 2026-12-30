@@ -79,7 +79,12 @@ inline constexpr Direction directions[] = {
 
 struct TestSetup {
 	unsigned char preset = 0, place = 0, heading = 0, trigger = 0;
+	bool series = false; // three minutes with every switch in turn instead of 20 seconds
 	bool active() const { return place || preset; }
+	bool operator==(const TestSetup &t) const
+	{
+		return preset == t.preset && place == t.place && heading == t.heading && trigger == t.trigger && series == t.series;
+	}
 	bool marked() const { return place == LastMark && !presets[preset].fixedPlace; }
 	const Place &destination() const
 	{

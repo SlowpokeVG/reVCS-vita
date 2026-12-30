@@ -124,7 +124,7 @@ void late(Job job) { jobs[job].missed++; }
 namespace revcs::gpu {
 bool running;
 namespace {
-constexpr unsigned maxSlots = 4, bytesPerSlot = 32 * 1024, flushAt = 8 * 1024;
+constexpr unsigned maxSlots = 4, bytesPerSlot = 32 * 1024, flushAt = 8 * 1024, maxSwapsAhead = 1;
 unsigned slotMask; // capacity is a power of two, fixed before the worker starts
 struct Record {
 	void (*execute)(const void *);
@@ -138,16 +138,17 @@ struct Slot {
 Slot slots[maxSlots];
 
 pthread_t thread;
-SceUID work = -1, space = -1, barrier = -1;
+SceUID work = -1, space = -1, barrier = -1, swaps = -1;
 std::atomic<bool> exiting{}, configured{};
+std::atomic<int> threadId{-1};
 std::atomic<unsigned> published{}, consumed{}, signalled{};
 std::atomic<unsigned> workUs{};
-unsigned next, used, acknowledged;
+unsigned next, used, acknowledged, swapsAhead;
 struct SubmissionStats {
 	unsigned capacityUs, barrierUs, barriers, immediateQueued, immediateSync;
 	unsigned packets, capacityWaits;
 } stats;
-bool editing;
+bool editing, started;
 bool signalOnComplete; // GPU worker only
 unsigned fp;
 
@@ -156,6 +157,7 @@ void *worker(void *)
 	// Leave the audio mixer above the render worker on CPU2.
 	const bool ok = sceKernelChangeThreadCpuAffinityMask(0, SCE_KERNEL_CPU_MASK_USER_2) >= 0 &&
 	                sceKernelChangeThreadPriority(0, 142) >= 0;
+	threadId.store(ok ? sceKernelGetThreadId() : -1, std::memory_order_relaxed);
 	configured.store(ok, std::memory_order_release);
 	give(barrier);
 	if(!ok) return nullptr;
@@ -189,19 +191,21 @@ void cleanup()
 	closeSemaphore(work);
 	closeSemaphore(space);
 	closeSemaphore(barrier);
+	closeSemaphore(swaps);
 }
 }
 
 bool start()
 {
-	if(running) return true;
+	if(started) return true;
 	const unsigned slotCount = trace::enabled(trace::DeepQueue) ? maxSlots : 2;
 	slotMask = slotCount - 1;
 	work = sceKernelCreateSema("reVCS GPU work", 0, 0, slotCount + 1, nullptr);
 	space = sceKernelCreateSema("reVCS GPU space", 0, slotCount, slotCount, nullptr);
 	barrier = sceKernelCreateSema("reVCS GPU barrier", 0, 0, 1, nullptr);
-	if(work >= 0 && space >= 0 && barrier >= 0){
-		next = used = acknowledged = 0;
+	swaps = sceKernelCreateSema("reVCS GPU swaps", 0, 0, maxSwapsAhead + 1, nullptr);
+	if(work >= 0 && space >= 0 && barrier >= 0 && swaps >= 0){
+		next = used = acknowledged = swapsAhead = 0;
 		stats = {};
 		editing = false;
 		published = consumed = signalled = workUs = 0;
@@ -214,7 +218,7 @@ bool start()
 			if(created){
 				take(barrier);
 				if(configured.load(std::memory_order_acquire)){
-					running = true;
+					running = started = true;
 					fprintf(stderr, "render: vitaGL worker on CPU2\n");
 					return true;
 				}
@@ -281,14 +285,47 @@ void wait()
 	++stats.barriers;
 }
 
+void swapped() // on the worker
+{
+	give(swaps);
+}
+
+void awaitSwaps(unsigned ahead)
+{
+	if(!active()) return;
+	flush();
+	++swapsAhead;
+	while(swapsAhead > ahead){
+		if(sceKernelPollSema(swaps, 1) < 0){
+			trace::Scope phase(trace::phase() == trace::TraceHUD ? trace::TraceHUD : trace::RenderQueueWait);
+			const Clock from = sceKernelGetProcessTimeWide();
+			take(swaps);
+			stats.barrierUs += since(from);
+			++stats.barriers;
+		}
+		--swapsAhead;
+	}
+}
+
+void use(bool on)
+{
+	if(!started || on == running) return;
+	if(!on){
+		call([]{}); // the worker is idle after it, and every swap has been reported
+		for(; swapsAhead; --swapsAhead) take(swaps);
+	}
+	running = on;
+}
+
 void stop()
 {
-	if(!running) return;
+	if(!started) return;
 	flush();
 	exiting.store(true, std::memory_order_release);
 	give(work);
 	pthread_join(thread, nullptr);
-	running = false;
+	running = started = false;
+	threadId.store(-1, std::memory_order_relaxed);
 	cleanup();
 }
 
@@ -312,6 +349,8 @@ void takeStats(render::Stats &result)
 }
 
 namespace revcs::render {
+int glThread() { return gpu::threadId.load(std::memory_order_relaxed); }
+
 Stats takeStats()
 {
 	Stats stats{jobs[WaterJob].submitted, jobs[WaterJob].missed, jobs[CityJob].submitted, jobs[CityJob].missed,

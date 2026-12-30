@@ -125,3 +125,93 @@ FindSplinePathPositionFloat(float *out, float *spline, uint32 time, uint32 &mark
 	}	else
 		*out = spline[i - 3] + a * (spline[i + 1] - spline[i - 3]);
 }
+
+#ifdef LCS_LIBRW
+void PlatformLog(const char *format, ...);
+
+// ----- The cuts of a path, ours. A piece of at most 75 ms is one: the two functions above skip it, and the track jumps as soon as the path is
+// at the first key of the piece. Field of view, roll, position and target are tracks with keys of their own (in this order), and at eight of the
+// 868 cuts on the disc a track jumps apart from the position (JERA1 by 33 ms): a tick that falls between shows one shot from the place of the other
+static const uint32 gKeySizes[MAX_NUM_OF_SPLINETYPES] = { 4, 4, 10, 10 };
+static const char *const gTrackNames[MAX_NUM_OF_SPLINETYPES] = { "field of view", "roll", "position", "target" };
+enum { PATH_POSITION = 2, LONGEST_CUT = 75, MOST_APART = LONGEST_CUT / 2 };	// half: two cuts of a track are further from each other
+
+static bool IsShort(const float *track, uint32 size, uint32 key) { return MS(track[key] - track[key - size]) <= LONGEST_CUT; }	// the piece that ends there
+
+// Has one of the tracks jumped? Markers as in CCam::Process_FlyBy: the end of the piece that is shown, 0: none
+bool
+PassedPathCut(const CCamPathSplines *path, const uint32 *before, const uint32 *now)
+{
+	for(int32 i = 0; i < MAX_NUM_OF_SPLINETYPES; i++)
+		if(before[i] != 0)
+			for(uint32 key = before[i]; key < now[i]; key += gKeySizes[i])
+				if(IsShort(path[i].m_arr_PathData, gKeySizes[i], key))
+					return true;
+	return false;
+}
+
+// The first millisecond at which CCam::Process_FlyBy is past the key
+static uint32
+KeyPassed(const float *track, uint32 key)
+{
+	const float ms = (track[key] - track[1]) * 1000.0f;
+	const uint32 whole = ms;
+	return (float)whole < ms ? whole + 1 : whole;
+}
+
+static bool
+FindCut(const float *track, uint32 size, uint32 *first, uint32 *last)	// the next one from the key *first on
+{
+	const uint32 end = 1 + size * (uint32)track[0];
+	for(uint32 key = *first; key + size < end; key += size)
+		if(IsShort(track, size, key + size)){
+			*first = key;
+			for(key += size; key + size < end && IsShort(track, size, key + size); key += size);
+			*last = key;
+			return true;
+		}
+	return false;
+}
+
+// Moves the keys of a cut. false: it would not be the same path with another moment of the cut, and nothing has changed
+static bool
+MoveCut(float *track, uint32 size, uint32 first, uint32 last, float by, uint32 wanted)
+{
+	const uint32 end = 1 + size * (uint32)track[0];
+	uint32 key;
+	for(key = first; key <= last; key += size) track[key] += by;
+	bool good = KeyPassed(track, first) == wanted && !IsShort(track, size, first) && (last + size >= end || !IsShort(track, size, last + size));
+	for(key = first + size; key <= last; key += size) good = good && IsShort(track, size, key);
+	if(!good)
+		for(key = first; key <= last; key += size) track[key] -= by;
+	return good;
+}
+
+// Once for each path: the other tracks jump when the position does
+void
+AlignPathCuts(CCamPathSplines *path)
+{
+	const float *position = path[PATH_POSITION].m_arr_PathData;
+	const uint32 step = gKeySizes[PATH_POSITION];
+	for(uint32 cut = 1 + step, cutEnd; FindCut(position, step, &cut, &cutEnd); cut = cutEnd + step){
+		const uint32 wanted = KeyPassed(position, cut);
+		for(int32 i = 0; i < MAX_NUM_OF_SPLINETYPES; i++){
+			float *track = path[i].m_arr_PathData;
+			const uint32 size = gKeySizes[i];
+			if(i == PATH_POSITION)
+				continue;
+			for(uint32 first = 1 + size, last; FindCut(track, size, &first, &last); first = last + size){
+				const int32 late = KeyPassed(track, first) - wanted;
+				if(late > MOST_APART)
+					break;
+				if(late < -MOST_APART || late == 0)
+					continue;
+				const bool moved = MoveCut(track, size, first, last, track[1] + (position[cut] - position[1]) - track[first], wanted);
+				PlatformLog("camera path: at %u ms the %s jumped %d ms %s, %s\n", wanted, gTrackNames[i], late < 0 ? -late : late, late < 0 ? "early" : "late",
+				            moved ? "moved" : "no room to move it");
+				break;
+			}
+		}
+	}
+}
+#endif

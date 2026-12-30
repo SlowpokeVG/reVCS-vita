@@ -115,6 +115,16 @@ SetSetting(eSetting which, int value)
 	Write();
 }
 
+void
+SetSettingForNow(eSetting which, int value)
+{
+	sSetting &s = gSettings[which];
+	if(!IsAllowed(s, value)) return;
+	if(!s.fixed) s.file = s.value;
+	s.value = value;
+	s.fixed = true;
+}
+
 int
 FrameRateIndex()
 {
