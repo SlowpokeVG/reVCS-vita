@@ -26,6 +26,7 @@
 #include "paths.h"
 #include "trace_menu.h"
 #include "trace_vita.h"
+#include "draw_thread.h"
 #include "render_threads.h"
 #include "hud_input.h"
 #ifndef REVCS_VITA_VERSION
@@ -163,6 +164,7 @@ WindowPicture()
 
 void WindowExit()
 {
+	revcs::draw::stop();
 	revcs::background::stop();
 	revcs::render::stop();
 	revcs::trace::stop();
@@ -195,6 +197,7 @@ DeviceState()
 {
 	static char text[320];
 	static unsigned int pictures, draws, direct, indices, targets;
+	static float swapMs;
 	rw::gl3::sVitaCounters &v = rw::gl3::gVita;
 	const unsigned int n = v.pictures > pictures ? v.pictures - pictures : 1;
 	SceKernelFreeMemorySizeInfo free;
@@ -203,9 +206,9 @@ DeviceState()
 	sceKernelGetFreeMemorySize(&free);
 	const struct mallinfo m = mallinfo();
 	snprintf(text, sizeof(text), "GL a picture: %u draws (%u direct), %u indices, %u targets, swap %.1f ms; %u textures %.1f MB, %u meshes %.1f MB, %u shaders %.0f ms; heap %.1f MB used, free user %d cdram %d KB",
-		(v.draws - draws) / n, (v.direct - direct) / n, (v.indices - indices) / n, (v.targets - targets) / n, v.swapMs / n, v.textures, v.textureBytes / 1048576.0f, v.meshes, v.meshBytes / 1048576.0f, v.shaders, v.shaderMs,
+		(v.draws - draws) / n, (v.direct - direct) / n, (v.indices - indices) / n, (v.targets - targets) / n, (v.swapMs - swapMs) / n, v.textures, v.textureBytes / 1048576.0f, v.meshes, v.meshBytes / 1048576.0f, v.shaders, v.shaderMs,
 		m.uordblks / 1048576.0f, free.size_user / 1024, free.size_cdram / 1024);
-	pictures = v.pictures; draws = v.draws; direct = v.direct; indices = v.indices; targets = v.targets; v.swapMs = 0.0f;
+	pictures = v.pictures; draws = v.draws; direct = v.direct; indices = v.indices; targets = v.targets; swapMs = v.swapMs;
 	return text;
 }
 

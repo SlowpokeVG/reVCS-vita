@@ -17,7 +17,7 @@ struct Options {
 	bool meshPassCache = true, deepQueue = true, fastBoxCull = true, waterMeshes = true, boneUploads = true;
 	bool precompiledMaterials = true, nativeCity = true, staticUniforms = true;
 	bool gxmVariants = true, prebuiltCommands = true, sectorPrewarm = true;
-	bool asyncSwap = true, asyncUploads = true, backgroundPrep = true;
+	bool asyncSwap = true, asyncUploads = true, backgroundPrep = true, drawThread = true;
 	TestSetup test;
 };
 

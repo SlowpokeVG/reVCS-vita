@@ -10,7 +10,7 @@ from render_direct_arm import Machine, hooks
 
 vita = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(vita))  # Import the actual reader, not tests/trace_report.py.
-from trace_report import Capture, COUNTERS, SAMPLE, BEGIN, END
+from trace_report import Capture, COUNTERS, SAMPLE, DRAW_SAMPLE, BEGIN, END
 
 TRACE = '_ZN5revcs5trace'
 # The switches of the launcher are bytes in the order of the header, then the test.
@@ -71,7 +71,7 @@ def check(elf):
     hook('sceIoWrite', 3, write)
 
     def create(name, entry, priority, stack, attr, mask):
-        assert mask == 0x60000  # traceFlex on cores 1 + 2
+        assert mask == 0x60000 and priority == 146  # traceFlex on cores 1 + 2, before the drawing thread (150)
         sym['trace worker'] = entry
         return 22
 
@@ -95,7 +95,7 @@ def check(elf):
     # Enable the core switches, drawTimers, traceFlex and the draw/cache experiments.
     off = {'unlock', 'lazyBones', 'animCache', 'randomRate', 'particleRate', 'pedPush', 'aiTicks', 'softAlpha',
            'trimSprites', 'scale75', 'audioFlex', 'syncDisc', 'audioOne', 'scriptArgs'}
-    assert off < set(SWITCHES) and SWITCHES[-1] == 'backgroundPrep'
+    assert off < set(SWITCHES) and SWITCHES[-1] == 'drawThread'
     cpu.mem_write(args, bytes([key not in off for key in SWITCHES] + [2, 0, 0, 0, 1]))
     call('8openLogsEv')
     call('5startERKNS0_7OptionsE', args)
@@ -103,15 +103,22 @@ def check(elf):
     assert data.endswith(b'\n\n')
     header_size = len(data)
     metrics = data.decode().split('metrics=', 1)[1].splitlines()[0].split(',')
+    # The game thread and the drawing thread count for themselves
     pipeline = dict(gxmVariantHits=12, gxmRebuilds=2, cityFallbacks=3, cityPrepared=88, cityLookMiss=14)
+    sides = [sym[TRACE + '4hitsE'] + 4 * side * metrics.index('directSetupUs') for side in range(2)]
     for key, n in [('cityMerge', 7), ('uniformMatrixCache', 34), ('waveNoiseCache', 1), *pipeline.items()]:
-        m.put(sym[TRACE + '4hitsE'] + 4 * metrics.index(key), 'I', n)
+        for hits, part in zip(sides, (n // 3, n - n // 3)):
+            m.put(hits + 4 * metrics.index(key), 'I', part)
+    drawing = False
+    hook('_ZN5revcs4draw6activeEv', 0, lambda: drawing)
+    hook('_ZN5revcs4draw2idEv', 0, lambda: 43 if drawing else -1)
 
     def present(picture):
         gl = sym['_ZN2rw3gl35gVitaE']
         m.put(gl, '5I', 100*picture, 600*picture, 3*picture, picture, 1)
         m.put(gl + 44, 'I', 72*picture)  # sVitaCounters.direct
         busy[42] = 5000 + 1700 * picture
+        busy[43] = 9000 + 600 * picture
         call('9presentedEyjj', now & 0xffffffff, now >> 32, 2500, 32 + picture)
 
     now += 20000
@@ -122,15 +129,12 @@ def check(elf):
     call('3tapEv')  # Compact to graph, never a mark.
     assert call('10hudVisibleEv')
     call('4markEv')
+    call('7overlayEy', now & 0xffffffff, now >> 32)  # Whoever shows the pictures turns the page.
     call('7hudCostEj', 83)
     call('8nextTickEv')
     call('9testEventENS0_9TestEventEjj', BEGIN, 900, 30000)
     call('8nextTickEv')  # The series starts here. The test itself is no switch.
-    # Replay clears gStops for its periodic text log between two presents.
-    # A trace frame must include both the old tail and the new head.
-    m.put(sym['gStops'], '4QI', 110, 220, 330, 440, 2)
-    call('10resetStopsEv')
-    m.put(sym['gStops'], '4QI', 200, 300, 400, 500, 4)
+    m.put(sym['gStops'], '4QI', 310, 520, 730, 940, 6)  # These only grow, too.
     for i in range(5):
         call('10StageTimerC1ENS0_5StageE', args + 128, i)
         now += (i + 1) * 1000
@@ -141,7 +145,11 @@ def check(elf):
     present(2)  # interpolation, no tick
     now += 20000
     call('4tickEv')
+    drawing = True
     present(3)
+    call('5showsEjj', 123456, (now - 11000) & 0xffffffff)  # Which moment of the game is shown, when the pad was read
+    now += 20000
+    present(4)
     call('9testEventENS0_9TestEventEjj', END, 1500, 50000)
     call('4markEv')
     assert len(data) == header_size  # The game thread only queued records.
@@ -150,7 +158,7 @@ def check(elf):
     # exercising mark-triggered flush, sampling and the 1 s system snapshot.
     call('12readerThreadEi', 17)
     call('11audioThreadEi', 18)
-    m.put(sym[TRACE + '7currentE'], 'I', 1)
+    m.put(sym[TRACE + '7currentE'], '2I', 1, 2)
 
     def system_info(out):
         assert m.read(out) == 0x48
@@ -187,9 +195,9 @@ def check(elf):
         path.write_bytes(data)
         run = Capture(path)
     assert run.header['version'] == version and run.header['commit']
-    assert len(run.header['functions'].split('|')) == len(run.phases) == 84
-    assert run.header['functions'].split('|')[-5:] == [
-        'PrepareDirectCity', 'FlushDirectCity', 'CalcWaves', 'Far water traversal', 'GPU submission wait']
+    assert len(run.header['functions'].split('|')) == len(run.phases) == 85
+    assert run.header['functions'].split('|')[-6:] == [
+        'PrepareDirectCity', 'FlushDirectCity', 'CalcWaves', 'Far water traversal', 'GPU submission wait', 'Wait for the next tick']
     assert run.header['functions'].split('|')[run.phases.index('Scripts')] == 'CTheScripts::Process'
     options = dict(field.split(':') for field in run.header['options'].split())
     assert options['drawTimers'] == options['traceFlex'] == options['cityMerge'] == options['skipReplaySetup'] == '1' and options['syncDisc'] == '0'
@@ -201,30 +209,34 @@ def check(elf):
                                                'gxmVariants', 'prebuiltCommands', 'sectorPrewarm'))
     assert not (options.keys() & pipeline.keys())
     names = run.header['series'].split(',')
-    assert names[0] == 'base' and names[1] == '-renderWorker' and names[-3:] == ['-cityMerge', '+unlock', '-all'], names
+    assert names[0] == 'base' and names[1:3] == ['-drawThread', '-renderWorker'] and names[-3:] == ['-cityMerge', '+unlock', '-all'], names
     assert {name[1:] for name in names[1:-2]} < set(options) and 'animCache' not in run.header['series']
-    assert run.metrics[-17:] == ['waterJobs', 'waterLate', 'cityJobs', 'cityLate',
+    assert run.metrics[-20:] == ['waterJobs', 'waterLate', 'cityJobs', 'cityLate',
                                 'waterPrepUs', 'cityPrepUs', 'renderWorkUs', 'renderWaitUs',
                                 'renderBarrierUs', 'renderBarriers', 'renderImmediateQueued', 'renderImmediateSync',
-                                'renderPackets', 'renderCapacityWaits', 'series', 'gameCpuUs', 'renderCpuUs']
+                                'renderPackets', 'renderCapacityWaits', 'series', 'gameCpuUs', 'renderCpuUs',
+                                'drawCpuUs', 'shownUs', 'padUs']
     assert (options['place'], options['heading'], options['preset'], options['trigger']) == (
         'haiti', '135', 'explosion', 'frame900')
     assert [run.phases[i] for i in run.samples] == ['Game', 'Game']
-    assert list(run.times[SAMPLE]) == [60000, 1060000]
-    assert run.marks == [(20000, 1, 1), (20000, BEGIN, 1), (60000, END, 3), (60000, 2, 3)]
-    first, middle, last = run.frames
+    assert [run.phases[i] for i in run.draw_samples] == ['Input', 'Input']
+    assert list(run.times[SAMPLE]) == list(run.times[DRAW_SAMPLE]) == [80000, 1080000]
+    assert run.marks == [(20000, 1, 1), (20000, BEGIN, 1), (80000, END, 4), (80000, 2, 4)]
+    first, middle, last, shown = run.frames
     assert first.picture == first.tick == first.shaders == 1 and first.frame == 0
     assert middle == (40000, 2, 1, 20000, 5000, 2500, 501, 100, 72, 600, 3, 0,
                       5, 210, 320, 430, 540, 1, 34, 1000, 2000, 3000, 4000), middle
     assert (last.tick, last.sleep, last.reads, last.disc, last.game, last.replay) == (2, 0, 0, 0, 0, 0)
-    assert list(run.times[COUNTERS]) == [20000, 40000, 60000]
+    assert (shown.tick, shown.frame, shown.game, shown.replay) == (2, 20000, 0, 0)
+    assert list(run.times[COUNTERS]) == [20000, 40000, 60000, 80000]
     assert [{k: v for k, v in zip(run.metrics, row) if v} for row in run.counters] == [
         dict(drawTimers=1, traceFlex=1, cityMerge=7, uniformMatrixCache=34, waveNoiseCache=1,
              directSetupUs=16, directIssueUs=25, **pipeline),
         dict(drawTimers=1, glSetupUs=35, glIssueUs=77, hudUs=83, hudPage=2, series=1, gameCpuUs=1700),
-        dict(series=1, gameCpuUs=1700)]
-    assert run.system == [(1060000, 1000000, 4200, 1700, 1800, 2200, 1000, 2000, 3000, 0, 0, 0, 8152)]
-    print('ARM trace to desktop reader: 3 presents, 2 ticks, button and test marks, stages, metrics, a series, overlay and CPU snapshot OK')
+        dict(series=1, gameCpuUs=1700),
+        dict(series=1, gameCpuUs=1700, drawCpuUs=600, shownUs=123456, padUs=31000)]
+    assert run.system == [(1080000, 1000000, 4200, 1700, 1800, 2200, 1000, 2000, 3000, 0, 0, 0, 8152)]
+    print('ARM trace to desktop reader: 4 presents, both threads, 2 ticks, button and test marks, stages, metrics, a series, overlay and CPU snapshot OK')
 
 
 if __name__ == '__main__':

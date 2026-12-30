@@ -18,6 +18,7 @@ void ResetGsContexts(uint32 picturePage, uint32 depthPage);	// Display.cpp
 void PlatformShowPicture();
 void PlatformWait();
 extern bool gRealTime;
+extern uint32 gNumPictures;	// Program.cpp
 
 struct sScreen {
 	int32 drawnPage, depthPage, freePage;
@@ -231,6 +232,7 @@ GetPictureSurfaces(sPictureSurfaces *out)
 {
 	out->drawn = GetPicture(gScreen.drawnPage);
 	out->shown = GetPicture(0);
+	out->number = gNumPictures;
 }
 
 // Shows the picture that was drawn: once for a tick, or several times (Replay.cpp)
@@ -241,7 +243,7 @@ ShowPicture(const sPictureSurfaces &surfaces, int32 part)
 	gfx::Surface *drawn = surfaces.drawn, *shown = surfaces.shown;
 	if(gfx::ShowSurface(drawn, shown)) drawn = shown;
 	else CopyToShownPicture(drawn, shown);
-	SavePicture(drawn, part);
+	SavePicture(drawn, surfaces.number, part);
 	gfx::EndFrame(drawn, gRealTime);
 }
 

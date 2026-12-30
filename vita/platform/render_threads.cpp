@@ -1,8 +1,10 @@
+#include "draw_thread.h"
 #include "render_jobs.h"
 #include "render_submit.h"
 #include "render_threads.h"
 #include "trace_marks.h"
 #include "window.h"
+#include "gl3_vita.h"
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
@@ -42,7 +44,7 @@ struct Work {
 	std::atomic<unsigned> time{};
 	void (*run)();
 	unsigned fp;
-	unsigned submitted, missed; // game thread only
+	unsigned submitted, missed; // written by the game thread only, and never reset
 };
 Work jobs[JobCount];
 SceUID thread = -1, wake = -1;
@@ -216,7 +218,7 @@ unsigned takeTime() { return workUs.exchange(0, std::memory_order_relaxed); }
 }
 
 namespace revcs::gpu {
-bool running;
+bool running, keeping;
 namespace {
 constexpr unsigned maxSlots = 4, bytesPerSlot = 32 * 1024, flushAt = 8 * 1024, maxSwapsAhead = 1;
 unsigned slotMask; // capacity is a power of two, fixed before the worker starts
@@ -230,6 +232,15 @@ struct Slot {
 	alignas(8) char bytes[bytesPerSlot];
 };
 Slot slots[maxSlots];
+
+void execute(const char *bytes, unsigned size)
+{
+	for(unsigned offset = 0; offset < size; ){
+		const auto *record = reinterpret_cast<const Record *>(bytes + offset);
+		record->execute(bytes + offset + headerSize);
+		offset += record->size;
+	}
+}
 
 pthread_t thread;
 SceUID work = -1, space = -1, barrier = -1, swaps = -1;
@@ -264,11 +275,7 @@ void *worker(void *)
 		Slot &slot = slots[read & slotMask];
 		const Clock from = sceKernelGetProcessTimeWide();
 		SetFloatMode(slot.fp);
-		for(unsigned offset = 0; offset < slot.size; ){
-			const auto *record = reinterpret_cast<const Record *>(slot.bytes + offset);
-			record->execute(slot.bytes + offset + headerSize);
-			offset += record->size;
-		}
+		execute(slot.bytes, slot.size);
 		workUs.fetch_add(since(from), std::memory_order_relaxed);
 		consumed.store(read + 1, std::memory_order_release);
 		give(space);
@@ -363,6 +370,69 @@ void *reserve(void (*execute)(const void *), unsigned bytes)
 	return record + headerSize;
 }
 
+// A chunk goes from the game thread to whoever submits it and to the worker,
+// and is free again when that has executed it.
+struct Chunk {
+	Chunk *next, *all;
+	unsigned size, fp;
+	std::atomic<bool> busy;
+	alignas(8) char bytes[64 * 1024];
+};
+namespace {
+Chunk *chunks, *firstKept, *lastKept; // game thread only
+Chunk *addChunk(unsigned mode)
+{
+	Chunk *c = chunks;
+	while(c && c->busy.load(std::memory_order_acquire)) c = c->all;
+	if(!c){
+		c = static_cast<Chunk *>(std::malloc(sizeof(Chunk)));
+		if(!c) std::abort();
+		new (c) Chunk;
+		c->all = chunks;
+		chunks = c;
+	}
+	c->next = nullptr;
+	c->size = 0;
+	c->fp = mode;
+	c->busy.store(true, std::memory_order_relaxed);
+	(lastKept ? lastKept->next : firstKept) = c;
+	return lastKept = c;
+}
+}
+
+void *keep(void (*execute)(const void *), unsigned bytes)
+{
+	const unsigned size = headerSize + ((bytes + 7u) & ~7u), mode = FloatMode() & fpControl;
+	if(size > sizeof(Chunk::bytes)) std::abort();
+	Chunk *c = lastKept;
+	if(!c || c->fp != mode || c->size + size > sizeof(c->bytes)) c = addChunk(mode);
+	char *record = c->bytes + c->size;
+	new (record) Record{execute, size};
+	c->size += size;
+	return record + headerSize;
+}
+
+Chunk *takeKept()
+{
+	Chunk *first = firstKept;
+	firstKept = lastKept = nullptr;
+	return first;
+}
+
+void run(Chunk *first)
+{
+	for(Chunk *next; first; first = next){
+		next = first->next; // read before the worker can give it away
+		post([c = first]{
+			const unsigned mode = FloatMode();
+			SetFloatMode(c->fp);
+			execute(c->bytes, c->size);
+			SetFloatMode(mode);
+			c->busy.store(false, std::memory_order_release);
+		});
+	}
+}
+
 void signal()
 {
 	signalOnComplete = true;
@@ -442,16 +512,140 @@ void takeStats(render::Stats &result)
 }
 }
 
+namespace revcs::draw {
+StackRange stack;
+bool lent;
+namespace {
+constexpr unsigned stackBytes = 256 * 1024;
+struct Order {
+	void (*run)(void *);
+	void *data;
+	gpu::Chunk *resources;
+	unsigned fp;
+} orders[2]; // the last picture of one can still be on its way to the screen when the next one comes
+SceUID thread = -1, wake = -1, changed = -1;
+std::atomic<bool> exiting{};
+std::atomic<unsigned> drawn{}, shown{};
+unsigned handed; // game thread only
+unsigned now; // drawing thread only: the number of the one that it works on
+
+void report(std::atomic<unsigned> &count)
+{
+	count.store(now, std::memory_order_release);
+	sceKernelSignalSema(changed, 1); // one is enough: it is full if the game thread has not looked yet
+}
+
+int worker(SceSize, void *)
+{
+	char bottom;
+	stack.low = reinterpret_cast<unsigned long>(&bottom) - stackBytes * 3 / 4;
+	stack.size = stackBytes * 3 / 4 + 256;
+	for(now = 1;; now++){
+		take(wake);
+		if(exiting.load(std::memory_order_acquire)) return 0;
+		const Order &order = orders[now & 1];
+		SetFloatMode(order.fp);
+		rw::gl3::VitaRunKept(order.resources);
+		order.run(order.data);
+		release();
+		report(shown);
+	}
+}
+
+bool wait(const std::atomic<unsigned> &count, unsigned us)
+{
+	if(count.load(std::memory_order_acquire) == handed) return true;
+	SceUInt timeout = us;
+	sceKernelWaitSema(changed, 1, &timeout);
+	return count.load(std::memory_order_acquire) == handed;
+}
+
+void cleanup()
+{
+	closeSemaphore(wake);
+	closeSemaphore(changed);
+	thread = -1;
+	stack.size = 0;
+}
+}
+
+bool start()
+{
+	if(thread >= 0) return true;
+	if(!gpu::active() || !trace::enabled(trace::DrawThread)) return false;
+	wake = sceKernelCreateSema("reVCS draw work", 0, 0, 2, nullptr);
+	changed = sceKernelCreateSema("reVCS draw done", 0, 0, 1, nullptr);
+	if(wake >= 0 && changed >= 0){
+		exiting.store(false, std::memory_order_relaxed);
+		handed = drawn = shown = 0;
+		// Below the visibility worker, whose jobs the game waits for.
+		thread = sceKernelCreateThread("reVCS draw", worker, 150, stackBytes, 0, SCE_KERNEL_CPU_MASK_USER_1, nullptr);
+		if(thread >= 0){
+			if(sceKernelStartThread(thread, 0, nullptr) >= 0){
+				fprintf(stderr, "render: drawing thread on CPU1\n");
+				return true;
+			}
+			sceKernelDeleteThread(thread);
+		}
+	}
+	cleanup();
+	fprintf(stderr, "render: drawing thread unavailable, the game thread draws\n");
+	return false;
+}
+
+void stop()
+{
+	if(thread < 0) return;
+	own();
+	exiting.store(true, std::memory_order_release);
+	give(wake);
+	sceKernelWaitThreadEnd(thread, nullptr, nullptr);
+	sceKernelDeleteThread(thread);
+	cleanup();
+}
+
+bool active() { return thread >= 0 && gpu::active() && trace::enabled(trace::DrawThread); }
+int id() { return thread; }
+
+void hand(void (*run)(void *), void *data)
+{
+	++handed;
+	orders[handed & 1] = {run, data, gpu::takeKept(), FloatMode() & fpControl};
+	if(!lent) lent = gpu::keeping = true; // the thread looks at the first one
+	give(wake);
+}
+
+bool released(unsigned us) { return wait(drawn, us); }
+bool finished(unsigned us) { return wait(shown, us); }
+void release() { if(drawn.load(std::memory_order_relaxed) != now) report(drawn); }
+
+void takeBack()
+{
+	trace::Scope phase(trace::RenderQueueWait);
+	while(!finished(10000)) {}
+	lent = gpu::keeping = false;
+	rw::gl3::VitaRunKept(gpu::takeKept());
+}
+}
+
 namespace revcs::render {
 int glThread() { return gpu::threadId.load(std::memory_order_relaxed); }
 
 Stats takeStats()
 {
-	Stats stats{jobs[WaterJob].submitted, jobs[WaterJob].missed, jobs[CityJob].submitted, jobs[CityJob].missed,
+	static unsigned before[JobCount][2];
+	unsigned since[JobCount][2];
+	for(unsigned i = 0; i < JobCount; ++i){
+		const unsigned now[] = {jobs[i].submitted, jobs[i].missed};
+		for(unsigned k = 0; k < 2; ++k){
+			since[i][k] = now[k] - before[i][k];
+			before[i][k] = now[k];
+		}
+	}
+	Stats stats{since[WaterJob][0], since[WaterJob][1], since[CityJob][0], since[CityJob][1],
 	            jobs[WaterJob].time.exchange(0, std::memory_order_relaxed),
 	            jobs[CityJob].time.exchange(0, std::memory_order_relaxed)};
 	gpu::takeStats(stats);
-	for(auto &job : jobs) job.submitted = job.missed = 0;
 	return stats;
 }
 }

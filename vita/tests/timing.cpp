@@ -83,11 +83,127 @@ static void CheckPacing(int rate)
 	assert(!clock.Picture((double)(wall + 2 * CYCLES_PER_VBLANK)));
 }
 
+// The clocks of the game thread and the drawing thread (Replay.cpp). Both kinds
+// of work take some ms, more or less by a fifth, and every 25th tick has to load
+// something for 45 ms. A picture waits for the blank, one more can be drawn
+// meanwhile.
+struct sTwoThreads {
+	double ticks, pictures;	// a second
+	double speed;		// of the game against the screen
+	double uneven;		// ms: what the game moves on between two pictures against the time between them, on average
+	double wait;		// ms from the pad to the screen
+};
+static double Size(double x) { return x < 0.0 ? -x : x; }
+static uint32 noise = 1;
+static double Work(double ms)
+{
+	noise = noise * 1103515245 + 12345;
+	return ms * (0.8 + 0.4 * (noise >> 16 & 1023) / 1023) * CYCLES_PER_MS;
+}
+
+static sTwoThreads RunTwoThreads(double work, double draw, bool loads)
+{
+	const double blank = CYCLES_PER_VBLANK, second = 1000.0 * CYCLES_PER_MS;
+	sTickClock game;
+	sPictureClock screen;
+	static double at[30000], moment[30000];
+	unsigned pictures = 0;
+	double begun = second, released = 0.0, finished = 0.0, flip = 0.0, time = 0.0, wait = 0.0;
+	const int NUM_TICKS = 3000;
+	for(int i = 0; i < NUM_TICKS; i++){
+		uint32 cycles = 2 * CYCLES_PER_VBLANK, again = 123;
+		game.FrameTime(&cycles);
+		game.FrameTime(&again);
+		assert(again == 123);	// only one update consumes each duration
+		assert(cycles >= 2 * CYCLES_PER_VBLANK && cycles <= MAX_TICK_CYCLES);
+		const double pad = begun, ready = begun + Work(work) + (loads && i % 25 == 24 ? 45 * CYCLES_PER_MS : 0);
+		double start, length;
+		game.Ready(ready, &start, &length);
+		assert(start >= ready && length >= 2 * blank && length <= MAX_TICK_CYCLES);
+		const double given = Max(ready, released);
+		double now = Max(given, finished);
+		screen.Begin(now, start, length);
+		bool more;
+		do{
+			const float fraction = screen.Fraction();
+			assert(fraction >= 0.0f && fraction <= 1.0f);
+			const bool last = screen.IsLast();
+			now += Work(draw);
+			if(last)
+				released = now;
+			now = Max(now, flip);
+			flip = Max(((uint64)(now / blank) + 1) * blank, flip + blank);
+			assert(pictures < 30000);
+			at[pictures] = flip;
+			moment[pictures++] = time + fraction * cycles;
+			wait += flip - pad;
+			more = screen.Picture(now) && !last;
+			if(!more)
+				released = Max(released, last ? 0.0 : now);
+		}while(more);
+		finished = now;
+		time += cycles;
+		begun = Max(given, game.Begin());
+		game.Next(begun, screen.period);
+	}
+	const unsigned from = pictures / 10, n = pictures - from - 1;
+	const double wall = at[pictures-1] - at[from];
+	sTwoThreads out = { NUM_TICKS * second / (finished - second), n * second / wall, (moment[pictures-1] - moment[from]) / wall, 0.0, wait / pictures / CYCLES_PER_MS };
+	for(unsigned i = from + 1; i < pictures; i++)
+		out.uneven += Size(moment[i] - moment[i-1] - (at[i] - at[i-1]) * out.speed) / n / CYCLES_PER_MS;
+	return out;
+}
+
+static void CheckTwoThreads()
+{
+	for(int work = 6; work <= 54; work += 4)
+		for(int draw = 3; draw <= 27; draw += 4)
+			for(int loads = 0; loads < 2; loads++){
+				const sTwoThreads r = RunTwoThreads(work, draw, loads);
+				// The game keeps pace with the sound, also when both threads are slow
+				assert(r.speed > (work <= 50 && draw <= 23 ? 0.995 : 0.96) && r.speed < 1.005);
+				if(work <= 26 && draw <= 15 && !loads)
+					assert(r.ticks > 29.8 && r.ticks < 30.1);
+				// However long the game takes, the pictures come at the pace of the screen
+				if(draw <= 15){
+					assert(r.pictures > (loads ? 57.0 : 59.8));
+					assert(r.uneven < (loads ? 2.0 : 0.6));
+				}
+				// The pad is not read long before the tick is needed
+				assert(r.wait < Max(work, 33) * 1.2 + 65);
+			}
+
+	// A menu: the clock begins anew, nothing has to be made up for
+	sTickClock clock;
+	double start, length;
+	uint32 cycles;
+	clock.Ready(1000.0 * CYCLES_PER_MS, &start, &length);
+	assert(start == 1000.0 * CYCLES_PER_MS && length == 2 * CYCLES_PER_VBLANK && clock.step == length && clock.lost == 0.0);
+	clock.Next(1010.0 * CYCLES_PER_MS, CYCLES_PER_VBLANK);
+	clock.Ready(9000.0 * CYCLES_PER_MS, &start, &length);
+	assert(start == 9000.0 * CYCLES_PER_MS && clock.lost == 0.0);
+	// A tick that comes 100 ms late: ten ticks of a tenth more
+	clock.Next(9000.0 * CYCLES_PER_MS, CYCLES_PER_VBLANK);
+	clock.Ready(clock.end + 100.0 * CYCLES_PER_MS, &start, &length);
+	assert(Size(clock.lost - 100.0 * CYCLES_PER_MS) < 1.0);
+	double more = 0.0;
+	for(int i = 0; i < 60; i++){
+		clock.Next(clock.end - 25.0 * CYCLES_PER_MS, CYCLES_PER_VBLANK);
+		cycles = 0;
+		clock.FrameTime(&cycles);
+		assert(cycles <= clock.length * 1.1 + 1 && cycles <= MAX_TICK_CYCLES);
+		more += cycles - clock.length;
+		clock.Ready(clock.end - 5.0 * CYCLES_PER_MS, &start, &length);
+	}
+	assert(Size(more - 100.0 * CYCLES_PER_MS) < 100.0 && clock.lost < 1.0);
+}
+
 int main()
 {
 	const int rates[] = { 60, 50, 40, 30, 27, 24, 20, 18, 16, 15, 0 };
 	for(unsigned i = 0; i < sizeof(rates) / sizeof(rates[0]); i++)
 		CheckPacing(rates[i]);
+	CheckTwoThreads();
 	const uint32 tick = 2 * CYCLES_PER_VBLANK;
 	const uint32 psp = (33366ull * CYCLES_PER_MS + 500) / 1000;
 	setenv("VCS_FPS_FIX", "1", 1);

@@ -23,9 +23,11 @@ import sys
 SECOND = 1_000_000
 NA = 0xffffffff
 PREFIX = struct.Struct('<IQ')
-FRAME, SAMPLE, SYSTEM, MARK, COUNTERS = 1, 2, 3, 4, 5
+BLANK = 1001 / 60  # ms between two pictures of the screen
+FRAME, SAMPLE, SYSTEM, MARK, COUNTERS, DRAW_SAMPLE = 1, 2, 3, 4, 5, 6
 PAYLOAD = {FRAME: struct.Struct('<22I'), SAMPLE: struct.Struct('<I'),
-           SYSTEM: struct.Struct('<12I'), MARK: struct.Struct('<II')}
+           SYSTEM: struct.Struct('<12I'), MARK: struct.Struct('<II'),
+           DRAW_SAMPLE: struct.Struct('<I')}
 Frame = namedtuple('Frame', 'us picture tick frame replay swap sleep draws direct indices '
                             'targets shaders reads disc sound models textures mark vblank game scene effects link')
 System = namedtuple('System', 'us period main reader audio trace idle0 idle1 idle2 '
@@ -63,6 +65,7 @@ class Capture:
         self.times = {k: array('Q') for k in (*PAYLOAD, COUNTERS)}
         self.counters = []
         self.frames, self.samples, self.system, self.marks = [], array('I'), [], []
+        self.draw_samples = array('I')  # the thread that draws the ticks, since 0.23
         with self.path.open('rb') as f:
             self.header = read_header(f)
             self.phases = self.header['phases'].split(',')
@@ -92,6 +95,8 @@ class Capture:
                     self.frames.append(Frame(us, *fields))
                 elif kind == SAMPLE:
                     self.samples.append(fields[0])
+                elif kind == DRAW_SAMPLE:
+                    self.draw_samples.append(fields[0])
                 elif kind == SYSTEM:
                     self.system.append(System(us, *fields))
                 elif kind == COUNTERS:
@@ -210,6 +215,34 @@ def frame_report(run, first, last, verbose):
     return stats
 
 
+def smooth_report(run, first, last, stats):
+    """With more pictures than ticks: does the game move on by as much as the screen does?"""
+    if 'shownUs' not in run.metrics:
+        return
+    shown, pad = run.metrics.index('shownUs'), run.metrics.index('padUs')
+    times = run.times[COUNTERS]
+    steps, waits, before = [], [], None
+    for f in run.frames[first:last]:
+        i = bisect_left(times, f.us)
+        row = run.counters[i] if i < len(times) and times[i] == f.us else None
+        if row is None or not row[pad]:
+            before = None
+            continue
+        waits.append(row[pad] / 1000)
+        if before and ((f.picture - before[0].picture) & NA) == 1:
+            moved = ((row[shown] - before[1]) + (1 << 31)) % (1 << 32) - (1 << 31)
+            steps.append((moved / 1000, ((f.vblank - before[0].vblank) & NA) * BLANK))
+        before = f, row[shown]
+    if not steps or not sum(s for _, s in steps):
+        return
+    speed = sum(m for m, _ in steps) / sum(s for _, s in steps)
+    off = sorted(abs(m - s * speed) for m, s in steps)
+    stats['uneven ms'] = sum(off) / len(off)
+    stats['pad ms'] = sum(waits) / len(waits)
+    print(f'  replayed pictures {len(waits)}   the step of the game differs from that of the screen by {stats["uneven ms"]:.2f} ms on average, '
+          f'p95 {off[(len(off)*95 - 1)//100]:.2f}   pad to picture {stats["pad ms"]:.1f} ms')
+
+
 SETTLE = 2      # ticks at the start of a window that still carry the one before
 STALL = 2.5     # a tick that took this many medians was a disc read or the like
 
@@ -218,7 +251,9 @@ def series_report(run, start, stop):
     names = run.header.get('series', '').split(',')
     if not names[0] or 'series' not in run.metrics:
         return
-    which, *clocks = (run.metrics.index(key) for key in ('series', 'gameCpuUs', 'renderCpuUs'))
+    threads = [(key, name) for key, name in (('gameCpuUs', 'game thread'), ('drawCpuUs', 'drawing'), ('renderCpuUs', 'GL thread'))
+               if key in run.metrics]
+    which, *clocks = (run.metrics.index(key) for key in ('series', *(key for key, _ in threads)))
     first, last = run.bounds(FRAME, start, stop)
     a, b = run.bounds(COUNTERS, start, stop)
     counters = dict(zip(run.times[COUNTERS][a:b], run.counters[a:b]))
@@ -230,7 +265,7 @@ def series_report(run, start, stop):
         turn = row[which] if row else 0
         if not windows or windows[-1][0] != turn:
             windows.append((turn, {}))
-        tick = windows[-1][1].setdefault(f.tick, [0, 0, 0])
+        tick = windows[-1][1].setdefault(f.tick, [0] * (1 + len(clocks)))
         for i, us in enumerate((f.frame, *(row[c] if row else 0 for c in clocks))):
             tick[i] += us / 1000
     settled = [(turn, list(ticks.values())[SETTLE:]) for turn, ticks in windows]
@@ -250,9 +285,9 @@ def series_report(run, start, stop):
     base = [mean for turn, mean in means if turn == 1 and mean]
     print('  Series   as chosen in the menu: ' + '   '.join(
         f'{name} {sum(m[i] for m in base)/len(base):.2f} ms' for i, name in
-        enumerate(('tick', 'game thread', 'GL thread'))) + f'   ({len(base)} windows, {stalls} stalled ticks left out)')
+        enumerate(('tick', *(name for _, name in threads)))) + f'   ({len(base)} windows, {stalls} stalled ticks left out)')
     print('    ms per tick more (+) or less (-) with this change, +- standard error')
-    print(f'    {"change":<24}{"windows":>7}{"tick":>16}{"game thread CPU":>18}{"GL thread CPU":>18}')
+    print(f'    {"change":<24}{"windows":>7}{"tick":>16}' + ''.join(f'{name + " CPU":>18}' for _, name in threads))
 
     def cell(values):
         mean = sum(values) / len(values)
@@ -262,14 +297,36 @@ def series_report(run, start, stop):
         return f'{mean:+.2f} +-{error:.2f}'
     for turn, rows in sorted(changes.items(), key=lambda item: -sum(r[0] for r in item[1]) / len(item[1])):
         name = names[turn - 1] if turn <= len(names) else f'unknown #{turn}'
-        tick, game, gl = (cell(column) for column in zip(*rows))
-        print(f'    {name:<24}{len(rows):>7}{tick:>16}{game:>18}{gl:>18}')
+        tick, *others = (cell(column) for column in zip(*rows))
+        print(f'    {name:<24}{len(rows):>7}{tick:>16}' + ''.join(f'{text:>18}' for text in others))
+
+
+def phase_report(run, kind, samples, start, stop, title):
+    i, j = run.bounds(kind, start, stop)
+    if i == j:
+        return
+    times = run.times[kind]
+    rate = ratio(j-i-1, times[j-1] - times[i], SECOND)
+    gap = max((times[k] - times[k-1] for k in range(i+1, j)), default=0)
+    print(f'  sampled {title} wall time including waits ({j-i} samples, '
+          f'{value(rate)} Hz, longest gap {gap/1000:.2f} ms)')
+    counts = Counter(samples[i:j])
+    overhead = counts.pop(run.phases.index('TraceHUD'), 0) if 'TraceHUD' in run.phases else 0
+    if overhead:
+        print(f'    TraceHUD excluded from ranking: {overhead} samples ({100*overhead/(j-i):.2f}% of all)')
+    functions = run.header.get('functions', '').split('|')
+    for phase, count in counts.most_common():
+        name = run.phases[phase] if phase < len(run.phases) else f'unknown #{phase}'
+        if phase < len(functions) and functions[phase] and functions[phase] != name:
+            name += '  /  ' + functions[phase]
+        print(f'    {100*count/(j-i-overhead):6.2f}%  {count:7d}  {name}')
 
 
 def report(run, label, start, stop, verbose):
     print(f'\n{label}  [{start/SECOND:.6f}, {stop/SECOND:.6f}) s')
     first, last = run.bounds(FRAME, start, stop)
     stats = frame_report(run, first, last, verbose)
+    smooth_report(run, first, last, stats)
     series_report(run, start, stop)
     system_report(run.system[slice(*run.bounds(SYSTEM, start, stop))])
     if run.metrics[0]:
@@ -289,10 +346,12 @@ def report(run, label, start, stop, verbose):
         if counts:
             print('  experiment hits   ' + '  '.join(counts))
         if 'gameCpuUs' in totals and first < last:
-            for key, name in (('gameCpuUs', 'gameCpu'), ('renderCpuUs', 'glCpu')):
-                stats[name + '/present'] = totals[key] / (last - first) / 1000
+            for key, name in (('gameCpuUs', 'gameCpu'), ('renderCpuUs', 'glCpu'), ('drawCpuUs', 'drawCpu')):
+                if key in totals:
+                    stats[name + '/present'] = totals[key] / (last - first) / 1000
             print(f'  CPU time per present   game thread {stats["gameCpu/present"]:.2f} ms'
-                  f'   GL thread {stats["glCpu/present"]:.2f} ms')
+                  f'   GL thread {stats["glCpu/present"]:.2f} ms'
+                  + (f'   drawing thread {stats["drawCpu/present"]:.2f} ms' if totals.get('drawCpuUs') else ''))
         if 'cityMerge' in totals and first < last:
             stats['cityMerge/present'] = totals['cityMerge'] / (last - first)
             print(f'  city draws folded per present   {stats["cityMerge/present"]:.2f}')
@@ -351,23 +410,8 @@ def report(run, label, start, stop, verbose):
                 name = pages[key] if key < len(pages) else str(key)
                 print(f'  TraceHUD {name}: {len(costs)} draws, CPU wall us/draw '
                       f'avg {sum(costs)/len(costs):.1f}  peak {max(costs)}')
-    i, j = run.bounds(SAMPLE, start, stop)
-    if i < j:
-        times = run.times[SAMPLE]
-        rate = ratio(j-i-1, times[j-1] - times[i], SECOND)
-        gap = max((times[k] - times[k-1] for k in range(i+1, j)), default=0)
-        print(f'  sampled main-thread wall time including waits ({j-i} samples, '
-              f'{value(rate)} Hz, longest gap {gap/1000:.2f} ms)')
-        counts = Counter(run.samples[i:j])
-        overhead = counts.pop(run.phases.index('TraceHUD'), 0) if 'TraceHUD' in run.phases else 0
-        if overhead:
-            print(f'    TraceHUD excluded from ranking: {overhead} samples ({100*overhead/(j-i):.2f}% of all)')
-        functions = run.header.get('functions', '').split('|')
-        for phase, count in counts.most_common():
-            name = run.phases[phase] if phase < len(run.phases) else f'unknown #{phase}'
-            if phase < len(functions) and functions[phase] and functions[phase] != name:
-                name += '  /  ' + functions[phase]
-            print(f'    {100*count/(j-i-overhead):6.2f}%  {count:7d}  {name}')
+    phase_report(run, SAMPLE, run.samples, start, stop, 'main-thread')
+    phase_report(run, DRAW_SAMPLE, run.draw_samples, start, stop, 'drawing-thread')
     return stats
 
 

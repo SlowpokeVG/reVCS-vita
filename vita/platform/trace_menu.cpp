@@ -46,6 +46,7 @@ constexpr Row graphics[] = {
 	{&Options::trimSprites, "trimSprites", nullptr, "TRIM SPRITES", "CROP EMPTY SPRITE EDGES. WATCH FOR CLIPPED ICONS"},
 	{&Options::scale75, "scale75", nullptr, "3/4 RESOLUTION", "GPU TEST ONLY. A SMALLER IMAGE MAY LOOK BLURRY"},
 	{&Options::drawTimers, "drawTimers", nullptr, "GL DRAW TIMERS", "TIME INDIVIDUAL MESH DRAWS. THIS LOWERS FPS"},
+	{&Options::waterMeshes, "waterMeshes", nullptr, "WATER MESH CACHE", "REUSE WATER BUFFERS. CHECK WAVES AND SHORELINES"},
 	{&Options::cityMerge, "cityMerge", nullptr, "MERGE CITY DRAWS", "GROUP COMPATIBLE CITY GEOMETRY. TEST IN LITTLE HAITI", &Options::city},
 };
 constexpr Row caches[] = {
@@ -62,15 +63,15 @@ constexpr Row threads[] = {
 	{&Options::syncDisc, "syncDisc", nullptr, "SYNCHRONOUS DISC", "READ ON THE GAME THREAD. MAY STALL DURING STREAMING"},
 	{&Options::audioOne, "audioOne", nullptr, "LOCK AUDIO TO CORE 1", "MOVE AUDIO FROM CORE 2 TO 1. DISABLES FLEXIBLE AUDIO"},
 	{&Options::renderWorker, "renderWorker", nullptr, "RENDER ON CORE 2", "SEND ORDERED GRAPHICS COMMANDS TO A SEPARATE THREAD"},
-	{&Options::asyncSwap, "asyncSwap", nullptr, "ASYNC SWAP", "WITH RENDER ON CORE 2. START A FRAME DURING THE SWAP"},
+	{&Options::drawThread, "drawThread", nullptr, "DRAW ON CORE 1", "UNLOCKED ONLY: SHOW A TICK WHILE THE NEXT IS WORKED OUT", &Options::renderWorker},
 };
 
 constexpr Row render[] = {
 	{&Options::meshPassCache, "meshPassCache", nullptr, "MESH PASS CACHE", "REUSE BLEND AND DEPTH SETTINGS FOR MATCHING MATERIALS"},
 	{&Options::fastBoxCull, "fastBoxCull", nullptr, "FAST BOX CULL", "STOP BOX TESTS EARLY WHEN VISIBILITY IS KNOWN"},
-	{&Options::waterMeshes, "waterMeshes", nullptr, "WATER MESH CACHE", "REUSE WATER BUFFERS. CHECK WAVES AND SHORELINES"},
 	{&Options::deepQueue, "deepQueue", nullptr, "DEEP QUEUE", "WITH RENDER ON CORE 2 USE FOUR SLOTS INSTEAD OF TWO"},
 	{&Options::boneUploads, "boneUploads", nullptr, "BONE UPLOADS", "SEND ONLY THE CHANGED BONE RANGE TO A CURRENT SHADER"},
+	{&Options::asyncSwap, "asyncSwap", nullptr, "ASYNC SWAP", "WITH RENDER ON CORE 2. START A FRAME DURING THE SWAP"},
 	{&Options::asyncUploads, "asyncUploads", nullptr, "ASYNC UPLOADS", "WITH RENDER ON CORE 2. LARGE UPLOADS WITHOUT WAITING"},
 };
 

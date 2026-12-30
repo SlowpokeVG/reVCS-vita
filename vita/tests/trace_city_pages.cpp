@@ -14,7 +14,8 @@ static gfx::WorldVertex uploaded[3];
 static gfx::Mesh page{};
 
 bool DirectCityPassEnabled() { return direct; }
-unsigned revcs::trace::current = revcs::trace::Game;
+unsigned revcs::trace::current[revcs::trace::Sides] = {revcs::trace::Game, revcs::trace::DrawIdle};
+revcs::draw::StackRange revcs::draw::stack;
 sStops gStops{};
 double ThreadTime() { return 0; }
 int CitySector() { return 0; }

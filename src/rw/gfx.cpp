@@ -43,6 +43,11 @@ static Word gPicture;		// number of EndFrame, for LCS_DRAWLIST
 static Word gTick;		// number of StartTick
 static bool gRecorded;		// the draws of this tick are kept, and those of the last one are drawn (Replay.cpp)
 static void DrawWaiting();	// see DrawMesh
+#ifdef REVCS_TRACE
+static inline void Own() { revcs::draw::own(); }	// before everything that draws: another thread may do that at the moment, with a tick that Replay.cpp gave it
+#else
+static inline void Own() {}
+#endif
 static SDL_Window *gWindow;
 static Camera *gWindowCamera;
 static Surface *gTarget;		// between beginUpdate and endUpdate
@@ -56,11 +61,13 @@ static int32 u_pixel, u_target, u_vertex, u_bones, u_copy, u_simple, u_place, u_
 static void
 NotSupported(const char *what, Word value)
 {
-	static std::vector<const char*> told;
+	static const char *told[32];	// a fixed place for each: two threads may come here
 	gCounters.notSupported++;
-	for(size_t i = 0; i < told.size(); i++)
+	size_t i = 0;
+	for(; i < sizeof(told) / sizeof(told[0]) && told[i]; i++)
 		if(told[i] == what) return;
-	told.push_back(what);
+	if(i == sizeof(told) / sizeof(told[0])) return;
+	told[i] = what;
 	fprintf(stderr, "gfx: not supported: %s (%x)\n", what, value);
 }
 
@@ -173,7 +180,7 @@ CreateTexture(PreparedTexture *p)
 }
 #endif
 
-void DestroyTexture(Texture *t) { DrawWaiting(); if(t) t->destroy(); }
+void DestroyTexture(Texture *t) { Own(); DrawWaiting(); if(t) t->destroy(); }
 TextureInfo *GetTextureInfo(Texture *t) { return PLUGINOFFSET(TextureInfo, t, gTextureInfoOffset); }
 
 // ----- pictures
@@ -195,11 +202,23 @@ SetTarget(Surface *s)
 	if(s) s->camera->beginUpdate();
 }
 
+// As librw does it, but for Frame::syncDirty: the list that it goes through is also in the hands of the game, which copies its nodes
+// (Rsl_NodeDuplicateAndLinkDuplicates) while another thread may be drawing. The cameras here never move.
+static void
+BeginCamera(Camera *c)
+{
+	rw::engine->currentWorld = c->world;
+	rw::engine->currentCamera = c;
+	rw::engine->device.beginUpdate(c);
+}
+
 static Camera *
 CreateCamera(Raster *picture, Raster *depth)
 {
 	Camera *c = Camera::create();
 	c->setFrame(Frame::create());
+	Frame::syncDirty();
+	c->beginUpdateCB = BeginCamera;
 	c->frameBuffer = picture;
 	c->zBuffer = depth;
 	return c;
@@ -220,6 +239,7 @@ DestroyCamera(Camera *c)
 Surface *
 CreateSurface(Word width, Word height, bool half, Word rasterWidth, Word rasterHeight)
 {
+	Own();
 	Surface *s = new Surface;
 	s->half = half;
 	s->width = width; s->height = height;
@@ -237,6 +257,7 @@ CreateSurface(Word width, Word height, bool half, Word rasterWidth, Word rasterH
 void
 DestroySurface(Surface *s)
 {
+	Own();
 	DrawWaiting();
 	if(s == nil) return;
 	if(gStaleFrom == s) Restore(gStale);
@@ -260,6 +281,7 @@ static Word AlphaToCard(Word a) { return a >= 0x80 ? 255 : a * 255 / 128; }
 void
 ClearSurface(Surface *s, Word colour, bool depth)
 {
+	Own();
 	DrawWaiting();
 	RGBA c = makeRGBA(colour & 0xFF, colour >> 8 & 0xFF, colour >> 16 & 0xFF, AlphaToCard(colour >> 24));
 	if(s == gStaleFrom) Restore(gStale);
@@ -273,6 +295,7 @@ ClearSurface(Surface *s, Word colour, bool depth)
 void
 ClearDepth(Surface *s)
 {
+	Own();
 	DrawWaiting();
 	SetTarget(nil);
 	RGBA c = makeRGBA(0, 0, 0, 0);
@@ -285,6 +308,7 @@ ClearDepth(Surface *s)
 bool
 ShowSurface(Surface *drawn, Surface *shown)
 {
+	Own();
 	if(!gSimple || drawn->rasterWidth != shown->rasterWidth || drawn->rasterHeight != shown->rasterHeight || drawn->half != shown->half) return false;
 	DrawWaiting();
 	Restore(drawn);
@@ -300,6 +324,7 @@ ShowSurface(Surface *drawn, Surface *shown)
 bool
 ReadSurface(Surface *s, Word *pixels)
 {
+	Own();
 	DrawWaiting();
 	Restore(s);
 	SetTarget(nil);
@@ -1251,6 +1276,7 @@ IsReflection(const State &st, const ScreenVertex *vertices, Word numVertices, co
 void
 DrawScreen(const State &state, Primitive primitive, const ScreenVertex *vertices, Word numVertices, const Half *indices, Word numIndices)
 {
+	Own();
 	if(primitive == BLUR){
 		DrawWaiting();
 		DrawBlur(state, vertices);
@@ -1395,7 +1421,7 @@ CreateMesh(const WaterVertex *vertices, Word numVertices, const Half *indices, W
 	return MakeMesh(vertices, a, 3, numVertices, indices, numIndices, parts, numParts);
 }
 
-void DestroyMesh(Mesh *m) { if(gWaiting.any && gWaiting.mesh == m) DrawWaitingMesh(); if(m) gl3::destroyInstanceData(m); }
+void DestroyMesh(Mesh *m) { Own(); if(gWaiting.any && gWaiting.mesh == m) DrawWaitingMesh(); if(m) gl3::destroyInstanceData(m); }
 
 Mesh *
 CreateWaterStrips(const WaterVertex *vertices, Word count, Word stripSize)
@@ -1458,6 +1484,7 @@ TryStreamWater(const WaterVertex *vertices, Word count, Word stripSize)
 
 void FlushWaterMesh(Mesh *mesh)
 {
+	Own();
 	if(gWaiting.any && gWaiting.mesh == mesh) DrawWaitingMesh();
 }
 #endif
@@ -1512,6 +1539,7 @@ GetMeshShader(Word stages, int how = -1)	// how: SimplePass
 {
 	stages &= 255;
 	gl3::Shader *&shader = how < 0 ? gMeshShaders[stages] : gSimpleMeshShaders[stages][how];
+	if(shader == nil) Own();	// that one may just be making it
 	if(shader == nil){
 		char defines[300] = "";
 		if(gSimple) strcat(defines, "#define SAMEDEPTH\n");	// layers of one model lie at the same depth, whatever draws them
@@ -1933,7 +1961,10 @@ void
 StartTick(bool recorded)
 {
 	gTick++;
-	gRecorded = recorded;
+	if(gRecorded != recorded){
+		Own();
+		gRecorded = recorded;
+	}
 	if(gLookNumbers.size() > 4096 || gBases.size() > 64) ForgetLooks();
 	gFreeLooks.insert(gFreeLooks.end(), gLeftLooks.begin(), gLeftLooks.end());
 	gLeftLooks.swap(gLeavingLooks);
@@ -2248,6 +2279,7 @@ IsShineOfWaiting(const State &state, Word stages, const Constants &c, const Mesh
 void
 DrawMesh(const State &given, Word stages, const Constants &c, Mesh *mesh, Word part)
 {
+	Own();
 	gl3::InstanceData *inst = &mesh->inst[part];
 	if(inst->numIndex == 0) return;
 	State state = given;
@@ -2330,12 +2362,13 @@ Init(const InitParams &given)
 	return gScreenShader && gExactShader && gCopyShader;
 }
 
-void SetEffects(Word effects) { gl3::setPS2Effects(effects); }
+void SetEffects(Word effects) { Own(); gl3::setPS2Effects(effects); }
 bool HasEffect(Effect which) { return (gl3::getPS2Effects() & which) != 0; }
 
 void
 Shutdown()
 {
+	Own();
 	if(getenv(GAME_ENV "RATE")) fprintf(stderr, "pipelines: %.1f ms while drawing\n", gl3::pipelineTime);	// what pipelines.inc and the cache did not prevent
 	DrawWaiting();
 #if defined(__vita__) && defined(REVCS_TRACE)
@@ -2373,6 +2406,7 @@ SetOutput(const Output &o)
 	static gl3::PS2Options plain;
 	static bool first = true;
 	if(memcmp(&o, &gOutput, sizeof(o)) == 0) return;
+	Own();
 	if(first) gl3::getPS2Options(&plain);
 	first = false;
 	gOutput = o;
@@ -2399,6 +2433,7 @@ GetScreenRate()
 void
 EndFrame(Surface *picture, bool vsync)
 {
+	Own();
 	sWorkTime time(gWork.show);
 	DrawWaiting();
 	SetTarget(nil);

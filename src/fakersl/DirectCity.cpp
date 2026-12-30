@@ -167,7 +167,7 @@ void FlushDirectCity()
 		// matrix lives on the stack; pointer identity cannot cache this upload.
 		gfx::InvalidateCityUniforms();
 		gfx::DrawLookOfPage(g.look, matrix, g.uniforms.rows, page, g.firstIndex, g.count);
-		revcs::trace::hits[revcs::trace::CityMerge] += g.folds;
+		revcs::trace::hit(revcs::trace::CityMerge, g.folds);
 	}
 	gDirectParts.clear();
 	gDirectGroups.clear();

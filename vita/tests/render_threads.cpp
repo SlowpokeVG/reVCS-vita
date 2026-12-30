@@ -12,6 +12,7 @@
 
 using SceUID = int;
 using SceSize = unsigned;
+using SceUInt = unsigned;
 constexpr unsigned SCE_KERNEL_CPU_MASK_USER_1 = 0x20000, SCE_KERNEL_CPU_MASK_USER_2 = 0x40000;
 static thread_local unsigned core, floatControl;
 static unsigned TestFloatMode() { return floatControl; }
@@ -25,7 +26,7 @@ struct Semaphore {
 	int count, limit;
 	bool open;
 };
-static std::array<Semaphore, 7> semaphores;
+static std::array<Semaphore, 9> semaphores;
 static bool allowCore2 = true, allowRenderPriority = true;
 static int failSema = -1;
 
@@ -49,12 +50,14 @@ static int sceKernelDeleteSema(int id)
 	semaphores[id].open = false;
 	return 0;
 }
-static int sceKernelWaitSema(int id, int count, void *)
+static int sceKernelWaitSema(int id, int count, unsigned *timeout)
 {
 	Semaphore &sema = semaphores.at(id);
 	std::unique_lock<std::mutex> lock(sema.mutex);
 	assert(sema.open);
-	assert(sema.changed.wait_for(lock, std::chrono::seconds(15), [&]{return sema.count >= count;}));
+	const bool taken = sema.changed.wait_for(lock, std::chrono::microseconds(timeout ? *timeout : 15000000), [&]{return sema.count >= count;});
+	assert(taken || timeout);
+	if(!taken) return -1;
 	sema.count -= count;
 	return 0;
 }
@@ -71,30 +74,31 @@ static int sceKernelSignalSema(int id, int count)
 {
 	Semaphore &sema = semaphores.at(id);
 	std::lock_guard<std::mutex> lock(sema.mutex);
-	assert(sema.open && sema.count + count <= sema.limit);
+	assert(sema.open);
+	if(sema.count + count > sema.limit) return -1;
 	sema.count += count;
 	sema.changed.notify_one();
 	return 0;
 }
 
-// 20: visibility and water, on CPU1. 21: what may take its time, on what the others leave of CPU1 and CPU2
-static std::array<std::thread, 2> threads;
-static std::array<int (*)(SceSize, void *), 2> entries;
+// 20: visibility and water, on CPU1. 21: what may take its time, on what the others leave of CPU1 and CPU2. 22: draws the ticks, on CPU1
+static std::array<std::thread, 3> threads;
+static std::array<int (*)(SceSize, void *), 3> entries;
 static bool allowThread = true;
 static int sceKernelCreateThread(const char *, int (*fn)(SceSize, void *), int priority,
                                  unsigned, unsigned, unsigned mask, const void *)
 {
-	const bool background = priority == 180;
-	assert(background ? mask == (SCE_KERNEL_CPU_MASK_USER_1 | SCE_KERNEL_CPU_MASK_USER_2) :
-	                    priority == 148 && mask == SCE_KERNEL_CPU_MASK_USER_1);
+	const int which = priority == 148 ? 0 : priority == 180 ? 1 : 2;
+	assert(which != 2 || priority == 150);
+	assert(mask == (which == 1 ? SCE_KERNEL_CPU_MASK_USER_1 | SCE_KERNEL_CPU_MASK_USER_2 : SCE_KERNEL_CPU_MASK_USER_1));
 	if(!allowThread) return -1;
-	entries[background] = fn;
-	return 20 + background;
+	entries[which] = fn;
+	return 20 + which;
 }
 static int sceKernelStartThread(int id, SceSize size, void *)
 {
 	assert(size == 0);
-	threads.at(id - 20) = std::thread([id]{ core = id == 20 ? 1 : 3; entries[id - 20](0, nullptr); });
+	threads.at(id - 20) = std::thread([id]{ core = id == 20 ? 1 : id - 18; entries[id - 20](0, nullptr); });
 	return 0;
 }
 static void sceKernelWaitThreadEnd(int id, void *, void *) { threads.at(id - 20).join(); }
@@ -119,9 +123,10 @@ static unsigned long long sceKernelGetProcessTimeWide()
 
 #include "../platform/render_threads.cpp"
 
-unsigned revcs::trace::current;
+unsigned revcs::trace::current[revcs::trace::Sides];
 bool revcs::trace::experiments[revcs::trace::ExperimentCount];
-unsigned revcs::trace::hits[revcs::trace::ExperimentCount];
+unsigned revcs::trace::hits[revcs::trace::Sides][revcs::trace::ExperimentCount];
+void rw::gl3::VitaRunKept(revcs::gpu::Chunk *first) { if(first) revcs::gpu::run(first); }
 
 static std::atomic<bool> releaseWater{};
 static unsigned waterValue, cityValue;
@@ -230,10 +235,154 @@ static void testBackground()
 	floatControl = 0;
 }
 
+// A game that makes textures while the tick before is drawn, and sometimes draws itself. Everything has a number, and the
+// GL calls have to come in the order of one thread that does it all: what a tick needs, its pictures, what it leaves behind
+static std::vector<unsigned> carried, expected; // the first one on the GL worker
+static void command(unsigned n) { revcs::gpu::post([n]{ carried.push_back(n); }); }
+static std::atomic<bool> holdSwap{};
+struct Drawing {
+	unsigned number, pictures, mode;
+	bool early;
+	unsigned begun = 0;
+};
+static void drawTick(void *data)
+{
+	using namespace revcs;
+	Drawing &t = *static_cast<Drawing *>(data);
+	assert(draw::here() && core == 4 && FloatMode() == t.mode && ++t.begun == 1);
+	for(unsigned i = 1; i <= t.pictures; ++i){
+		command(t.number * 1000 + 500 + i);
+		if(t.early && i == t.pictures) draw::release();
+		gpu::post([]{
+			while(holdSwap.load(std::memory_order_acquire)) std::this_thread::yield();
+			gpu::swapped();
+		});
+		gpu::awaitSwaps(i == t.pictures ? 0 : 1);
+	}
+	command(t.number * 1000 + 999);
+}
+
+static void testDrawing()
+{
+	using namespace revcs;
+	static std::array<Drawing, 4> ticks;
+	unsigned number = 0, made = 0;
+	std::vector<unsigned> waiting; // made for the tick that is being worked out
+	const auto make = [&]{
+		const unsigned n = (number + 1) * 1000 + ++made;
+		std::array<unsigned, 1500> pixels;
+		pixels.fill(n);
+		const unsigned size = 4 * (1 + n * 7 % pixels.size());
+		if(n % 3) gpu::resource([n]{ carried.push_back(n); });
+		else gpu::resourceCopy([n, size](const void *data){
+			for(unsigned i = 0; i < size / 4; ++i) assert(static_cast<const unsigned *>(data)[i] == n);
+			carried.push_back(n);
+		}, pixels.data(), size);
+		pixels.fill(0);
+		waiting.push_back(n);
+	};
+	const auto settle = [&]{ expected.insert(expected.end(), waiting.begin(), waiting.end()); waiting.clear(); };
+	const auto hand = [&](unsigned pictures, bool early){
+		while(!draw::released(2000)) {}
+		Drawing &t = ticks[++number % ticks.size()];
+		made = 0;
+		t = {number, pictures, FloatMode(), early};
+		draw::hand(drawTick, &t);
+		assert(draw::lent && gpu::keeping && gpu::keeps() && !draw::here());
+		settle();
+		for(unsigned i = 1; i <= pictures; ++i) expected.push_back(number * 1000 + 500 + i);
+		expected.push_back(number * 1000 + 999);
+	};
+	const auto own = [&]{ // the game draws
+		draw::own();
+		assert(!draw::lent && !gpu::keeps());
+		settle();
+		command(number * 1000 + 700);
+		expected.push_back(number * 1000 + 700);
+	};
+	const auto same = [&]{ return gpu::call([&]{ return carried == expected; }); };
+
+	// Not wanted, no worker for the GL calls, or no memory: the game thread draws
+	assert(!draw::start() && !draw::active());
+	assert(gpu::start());
+	trace::experiments[trace::DrawThread] = false;
+	assert(!draw::start() && !draw::active());
+	trace::experiments[trace::DrawThread] = true;
+	for(int i = 0; i < 2; ++i){
+		failSema = i;
+		assert(!draw::start() && !draw::active());
+		failSema = -1;
+	}
+	allowThread = false;
+	assert(!draw::start() && !draw::active());
+	allowThread = true;
+	draw::own();
+	assert(!draw::lent && draw::start() && draw::start() && draw::active() && draw::id() == 22);
+
+	for(unsigned i = 0; i < 1500; ++i){
+		floatControl = i % 3 ? 0x01c00000 : 0;
+		for(unsigned k = i * 7 % 5; k > 0; --k) make();
+		if(i % 100 == 50) for(unsigned k = 0; k < 60; ++k) make(); // more than one piece of memory
+		if(i % 11 == 3){
+			own();
+			if(i % 2){ make(); settle(); }
+			if(i % 4 == 1) assert(same());
+		}
+		hand(1 + i % 3, i % 5 != 0);
+	}
+	assert(same() && !draw::lent && draw::finished(0) && draw::released(0));
+	for(const Drawing &t : ticks) assert(t.begun == 1);
+
+	// Its last picture cannot go to the screen yet: the game may hand over the next tick, but not draw
+	floatControl = 0;
+	holdSwap = true;
+	hand(1, true);
+	while(!draw::released(2000)) {}
+	assert(!draw::finished(2000));
+	make();
+	hand(2, false);
+	assert(!draw::released(2000));
+	make();
+	std::thread([]{ std::this_thread::sleep_for(std::chrono::milliseconds(20)); holdSwap = false; }).detach();
+	own();
+	assert(!holdSwap && draw::finished(0) && same());
+
+	// The series turns it off for a while, and gives the GL calls to the game thread
+	hand(2, true);
+	make();
+	draw::own();
+	settle();
+	trace::experiments[trace::DrawThread] = false;
+	assert(!draw::active() && same());
+	make();
+	settle();
+	assert(same());
+	trace::experiments[trace::DrawThread] = true;
+	gpu::use(false);
+	assert(!draw::active());
+	gpu::use(true);
+	assert(draw::active());
+	hand(3, true);
+	make();
+	settle();
+	draw::stop(); // with a tick on its way and something kept for the next one
+	assert(!draw::active() && !draw::lent && same());
+	draw::stop();
+	assert(draw::start()); // and again
+	number = 0;
+	hand(1, true);
+	draw::stop();
+	assert(same() && carried.size() > 5000);
+	gpu::stop();
+	trace::experiments[trace::DrawThread] = false;
+	for(const auto &sema : semaphores) assert(!sema.open);
+}
+
 int main()
 {
 	using namespace revcs;
 	testBackground();
+	testDrawing();
 	assert(!gpu::active());
 	assert(gpu::call([]{return core;}) == 0);
 
@@ -400,5 +549,5 @@ int main()
 	assert(render::takeStats().renderPackets == 257);
 	gpu::stop();
 	for(const auto &sema : semaphores) assert(!sema.open);
-	puts("Render threads: overlap, bounded packet wrap, captured data, barriers, swaps ahead, changes of the owner, drain, startup fallback and the orders in the background OK");
+	puts("Render threads: overlap, bounded packet wrap, captured data, barriers, swaps ahead, changes of the owner, drain, startup fallback, the orders in the background and the drawing thread OK");
 }

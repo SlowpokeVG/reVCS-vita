@@ -19,7 +19,7 @@ void SetDrawnThing(const void *element, const float *position = nil, const float
 void BeginRecording();			// a new picture starts
 bool ReplayTick();			// the end of a tick: shows its pictures until the next one is due. false: no world in it, to be shown once
 void ReplayOnce();			// draws what was kept as it is
-struct sPictureSurfaces { gfx::Surface *drawn, *shown; };
+struct sPictureSurfaces { gfx::Surface *drawn, *shown; uint32 number; };	// number: of the tick
 void GetPictureSurfaces(sPictureSurfaces *out);	// PictureManager.cpp
 void ShowPicture(const sPictureSurfaces &surfaces, int32 part = -1);	// copy for the trails, file, window
 void NextPicture();

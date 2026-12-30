@@ -1,6 +1,8 @@
 // Included from both GNU C++98 game code and the C++17 platform. The game
-// thread owns the phase, the trace worker only reads it. No clock per scope.
+// thread and the one that draws (draw_thread.h) own a phase each, the trace
+// worker only reads them. No clock per scope.
 #pragma once
+#include "draw_thread.h"
 // Append only. The numeric IDs are stored in trace.bin. Update hud_functions.h too.
 #define REVCS_PHASES(X) \
  X(Other) X(Game) X(Input) X(Scripts) X(Streaming) X(Population) X(Effects) \
@@ -16,11 +18,12 @@
  X(StoredShad) X(VehDraw) X(AlphaDraw) X(Rain) X(Coronas) X(ParticleDraw) \
  X(Fog) X(MotionBlur) X(SectorPrep) X(CityBoxes) X(CityIndices) X(MeshReplay) \
  X(WorldReplay) X(ScreenReplay) X(TraceHUD) X(DirectCityPrep) X(DirectCityFlush) \
- X(WaterWaves) X(WaterFar) X(RenderQueueWait)
+ X(WaterWaves) X(WaterFar) X(RenderQueueWait) X(DrawIdle)
 
 // Experiments are selected once before GameMain. Only a series of a test turns
 // some of them, always between two ticks (trace_series.cpp).
-// The counters are owned by the game thread and published at the next swap.
+// Each of the two threads counts for itself. The counters only grow, and the
+// swap publishes what has been added since the last one.
 #define REVCS_EXPERIMENTS(X) \
  X(LazyBones, lazyBones) X(AnimCache, animCache) X(RandomRate, randomRate) \
  X(ParticleRate, particleRate) X(PedPush, pedPush) X(AiTicks, aiTicks) X(SoftAlpha, softAlpha) \
@@ -33,7 +36,7 @@
  X(BoneUploads, boneUploads) X(PrecompiledMaterials, precompiledMaterials) X(NativeCity, nativeCity) \
  X(StaticUniforms, staticUniforms) X(GxmVariants, gxmVariants) X(PrebuiltCommands, prebuiltCommands) \
  X(SectorPrewarm, sectorPrewarm) X(AsyncSwap, asyncSwap) X(AsyncUploads, asyncUploads) \
- X(BackgroundPrep, backgroundPrep)
+ X(BackgroundPrep, backgroundPrep) X(DrawThread, drawThread)
 
 // Statistics share the per-frame hit array but have no launcher switch.
 #define REVCS_STATISTICS(X) \
@@ -45,19 +48,20 @@ namespace revcs { namespace trace {
 enum Experiment { REVCS_EXPERIMENTS(REVCS_OPTION) REVCS_STATISTICS(REVCS_OPTION) ExperimentCount };
 #undef REVCS_OPTION
 extern bool experiments[ExperimentCount];
-extern unsigned hits[ExperimentCount];
+enum { Sides = 2 };	// the game thread, the drawing thread
+extern unsigned hits[Sides][ExperimentCount];
 inline bool enabled(Experiment id) { return experiments[id]; }
-inline void hit(Experiment id) { ++hits[id]; }
+inline void hit(Experiment id, unsigned times = 1) { hits[draw::here()][id] += times; }
 #define REVCS_ENUM(name) name,
 enum Phase { REVCS_PHASES(REVCS_ENUM) PhaseCount };
 #undef REVCS_ENUM
-extern unsigned current;
-inline unsigned phase() { return __atomic_load_n(&current, __ATOMIC_RELAXED); }
-inline void setPhase(unsigned id) { __atomic_store_n(&current, id, __ATOMIC_RELAXED); }
+extern unsigned current[Sides];
+inline unsigned phase() { return __atomic_load_n(&current[draw::here()], __ATOMIC_RELAXED); }
+inline void setPhase(unsigned id) { __atomic_store_n(&current[draw::here()], id, __ATOMIC_RELAXED); }
 struct Scope {
-	unsigned previous;
-	explicit Scope(Phase id) : previous(phase()) { setPhase(id); }
-	~Scope() { setPhase(previous); }
+	unsigned *const place, previous;
+	explicit Scope(Phase id) : place(&current[draw::here()]), previous(__atomic_load_n(place, __ATOMIC_RELAXED)) { __atomic_store_n(place, (unsigned)id, __ATOMIC_RELAXED); }
+	~Scope() { __atomic_store_n(place, previous, __ATOMIC_RELAXED); }
 };
 enum Stage { TimeGame, TimeScene, TimeEffects, TimeLink, TimeReplay, StageCount };
 struct StageTimer {
@@ -68,11 +72,13 @@ struct StageTimer {
 };
 void tick();
 void nextTick(); // everything of the last tick is shown, nothing of the next is drawn
+// More pictures than ticks: which moment of the game the next picture shows, and
+// when the pad was read for it. Both in microseconds, only differences count
+void shows(unsigned game, unsigned pad);
 struct Stops {
 	unsigned reads, disc, sound, models, textures;
 };
 Stops readStops();
-void resetStops();
 } }
 
 #define REVCS_JOIN_I(x,y) x##y

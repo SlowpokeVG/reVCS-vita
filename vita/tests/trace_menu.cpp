@@ -95,9 +95,9 @@ int main()
 	const Options defaults{};
 	const char *expected = "direct:1 timing:1 city:1 overlay:1 scriptArgs:1 sample:1 lazyBones:1 animCache:1 "
 		"randomRate:1 particleRate:1 pedPush:1 aiTicks:1 softAlpha:0 trimSprites:0 scale75:0 "
-		"drawTimers:0 cityMerge:0 skipReplaySetup:1 uniformMatrixCache:1 waveNoiseCache:1 "
-		"parallelWater:1 parallelCity:1 backgroundPrep:1 audioFlex:0 traceFlex:0 syncDisc:0 audioOne:0 renderWorker:1 asyncSwap:1 "
-		"meshPassCache:1 fastBoxCull:1 waterMeshes:1 deepQueue:1 boneUploads:1 asyncUploads:1 "
+		"drawTimers:0 waterMeshes:1 cityMerge:0 skipReplaySetup:1 uniformMatrixCache:1 waveNoiseCache:1 "
+		"parallelWater:1 parallelCity:1 backgroundPrep:1 audioFlex:0 traceFlex:0 syncDisc:0 audioOne:0 renderWorker:1 drawThread:1 "
+		"meshPassCache:1 fastBoxCull:1 deepQueue:1 boneUploads:1 asyncSwap:1 asyncUploads:1 "
 		"precompiledMaterials:1 nativeCity:1 staticUniforms:1 gxmVariants:1 prebuiltCommands:1 sectorPrewarm:1 unlock:0";
 	char text[1024], shortText[8];
 	const int size = describeOptions(text, sizeof(text), defaults);
@@ -179,18 +179,18 @@ int main()
 	input = {0, L, 0, L, X, down, X, down, X, down, X, down, X, down, X,
 	         L, X, down, X, down, X, down, X, down, X, down, X, L, up, X, up, X, L, up, X, up, X, up, X, SCE_CTRL_START};
 	launchMenu(current);
-	assert(!current.parallelWater && !current.parallelCity && !current.backgroundPrep && !current.renderWorker && !current.asyncSwap);
+	assert(!current.parallelWater && !current.parallelCity && !current.backgroundPrep && !current.renderWorker && !current.drawThread);
 	input = {0, SCE_CTRL_START};
 	launchMenu(saved);
-	assert(!saved.parallelWater && !saved.parallelCity && !saved.backgroundPrep && !saved.renderWorker && !saved.asyncSwap);
-	assert(!saved.meshPassCache && !saved.fastBoxCull && !saved.waterMeshes && !saved.deepQueue &&
-	       !saved.boneUploads && !saved.asyncUploads);
+	assert(!saved.parallelWater && !saved.parallelCity && !saved.backgroundPrep && !saved.renderWorker && !saved.drawThread);
+	assert(!saved.meshPassCache && !saved.fastBoxCull && !saved.deepQueue && !saved.boneUploads &&
+	       !saved.asyncSwap && !saved.asyncUploads);
 	for(auto &row : pipeline) assert(saved.*row.field != defaults.*row.field);
 	input = {0, SCE_CTRL_TRIANGLE, SCE_CTRL_START};
 	launchMenu(current);
-	assert(current.parallelWater && current.parallelCity && current.backgroundPrep && current.renderWorker && current.asyncSwap);
-	assert(current.meshPassCache && current.fastBoxCull && current.waterMeshes && current.deepQueue &&
-	       current.boneUploads && current.asyncUploads);
+	assert(current.parallelWater && current.parallelCity && current.backgroundPrep && current.renderWorker && current.drawThread);
+	assert(current.meshPassCache && current.fastBoxCull && current.deepQueue && current.boneUploads &&
+	       current.asyncSwap && current.asyncUploads);
 	for(auto &row : pipeline) assert(current.*row.field == defaults.*row.field);
 
 	// RUN is the page the launcher opens on. The street test and the series

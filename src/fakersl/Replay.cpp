@@ -87,9 +87,19 @@ struct sTick {
 	gfx::Mesh *joinedIndices;
 	cVuMatrix pointViewport;		// for GetPointMatrix
 	sPictureSurfaces surfaces;
+#ifdef REVCS_TRACE
+	// For the drawing thread
+	std::vector<gfx::Mesh*> oldMeshes;	// to be destroyed after its last picture
+	std::vector<gfx::Texture*> oldTextures;
+	std::vector<gfx::Surface*> oldSurfaces;
+	double start, length;			// cycles; when it is to be seen
+	double begun, from, step;		// when the work on it began; the time in the game before it, and how much passes in it
+	uint32 numPictures;			// what became of it
+	double drawing, showing;
+#endif
 	void Clear() { commands.clear(); meshes.clear(); city.clear(); kept.clear(); movers.clear(); places.clear(); cityConstants.clear(); screens.clear(); worlds.clear(); clears.clear(); views.clear(); bones.clear(); vertices.clear(); indices.clear(); points.clear(); sprites.clear(); meshKeys.clear(); screenKeys.clear(); worldKeys.clear(); spriteKeys.clear(); lastBones = lastBoneSerial = 0; camera = -1; }
 };
-static sTick gTicks[2], *gNew = &gTicks[0], *gOld = &gTicks[1];
+static sTick gTicks[3], *gNew = &gTicks[0], *gOld = &gTicks[1], *gSpare = &gTicks[2];	// gSpare: while another thread draws the last tick it needs the one before that as well
 static bool gRecording;
 static bool gCutTold;		// ReplayCut: the game knows that its camera jumps, also if it does not go far
 bool gReplaying;
@@ -1098,7 +1108,7 @@ MoveSprite(gfx::ScreenVertex *v, uint32 num, const sSprite &s, const sSprite *be
 	}
 }
 
-static float gSpriteLayers;	// how often the sprites cover the whole picture, all pictures of the tick together, for Report
+static double gSpriteLayers;	// how often the sprites have covered the whole picture until now, for Report
 
 static void
 ReplayScreen(const sTick &t, uint32 n, float a, const cVuMatrix &toScreen, float limit, float factor)
@@ -1500,6 +1510,23 @@ Replay(sTick &t, float a)
 	}
 }
 
+static void
+DestroyOld(std::vector<gfx::Mesh*> &meshes, std::vector<gfx::Texture*> &textures, std::vector<gfx::Surface*> &surfaces)
+{
+	for(uint32 i = 0; i < meshes.size(); i++) gfx::DestroyMesh(meshes[i]);
+	for(uint32 i = 0; i < textures.size(); i++) gfx::DestroyTexture(textures[i]);
+	for(uint32 i = 0; i < surfaces.size(); i++) gfx::DestroySurface(surfaces[i]);
+	meshes.clear(); textures.clear(); surfaces.clear();
+}
+
+static void
+ForgetOld()	// the next tick has nothing to do with what was destroyed in this one
+{
+	CityForgetModels(gOldMeshes.data(), gOldMeshes.size());
+	gfx::ForgetLooks(gOldTextures.data(), gOldTextures.size());
+	if(!gOldSurfaces.empty()) gfx::ForgetLooks();
+}
+
 static int32
 TestParts()	// LCS_REPLAY=n with the virtual clock: n pictures for each tick, at 1/n, 2/n ... 1. 1: the same pictures as without this file
 {
@@ -1514,20 +1541,19 @@ TestParts()	// LCS_REPLAY=n with the virtual clock: n pictures for each tick, at
 void
 BeginRecording()
 {
-	CityForgetModels(gOldMeshes.data(), gOldMeshes.size());
-	gfx::ForgetLooks(gOldTextures.data(), gOldTextures.size());
-	if(!gOldSurfaces.empty()) gfx::ForgetLooks();
-	for(uint32 i = 0; i < gOldMeshes.size(); i++) gfx::DestroyMesh(gOldMeshes[i]);
-	for(uint32 i = 0; i < gOldTextures.size(); i++) gfx::DestroyTexture(gOldTextures[i]);
-	for(uint32 i = 0; i < gOldSurfaces.size(); i++) gfx::DestroySurface(gOldSurfaces[i]);
-	gOldMeshes.clear(); gOldTextures.clear(); gOldSurfaces.clear();
+	ForgetOld();
+	DestroyOld(gOldMeshes, gOldTextures, gOldSurfaces);
 	SetTurn(0.0f);
 	std::swap(gNew, gOld);
+#ifdef REVCS_TRACE
+	if(revcs::draw::lent) std::swap(gNew, gSpare);
+#endif
 	gNew->Clear();
 	gNew->before = gOld;
 	gRecording = SettingHighRate() && (gRealTime || TestParts() > 0);
 	gfx::StartTick(gRecording);
-	gfx::StartPictures();
+	if(!gRecording)		// the draws of this tick are done at once
+		gfx::StartPictures();
 #ifdef REVCS_TRACE
 	DirectCityStartTick();
 #endif
@@ -1575,6 +1601,9 @@ Report(double game, double draw, double show, uint32 pictures, double gameWork, 
 	static uint32 numPictures, ticks, drawsBefore, copiesBefore, marksBefore;
 	if(!wanted)
 		return;
+	static sStops stopsBefore;
+	static double layersBefore;
+	const sStops &now1 = gStops, &old = stopsBefore;
 	const uint32 draws1 = (gfx::gCounters.draws - drawsBefore) / Max(pictures, (uint32)1);
 	const uint32 copies1 = (gfx::gCounters.copies - copiesBefore) / Max(pictures, (uint32)1), marks1 = (gfx::gCounters.marks - marksBefore) / Max(pictures, (uint32)1);
 	static float pipelines;
@@ -1582,15 +1611,13 @@ Report(double game, double draw, double show, uint32 pictures, double gameWork, 
 	const double ms = CYCLES_PER_MS;
 	if(gNumStops < 400 && (game > 45.0 * ms || draw / pictures > 35.0 * ms) && start != 0.0){
 		gNumStops++;
-		PlatformLog("stop: picture %u game %.0f ms: %u reads, waited %.1f (longest read %.1f), sound %.1f, %u models %.1f, %u textures %.1f; %u pictures: drawing %.0f (worked %.0f), %u draws, %.1f layers of sprites, pipelines %.1f, showing %.0f\n", gNumPictures, game / ms, gStops.numReads, gStops.disc / 1000.0, gStops.longestRead / 1000.0,
-			gStops.sound / 1000.0, gStops.numModels, gStops.models / 1000.0, gStops.numTextures, gStops.textures / 1000.0, pictures, draw / ms, drawWork, draws1, gSpriteLayers / pictures, pipelines1 - pipelines, show / ms);
+		PlatformLog("stop: picture %u game %.0f ms: %u reads, waited %.1f (longest read %.1f), sound %.1f, %u models %.1f, %u textures %.1f; %u pictures: drawing %.0f (worked %.0f), %u draws, %.1f layers of sprites, pipelines %.1f, showing %.0f\n", gNumPictures, game / ms, now1.numReads - old.numReads, (now1.disc - old.disc) / 1000.0, now1.longestRead / 1000.0,
+			(now1.sound - old.sound) / 1000.0, now1.numModels - old.numModels, (now1.models - old.models) / 1000.0, now1.numTextures - old.numTextures, (now1.textures - old.textures) / 1000.0, pictures, draw / ms, drawWork, draws1, (gSpriteLayers - layersBefore) / pictures, pipelines1 - pipelines, show / ms);
 	}
 	pipelines = pipelines1;
-	gSpriteLayers = 0.0f;
-#ifdef REVCS_TRACE
-	revcs::trace::resetStops();
-#endif
-	memset(&gStops, 0, sizeof(gStops));
+	layersBefore = gSpriteLayers;
+	stopsBefore = gStops;
+	gStops.longestRead = 0;
 	drawsBefore = gfx::gCounters.draws; copiesBefore = gfx::gCounters.copies; marksBefore = gfx::gCounters.marks;
 	const double now = (double)WindowClock(), second = 1000.0 * (double)CYCLES_PER_MS;
 	gameWorks += gameWork; drawWorks += drawWork;
@@ -1630,6 +1657,110 @@ WaitForWantedRate(double *now)
 	}
 }
 
+#ifdef REVCS_TRACE
+// ----- a thread for the pictures (vita/platform/draw_thread.h): the game goes on with the next tick while this one is shown
+static sTickClock gTickClock;
+static volatile uint32 gPicturePeriod;	// cycles, measured by the thread
+
+static double gGameTime;		// cycles, of all ticks that were given away; for the trace
+
+static uint32 Microseconds(double cycles) { return (uint32)(uint64)(cycles * (1000.0 / CYCLES_PER_MS)); }
+
+static void
+DrawTick(void *data)	// on that thread
+{
+	sTick &t = *(sTick*)data;
+	t.numPictures = 0;
+	t.drawing = t.showing = 0.0;
+	if(!gRealTime){
+		const int32 parts = TestParts();
+		for(int32 i = 1; i <= parts; i++){
+			Replay(t, (float)i / parts);
+			if(i == parts) revcs::draw::release();
+			ShowPicture(t.surfaces, i < parts ? i : -1);
+		}
+		DestroyOld(t.oldMeshes, t.oldTextures, t.oldSurfaces);
+		return;
+	}
+	static sPictureClock clock;
+	double now = (double)WindowClock();
+	clock.Begin(now, t.start, t.length);
+	bool more;
+	do{
+		const double from = now;
+		const float fraction = clock.Fraction();
+		revcs::trace::shows(Microseconds(t.from + fraction * t.step), Microseconds(t.begun));
+		Replay(t, fraction);
+		const bool last = clock.IsLast();
+		if(last)
+			revcs::draw::release();		// the game may begin the tick after the next one
+		const double drawn = (double)WindowClock();
+		ShowPicture(t.surfaces);
+		now = (double)WindowClock();
+		t.drawing += drawn - from;
+		t.showing += now - drawn;
+		t.numPictures++;
+		const uint64 sleep = clock.SleepCycles(now);
+		if(sleep){
+			REVCS_PHASE(Limiter);
+			WindowSleep(sleep);
+			now = (double)WindowClock();
+		}
+		WaitForWantedRate(&now);
+		more = clock.Picture(now) && !last;
+		gPicturePeriod = (uint32)clock.period;
+	}while(more);
+	DestroyOld(t.oldMeshes, t.oldTextures, t.oldSurfaces);
+}
+
+static void
+HandOver()
+{
+	sTick &t = *gNew;
+	ForgetOld();
+	t.oldMeshes.swap(gOldMeshes);
+	t.oldTextures.swap(gOldTextures);
+	t.oldSurfaces.swap(gOldSurfaces);
+	if(!gRealTime){
+		do
+			WaitForVBlank();
+		while((uint32)gDisplayList.m_vblanks < 2);
+		while(!revcs::draw::released(10000)) {}
+		revcs::draw::hand(DrawTick, &t);
+		return;
+	}
+	static double begun;
+	const double ready = (double)WindowClock();
+	const bool running = gTickClock.running;
+	gTickClock.Ready(ready, &t.start, &t.length);
+	t.begun = running ? begun : ready;
+	t.from = gGameTime;
+	t.step = gTickClock.step;
+	gGameTime += t.step;
+	{
+		REVCS_PHASE(Limiter);
+		do
+			PlatformSpend(0);	// sound, disc and vertical blank go on
+		while(!revcs::draw::released(2000));
+	}
+	const double work = (ready - begun) / CYCLES_PER_MS;
+	if(running && gSpare->numPictures)	// that one is finished: the thread has begun another one since
+		Report(ready - begun, gSpare->drawing, gSpare->showing, gSpare->numPictures, work, gSpare->drawing / CYCLES_PER_MS);
+	revcs::draw::hand(DrawTick, &t);
+	begun = (double)WindowClock();
+	const double begin = gTickClock.Begin();
+	if(begun < begin){
+		REVCS_PHASE(Limiter);
+		do{
+			WindowSleep((uint64)Min(begin - begun, 2.0 * CYCLES_PER_MS));
+			PlatformSpend(0);
+			begun = (double)WindowClock();
+		}while(begun < begin);
+	}
+	gTickClock.Next(begun, gPicturePeriod);
+}
+#endif
+
 bool
 ReplayTick()
 {
@@ -1638,6 +1769,10 @@ ReplayTick()
 	gCityMark[0] = ThreadTime();
 	if(!gRecording || gNew->camera < 0){
 		gReplayClock.Stop();
+#ifdef REVCS_TRACE
+		gTickClock.Stop();
+		revcs::draw::own();
+#endif
 		return false;
 	}
 	{
@@ -1650,6 +1785,16 @@ ReplayTick()
 		PrepareNextSector();
 	}
 	gCityMark[1] = ThreadTime();
+#ifdef REVCS_TRACE
+	if(revcs::draw::active()){
+		gReplayClock.Stop();
+		HandOver();
+		gCityMark[2] = ThreadTime();
+		return true;
+	}
+	gTickClock.Stop();
+	revcs::draw::own();
+#endif
 	if(!gRealTime){
 		do
 			WaitForVBlank();
@@ -1670,9 +1815,13 @@ ReplayTick()
 	double draw = 0.0, show = 0.0;
 	uint32 pictures = 0;
 	gReplayClock.Begin(now, CTimer::IsFrameRateFixEnabled());
+	const double length = gReplayClock.length;
 	bool more;
 	do{
 		const double from = (double)WindowClock();
+#ifdef REVCS_TRACE
+		revcs::trace::shows(Microseconds(gGameTime + gReplayClock.Fraction() * length), Microseconds(lastEnd));
+#endif
 		Replay(*gNew, gReplayClock.Fraction());
 		const double drawn = (double)WindowClock();
 		ShowPicture(gNew->surfaces);
@@ -1690,6 +1839,9 @@ ReplayTick()
 		more = gReplayClock.Picture(now);
 		PlatformSpend(0);	// sound, disc and vertical blank go on
 	}while(more);
+#ifdef REVCS_TRACE
+	gGameTime += length;
+#endif
 	lastEnd = (double)WindowClock();
 	gCityMark[2] = ThreadTime();
 	lastWork = ThreadTime();
@@ -1701,4 +1853,7 @@ void
 ReplayFrameTime(uint32 *cycles)	// CTimer::Update: a tick counts as long as its pictures are shown, not as long as it happened to take
 {
 	gReplayClock.FrameTime(cycles);
+#ifdef REVCS_TRACE
+	gTickClock.FrameTime(cycles);
+#endif
 }

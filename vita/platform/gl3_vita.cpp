@@ -58,7 +58,7 @@ static float Ms(SceUInt64 from) { return (sceKernelGetProcessTimeWide() - from) 
 // Names of buffers and textures, made ahead by the GL owner at every swap. A
 // new model or texture then needs no round trip. One producer, one consumer.
 struct NamePool {
-	enum { Size = 64 };
+	enum { Size = 256 };
 	void (*const make)(GLsizei, GLuint *);
 	GLuint names[Size];
 	std::atomic<unsigned> made, taken;
@@ -75,19 +75,23 @@ struct NamePool {
 		}
 	}
 
-	GLuint take() // game thread
+	GLuint take() // game thread, and the one that draws
 	{
 		GLuint name = 0;
 		if(!gpu::active()){
 			make(1, &name);
 			return name;
 		}
-		const unsigned at = taken.load(std::memory_order_relaxed);
-		if(at == made.load(std::memory_order_acquire)) gpu::call([this]{ fill(); });
-		if(at == made.load(std::memory_order_acquire)) return 0;
-		name = names[at % Size];
-		taken.store(at + 1, std::memory_order_release);
-		return name;
+		// Nobody writes to a place again before it is counted as taken.
+		for(unsigned at = taken.load(std::memory_order_acquire);;){
+			if(at == made.load(std::memory_order_acquire)){
+				gpu::call([this]{ fill(); });
+				at = taken.load(std::memory_order_acquire);
+				if(at == made.load(std::memory_order_acquire)) return 0;
+			}
+			name = names[at % Size];
+			if(taken.compare_exchange_weak(at, at + 1, std::memory_order_acq_rel, std::memory_order_acquire)) return name;
+		}
 	}
 };
 static NamePool gBufferNames{[](GLsizei n, GLuint *names){ glGenBuffers(n, names); }, {}, {}, {}};
@@ -97,7 +101,7 @@ static NamePool gTextureNames{[](GLsizei n, GLuint *names){ glGenTextures(n, nam
 // keeps a loading screen from holding many megabytes of copies; past it the
 // caller waits for the queue instead, as it always did.
 static std::atomic<unsigned> gStaged;
-enum { MaxStaged = 4 * 1024 * 1024 };
+enum { MaxStaged = 8 * 1024 * 1024 };
 static bool
 Hand(unsigned bytes)
 {
@@ -121,6 +125,10 @@ Release(void *memory, unsigned bytes) // GL owner
 	free(memory);
 	gStaged.fetch_sub(bytes, std::memory_order_relaxed);
 }
+
+// Textures and buffers are made by the game thread while another one draws,
+// and destroyed by that one.
+static void Count(unsigned &counter, int by) { __atomic_fetch_add(&counter, unsigned(by), __ATOMIC_RELAXED); }
 
 struct sMemoryPools { unsigned capacity[3], free[3]; };
 static sMemoryPools memoryPools;
@@ -483,6 +491,15 @@ rasterCreate(Raster *raster)
 	return raster;
 }
 
+void
+VitaRunKept(gpu::Chunk *first)
+{
+	if(!first) return;
+	gpu::run(first);
+	gActiveTexture = -1;	// an upload binds its texture
+	gBound[0] = ~0u;
+}
+
 uint8 *
 rasterLock(Raster *raster, int32 level, int32 mode)
 {
@@ -524,14 +541,16 @@ rasterUnlock(Raster *raster, int32 level)
 		};
 		const unsigned bytes = raster->width * raster->height * 4;
 		if(Hand(bytes)){	// rasterLock made this block for the one upload
-			gpu::post([=, pixels = raster->pixels]{ upload(); Release(pixels, bytes); });
+			gpu::resource([=, pixels = raster->pixels]{ upload(); Release(pixels, bytes); });
 			raster->pixels = nil;
 		}else
 			gpu::call(upload);
-		gActiveTexture = 0;
-		gBound[0] = n->texid;
+		if(!gpu::keeps()){	// otherwise VitaRunKept does it
+			gActiveTexture = 0;
+			gBound[0] = n->texid;
+		}
 		n->filterMode = 0xFF;	// the parameters are set when it is used
-		if(!n->hasAlpha){ n->hasAlpha = true; gVita.textures++; gVita.textureBytes += raster->width * raster->height * 4 * (n->numLevels > 1 ? 4 : 3) / 3; }
+		if(!n->hasAlpha){ n->hasAlpha = true; Count(gVita.textures, 1); Count(gVita.textureBytes, raster->width * raster->height * 4 * (n->numLevels > 1 ? 4 : 3) / 3); }
 	}
 	free(raster->pixels);
 	raster->pixels = nil;
@@ -564,6 +583,7 @@ DestroyNative(void *object, int32 offset, int32)
 {
 	Raster *raster = (Raster*)object;
 	Gl3Raster *n = PLUGINOFFSET(Gl3Raster, object, offset);
+	revcs::draw::own();
 	for(int i = 0; i < 2; i++){
 		if(gCurrent[i] == raster) gCurrent[i] = nil;
 		if(gBound[i] == n->texid) gBound[i] = 0;
@@ -573,7 +593,7 @@ DestroyNative(void *object, int32 offset, int32)
 		gpu::post([id = GLuint(n->fbo)]{ glDeleteFramebuffers(1, &id); });
 	}
 	if(n->texid) gpu::post([id = GLuint(n->texid)]{ glDeleteTextures(1, &id); });
-	if(n->hasAlpha){ gVita.textures--; gVita.textureBytes -= raster->originalWidth * raster->originalHeight * 4 * (n->numLevels > 1 ? 4 : 3) / 3; }
+	if(n->hasAlpha){ Count(gVita.textures, -1); Count(gVita.textureBytes, -(raster->originalWidth * raster->originalHeight * 4 * (n->numLevels > 1 ? 4 : 3) / 3)); }
 	n->texid = n->fbo = 0;
 	return object;
 }
@@ -1028,25 +1048,26 @@ createInstanceData(PrimitiveType type, AttribDesc *attribs, int32 numAttribs, co
 	};
 	const unsigned first = vertices ? vertexBytes : 0, copied = first + (indices ? indexBytes : 0);
 	if(!copied)
-		gpu::post([=]{ upload(nil, nil); });
+		gpu::resource([=]{ upload(nil, nil); });
 	else if(uint8 *block = Stage(copied)){
 		if(vertices) memcpy(block, vertices, vertexBytes);
 		if(indices) memcpy(block + first, indices, indexBytes);
-		gpu::post([=, v = vertices ? block : nil, i = indices ? block + first : nil]{ upload(v, i); Release(block, copied); });
+		gpu::resource([=, v = vertices ? block : nil, i = indices ? block + first : nil]{ upload(v, i); Release(block, copied); });
 	}else	// borrow both input arrays for one trip to the GL owner
 		gpu::call([&]{ upload(vertices, indices); });
-	gVita.meshes++;
-	gVita.meshBytes += vertexBytes + indexBytes;
+	Count(gVita.meshes, 1);
+	Count(gVita.meshBytes, vertexBytes + indexBytes);
 	return h;
 }
 
 void
 destroyInstanceData(InstanceDataHeader *h)
 {
+	revcs::draw::own();
 	if(gInput == h) gInput = nil;
 	if(gMesh == h) gMesh = nil;
-	gVita.meshes--;
-	gVita.meshBytes -= h->totalNumVertex * h->attribDesc[0].stride + h->totalNumIndex * 2;
+	Count(gVita.meshes, -1);
+	Count(gVita.meshBytes, -int(h->totalNumVertex * h->attribDesc[0].stride + h->totalNumIndex * 2));
 	if(h->vbo) gpu::post([id = GLuint(h->vbo)]{ glDeleteBuffers(1, &id); });
 	if(h->ibo) gpu::post([id = GLuint(h->ibo)]{ glDeleteBuffers(1, &id); });
 	rwFree(h->attribDesc);
@@ -1065,10 +1086,10 @@ Update(GLuint buffer, uint32 offset, uint32 size, const void *data)
 	// The worker owns an exact copy until vitaGL has consumed this update.
 	const auto upload = [=](const void *bytes){ glNamedBufferSubData(buffer, offset, size, bytes); };
 	if(size <= 24 * 1024)
-		gpu::postCopy(upload, data, size);
+		gpu::resourceCopy(upload, data, size);
 	else if(uint8 *block = Stage(size)){
 		memcpy(block, data, size);
-		gpu::post([=]{ upload(block); Release(block, size); });
+		gpu::resource([=]{ upload(block); Release(block, size); });
 	}else
 		gpu::call([&]{ upload(data); });
 }
@@ -1122,8 +1143,8 @@ VitaReserveCityIndices(unsigned count, InstanceDataHeader *&buffer, unsigned &fi
 			return nil;
 		}
 		slot.mesh.totalNumIndex = CityIndicesPerSlot;
-		gVita.meshBytes += CityIndicesPerSlot * sizeof(uint16);
-		gVita.meshes++;
+		Count(gVita.meshBytes, CityIndicesPerSlot * sizeof(uint16));
+		Count(gVita.meshes, 1);
 	}
 	// The producer fills a fresh range before publishing its draw packet.
 	// Only the initial allocation needs a round trip to the GL owner.
@@ -1143,8 +1164,8 @@ CloseCityIndices()
 			if(!finished){ glFinish(); finished = true; }
 			glUnmapNamedBuffer(slot.mesh.ibo);
 			glDeleteBuffers(1, &slot.mesh.ibo);
-			gVita.meshBytes -= slot.mesh.totalNumIndex * sizeof(uint16);
-			gVita.meshes--;
+			Count(gVita.meshBytes, -int(slot.mesh.totalNumIndex * sizeof(uint16)));
+			Count(gVita.meshes, -1);
 			slot = {};
 		}
 		gCitySlot = gCityUsed = 0;
@@ -1230,8 +1251,8 @@ ShowRaster(Raster *, uint32 flags)
 		const sSwapped &done = gSwapped[shown & 1];
 		swapUs += unsigned(done.end - done.from);
 #ifdef REVCS_TRACE
-		revcs::trace::hits[revcs::trace::GxmVariantHits] += done.variantHits;
-		revcs::trace::hits[revcs::trace::GxmRebuilds] += done.rebuilds;
+		revcs::trace::hit(revcs::trace::GxmVariantHits, done.variantHits);
+		revcs::trace::hit(revcs::trace::GxmRebuilds, done.rebuilds);
 #endif
 		if(done.hasPools) memoryPools = done.pools;
 		if(++shown == 1) fprintf(stderr, "vita: first buffer swap complete\n");
@@ -1298,6 +1319,7 @@ OpenVitaGL()
 	gState[CULLMODE] = CULLNONE;
 	gWanted[0].filter = gWanted[1].filter = Texture::LINEAR;
 	gWanted[0].u = gWanted[0].v = gWanted[1].u = gWanted[1].v = Texture::CLAMP;
+	revcs::draw::start();
 	return true;
 }
 
@@ -1310,6 +1332,7 @@ DeviceCall(DeviceReq request, void *arg, int32 n)
 	case DEVICECLOSE:
 		CloseCityIndices();
 		if(gpu::active()) gpu::call([]{ glFinish(); });
+		revcs::draw::stop();
 		gpu::stop();
 		return 1;
 #endif

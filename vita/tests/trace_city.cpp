@@ -6,7 +6,8 @@
 #include "Replay.cpp"
 #include "DirectCity.cpp"
 #include <cassert>
-unsigned revcs::trace::current = revcs::trace::Game;
+unsigned revcs::trace::current[revcs::trace::Sides] = {revcs::trace::Game, revcs::trace::DrawIdle};
+revcs::draw::StackRange revcs::draw::stack;
 int probes;
 cVuMatrix::cVuMatrix(){}
 cVuMatrix &cVuMatrix::operator=(const cVuMatrix &src){ memcpy(this,&src,sizeof(*this)); return *this; }
@@ -29,7 +30,7 @@ static int pageNumber;
 static uint16 sourceIndices[] = {0, 1, 2, 3, 4, 5};
 static bool solidRange = true, layered;
 bool revcs::trace::experiments[revcs::trace::ExperimentCount] = {};
-unsigned revcs::trace::hits[revcs::trace::ExperimentCount] = {};
+unsigned revcs::trace::hits[revcs::trace::Sides][revcs::trace::ExperimentCount] = {};
 uint32 CityTick(){ return 7; }
 bool CityFindDirectPlace(sCityPlace *at, gfx::Mesh *mesh, const cVuMatrix &, const CVuVector &)
 {
@@ -112,17 +113,17 @@ static void TestDirectCity(bool batching)
 	auto finish = [&](std::vector<int> expected, unsigned folds){
 		FlushDirectCity();
 		assert(emitted == expected);
-		assert(revcs::trace::hits[revcs::trace::CityMerge] == folds);
+		assert(revcs::trace::hits[0][revcs::trace::CityMerge] == folds);
 		emitted.clear();
 		uploaded.clear();
-		revcs::trace::hits[revcs::trace::CityMerge] = 0;
+		revcs::trace::hits[0][revcs::trace::CityMerge] = 0;
 	};
 	assert(queue(1,1,0) && queue(2,2,100) && queue(1,3,0));
 	FlushDirectCity();
 	assert(emitted == std::vector<int>({1,-2}));
 	assert(uploaded == std::vector<uint16>({10,11,12,30,31,32}));
-	assert(revcs::trace::hits[revcs::trace::CityMerge] == 1);
-	emitted.clear(); uploaded.clear(); revcs::trace::hits[revcs::trace::CityMerge] = 0;
+	assert(revcs::trace::hits[0][revcs::trace::CityMerge] == 1);
+	emitted.clear(); uploaded.clear(); revcs::trace::hits[0][revcs::trace::CityMerge] = 0;
 	assert(queue(1,1,0) && queue(2,2,1) && queue(1,3,0));
 	finish({-1,-2,-3}, 0); // potentially shared pixels preserve submission order
 	assert(queue(1,1,0) && queue(2,2,100));

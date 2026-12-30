@@ -1,5 +1,6 @@
 #include "trace_series.h"
 #include "trace_marks.h"
+#include "draw_thread.h"
 #include "render_submit.h"
 #include "gl3_vita.h"
 #include "../extras/settings.h"
@@ -9,7 +10,7 @@ namespace revcs::trace {
 namespace {
 // Only switches that are safe to turn between two ticks, the costly ones first.
 #define REVCS_SERIES(X) \
- X(RenderWorker, renderWorker) X(AsyncSwap, asyncSwap) X(AsyncUploads, asyncUploads) \
+ X(DrawThread, drawThread) X(RenderWorker, renderWorker) X(AsyncSwap, asyncSwap) X(AsyncUploads, asyncUploads) \
  X(PrecompiledMaterials, precompiledMaterials) X(NativeCity, nativeCity) \
  X(PrebuiltCommands, prebuiltCommands) X(GxmVariants, gxmVariants) \
  X(MeshPassCache, meshPassCache) X(StaticUniforms, staticUniforms) \
@@ -43,6 +44,7 @@ void add(unsigned turn, char sign, const char *key)
 void set(Experiment id, bool on)
 {
 	if(experiments[id] == on) return;
+	draw::own(); // the last tick is still being drawn with the switches as they were
 	experiments[id] = on;
 	if(id == RenderWorker) gpu::use(on);
 	if(id == GxmVariants) rw::gl3::VitaFragmentVariants(on);
@@ -70,7 +72,7 @@ void prepareSeries(const Options &options)
 		chosen[i] = options.*s.field;
 		// Off in the menu stays off: its thread or storage was never made.
 		// Only merging the city can be tried without preparation.
-		if(chosen[i] ? options.renderWorker || (s.id != AsyncSwap && s.id != AsyncUploads) :
+		if(chosen[i] ? options.renderWorker || (s.id != AsyncSwap && s.id != AsyncUploads && s.id != DrawThread) :
 		   s.id == CityMerge && options.city)
 			add(i, chosen[i] ? '-' : '+', s.key);
 	}

@@ -10,9 +10,12 @@
 
 using namespace revcs::trace;
 bool revcs::trace::experiments[ExperimentCount];
-unsigned revcs::trace::hits[ExperimentCount];
+unsigned revcs::trace::hits[Sides][ExperimentCount];
+revcs::draw::StackRange revcs::draw::stack;
+bool revcs::draw::lent;
 static bool worker, variants;
-static int rate, files;
+static int rate, files, taken;
+void revcs::draw::takeBack() { assert(lent); lent = false; ++taken; }
 void revcs::gpu::use(bool on) { assert(worker != on); worker = on; }
 void rw::gl3::VitaFragmentVariants(bool on) { assert(variants != on); variants = on; }
 int GetSetting(eSetting which) { assert(which == SETTING_FRAMERATE); return rate; }
@@ -97,7 +100,7 @@ int main()
 
 	options.test.place = Haiti;
 	check(options);
-	assert(!strcmp(seriesNames(), "base,-renderWorker,-asyncSwap,-asyncUploads,-precompiledMaterials,-nativeCity,"
+	assert(!strcmp(seriesNames(), "base,-drawThread,-renderWorker,-asyncSwap,-asyncUploads,-precompiledMaterials,-nativeCity,"
 	               "-prebuiltCommands,-gxmVariants,-meshPassCache,-staticUniforms,-uniformMatrixCache,-boneUploads,"
 	               "-parallelWater,-parallelCity,-lazyBones,-animCache,-scriptArgs,-fastBoxCull,-waveNoiseCache,"
 	               "-waterMeshes,-skipReplaySetup,+cityMerge,+unlock,-all"));
@@ -108,11 +111,18 @@ int main()
 	options.renderWorker = options.parallelWater = options.gxmVariants = options.lazyBones = false;
 	options.cityMerge = true;
 	check(options);
-	assert(!strstr(seriesNames(), "renderWorker") && !strstr(seriesNames(), "async") &&
+	assert(!strstr(seriesNames(), "renderWorker") && !strstr(seriesNames(), "async") && !strstr(seriesNames(), "drawThread") &&
 	       !strstr(seriesNames(), "parallelWater") && !strstr(seriesNames(), "gxmVariants"));
 	assert(strstr(seriesNames(), ",-cityMerge,-unlock,-all"));
 	options.city = options.cityMerge = false;
 	begin(options);
 	assert(!strstr(seriesNames(), "cityMerge"));
+
+	// A tick that is still being drawn is finished with the switches as they were
+	revcs::draw::lent = true;
+	set(CityMerge, false);
+	assert(taken == 0 && revcs::draw::lent); // nothing to change
+	set(CityMerge, true);
+	assert(taken == 1 && !revcs::draw::lent && experiments[CityMerge]);
 	puts("Trace series: turns, windows, owner of the GL calls, frame rate, options off in the menu and the end OK");
 }

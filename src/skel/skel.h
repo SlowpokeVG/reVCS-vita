@@ -35,7 +35,7 @@ void PlatformWait();		// until the next event (beginning or end of a vertical bl
 
 // Disc: DiscFiles.cpp
 // Where the time of a long tick went, in microseconds. Replay.cpp sets it to 0 and writes it to the log (LCS_RATE)
-struct sStops { uint64 disc, sound, models, textures; uint32 numReads, numModels, numTextures, longestRead; };	// disc: how long the game waited for reads; longestRead: in the background
+struct sStops { uint64 disc, sound, models, textures; uint32 numReads, numModels, numTextures, longestRead; };	// since the start. disc: how long the game waited for reads; longestRead: in the background, since the last Report (Replay.cpp)
 extern sStops gStops;
 uint64 StopClock();
 // The state of a small device (Linux): once a second a look, for the log a mean since the last time. DeviceState.cpp

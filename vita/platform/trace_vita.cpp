@@ -1,7 +1,8 @@
-// Native equivalent of the Vita PSP trace. Only the game thread publishes
-// frames/marks. A low priority thread samples the last phase and writes both
-// streams so neither filesystem latency nor sampling locks block the game.
+// Native equivalent of the Vita PSP trace. Whoever shows the pictures publishes
+// the frames, the game thread the marks. Another thread samples the phases and
+// writes all of it, so neither filesystem latency nor sampling locks block them.
 #include "trace_vita.h"
+#include "draw_thread.h"
 #include "render_threads.h"
 #include "trace_menu.h"
 #include "trace_series.h"
@@ -31,9 +32,14 @@ std::atomic<int> reader{-1}, audio{-1};
 std::atomic<unsigned> blocks{}, late{}, dropped{};
 std::atomic<bool> quit{}, failed{};
 Time epoch, lastFrame;
-unsigned ticks, stageUs[StageCount], sleepUs, marks;
+unsigned ticks, marks;
+unsigned stageUs[Sides][StageCount], sleepUs[Sides]; // only growing, as the hits
+unsigned shownUs, padUs; // of the next picture, by whoever shows it
+bool replayed;
 bool sampling;
-hud::State panel;
+hud::State panel; // of the thread that shows the pictures
+std::atomic<unsigned> page{hud::Hidden}; // which one it should show: the choice of the player
+std::atomic<bool> outdated{};
 unsigned overhead, hudPage, lastTicks;
 Time repaint, refresh[3];
 fps::Counter frameRate;
@@ -49,6 +55,20 @@ struct Snapshot {
 Snapshot snapshotSlot;
 std::atomic<bool> available{};
 unsigned bins[PhaseCount]; // writer only
+
+// What both threads have added to their counters since the last call.
+template<unsigned N>
+void taken(unsigned (&added)[N], const unsigned (&counters)[Sides][N], unsigned (&before)[Sides][N])
+{
+	for(unsigned i = 0; i < N; ++i){
+		added[i] = 0;
+		for(unsigned side = 0; side < Sides; ++side){
+			const unsigned now = __atomic_load_n(&counters[side][i], __ATOMIC_RELAXED);
+			added[i] += now - before[side][i];
+			before[side][i] = now;
+		}
+	}
+}
 
 unsigned drawUs[4]; // direct setup, direct submit, standard setup, standard submit
 
@@ -74,10 +94,10 @@ bool newFolder()
 
 // All fields on disk are LE words. Encode the 64-bit clock as two words to
 // avoid padding between the record tag and the timestamp on ARM.
-enum Kind : unsigned { Frame = 1, Sample, System, Mark, Counters };
+enum Kind : unsigned { Frame = 1, Sample, System, Mark, Counters, DrawSample };
 static_assert(sizeof(render::Stats) == 14 * sizeof(unsigned));
 constexpr unsigned renderAt = ExperimentCount + 6, seriesAt = renderAt + sizeof(render::Stats) / sizeof(unsigned);
-constexpr unsigned maxPayloadWords = seriesAt + 3;
+constexpr unsigned maxPayloadWords = seriesAt + 6;
 static_assert(maxPayloadWords >= 22); // frame payload
 struct Record {
 	unsigned words[3 + maxPayloadWords];
@@ -93,23 +113,34 @@ struct Record {
 	}
 };
 static_assert(sizeof(unsigned) == 4 && std::atomic<unsigned>::is_always_lock_free);
-constexpr unsigned capacity = 256;
-Record slots[capacity];
-std::atomic<unsigned> head{}, tail{};
+template<unsigned Capacity>
+struct Ring { // one thread puts records in, the writer takes them out
+	Record slots[Capacity];
+	std::atomic<unsigned> head{}, tail{};
 
-template<unsigned N>
-bool publish(Kind type, Time now, const unsigned (&values)[N])
-{
-	static_assert(N <= maxPayloadWords);
-	const unsigned put = head.load(std::memory_order_relaxed);
-	if(put - tail.load(std::memory_order_acquire) >= capacity){
-		dropped.fetch_add(1, std::memory_order_relaxed);
-		return false;
+	template<unsigned N>
+	bool publish(Kind type, Time now, const unsigned (&values)[N])
+	{
+		static_assert(N <= maxPayloadWords);
+		const unsigned put = head.load(std::memory_order_relaxed);
+		if(put - tail.load(std::memory_order_acquire) >= Capacity){
+			dropped.fetch_add(1, std::memory_order_relaxed);
+			return false;
+		}
+		slots[put % Capacity].set(type, now, values, N);
+		head.store(put + 1, std::memory_order_release);
+		return true;
 	}
-	slots[put % capacity].set(type, now, values, N);
-	head.store(put + 1, std::memory_order_release);
-	return true;
-}
+
+	const Record *next() const
+	{
+		const unsigned take = tail.load(std::memory_order_relaxed);
+		return take == head.load(std::memory_order_acquire) ? nullptr : &slots[take % Capacity];
+	}
+	void taken() { tail.store(tail.load(std::memory_order_relaxed) + 1, std::memory_order_release); }
+};
+Ring<256> frames;
+Ring<16> points; // the marks, of the game thread
 
 bool writeAll(const char *data, unsigned n)
 {
@@ -143,14 +174,15 @@ void append(const Record &r)
 
 void drain()
 {
-	unsigned take = tail.load(std::memory_order_relaxed);
-	const unsigned end = head.load(std::memory_order_acquire);
-	while(take != end){
-		const Record &r = slots[take++ % capacity];
-		append(r);
-		if(r.words[0] == Mark) flush();
+	while(const Record *r = frames.next()){
+		append(*r);
+		frames.taken();
 	}
-	tail.store(take, std::memory_order_release);
+	while(const Record *r = points.next()){
+		append(*r);
+		points.taken();
+		flush();
+	}
 }
 
 // CPU usage is independent of wall-time phase samples. Never report a
@@ -233,11 +265,13 @@ int writer(SceSize, void *)
 	while(!quit.load(std::memory_order_acquire) && !failed.load(std::memory_order_relaxed)){
 		const Time now = sceKernelGetProcessTimeWide();
 		if(sampling){
-			const unsigned id = phase();
-			if(id < PhaseCount) ++bins[id];
-			Record r;
-			r.set(Sample, now, &id, 1);
-			append(r);
+			for(unsigned side = 0; side < (draw::active() ? Sides : 1); ++side){
+				const unsigned id = __atomic_load_n(&current[side], __ATOMIC_RELAXED);
+				if(side == 0 && id < PhaseCount) ++bins[id];
+				Record r;
+				r.set(side ? DrawSample : Sample, now, &id, 1);
+				append(r);
+			}
 		}
 		drain();
 		if(now - last.time >= 1000000){
@@ -259,26 +293,25 @@ int writer(SceSize, void *)
 	return 0;
 }
 
-Stops previous, carried;
 Stops delta()
 {
+	static Stops previous;
 	const Stops now = readStops();
 	const Stops diff = {
-		now.reads - previous.reads + carried.reads,
-		now.disc - previous.disc + carried.disc,
-		now.sound - previous.sound + carried.sound,
-		now.models - previous.models + carried.models,
-		now.textures - previous.textures + carried.textures
+		now.reads - previous.reads,
+		now.disc - previous.disc,
+		now.sound - previous.sound,
+		now.models - previous.models,
+		now.textures - previous.textures
 	};
-	carried = {};
 	previous = now;
 	return diff;
 }
 }
 
-unsigned current = Other;
+unsigned current[Sides] = {Other, DrawIdle};
 bool experiments[ExperimentCount];
-unsigned hits[ExperimentCount];
+unsigned hits[Sides][ExperimentCount];
 
 void drawCost(unsigned setup, unsigned issue, bool direct)
 {
@@ -310,7 +343,7 @@ void start(const Options &options)
 	epoch = sceKernelGetProcessTimeWide();
 	sampling = panel.sampling = options.sample;
 	panel.timers = options.drawTimers;
-	panel.pageTo(options.overlay ? hud::Compact : hud::Hidden);
+	page.store(options.overlay ? hud::Compact : hud::Hidden, std::memory_order_relaxed);
 	configureTest(options.test);
 	prepareSeries(options);
 #define REVCS_CONFIG(id, field) experiments[id] = options.field;
@@ -332,7 +365,7 @@ void start(const Options &options)
 			"directSetupUs,directIssueUs,glSetupUs,glIssueUs,hudUs,hudPage,"
 			"waterJobs,waterLate,cityJobs,cityLate,waterPrepUs,cityPrepUs,renderWorkUs,renderWaitUs,"
 			"renderBarrierUs,renderBarriers,renderImmediateQueued,renderImmediateSync,renderPackets,renderCapacityWaits,"
-			"series,gameCpuUs,renderCpuUs";
+			"series,gameCpuUs,renderCpuUs,drawCpuUs,shownUs,padUs";
 #undef REVCS_COUNTER
 		char names[PhaseCount * 24 + 1];
 		char *p = names;
@@ -347,7 +380,10 @@ void start(const Options &options)
 			settings, int(sizeof(phases) - 2), phases, metrics, names, seriesNames());
 		if(n > 0 && n < int(sizeof(header)) && writeAll(header, n)){
 			const unsigned cores = SCE_KERNEL_CPU_MASK_USER_1 | (options.traceFlex ? SCE_KERNEL_CPU_MASK_USER_2 : 0);
-			worker = sceKernelCreateThread("reVCS trace", writer, 174, 64 * 1024, 0, cores, nullptr);
+			// The drawing thread (150) can keep CPU1 for ten milliseconds and
+			// more. Samples taken only between its pictures would be of no use.
+			const int priority = options.drawThread && options.renderWorker ? 146 : 174;
+			worker = sceKernelCreateThread("reVCS trace", writer, priority, 64 * 1024, 0, cores, nullptr);
 			if(worker >= 0){
 				if(sceKernelStartThread(worker, 0, nullptr) >= 0){
 					if(options.traceFlex) hit(TraceFlex);
@@ -386,24 +422,36 @@ void audioBlock(bool overdue)
 }
 
 void tick() { ++ticks; }
-void slept(unsigned us) { sleepUs += us; }
+void shows(unsigned game, unsigned pad) { shownUs = game; padUs = pad; replayed = true; }
+void slept(unsigned us) { sleepUs[draw::here()] += us; }
 StageTimer::StageTimer(Stage which) : stage(which), start(sceKernelGetProcessTimeWide()) {}
-StageTimer::~StageTimer() { stageUs[stage] += sceKernelGetProcessTimeWide() - start; }
-void resetStops() { carried = delta(); previous = {}; }
+StageTimer::~StageTimer() { stageUs[draw::here()][stage] += sceKernelGetProcessTimeWide() - start; }
+
+static void turnPage()
+{
+	const auto wanted = hud::Page(page.load(std::memory_order_relaxed));
+	if(panel.page != wanted) panel.pageTo(wanted);
+}
 
 void presented(Time end, unsigned swapUs, unsigned vblank)
 {
 	const bool recording = worker >= 0 && !failed.load(std::memory_order_relaxed);
 	using namespace rw::gl3;
+	static unsigned stagesBefore[Sides][StageCount], sleepBefore[Sides][1], hitsBefore[Sides][ExperimentCount];
+	unsigned stages[StageCount], slept[1];
+	taken(stages, stageUs, stagesBefore);
+	taken(slept, reinterpret_cast<const unsigned (&)[Sides][1]>(sleepUs), sleepBefore);
 	const Stops stops = delta();
+	const unsigned ticks = trace::ticks;
 	const unsigned frame[] = {
-		gVita.pictures, ticks, lastFrame ? unsigned(end - lastFrame) : 0, stageUs[TimeReplay], swapUs, sleepUs,
+		gVita.pictures, ticks, lastFrame ? unsigned(end - lastFrame) : 0, stages[TimeReplay], swapUs, slept[0],
 		gVita.draws - last.draws, gVita.direct - last.direct, gVita.indices - last.indices,
 		gVita.targets - last.targets, gVita.shaders - last.shaders, stops.reads,
 		stops.disc, stops.sound, stops.models, stops.textures, marks, vblank,
-		stageUs[TimeGame], stageUs[TimeScene], stageUs[TimeEffects], stageUs[TimeLink]
+		stages[TimeGame], stages[TimeScene], stages[TimeEffects], stages[TimeLink]
 	};
-	if(recording) publish(Frame, end, frame);
+	if(recording) frames.publish(Frame, end, frame);
+	turnPage();
 	if(panel.page != hud::Hidden){
 		REVCS_PHASE(TraceHUD);
 		panel.fps = frameRate.present(end);
@@ -414,57 +462,57 @@ void presented(Time end, unsigned swapUs, unsigned vblank)
 		panel.world = frame[6] - panel.display;
 		panel.elements = frame[8];
 		if(panel.page >= hud::Graph)
-			panel.add(frame[2], ticks-lastTicks, stageUs, swapUs, sleepUs, overhead,
+			panel.add(frame[2], ticks-lastTicks, stages, swapUs, slept[0], overhead,
 			          frame[6], frame[7], frame[8], frame[9], frame[10], drawUs, stops);
 	}
 	lastTicks = ticks;
 	unsigned metrics[maxPayloadWords]{};
 	bool any = false;
-	for(unsigned i = 0; i < ExperimentCount; ++i){
-		any |= hits[i] != 0;
-		metrics[i] = hits[i];
-		hits[i] = 0;
-	}
+	taken(reinterpret_cast<unsigned (&)[ExperimentCount]>(metrics), hits, hitsBefore);
+	for(unsigned i = 0; i < ExperimentCount; ++i) any |= metrics[i] != 0;
 	const auto work = render::takeStats();
 	memcpy(metrics + renderAt, &work, sizeof(work));
 	for(unsigned i = renderAt; i < seriesAt; ++i) any |= metrics[i] != 0;
-	static Time gameClock, renderClock;
+	static Time gameClock, renderClock, drawClock;
 	metrics[seriesAt] = seriesNow();
 	metrics[seriesAt+1] = spent(game, gameClock);
 	metrics[seriesAt+2] = spent(render::glThread(), renderClock);
+	metrics[seriesAt+3] = spent(draw::id(), drawClock);
+	if(replayed){
+		metrics[seriesAt+4] = shownUs;
+		metrics[seriesAt+5] = unsigned(end) - padUs;
+		replayed = false;
+	}
 	any |= metrics[seriesAt] || metrics[seriesAt+1];
 	if(any || hudPage){
 		memcpy(metrics + ExperimentCount, drawUs, sizeof(drawUs));
 		metrics[ExperimentCount+4] = overhead;
 		metrics[ExperimentCount+5] = hudPage;
 		overhead = hudPage = 0;
-		if(recording) publish(Counters, end, metrics);
+		if(recording) frames.publish(Counters, end, metrics);
 		memset(drawUs, 0, sizeof(drawUs));
 	}
 	lastFrame = end;
 	last = gVita;
-	memset(stageUs, 0, sizeof(stageUs));
-	sleepUs = 0;
 }
 
 void tap()
 {
 	if(!testTouch()) {
-		if(panel.page == hud::World) toggleHud();
-		else panel.pageTo(hud::next(panel.page));
+		const auto now = hud::Page(page.load(std::memory_order_relaxed));
+		if(now == hud::World) toggleHud();
+		else page.store(hud::next(now), std::memory_order_relaxed);
 	}
-	repaint = 0;
+	outdated.store(true, std::memory_order_relaxed);
 }
 
 void toggleHud()
 {
-	static hud::Page restore = hud::Compact;
-	if(panel.page == hud::Hidden) panel.pageTo(restore);
-	else{
-		restore = panel.page;
-		panel.pageTo(hud::Hidden);
-	}
-	repaint = 0;
+	static unsigned restore = hud::Compact;
+	const unsigned now = page.load(std::memory_order_relaxed);
+	if(now != hud::Hidden) restore = now;
+	page.store(now == hud::Hidden ? restore : unsigned(hud::Hidden), std::memory_order_relaxed);
+	outdated.store(true, std::memory_order_relaxed);
 }
 
 void mark()
@@ -473,8 +521,8 @@ void mark()
 	REVCS_PHASE(TraceHUD);
 	const Time now = sceKernelGetProcessTimeWide();
 	const unsigned point[] = {marks + 1, rw::gl3::gVita.pictures};
-	repaint = 0;
-	if(!publish(Mark, now, point)) return;
+	outdated.store(true, std::memory_order_relaxed);
+	if(!points.publish(Mark, now, point)) return;
 	++marks;
 	savePoint();
 	printf("trace: mark %u at %llu ms picture %u tick %u\n", marks, (now - epoch)/1000, point[1], ticks);
@@ -484,7 +532,7 @@ void testEvent(TestEvent event, unsigned frame, unsigned gameMs)
 {
 	const Time now = sceKernelGetProcessTimeWide();
 	const unsigned mark[] = {unsigned(event), rw::gl3::gVita.pictures};
-	if(worker >= 0 && !failed.load(std::memory_order_relaxed)) publish(Mark, now, mark);
+	if(worker >= 0 && !failed.load(std::memory_order_relaxed)) points.publish(Mark, now, mark);
 	constexpr const char *names[] = {"arrive", "begin", "blast1", "blast2", "blast3", "end", "cancel"};
 	printf("test: %s at %llu ms picture %u game frame %u game time %u ms\n",
 	       names[event - Arrived], (now - epoch) / 1000, mark[1], frame, gameMs);
@@ -492,7 +540,7 @@ void testEvent(TestEvent event, unsigned frame, unsigned gameMs)
 	if(event == BeginTest || event == EndTest || event == CancelTest) runSeries(event == BeginTest);
 }
 
-bool hudVisible() { return panel.page != hud::Hidden; }
+bool hudVisible() { return page.load(std::memory_order_relaxed) != hud::Hidden; }
 
 void hudCost(unsigned us)
 {
@@ -503,7 +551,8 @@ void hudCost(unsigned us)
 fps::Batch &overlay(Time now)
 {
 	static fps::Batch batch;
-	if(now < repaint) return batch;
+	turnPage();
+	if(!outdated.exchange(false, std::memory_order_relaxed) && now < repaint) return batch;
 	// Cache the finished geometry. A page change or a mark invalidates it
 	// immediately, normal updates do not reformat strings every frame.
 	repaint = now + 200000;

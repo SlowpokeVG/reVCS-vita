@@ -159,7 +159,31 @@ with tempfile.TemporaryDirectory() as tmp:
                     '+unlock': ['6', '+1.00', '+-0.00', '+1.00', '+-0.00', '+0.00', '+-0.00']}, out
     assert out.index('-renderWorker  ') < out.index('+unlock  '), out
     assert 'CPU time per present   game thread' in out and 'series ' not in out.split('experiment hits')[1].splitlines()[0], out
+    run.write_bytes(run.read_bytes().replace(b'renderCpuUs,renderWorker', b'renderCpuUs,drawCpuUs'))  # with a thread for the pictures
+    out = invoke(run)
+    assert 'game thread CPU       drawing CPU     GL thread CPU' in out, out
+    rows = {line.split()[0]: line.split()[1:] for line in out.splitlines() if line.startswith(('    -', '    +'))}
+    assert rows['-renderWorker'] == ['6', '+3.00', '+-0.00', '+8.00', '+-0.00', '+0.00', '+-0.00', '-12.00', '+-0.00'], out
     assert 'Series' not in invoke(a)
+
+    # That thread says which moment of the game each of its pictures shows: one
+    # picture 12.683 ms on from the last, the next one 20.683, and the screen
+    # always one blank. After three pictures drawn directly it begins anew.
+    smooth, moment = [], 0xffff0000
+    for i in range(44):
+        us = 1000 + i * 16683
+        moment += 20683 if i % 2 else 12683
+        drawn = 20 <= i < 23
+        smooth += [struct.pack('<IQI', 6, us, 2 if i % 4 else 1), frame(us, i + 1, i // 2, 16683),
+                   struct.pack('<IQ6I', 5, us, 1, 3000, 2000, 9000, 0 if drawn else moment & na, 0 if drawn else 47000)]
+    run.write_bytes(header.replace(b'metrics=lazyBones,drawTimers,glIssueUs\n', b'metrics=series,gameCpuUs,renderCpuUs,drawCpuUs,shownUs,padUs\n')
+                    + b''.join(smooth))
+    out = invoke(run)
+    assert ('replayed pictures 41   the step of the game differs from that of the screen by 4.00 ms on average, p95 4.' in out and
+            'pad to picture 47.0 ms' in out), out
+    assert 'game thread 3.00 ms   GL thread 2.00 ms   drawing thread 9.00 ms' in out, out
+    assert 'sampled drawing-thread wall time' in out and '25.00%       11  Game' in out and 'main-thread' not in out, out
+    assert 'replayed pictures' not in invoke(a)
     text = invoke(a, '--from', '0.05', '--to', '0.1', '--window', '0.025')
     assert text.count('presents 1, timed 1') == 2 and 'TPS 0.00' in text and 'TPS 40.00' in text
     assert 'FPS n/a   TPS n/a' in invoke(a, '--to', '0.001')

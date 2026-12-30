@@ -13,8 +13,9 @@ float CTimer::ms_fTickScale, CTimer::ms_fTimeStep;
 uint32 CTimer::ms_nTickCount, CTimer::m_snTimeInMilliseconds = 1000;
 namespace revcs { namespace trace {
 bool experiments[ExperimentCount];
-unsigned hits[ExperimentCount];
-} }
+unsigned hits[Sides][ExperimentCount];
+}
+namespace draw { StackRange stack; } }
 using namespace revcs::trace;
 
 CParticle::CParticle() {}
@@ -81,7 +82,7 @@ static void unchanged()
 	FrameTrials::pedPush(force);
 	assert(force == CVector(2,4,8));
 	assert(ParticleEmitter().count == 1);
-	assert(!hits[RandomRate] && !hits[ParticleRate] && !hits[PedPush]);
+	assert(!hits[0][RandomRate] && !hits[0][ParticleRate] && !hits[0][PedPush]);
 }
 
 static void checkScans()
@@ -125,18 +126,18 @@ int main()
 	step(0.5f, 0);
 	CVector force(2,4,8);
 	FrameTrials::pedPush(force);
-	assert(force == CVector(1,2,4) && hits[PedPush] == 1);
+	assert(force == CVector(1,2,4) && hits[0][PedPush] == 1);
 	resetPool();
 	emit(1000);
-	assert(initializations == 0 && hits[ParticleRate] == 1);
+	assert(initializations == 0 && hits[0][ParticleRate] == 1);
 	const float p = FrameTrials::chance(0.125f);
 	assert(Abs(1.0f - (1.0f-p)*(1.0f-p) - 0.125f) < 0.000001f);
 
 	step(2.0f, 2);
 	FrameTrials::pedPush(force);
-	assert(force == CVector(1,2,4) && hits[PedPush] == 1);
+	assert(force == CVector(1,2,4) && hits[0][PedPush] == 1);
 	assert(FrameTrials::threshold(512) == 1020);
-	assert(hits[RandomRate] > 0);
+	assert(hits[0][RandomRate] > 0);
 	const FrameTrials::CrimeRoll odds;
 	uint32 cars = 0, mugs = 0, objects = 0;
 	for(uint32 i = 0; i < 65536; ++i){
@@ -150,19 +151,19 @@ int main()
 	assert(Abs((cars + (1.0f - cars/65536.0f)*mugs)/65536.0f - any*(2.0f-any)) < 0.00002f);
 
 	emit(1000);
-	assert(initializations == 1 && hits[ParticleRate] == 2);
+	assert(initializations == 1 && hits[0][ParticleRate] == 2);
 	assert(!CParticle::m_pUnusedListHead && systemData[PARTICLE_ENGINE_SMOKE].m_pParticles == &pool[1]);
 	assert(pool[1].m_pNext == &pool[0] && pool[0].m_pNext == nil);
 	assert(pool[1].m_nAlpha == 34 && pool[1].m_nColorIntensity == 255 && pool[1].m_fSize == 1.25f);
 	assert(pool[1].m_nTimeWhenWillBeDestroyed == 1967 && pool[1].m_nRotation == -11);
 	assert(Abs(pool[1].m_vecPosition.x - 3.668327f) < 0.00001f);
 	emit(1000); // full pool
-	assert(initializations == 1 && hits[ParticleRate] == 2);
+	assert(initializations == 1 && hits[0][ParticleRate] == 2);
 	resetPool();
 	emit(20); // copy would expire before this frame
 	assert(initializations == 1 && CParticle::m_pUnusedListHead == &pool[1]);
 	emit(1000); // only one slot
-	assert(initializations == 2 && !CParticle::m_pUnusedListHead && hits[ParticleRate] == 2);
+	assert(initializations == 2 && !CParticle::m_pUnusedListHead && hits[0][ParticleRate] == 2);
 
 	uint16 counter = 2;
 	assert(ParticleEmitter(counter, 3).count == 1 && counter == 1);

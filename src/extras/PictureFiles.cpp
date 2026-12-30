@@ -5,16 +5,14 @@
 #include "picturefiles.h"
 #include "window.h"
 
-extern unsigned int gNumPictures;	// Program.cpp
-
 void
-SavePicture(gfx::Surface *picture, int part)
+SavePicture(gfx::Surface *picture, unsigned int number, int part)
 {
 	static const char *directory = getenv(GAME_ENV "PNG");
 	if(directory == nullptr || *directory == 0)
 		return;
 	static const char *from = getenv(GAME_ENV "PNG_FROM"), *every = getenv(GAME_ENV "PNG_EVERY");
-	const unsigned int first = from ? atoi(from) : 0, step = every && atoi(every) > 0 ? atoi(every) : 1, now = gNumPictures + 2;	// + 1 is the number of this picture; the PS2 (and pc-ref) shows its list one picture later
+	const unsigned int first = from ? atoi(from) : 0, step = every && atoi(every) > 0 ? atoi(every) : 1, now = number + 2;	// + 1 is the number of this picture; the PS2 (and pc-ref) shows its list one picture later
 	static const char *list = getenv(GAME_ENV "PNG_LIST");
 	bool wanted = now >= first && (now - first) % step == 0;
 	if(list){
@@ -33,10 +31,10 @@ SavePicture(gfx::Surface *picture, int part)
 	if(gfx::ReadSurface(picture, (gfx::Word*)image->pixels)){
 		static const char *smaller = getenv(GAME_ENV "PNG_SMALL");	// N: every picture in the order in which it is shown, N times smaller, .ppm. Fast enough for a handheld in real time
 		if(smaller && atoi(smaller) > 0){
-			static unsigned int number;
+			static unsigned int saved;
 			const gfx::Word n = atoi(smaller), w = width / n, h = height / n;
 			char name[500];
-			snprintf(name, sizeof(name), "%s/%07u-%u.ppm", directory, number++, now);
+			snprintf(name, sizeof(name), "%s/%07u-%u.ppm", directory, saved++, now);
 			if(FILE *file = fopen(name, "wb")){
 				fprintf(file, "P6 %u %u 255\n", w, h);
 				for(gfx::Word y = 0; y < h; y++)
