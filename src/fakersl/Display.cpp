@@ -10,6 +10,7 @@
 #include "../skel/phase.h"
 #ifdef REVCS_TRACE
 #include "../skel/window.h"
+#include "citymaterial.h"
 #endif
 
 void VuSetPlanes(uint32 program, const cVuMatrix *planes);	// VuMath.cpp: the tests of visibility
@@ -938,6 +939,36 @@ cGSDevice::SetTextureStage(C_Texture *texture, int32 stage, int32 isOpaque)
 	gTex0Dirty[stage] = true;
 	SetTextureMipmaps(stage, info->numLevels);
 }
+
+#ifdef REVCS_TRACE
+void
+BindCityMaterial(const sCityMaterial &m, gfx::Texture *texture, bool native)
+{
+	// Equivalent to Flush / SetWrap / SetTextureScale / SetTexture followed
+	// by TakeGSRegisters. The caller has applied this strip's live mip bias.
+	gGSDevice.Flush();
+	if(native){
+		if(gNumGSRegisters) TakeGSRegisters();
+		gGSDevice.m_wrapU = m.clamp & 1;
+		gGSDevice.m_wrapV = m.clamp >> 2;
+		gGs.context[0].clamp = m.clamp;
+	}else{
+		gGSDevice.SetWrap(m.clamp & 1, m.clamp >> 2);
+		TakeGSRegisters();
+	}
+	// Preserve the texture matrix for subsequent draws, including non-city
+	// objects that inherit state. The original static matrix has zero padding.
+	gTextureMatrix.Set(m.u, m.offsetU, m.v, m.offsetV);
+	for(int i = 0; i < 3; ++i) gTextureMatrix.m[i][3] = 0.0f;
+	gGSDevice.m_textures[0] = (C_Texture*)texture;
+	gTexture[0] = texture;
+	gTextureAddress[0] = NO_PICTURE;
+	gTex0[0] = (gTex0[0] & ~0x7FFFFFFFFULL) | ((uint64)m.tex0 << 20);
+	gTex0Dirty[0] = true;
+	ChangeTex1(0, 7 << 2, m.mip);
+	revcs::trace::hit(revcs::trace::PrecompiledMaterials);
+}
+#endif
 
 void
 cGSDevice::FlushTextures()

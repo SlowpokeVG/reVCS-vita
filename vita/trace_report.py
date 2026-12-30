@@ -222,13 +222,27 @@ def report(run, label, start, stop, verbose):
         worker_counts = ('waterJobs', 'waterLate', 'cityJobs', 'cityLate',
                          'renderBarriers', 'renderImmediateQueued', 'renderImmediateSync',
                          'renderPackets', 'renderCapacityWaits')
-        counts = [f'{k} {v}' for k, v in totals.items() if k not in ('hudPage', *worker_counts) and not k.endswith('Us')
+        pipeline_counts = ('cityPrepared', 'cityFallbacks', 'cityLookMiss', 'gxmVariantHits', 'gxmRebuilds')
+        counts = [f'{k} {v}' for k, v in totals.items()
+                  if k not in ('hudPage', *worker_counts, *pipeline_counts) and not k.endswith('Us')
                   and (v or k + ':1' in enabled)]
         if counts:
             print('  experiment hits   ' + '  '.join(counts))
         if 'cityMerge' in totals and first < last:
             stats['cityMerge/present'] = totals['cityMerge'] / (last - first)
             print(f'  city draws folded per present   {stats["cityMerge/present"]:.2f}')
+        if 'cityPrepared' in totals and first < last:
+            # Preparation runs at model load, often before the marked test.
+            # Ratios for actual draw work use presents in this window.
+            frames = last - first
+            for key in ('cityFallbacks', 'prebuiltCommands', 'cityLookMiss', 'gxmVariantHits', 'gxmRebuilds'):
+                stats[key + '/present'] = totals[key] / frames
+            print(f'  City materials   strips prepared {totals["cityPrepared"]}'
+                  f'   setup fallbacks/present {stats["cityFallbacks/present"]:.2f}')
+            print(f'  City commands per present   reused {stats["prebuiltCommands/present"]:.2f}'
+                  f'   misses {stats["cityLookMiss/present"]:.2f}')
+            print(f'  GXM per present   variant hits {stats["gxmVariantHits/present"]:.2f}'
+                  f'   patcher requests {stats["gxmRebuilds/present"]:.2f}')
         if totals.get('drawTimers'):
             print('  mesh submission totals (ms)   ' + '  '.join(
                 f'{k[:-2]} {totals.get(k, 0)/1000:.2f}' for k in

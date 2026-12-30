@@ -56,6 +56,10 @@ Range GetRange(State *, Word, const Constants &, Mesh *, Word part)
 	return r;
 }
 int MakeLook(const State &s, Word, const Constants &, const Mesh *, bool){ return s.clamp; }
+int CityCommand(const State &s, Word stages, const Constants &c, Mesh *mesh, Word, bool full)
+{
+	return MakeLook(s, stages, c, mesh, full);
+}
 bool IsSingleOpaqueCityLook(int n){return n >= 0;}
 void InvalidateCityUniforms(){}
 Half *ReserveDirectWorldIndices(Word n)

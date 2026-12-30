@@ -13,6 +13,8 @@ struct Options {
 	bool waveNoiseCache = true, uniformMatrixCache = true;
 	bool parallelWater = false, parallelCity = false, renderWorker = false;
 	bool meshPassCache = true, deepQueue = true, fastBoxCull = true, waterMeshes = true, boneUploads = true;
+	bool precompiledMaterials = true, nativeCity = false, staticUniforms = true;
+	bool gxmVariants = false, prebuiltCommands = true, sectorPrewarm = true;
 	TestSetup test;
 };
 

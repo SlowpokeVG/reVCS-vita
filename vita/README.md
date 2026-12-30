@@ -1,4 +1,4 @@
-# reVCS on the PS Vita (0.19-trace)
+# reVCS on the PS Vita (0.20-trace)
 
 Vita port of [Polarrrris/reVCS](https://github.com/Polarrrris/reVCS), based on the
 American PS2 release SLUS-21590. The Vita changes are applied directly to this
@@ -19,9 +19,16 @@ Original author credits and licensing notices remain in the [root README](../REA
 | `VERSION`, `APP_VERSION` | Release version and Vita package upgrade version |
 | `trace_report.py` | Offline analysis and comparisons of trace runs |
 
-## Diagnostic build 0.19-trace
+## Diagnostic build 0.20-trace
 
-Press L twice from Core to open Render. Mesh Pass Cache, Fast Box Cull,
+Press L twice from Core to open Pipeline. Precompiled Materials and Sector
+Prewarm move static texture setup into model loading. Prebuilt Commands
+reuse opaque city pass settings after the first draw. Static Uniforms
+allows Mesh Pass Cache to track fog changes separately. These four options
+default to on. Native City Path and GXM Pipeline Cache are opt-in experiments.
+See [Pipeline](PIPELINE.md) for counters, trade-offs and follow-up work.
+
+Press L three times from Core to open Render. Mesh Pass Cache, Fast Box Cull,
 Water Mesh Cache, Deep Queue and Bone Uploads default to on. The five-frame
 water buffer ring uses up to 632 KiB. Deep Queue selects four packet slots
 when Render on Core 2 is active. The trace report shows packets, waits for

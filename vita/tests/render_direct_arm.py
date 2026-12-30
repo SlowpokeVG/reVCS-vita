@@ -156,6 +156,59 @@ def check(path):
     assert draw(21, 5, 9) == [('EndScene',), ('BeginScene',)] + programs, events
     print('direct draw: uniforms, U16 offsets, usage tracking, storage and scene changes OK')
 
+    # A linked program has its own bank of eight optional GXM variants.
+    bank, stats = 0x10020000, 0x10020100
+    patches = []
+
+    def fragment(handle, ident, fmt, msaa, blend, linked, out):
+        patches.append((m.read(blend), fmt, msaa))
+        m.put(out, 'I', 0xf100 + len(patches))
+        return 1 if m.read(blend) == 99 else 0
+
+    hook('sceGxmShaderPatcherCreateFragmentProgram', 7, fragment)
+
+    def variant(blend, floating=0):
+        m.put(sym['blend_info'], 'I', blend)
+        m.put(sym['is_fbo_float'], 'B', floating)
+        return draw(22, 0, 6)
+
+    def counters():
+        m.call('vglTakeFragmentStats', stats, stats + 4)
+        return m.read(stats), m.read(stats + 4)
+
+    m.call('vglSetFragmentVariants', 0)
+    for blend in (1, 2, 1):
+        variant(blend)
+    assert counters() == (0, 3)
+    m.put(p + 420, 'I', bank)
+    m.call('vglSetFragmentVariants', 1)
+    patches.clear()
+    for blend, floating, target in [(2, 0, 1), (1, 0, 2), (2, 0, 1), (2, 1, 3), (2, 0, 1)]:
+        assert variant(blend, floating) == [('SetFragmentProgram', 0xf100 + target)]
+    assert not variant(2)
+    assert patches == [(2, 1, 0), (1, 1, 0), (2, 5, 0)]
+    assert counters() == (2, 3) and counters() == (0, 0)
+    # A failed patch neither draws with the last program nor poisons the key.
+    m.put(sym['blend_info'], 'I', 99)
+    events.clear()
+    m.call('vglDirectDrawU16', vertex, index, 0, 6)
+    assert not events and not variant(2) and counters() == (0, 1)
+    for blend in range(3, 9):
+        variant(blend)
+    assert variant(2) == [('SetFragmentProgram', 0xf101)]
+    variant(8)
+    assert counters() == (1, 7) and m.read(bank + 8 * 12) == 0
+
+    releases = []
+    hook('sceGxmFinish', 0, lambda: releases.append('finish'))
+    hook('sceGxmShaderPatcherReleaseVertexProgram', 2, lambda *_: 0)
+    hook('sceGxmShaderPatcherReleaseFragmentProgram', 2, lambda _, prog: releases.append(prog))
+    hook('vgl_free', 1, lambda _: 0)
+    m.call('glDeleteProgram', 1)
+    assert releases == ['finish'] + [0xf100 + i for i in (1, 2, 3, 5, 6, 7, 8, 9)]
+    assert not m.read(p + 420)
+    print('GXM fragment variants: blend, target, hits, failed patch, capacity and retirement OK')
+
 
 def packets(path):
     """Run the game's two actual mesh submitters, with GL calls captured."""

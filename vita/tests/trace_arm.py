@@ -78,14 +78,15 @@ def check(elf):
 
     args = 0x10010000
     # Enable the first five core switches, drawTimers, traceFlex and the draw/cache experiments.
-    cpu.mem_write(args, bytes([1]*5 + [0]*9 + [1, 0, 1, 0, 0, 0, 1, 1, 1, 1] + [1]*8 + [2, 0, 0, 0]))
+    cpu.mem_write(args, bytes([1]*5 + [0]*9 + [1, 0, 1, 0, 0, 0, 1, 1, 1, 1] + [1]*14 + [2, 0, 0, 0]))
     call('8openLogsEv')
     call('5startERKNS0_7OptionsE', args)
     assert files == [folder + '/' + name for name in ('log.txt', 'errors.txt', 'trace.bin')], files
     assert data.endswith(b'\n\n')
     header_size = len(data)
     metrics = data.decode().split('metrics=', 1)[1].splitlines()[0].split(',')
-    for key, n in [('cityMerge', 7), ('uniformMatrixCache', 34), ('waveNoiseCache', 1)]:
+    pipeline = dict(gxmVariantHits=12, gxmRebuilds=2, cityFallbacks=3, cityPrepared=88, cityLookMiss=14)
+    for key, n in [('cityMerge', 7), ('uniformMatrixCache', 34), ('waveNoiseCache', 1), *pipeline.items()]:
         m.put(sym[TRACE + '4hitsE'] + 4 * metrics.index(key), 'I', n)
 
     def present(picture):
@@ -180,6 +181,9 @@ def check(elf):
     assert options['uniformMatrixCache'] == options['waveNoiseCache'] == '1'
     assert options['parallelWater'] == options['parallelCity'] == options['renderWorker'] == '1'
     assert all(options[key] == '1' for key in ('meshPassCache', 'deepQueue', 'fastBoxCull', 'waterMeshes', 'boneUploads'))
+    assert all(options[key] == '1' for key in ('precompiledMaterials', 'nativeCity', 'staticUniforms',
+                                               'gxmVariants', 'prebuiltCommands', 'sectorPrewarm'))
+    assert not (options.keys() & pipeline.keys())
     assert run.metrics[-14:] == ['waterJobs', 'waterLate', 'cityJobs', 'cityLate',
                                 'waterPrepUs', 'cityPrepUs', 'renderWorkUs', 'renderWaitUs',
                                 'renderBarrierUs', 'renderBarriers', 'renderImmediateQueued', 'renderImmediateSync',
@@ -197,7 +201,7 @@ def check(elf):
     assert list(run.times[COUNTERS]) == [20000, 40000]
     assert [{k: v for k, v in zip(run.metrics, row) if v} for row in run.counters] == [
         dict(drawTimers=1, traceFlex=1, cityMerge=7, uniformMatrixCache=34, waveNoiseCache=1,
-             directSetupUs=16, directIssueUs=25),
+             directSetupUs=16, directIssueUs=25, **pipeline),
         dict(drawTimers=1, glSetupUs=35, glIssueUs=77, hudUs=83, hudPage=2)]
     assert run.system == [(1060000, 1000000, 4200, 1700, 1800, 2200, 1000, 2000, 3000, 0, 0, 0, 8152)]
     print('ARM trace to desktop reader: 3 presents, 2 ticks, button and test marks, stages, metrics, overlay and CPU snapshot OK')

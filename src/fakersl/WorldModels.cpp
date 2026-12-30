@@ -11,6 +11,10 @@
 #include "replay.h"
 #include "worldmodels.h"
 #include "../skel/skel.h"
+#ifdef REVCS_TRACE
+#include "../skel/phase.h"
+#include <math.h>
+#endif
 #include <vector>
 #include <algorithm>
 #include <unordered_map>
@@ -24,6 +28,9 @@ struct sKeptObject {
 	gfx::Mesh *mesh;	// a part for each strip
 	int32 refs;
 	uint32 bytes, tick;	// tick: when it was made or let go
+#ifdef REVCS_TRACE
+	std::vector<sCityMaterial> materials;
+#endif
 };
 static std::unordered_map<uint64, sKeptObject> gKeptObjects;	// the places of the elements do not change
 static const uint32 MAX_UNUSED = 24 * 1024 * 1024;
@@ -252,6 +259,48 @@ FindHash(const void *key, uint64 seed, const void *data, uint32 size)
 	return known.hash;
 }
 
+#ifdef REVCS_TRACE
+static void
+PrepareMaterials(sKeptObject &object, const sModelData *model, const void *const *textures)
+{
+	using namespace revcs::trace;
+	if(!enabled(PrecompiledMaterials) || !object.mesh || !object.materials.empty() ||
+	   (gMakingReady && !enabled(SectorPrewarm))) return;
+	// Resource flags can differ between two sectors using the same geometry.
+	// The draw validates them against the currently installed texture.
+	object.materials.resize(model->numStrips);
+	const uint32 bytes = object.materials.size() * sizeof(sCityMaterial);
+	object.bytes += bytes;
+	if(!object.refs) gUnused += bytes;
+	for(int32 i = 0; i < model->numStrips; ++i){
+		const sModelStrip &strip = model->strips[i];
+		if(!textures[i] || strip.decal) continue;
+		const uint32 flags = ((const uint32*)textures[i])[3];
+		const uint32 w = flags & 63, h = flags >> 6 & 63, depth = flags >> 12 & 63;
+		if(w > 15 || h > 15 || (depth != 4 && depth != 8)) continue;
+		sCityMaterial &m = object.materials[i];
+		m.flags = flags;
+		m.tex0 = (1u << 14) | (h << 10) | (w << 6) | (depth == 8 ? 0x13 : 0x14);
+		const uint32 levels = flags >> 20 & 15;
+		m.mip = ((levels > 7 ? 7 : levels ? levels : 1) - 1) << 2;
+		m.clamp = (flags >> 18 & 1) | (flags >> 17 & 4);
+		m.u = HalfToFloat(strip.uvScale[0]) * 2.0f;
+		m.v = HalfToFloat(strip.uvScale[1]) * 2.0f;
+		m.offsetU = m.clamp & 1 ? 0.0f : -floorf(m.u * 0.5f);
+		m.offsetV = m.clamp & 4 ? 0.0f : -floorf(m.v * 0.5f);
+		hit(CityPrepared);
+		if(gMakingReady) hit(SectorPrewarm);
+	}
+}
+
+const sCityMaterial *
+GetCityMaterials(const sResource *resource)
+{
+	const sKeptObject *object = ((sWorldObject*)resource->allocation)->object;
+	return object->materials.empty() ? nil : object->materials.data();
+}
+#endif
+
 static sKeptObject *
 GetModel(const sModelData *model, const void *const *textures)
 {
@@ -263,15 +312,22 @@ GetModel(const sModelData *model, const void *const *textures)
 	}
 	const uint64 hash = FindHash(model, moving << 63 | (uint64)model->numStrips << 32 | model->stripsSize, model->strips, size);
 	std::unordered_map<uint64, sKeptObject>::iterator it = gKeptObjects.find(hash);
-	if(it != gKeptObjects.end())
-		return &it->second;
-	const uint64 from = StopClock();
-	gfx::sWorkTime time(gfx::gWork.models);
-	gfx::gWork.numModels++;
-	gfx::Mesh *mesh = MakeModel(model, textures);
-	gStops.models += StopClock() - from;
-	gStops.numModels++;
-	return KeepObject(hash, nil, mesh, size * 2);
+	sKeptObject *object;
+	if(it != gKeptObjects.end()){
+		object = &it->second;
+	}else{
+		const uint64 from = StopClock();
+		gfx::sWorkTime time(gfx::gWork.models);
+		gfx::gWork.numModels++;
+		gfx::Mesh *mesh = MakeModel(model, textures);
+		gStops.models += StopClock() - from;
+		gStops.numModels++;
+		object = KeepObject(hash, nil, mesh, size * 2);
+	}
+#ifdef REVCS_TRACE
+	if(!moving && gfx::IsSimple()) PrepareMaterials(*object, model, textures);
+#endif
+	return object;
 }
 
 static sKeptObject *
@@ -465,7 +521,42 @@ PrepareNextSector()	// once a tick
 }
 
 // ----- the strips of a model, for cWorldStream::RenderModel. With the short shaders those after the first one need no state of their own (Replay.cpp)
-sWorldStrips::sWorldStrips(gfx::Mesh *m) : mesh(m), state(0), skipped(nil), done(false) {}
+sWorldStrips::sWorldStrips(gfx::Mesh *m) : mesh(m), state(0), skipped(nil), done(false)
+{
+#ifdef REVCS_TRACE
+	constantsReady = false;
+#endif
+}
+
+#ifdef REVCS_TRACE
+bool
+sWorldStrips::DrawNative(uint32 part)
+{
+	// Plain city vertices already contain scaled UVs. Within one static model
+	// the texture is the only per-strip input to the vertex constants. Any
+	// exceptional strip invalidates reuse before we return to this path.
+	if(!constantsReady){
+		const sShaderStages stages = GetShaderStages(GetCurrentShader());
+		if(stages.bits & ~gfx::STAGE_COLOUR || stages.environment || stages.lights || stages.skin || stages.fade)
+			return false;
+		FillConstants(&constants, stages);
+		stageBits = stages.bits;
+		cityState = MakeGfxState(0, GetPrimitiveBits(0));
+		constantsReady = true;
+	}else{
+		// BindCityMaterial changed only this context's texture registers.
+		// The object transform, target, shader and fog belong to this model.
+		const sGsContext &gs = GetGsState().context[0];
+		cityState.texture = gs.texture;
+		cityState.tex0 = gs.tex0;
+		cityState.tex1 = gs.tex1;
+		cityState.clamp = gs.clamp;
+	}
+	gfx::DrawMesh(cityState, stageBits, constants, mesh, part);
+	revcs::trace::hit(revcs::trace::NativeCity);
+	return true;
+}
+#endif
 
 bool
 sWorldStrips::DrawKept(const sModelStrip *strip, uint32 part, sResource *texture)

@@ -1,38 +1,163 @@
 diff --git a/source/custom_shaders.c b/source/custom_shaders.c
-index 82fa015..b0537c8 100644
+index 82fa015..1161829 100644
 --- a/source/custom_shaders.c
 +++ b/source/custom_shaders.c
-@@ -413,6 +413,7 @@ typedef struct {
- 	ubo *vert_ubos;
- 	ubo *frag_ubos;
+@@ -240,18 +240,5 @@ char vgl_file_cache_path[256];
+ #ifdef HAVE_ACCURATE_MSAA
+-#define setup_frag_program() \
+-	if ((p->blend_info.raw != blend_info.raw) || (is_fbo_float != p->is_fbo_float) || p->msaa_mode != VGL_ACTIVE_MSAA_MODE) { \
+-		p->is_fbo_float = is_fbo_float; \
+-		p->blend_info.raw = blend_info.raw; \
+-		p->msaa_mode = VGL_ACTIVE_MSAA_MODE; \
+-		rebuild_frag_shader(p->fshader->id, &p->fprog, (SceGxmProgram *)p->vshader->prog, is_fbo_float ? SCE_GXM_OUTPUT_REGISTER_FORMAT_HALF4 : SCE_GXM_OUTPUT_REGISTER_FORMAT_UCHAR4); \
+-	} \
+-	sceGxmSetFragmentProgram(gxm_context, p->fprog);
++#define msaa_changed(p) ((p)->msaa_mode != VGL_ACTIVE_MSAA_MODE)
+ #else
+-#define setup_frag_program() \
+-	if ((p->blend_info.raw != blend_info.raw) || (is_fbo_float != p->is_fbo_float)) { \
+-		p->is_fbo_float = is_fbo_float; \
+-		p->blend_info.raw = blend_info.raw; \
+-		rebuild_frag_shader(p->fshader->id, &p->fprog, (SceGxmProgram *)p->vshader->prog, is_fbo_float ? SCE_GXM_OUTPUT_REGISTER_FORMAT_HALF4 : SCE_GXM_OUTPUT_REGISTER_FORMAT_UCHAR4); \
+-	} \
+-	sceGxmSetFragmentProgram(gxm_context, p->fprog);
++#define msaa_changed(p) GL_FALSE // fixed at init
+ #endif
+@@ -378,2 +365,27 @@ typedef enum {
+
++// Bounded, per-link cache. A successful GXM creation contributes one
++// reference. Keep it until the owning GL program is retired, never evict
++// a variant while queued GXM draws may still refer to it.
++#define MAX_FRAGMENT_VARIANTS 8
++typedef struct {
++	SceGxmFragmentProgram *program;
++	uint32_t blend;
++	GLboolean floating;
++	uint8_t msaa;
++} fragment_variant;
++
++static GLboolean use_fragment_variants;
++static GLuint variant_hits, fragment_rebuilds;
++
++void vglSetFragmentVariants(GLboolean enabled) {
++	use_fragment_variants = enabled;
++	variant_hits = fragment_rebuilds = 0;
++}
++
++void vglTakeFragmentStats(GLuint *hits, GLuint *rebuilds) {
++	*hits = variant_hits;
++	*rebuilds = fragment_rebuilds;
++	variant_hits = fragment_rebuilds = 0;
++}
++
+ // Program struct holding vertex/fragment shader info
+@@ -415,2 +427,3 @@ typedef struct {
  	GLuint attr_highest_idx;
 +	SceGxmVertexProgram *direct_vprog; // fixed interleaved layout for the Vita mesh renderer
  	GLboolean has_unaligned_attrs;
- 	GLboolean is_fbo_float;
- 	uint8_t num_glsl_attr;
-@@ -2268,6 +2269,7 @@ GLuint glCreateProgram(void) {
- 			progs[i].vert_ubos = NULL;
- 			progs[i].frag_ubos = NULL;
+@@ -424,4 +437,53 @@ typedef struct {
+ #endif
++	fragment_variant *variants;
+ } program;
+
++// Both conventional GL draws and direct draws share this state. Cache
++// storage is allocated only for linked programs with the option enabled.
++static GLboolean change_fragment_program(program *p, SceGxmMultisampleMode mode) {
++	fragment_variant *slot = NULL;
++	if (p->variants && use_fragment_variants) {
++		for (unsigned i = 0; i < MAX_FRAGMENT_VARIANTS; ++i) {
++			fragment_variant *v = &p->variants[i];
++			if (!v->program) {
++				slot = v;
++				break;
++			}
++			if (v->blend == blend_info.raw && v->floating == is_fbo_float && v->msaa == mode) {
++				p->fprog = v->program;
++				++variant_hits;
++				return GL_TRUE;
++			}
++		}
++	}
++	// Disabled, full or unavailable cache: keep the original patcher path.
++	// Never publish a failed creation or stamp the old program with a new key.
++	SceGxmFragmentProgram *result = NULL;
++	++fragment_rebuilds;
++	int r = sceGxmShaderPatcherCreateFragmentProgram(gxm_shader_patcher, p->fshader->id,
++		is_fbo_float ? SCE_GXM_OUTPUT_REGISTER_FORMAT_HALF4 : SCE_GXM_OUTPUT_REGISTER_FORMAT_UCHAR4,
++		mode, &blend_info.info, (SceGxmProgram *)p->vshader->prog, &result);
++	if (r || !result) {
++#ifdef LOG_ERRORS
++		vgl_log("Fragment program patching failed (%d).\n", r);
++#endif
++		return GL_FALSE;
++	}
++	p->fprog = result;
++	if (slot) *slot = (fragment_variant){result, blend_info.raw, is_fbo_float, mode};
++	return GL_TRUE;
++}
++
++static inline GLboolean select_fragment_program(program *p) {
++	if (p->blend_info.raw != blend_info.raw || p->is_fbo_float != is_fbo_float || msaa_changed(p)) {
++		if (!change_fragment_program(p, VGL_ACTIVE_MSAA_MODE)) return GL_FALSE;
++		p->blend_info.raw = blend_info.raw;
++		p->is_fbo_float = is_fbo_float;
++#ifdef HAVE_ACCURATE_MSAA
++		p->msaa_mode = VGL_ACTIVE_MSAA_MODE;
++#endif
++	}
++	return GL_TRUE;
++}
++
+ #if defined(HAVE_VERTEX_LAYOUT_CACHE) && !defined(STRICT_DRAW_COMPLIANCE) && !defined(DRAW_SPEEDHACK)
+@@ -899,3 +961,4 @@ void _glMultiDrawArrays_CustomShadersIMPL(SceGxmPrimitiveType gxm_p, uint16_t *i
+ 	// Check if a blend info rebuild is required and upload fragment program
+-	setup_frag_program();
++	if (!select_fragment_program(p)) return;
++	sceGxmSetFragmentProgram(gxm_context, p->fprog);
+
+@@ -1178,3 +1241,4 @@ GLboolean _glDrawArrays_CustomShadersIMPL(GLint first, GLsizei count, GLboolean
+ 	// Check if a blend info rebuild is required and upload fragment program
+-	setup_frag_program();
++	if (!select_fragment_program(p)) return GL_FALSE;
++	sceGxmSetFragmentProgram(gxm_context, p->fprog);
+
+@@ -1459,3 +1523,4 @@ GLboolean _glDrawElements_CustomShadersIMPL(uint16_t *idx_buf, GLsizei count, ui
+ 	// Check if a blend info rebuild is required and upload fragment program
+-	setup_frag_program();
++	if (!select_fragment_program(p)) return GL_FALSE;
++	sceGxmSetFragmentProgram(gxm_context, p->fprog);
+
+@@ -1808,3 +1873,4 @@ void _vglDrawObjects_CustomShadersIMPL() {
+ 	// Check if a blend info rebuild is required
+-	setup_frag_program();
++	if (!select_fragment_program(p)) return;
++	sceGxmSetFragmentProgram(gxm_context, p->fprog);
+
+@@ -2270,2 +2336,4 @@ GLuint glCreateProgram(void) {
  			progs[i].attr_highest_idx = 0;
 +			progs[i].direct_vprog = NULL;
++			progs[i].variants = NULL;
  			progs[i].num_glsl_attr = 0;
- 			progs[i].glsl_attr_map = NULL;
- 			progs[i].is_fbo_float = 0xFF;
-@@ -2371,6 +2373,11 @@ void glDeleteProgram(GLuint prog) {
- 	// Releasing both vertex and fragment programs from sceGxmShaderPatcher
- 	if (p->status) {
+@@ -2373,2 +2441,13 @@ void glDeleteProgram(GLuint prog) {
  		sceGxmFinish(gxm_context);
 +		vgl_direct_known = GL_FALSE;
++		if (p->variants) {
++			for (unsigned i = 0; i < MAX_FRAGMENT_VARIANTS && p->variants[i].program; ++i)
++				sceGxmShaderPatcherReleaseFragmentProgram(gxm_shader_patcher, p->variants[i].program);
++			vgl_free(p->variants);
++			p->variants = NULL;
++		}
 +		if (p->direct_vprog) {
 +			sceGxmShaderPatcherReleaseVertexProgram(gxm_shader_patcher, p->direct_vprog);
 +			p->direct_vprog = NULL;
 +		}
  		if (p->vert_uniforms) {
- 			vgl_free(p->vert_uniforms);
- 			if (p->unif_vbuffer) {
-@@ -4203,3 +4210,128 @@ void vglShaderGxpBinary(GLsizei count, const GLuint *handles, const void *binary
- 	sceGxmShaderPatcherRegisterProgram(gxm_shader_patcher, s->prog, &s->id);
- 	s->unif_buf_size = sceGxmProgramGetDefaultUniformBufferSize(s->prog);
+@@ -2600,2 +2679,4 @@ void glLinkProgram(GLuint progr) {
+ 	}
++	if (use_fragment_variants)
++		p->variants = vglCalloc(MAX_FRAGMENT_VARIANTS, sizeof(fragment_variant));
+ 	p->status = PROG_LINKED;
+@@ -4205 +4286,121 @@ void vglShaderGxpBinary(GLsizei count, const GLuint *handles, const void *binary
  }
 +
 +/*
@@ -94,12 +219,7 @@ index 82fa015..b0537c8 100644
 +
 +	scene_reset();
 +
-+	// Fragment program (rebuilt if the blend state or the target's format changed), as setup_frag_program
-+	if (p->blend_info.raw != blend_info.raw || is_fbo_float != p->is_fbo_float) {
-+		p->is_fbo_float = is_fbo_float;
-+		p->blend_info.raw = blend_info.raw;
-+		rebuild_frag_shader(p->fshader->id, &p->fprog, (SceGxmProgram *)p->vshader->prog, is_fbo_float ? SCE_GXM_OUTPUT_REGISTER_FORMAT_HALF4 : SCE_GXM_OUTPUT_REGISTER_FORMAT_UCHAR4);
-+	}
++	if (!select_fragment_program(p)) return;
 +	const GLboolean known = vgl_direct_known;
 +	if (!known || direct_fprog != p->fprog) {
 +		direct_fprog = p->fprog;
@@ -181,13 +301,15 @@ index 0f6a3d2..324ed8f 100644
 +
  #endif
 diff --git a/source/vitaGL.h b/source/vitaGL.h
-index 332d7f4..1aa07c8 100644
+index 332d7f4..1657737 100644
 --- a/source/vitaGL.h
 +++ b/source/vitaGL.h
-@@ -1354,6 +1354,21 @@ void vglUseExtraMem(GLboolean usage);
- // Simplified function to enable or disable V-Sync. For more fine granularity on the swap interval use eglSwapInterval.
- void vglWaitVblankStart(GLboolean enable);
- 
+@@ -1356,2 +1356,21 @@ void vglWaitVblankStart(GLboolean enable);
+
++// Configure before linking programs. Collect counters on the GL owner at swap.
++void vglSetFragmentVariants(GLboolean enabled);
++void vglTakeFragmentStats(GLuint *hits, GLuint *rebuilds);
++
 +// Adapted from LanceVanceDance GL-4. Interleaved VBO, U16 triangle list,
 +// first in indices. Both uniform blocks and the active shader are GL's.
 +typedef struct {
@@ -204,8 +326,6 @@ index 332d7f4..1aa07c8 100644
 +void vglDirectDrawU16(GLuint vertex_buffer, GLuint index_buffer, GLuint first, GLsizei count);
 +
  #ifdef __cplusplus
- }
- #endif
 diff --git a/source/utils/mem_utils.c b/source/utils/mem_utils.c
 --- a/source/utils/mem_utils.c
 +++ b/source/utils/mem_utils.c

@@ -29,11 +29,18 @@
  X(WaveNoiseCache, waveNoiseCache) X(UniformMatrixCache, uniformMatrixCache) \
  X(ParallelWater, parallelWater) X(ParallelCity, parallelCity) X(RenderWorker, renderWorker) \
  X(MeshPassCache, meshPassCache) X(DeepQueue, deepQueue) X(FastBoxCull, fastBoxCull) X(WaterMeshes, waterMeshes) \
- X(BoneUploads, boneUploads)
+ X(BoneUploads, boneUploads) X(PrecompiledMaterials, precompiledMaterials) X(NativeCity, nativeCity) \
+ X(StaticUniforms, staticUniforms) X(GxmVariants, gxmVariants) X(PrebuiltCommands, prebuiltCommands) \
+ X(SectorPrewarm, sectorPrewarm)
+
+// Statistics share the per-frame hit array but have no launcher switch.
+#define REVCS_STATISTICS(X) \
+ X(GxmVariantHits, gxmVariantHits) X(GxmRebuilds, gxmRebuilds) X(CityFallbacks, cityFallbacks) \
+ X(CityPrepared, cityPrepared) X(CityLookMiss, cityLookMiss)
 
 namespace revcs { namespace trace {
 #define REVCS_OPTION(id, field) id,
-enum Experiment { REVCS_EXPERIMENTS(REVCS_OPTION) ExperimentCount };
+enum Experiment { REVCS_EXPERIMENTS(REVCS_OPTION) REVCS_STATISTICS(REVCS_OPTION) ExperimentCount };
 #undef REVCS_OPTION
 extern bool experiments[ExperimentCount];
 extern unsigned hits[ExperimentCount];

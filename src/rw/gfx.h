@@ -119,6 +119,7 @@ bool JoinRange(Range *range, const Range &next);	// false: not possible
 int MakeLook(const State &state, Word stages, const Constants &constants, const Mesh *mesh, bool full);
 #ifdef REVCS_TRACE
 bool IsSingleOpaqueCityLook(int look);
+int CityCommand(const State &state, Word stages, const Constants &constants, Mesh *mesh, Word part, bool full);
 void InvalidateCityUniforms(); // direct batches reuse matrix and constant storage between flushes
 #endif
 void StartLooks();	// before the first MakeLook of a tick

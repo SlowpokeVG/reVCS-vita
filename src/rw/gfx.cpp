@@ -1087,6 +1087,10 @@ IsWithoutColour(const State &st, Primitive primitive, const ScreenVertex *v, Wor
 // With the short shaders a part waits: the next one is mostly the next piece of the same model with the same state, and both are one draw.
 // The game sets the level of the texture (K, L of TEX1) for each piece; there the card finds the level by itself, so it does not count
 static struct { bool any; State state; Word stages; Constants constants; Mesh *mesh; gl3::InstanceData inst; bool shines; State shine; } gWaiting;	// shine: the reflection on it
+#if defined(__vita__) && defined(REVCS_TRACE)
+static Word gWaitingPart;
+static bool DrawPrebuiltCity();
+#endif
 
 // The sky fills the screen several times (colours, clouds), and most of it is hidden by the city that comes next. So it waits for the solid things at the
 // beginning of a picture, and is then drawn where the depth is still that of the cleared picture
@@ -1519,16 +1523,32 @@ SetShine(const State &state, const Constants &c)
 // address or the mip bias. Target, clip rectangle and geometry are bound live.
 struct MeshPassCacheEntry {
 	struct Key {
-		Word test, blend, writeMask, modes, fog, floatMode;
+		Word test, blend, writeMask, modes, floatMode;
 		Word width, height, rasterWidth, rasterHeight;
 	} key;
+	Word fog, simpleSerial[2];
 	Prepared prepared;
 	int how[2];
 	float simple[2][4][4];
 };
 
+// The game thread owns the registry. A screen pass or another material
+// can change these uniforms between mesh draws, even on the same shader.
+static inline void
+SetStaticUniform(int32 id, void *values, Word &serial)
+{
+	if(id < 0) return;
+	const gl3::Uniform &u = gl3::uniformRegistry.uniforms[id];
+	if(serial && serial == u.serialNum){
+		revcs::trace::hit(revcs::trace::StaticUniforms);
+		return;
+	}
+	gl3::setUniform(id, values);
+	serial = u.serialNum;
+}
+
 static MeshPassCacheEntry *
-FindMeshPass(const State &st, const Constants &c)
+FindMeshPass(const State &st, const Constants &c, bool reuse)
 {
 	if(!revcs::trace::enabled(revcs::trace::MeshPassCache) || !st.target || !st.texture ||
 	   st.textureSurface || !(st.prim & 0x10) || BITS(st.test, 14, 1) || (st.clamp & 0xa) ||
@@ -1539,16 +1559,30 @@ FindMeshPass(const State &st, const Constants &c)
 	const Surface &t = *st.target;
 	const Word modes = BITS(st.clamp, 0, 4) | BITS(st.tex0, 34, 3) << 4 |
 	                   BITS(st.prim, 5, 2) << 7 | BITS(st.zbuf, 32, 1) << 9;
+	const Word fog = BITS(st.fogColour, 0, 24);
 	const MeshPassCacheEntry::Key key = {
 		BITS(st.test, 0, 19), BITS(st.alpha, 0, 8) | BITS(st.alpha, 32, 8) << 8,
-		Word(st.frame >> 32), modes, BITS(st.fogColour, 0, 24),
+		Word(st.frame >> 32), modes,
 		FloatMode() & (FLOATS_NORMAL ^ FLOATS_PS2),
 		t.width, t.height, t.rasterWidth, t.rasterHeight
 	};
 	static MeshPassCacheEntry cache[64];
 	const Word hash = key.test * 31 + key.blend * 17 + key.modes + (key.writeMask >> 24);
 	MeshPassCacheEntry &entry = cache[(hash * 2654435761u) >> 26];
-	if(entry.prepared.numPasses && memcmp(&entry.key, &key, sizeof(key)) == 0){
+	if(entry.prepared.numPasses && (reuse || entry.fog == fog) && memcmp(&entry.key, &key, sizeof(key)) == 0){
+		// Only the RGB part of u_simple[3] depends on the current fog
+		// colour. Use exactly the divisions and FP mode of SimplePass.
+		if(entry.fog != fog){
+			entry.fog = fog;
+			for(int k = 0; k < 3; ++k){
+				const float component = BITS(fog, k * 8, 8);
+				entry.prepared.pixel[6][k] = component;
+				entry.simple[0][3][k] = component / 255.0f;
+			}
+			if(entry.prepared.numPasses == 2)
+				memcpy(entry.simple[1][3], entry.simple[0][3], 3 * sizeof(float));
+			entry.simpleSerial[0] = entry.simpleSerial[1] = 0;
+		}
 		revcs::trace::hit(revcs::trace::MeshPassCache);
 		return &entry;
 	}
@@ -1566,6 +1600,8 @@ FindMeshPass(const State &st, const Constants &c)
 	}
 	p.raster = nil;
 	entry.key = key;
+	entry.fog = fog;
+	entry.simpleSerial[0] = entry.simpleSerial[1] = 0;
 	entry.prepared = p;
 	memcpy(entry.how, how, p.numPasses * sizeof(int));
 	memcpy(entry.simple, simple, p.numPasses * sizeof(entry.simple[0]));
@@ -1585,13 +1621,16 @@ DrawMeshNow(const State &state, Word stages, const Constants &c, Mesh *mesh, gl3
 	gl3::Shader *shader = gSimple ? nil : GetMeshShader(stages);
 	if(shader == nil && !gSimple) return false;
 #if defined(__vita__) && defined(REVCS_TRACE)
-	MeshPassCacheEntry *cached = gSimple && !shine ? FindMeshPass(state, c) : nil;
+	const bool reuse = revcs::trace::enabled(revcs::trace::StaticUniforms);
+	MeshPassCacheEntry *cached = gSimple && !shine ? FindMeshPass(state, c, reuse) : nil;
 	if(cached){
 		Restore(state.target);
 		if(state.frame >> 56 != 0xff) state.target->alphaVersion++;
 		BindPrepared(state, state.texture, cached->prepared);
 		static float unitPlace[4] = {1, 1, 0, 0};
-		gl3::setUniform(u_place, unitPlace);
+		static Word unitSerial;
+		if(reuse) SetStaticUniform(u_place, unitPlace, unitSerial);
+		else gl3::setUniform(u_place, unitPlace);
 	}
 	Prepared &p = cached ? cached->prepared : local;
 #else
@@ -1629,7 +1668,8 @@ DrawMeshNow(const State &state, Word stages, const Constants &c, Mesh *mesh, gl3
 #if defined(__vita__) && defined(REVCS_TRACE)
 			if(cached){
 				how = cached->how[i];
-				gl3::setUniform(u_simple, cached->simple[i]);
+				if(reuse) SetStaticUniform(u_simple, cached->simple[i], cached->simpleSerial[i]);
+				else gl3::setUniform(u_simple, cached->simple[i]);
 			}else
 #endif
 				how = SimplePass(state, p, i);
@@ -1669,8 +1709,13 @@ DrawWaitingMesh()	// only this, the sky waits on
 	gWaiting.any = false;
 	const bool before = gHold;
 	gHold = true;
-	if(!gWaiting.shines) DrawMeshNow(gWaiting.state, gWaiting.stages, gWaiting.constants, gWaiting.mesh, &gWaiting.inst);
-	else if(!DrawMeshNow(gWaiting.state, gWaiting.stages, gWaiting.constants, gWaiting.mesh, &gWaiting.inst, &gWaiting.shine)){	// one after the other, as the game says
+	if(!gWaiting.shines){
+#if defined(__vita__) && defined(REVCS_TRACE)
+		const bool submitted = revcs::trace::enabled(revcs::trace::PrebuiltCommands) && DrawPrebuiltCity();
+		if(!submitted)
+#endif
+			DrawMeshNow(gWaiting.state, gWaiting.stages, gWaiting.constants, gWaiting.mesh, &gWaiting.inst);
+	}else if(!DrawMeshNow(gWaiting.state, gWaiting.stages, gWaiting.constants, gWaiting.mesh, &gWaiting.inst, &gWaiting.shine)){	// one after the other, as the game says
 		DrawMeshNow(gWaiting.state, gWaiting.stages, gWaiting.constants, gWaiting.mesh, &gWaiting.inst);
 		DrawMeshNow(gWaiting.shine, gWaiting.stages | STAGE_REFLECTION, gWaiting.constants, gWaiting.mesh, &gWaiting.inst);
 	}
@@ -1783,6 +1828,7 @@ static int gLastBase;
 static void
 ForgetLooks(const Texture *texture)
 {
+	gLastLook = -1;
 	if(texture == nil){
 		for(size_t i = 0; i < gLooks.size(); i++) if(gLooks[i].serial) gFreeLooks.push_back(i);
 		for(Look &l : gLooks) l.serial = 0;
@@ -1870,6 +1916,11 @@ MakeLook(const State &given, Word stages, const Constants &c, const Mesh *mesh, 
 	st.fogColour = 0;	// comes with the constants
 	if(!gSimple || !IsPlain(mesh) || stages & ~(Word)STAGE_COLOUR) return -1;
 	Long key = st.test;
+#if defined(__vita__) && defined(REVCS_TRACE)
+	// The target transform in the look is rounded in the caller's FP mode.
+	const Word mode = FloatMode() & (FLOATS_NORMAL ^ FLOATS_PS2);
+	key |= Long(mode) << 32;
+#endif
 	const Long parts[] = { st.alpha, st.zbuf, st.frame, st.clamp, st.tex0, st.scissor, st.fogColour, st.prim, (Long)(size_t)st.texture, (Long)(size_t)st.target, stages | (Word)full << 8 };
 	for(Long l : parts) key = (key ^ l) * 0x9E3779B97F4A7C15ull, key ^= key >> 29;
 	auto range = gLookNumbers.equal_range(key);
@@ -1906,6 +1957,41 @@ MakeLook(const State &given, Word stages, const Constants &c, const Mesh *mesh, 
 	return number;
 }
 
+#ifdef REVCS_TRACE
+// The final depth/alpha decisions have already been made by FindOpaque.
+// Reuse the two retained commands attached to each part (alternating
+// targets). Negative base IDs keep them distinct from Replay entries.
+int
+CityCommand(const State &st, Word stages, const Constants &c, Mesh *mesh, Word part, bool full)
+{
+	if(!revcs::trace::enabled(revcs::trace::PrebuiltCommands))
+		return MakeLook(st, stages, c, mesh, full);
+	if(!IsPlain(mesh) || (stages & ~Word(STAGE_COLOUR))) return -1;
+	int tag = -2 - int(stages);
+#ifdef __vita__
+	tag -= int(FloatMode() & (FLOATS_NORMAL ^ FLOATS_PS2));
+#endif
+	Box &box = Boxes(mesh)[part];
+	State key = st;
+	key.fogColour = 0;
+	for(const auto &k : box.kept){
+		if(!k.serial || k.base != tag || k.full != full || k.texture != st.texture) continue;
+		const Look &l = gLooks[k.look];
+		if(k.serial == l.serial && IsSameState(l.state, key)){
+			revcs::trace::hit(revcs::trace::PrebuiltCommands);
+			return k.look;
+		}
+	}
+	revcs::trace::hit(revcs::trace::CityLookMiss);
+	const int number = MakeLook(key, stages, c, mesh, full);
+	if(IsSingleOpaqueCityLook(number)){
+		box.kept[1] = box.kept[0];
+		box.kept[0] = {tag, number, gLooks[number].serial, st.texture, true, full};
+	}
+	return number;
+}
+#endif
+
 void
 GetLookConstants(float (*v)[4], const State &st, const Constants &c)	// rows 4 to 13 of u_vertex, as in DrawMeshNow; without the texture matrix
 {
@@ -1918,7 +2004,7 @@ GetLookConstants(float (*v)[4], const State &st, const Constants &c)	// rows 4 t
 }
 
 static void
-DrawLook(int number, const float *toScreen, const float (*rows)[4], Mesh *mesh, Word firstIndex, Word numIndices, bool page)
+DrawLook(int number, const float *toScreen, const float (*rows)[4], Mesh *mesh, Word firstIndex, Word numIndices, bool page, bool fresh = false)
 {
 	static bool lastPage;
 	static float vertex[28][4];
@@ -1958,7 +2044,7 @@ DrawLook(int number, const float *toScreen, const float (*rows)[4], Mesh *mesh, 
 			gl3::setUniform(u_place, one);
 		}
 	}
-	const bool newRows = gLastLook < 0 || rows != lastRows || page != lastPage;
+	const bool newRows = fresh || gLastLook < 0 || rows != lastRows || page != lastPage;
 	lastPage = page;
 	if(newRows || toScreen != lastToScreen){
 		memcpy(vertex[0], toScreen, 64);
@@ -1983,6 +2069,35 @@ DrawLook(int number, const float *toScreen, const float (*rows)[4], Mesh *mesh, 
 	}
 	gLastLook = number;
 }
+
+#if defined(__vita__) && defined(REVCS_TRACE)
+static bool
+DrawPrebuiltCity()
+{
+	const State &s = gWaiting.state;
+	const Word group = gWaiting.inst.minVert;
+	// MakeModel's material groups reserve low bits 1 and 2 for ordinary
+	// textured strips. Decals, alpha edges, reflections and render targets
+	// keep the regular path. Preserve the original adjacent-strip joining.
+	if(!IsPlain(gWaiting.mesh) || (group & 3) == 0 || (group & 3) == 3 ||
+	   !s.target || !s.texture || s.textureSurface || !(s.prim & 0x10) ||
+	   BITS(s.tex0, 35, 2) || BITS(s.test, 14, 1) ||
+	   ((s.test & 1) && BITS(s.test, 1, 3) != 1) || !IsDepthSolid(s)) return false;
+	// Reject unsupported samplers before doing a lookup and a dry Prepare.
+	const Word minFilter = BITS(s.tex1, 6, 3);
+	if((s.clamp & 0xa) || !BITS(s.tex1, 5, 1) || (minFilter != 1 && minFilter < 4)) return false;
+	const Constants &c = gWaiting.constants;
+	const int number = CityCommand(s, gWaiting.stages, c, gWaiting.mesh, gWaitingPart, true);
+	if(!IsSingleOpaqueCityLook(number)) return false;
+	Restore(s.target);
+	float rows[CITY_ROWS][4];
+	GetLookConstants(rows, s, c);
+	// Unlike recorded frames the stack address is reused for each submission.
+	DrawLook(number, c.toScreen, rows, gWaiting.mesh, gWaiting.inst.offset / sizeof(Half),
+	         gWaiting.inst.numIndex, false, true);
+	return true;
+}
+#endif
 
 void DrawLook(int look, const float *toScreen, const float (*rows)[4], Mesh *mesh, const Range &r) { DrawLook(look, toScreen, rows, mesh, r.firstIndex, r.numIndices, false); }
 void DrawLookOfPage(int look, const float *toScreen, const float (*rows)[4], Mesh *page, Word first, Word num) { DrawLook(look, toScreen, rows, page, first, num, true); }
@@ -2065,6 +2180,9 @@ DrawMesh(const State &given, Word stages, const Constants &c, Mesh *mesh, Word p
 	}
 	DrawWaitingMesh();
 	gWaiting.any = true; gWaiting.shines = false;
+#if defined(__vita__) && defined(REVCS_TRACE)
+	gWaitingPart = part;
+#endif
 	gWaiting.state = state; gWaiting.stages = stages; gWaiting.constants = c; gWaiting.mesh = mesh; gWaiting.inst = *inst;
 }
 

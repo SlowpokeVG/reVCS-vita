@@ -301,7 +301,7 @@ void start(const Options &options)
 	#define REVCS_CONFIG(id, field) experiments[id] = options.field;
 	REVCS_EXPERIMENTS(REVCS_CONFIG)
 #undef REVCS_CONFIG
-	char path[176], settings[640];
+	char path[176], settings[768];
 	snprintf(path, sizeof(path), "%s/trace.bin", folder);
 	describeOptions(settings, sizeof(settings), options);
 	fprintf(stderr, "trace " REVCS_REVISION " %s | %s\n", folder, settings);
@@ -313,7 +313,7 @@ void start(const Options &options)
 		constexpr char phases[] = REVCS_PHASES(REVCS_LABEL);
 #undef REVCS_LABEL
 #define REVCS_COUNTER(id, field) #field ","
-		constexpr char metrics[] = REVCS_EXPERIMENTS(REVCS_COUNTER)
+		constexpr char metrics[] = REVCS_EXPERIMENTS(REVCS_COUNTER) REVCS_STATISTICS(REVCS_COUNTER)
 			"directSetupUs,directIssueUs,glSetupUs,glIssueUs,hudUs,hudPage,"
 			"waterJobs,waterLate,cityJobs,cityLate,waterPrepUs,cityPrepUs,renderWorkUs,renderWaitUs,"
 			"renderBarrierUs,renderBarriers,renderImmediateQueued,renderImmediateSync,renderPackets,renderCapacityWaits";

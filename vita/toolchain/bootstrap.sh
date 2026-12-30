@@ -33,7 +33,16 @@ checkout() {
     stage=$(mktemp -d "$deps/source.XXXXXXXX")
     git init -q "$stage"
     git -C "$stage" remote add origin "$remote"
-    git -C "$stage" fetch -q --depth=1 --no-tags origin "$commit"
+    # A patch change needs a clean working tree, but not a new network
+    # download. Reuse only committed objects matching the pinned revision.
+    local cached source=origin
+    for cached in "${destination%-*}"-*; do
+      if [[ -d "$cached/.git" && $(git -C "$cached" rev-parse HEAD) == "$commit" ]]; then
+        source=$cached
+        break
+      fi
+    done
+    git -C "$stage" fetch -q --depth=1 --no-tags "$source" "$commit"
     git -C "$stage" checkout -q --detach FETCH_HEAD
     [[ $(git -C "$stage" rev-parse HEAD) == "$commit" ]]
     mv "$stage" "$destination"

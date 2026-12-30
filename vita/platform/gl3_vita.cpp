@@ -1092,11 +1092,17 @@ ShowRaster(Raster *, uint32 flags)
 	memoryPoolsRequested = false;
 	REVCS_PHASE(Swap);
 	SceUInt64 from, end;
+#ifdef REVCS_TRACE
+	GLuint variantHits, rebuilds;
+#endif
 	gpu::call([&]{
 		if(last != vsync) vglWaitVblankStart((last = vsync) ? GL_TRUE : GL_FALSE);
 		from = sceKernelGetProcessTimeWide();
 		vglSwapBuffers(GL_FALSE);
 		end = sceKernelGetProcessTimeWide();
+#ifdef REVCS_TRACE
+		vglTakeFragmentStats(&variantHits, &rebuilds);
+#endif
 		if(refreshPools) ReadMemoryPools();
 	});
 	if(gpu::active()){
@@ -1104,6 +1110,11 @@ ShowRaster(Raster *, uint32 flags)
 		if(revcs::trace::enabled(revcs::trace::DeepQueue)) revcs::trace::hit(revcs::trace::DeepQueue);
 	}
 #ifdef REVCS_TRACE
+	// The GL owner accumulates counters. Publish only at the existing swap
+	// barrier so neither path needs per-draw atomics or another round trip.
+	revcs::trace::hits[revcs::trace::GxmVariantHits] += variantHits;
+	revcs::trace::hits[revcs::trace::GxmRebuilds] += rebuilds;
+	if(revcs::trace::enabled(revcs::trace::GxmVariants)) revcs::trace::hit(revcs::trace::GxmVariants);
 	gCitySlot = (gCitySlot + 1) % CitySlots;
 	gCityUsed = 0;
 #endif
@@ -1143,6 +1154,9 @@ OpenVitaGL()
 		vglSetVDMBufferSize(512 * 1024);
 		vglSetShaderCachePath(REVCS_ROOT "/shaders");
 		const GLboolean simple = vglInitWithCustomSizes(0, SCREEN_WIDTH, SCREEN_HEIGHT, ram, cdram, phycont, 0, SCE_GXM_MULTISAMPLE_NONE);
+#ifdef REVCS_TRACE
+		vglSetFragmentVariants(revcs::trace::enabled(revcs::trace::GxmVariants));
+#endif
 		if(threaded) ReadMemoryPools();
 		return simple;
 	});

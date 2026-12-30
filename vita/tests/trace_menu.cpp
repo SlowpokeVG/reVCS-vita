@@ -95,8 +95,9 @@ int main()
 		"randomRate:1 particleRate:1 pedPush:1 aiTicks:1 softAlpha:0 trimSprites:0 scale75:0 "
 		"drawTimers:0 cityMerge:0 skipReplaySetup:1 uniformMatrixCache:1 waveNoiseCache:1 "
 		"parallelWater:0 parallelCity:0 audioFlex:0 traceFlex:0 syncDisc:0 audioOne:0 renderWorker:0 "
-		"meshPassCache:1 fastBoxCull:1 waterMeshes:1 deepQueue:1 boneUploads:1";
-	char text[640], shortText[8];
+		"meshPassCache:1 fastBoxCull:1 waterMeshes:1 deepQueue:1 boneUploads:1 "
+		"precompiledMaterials:1 nativeCity:0 staticUniforms:1 gxmVariants:0 prebuiltCommands:1 sectorPrewarm:1";
+	char text[768], shortText[8];
 	const int size = describeOptions(text, sizeof(text), defaults);
 	assert(size == (int)strlen(expected) && !strcmp(text, expected));
 	assert(describeOptions(nullptr, 0, defaults) == size);
@@ -143,10 +144,10 @@ int main()
 	assert(!current.aiTicks && !current.randomRate && !current.particleRate && !current.pedPush);
 
 	// Switching audio affinity in either direction clears the other choice.
-	input = {0, L, 0, L, 0, L, X, up, 0, up, X, SCE_CTRL_START};
+	input = {0, L, 0, L, 0, L, 0, L, X, up, 0, up, X, SCE_CTRL_START};
 	launchMenu(current);
 	assert(!current.audioFlex && current.audioOne && current.trimSprites);
-	input = {0, L, 0, L, 0, L, X, SCE_CTRL_START};
+	input = {0, L, 0, L, 0, L, 0, L, X, SCE_CTRL_START};
 	launchMenu(current);
 	assert(current.audioFlex && !current.audioOne);
 	input = {0, L, SCE_CTRL_TRIANGLE, SCE_CTRL_START};
@@ -172,17 +173,20 @@ int main()
 	assert(!current.cityMerge && current.skipReplaySetup && current.uniformMatrixCache && current.waveNoiseCache);
 
 	// The new switches can be combined and their saved profile survives a launch.
-	input = {0, L, 0, L, X, down, X, down, X, down, X, down, X, L, up, X, L, up, X, up, X, SCE_CTRL_START};
+	input = {0, L, 0, L, X, down, X, down, X, down, X, down, X, down, X,
+	         L, X, down, X, down, X, down, X, down, X, L, up, X, L, up, X, up, X, SCE_CTRL_START};
 	launchMenu(current);
 	assert(current.parallelWater && current.parallelCity && current.renderWorker);
 	input = {0, SCE_CTRL_START};
 	launchMenu(saved);
 	assert(saved.parallelWater && saved.parallelCity && saved.renderWorker);
 	assert(!saved.meshPassCache && !saved.fastBoxCull && !saved.waterMeshes && !saved.deepQueue && !saved.boneUploads);
+	for(auto &row : pipeline) assert(saved.*row.field != defaults.*row.field);
 	input = {0, SCE_CTRL_TRIANGLE, SCE_CTRL_START};
 	launchMenu(current);
 	assert(!current.parallelWater && !current.parallelCity && !current.renderWorker);
 	assert(current.meshPassCache && current.fastBoxCull && current.waterMeshes && current.deepQueue && current.boneUploads);
+	for(auto &row : pipeline) assert(current.*row.field == defaults.*row.field);
 
 	// Tests is one L press from Core. Choose Rain, then select an independent
 	// place, heading and trigger. Explosions pin the correct location.
@@ -285,6 +289,6 @@ int main()
 	assert(shown == shownBefore + 1 && powerTicks == ticksBefore + 3);
 	fs::current_path(old);
 	fs::remove_all(root);
-	puts("Trace menu: seven pages, test presets, overrides, dependencies, header, persistence, env, reset, display and fallback OK");
+	puts("Trace menu: eight pages, test presets, overrides, dependencies, header, persistence, env, reset, display and fallback OK");
 	return 0;
 }

@@ -22,7 +22,7 @@ assert f'reVCS for the Vita {version}'.encode() in elf.read_bytes()
 names = [vpk.name, elf.name, f'reVCS-{version}.map']
 for source, name in zip((vpk, elf, build / 'reVCS.map'), names):
     shutil.copy2(source, dist / name)
-for name in ('trace_report.py', 'TRACE.md', 'FPS_FIXES.md'):
+for name in ('trace_report.py', 'TRACE.md', 'FPS_FIXES.md', 'PIPELINE.md'):
     shutil.copy2(root / 'vita' / name, dist / name)
     names.append(name)
 metadata = {

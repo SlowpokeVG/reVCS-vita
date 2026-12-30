@@ -185,7 +185,7 @@ QueueDirectCity(const gfx::State &state, uint32 stages, const gfx::Constants &c,
 	const gfx::Range r = gfx::GetRange(&solid, stages, c, mesh, part);
 	if(!r.numIndices) return true;
 	if(!r.solid || r.layer || ((solid.test & 1) && ((solid.test >> 1) & 7) != 1)) return false;
-	const int look = gfx::MakeLook(solid, stages, c, mesh, r.full);
+	const int look = gfx::CityCommand(solid, stages, c, mesh, part, r.full);
 	if(!gfx::IsSingleOpaqueCityLook(look)) return false;
 	sView view;
 	memset((void*)&view, 0, sizeof(view));

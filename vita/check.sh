@@ -30,6 +30,7 @@ python3 vita/tests/animations_arm.py "$elf"
 python3 vita/tests/trace_report.py
 python3 vita/tests/trace_arm.py "$elf"
 python3 vita/tests/replay_setup_arm.py "$elf"
+python3 vita/tests/city_material_arm.py "$elf"
 python3 vita/tests/uniform_matrix_arm.py "$elf"
 python3 vita/tests/wave_noise_arm.py "$elf"
 python3 vita/tests/water_mesh_arm.py "$elf"

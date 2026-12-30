@@ -71,6 +71,15 @@ constexpr Row render[] = {
 	{&Options::boneUploads, "boneUploads", nullptr, "BONE UPLOADS", "SEND ONLY THE CHANGED BONE RANGE TO A CURRENT SHADER"},
 };
 
+constexpr Row pipeline[] = {
+	{&Options::precompiledMaterials, "precompiledMaterials", nullptr, "PRECOMPILED MATERIALS", "PREPARE STATIC CITY MATERIALS WHEN LOADING MODELS"},
+	{&Options::nativeCity, "nativeCity", nullptr, "NATIVE CITY PATH", "SKIP REPEATED GS SETUP WITH PRECOMPILED MATERIALS"},
+	{&Options::staticUniforms, "staticUniforms", nullptr, "STATIC UNIFORMS", "UPDATE FOG SEPARATELY WITH MESH PASS CACHE"},
+	{&Options::gxmVariants, "gxmVariants", nullptr, "GXM PIPELINE CACHE", "REUSE GXM PROGRAMS WHEN BLENDING OR TARGETS CHANGE"},
+	{&Options::prebuiltCommands, "prebuiltCommands", nullptr, "PREBUILT COMMANDS", "REUSE DRAW SETTINGS FOR EACH CITY MODEL PART"},
+	{&Options::sectorPrewarm, "sectorPrewarm", nullptr, "SECTOR PREWARM", "BUILD PRECOMPILED MATERIALS FOR THE NEXT SECTOR"},
+};
+
 struct Section {
 	const char *title;
 	const Row *items;
@@ -85,7 +94,7 @@ struct Section {
 };
 constexpr Section sections[] = {
 	{"CORE", core}, {"GAMEPLAY", gameplay}, {"GRAPHICS", graphics},
-	{"CACHES", caches}, {"THREADS", threads}, {"RENDER", render}
+	{"CACHES", caches}, {"THREADS", threads}, {"RENDER", render}, {"PIPELINE", pipeline}
 };
 constexpr unsigned testsPage = sizeof(sections) / sizeof(sections[0]);
 constexpr unsigned sectionsCount = testsPage + 1;
@@ -291,19 +300,25 @@ struct Canvas {
 		text(880, 72, "[R]", amber);
 		const Options defaults{};
 		unsigned changes = 0;
-		constexpr int tabWidth = 768 / sectionsCount;
+		// Give each title the same padding on both sides, including the
+		// eight-letter tabs that would touch in a fixed-width strip.
+		int pad = 768 - 12 * int(strlen("TESTS"));
+		for(auto &section : sections) pad -= 12 * int(strlen(section.title));
+		pad /= sectionsCount;
+		int nextX = 96;
 		for(unsigned i = 0; i < sectionsCount; i++){
-			const int x = 96 + tabWidth * i;
+			const int x = nextX;
 			const bool active = i == selected;
 			const char *tab = i == testsPage ? "TESTS" : sections[i].title;
-			const int n = strlen(tab);
+			const int tabWidth = pad + 12 * int(strlen(tab));
+			nextX += tabWidth;
 			if(active){
 				rect(x, 60, tabWidth, 38, highlight);
 				rect(x, 95, tabWidth, 3, mint);
 			}
-			text(x + (tabWidth - 12*n)/2, 72, tab, active ? mint : dim);
+			text(x + pad/2, 72, tab, active ? mint : dim);
 			if(i == testsPage){
-				if(options.test.active()) rect(x + tabWidth - 12, 75, 7, 7, amber);
+				if(options.test.active()) rect(x + tabWidth - 10, 63, 7, 7, amber);
 				continue;
 			}
 			const unsigned before = changes;

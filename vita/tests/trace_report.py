@@ -94,6 +94,17 @@ with tempfile.TemporaryDirectory() as tmp:
         struct.pack('<IQIII', 5, 200000, 4, 42, 1000),
         struct.pack('<IQ4I', 5, 200000, 4, 42, 1000, 20)))
     assert 'city draws folded per present   3.00' in invoke(merged, '--between', '1', '2')
+    pipeline = folder / 'pipeline.bin'
+    pipeline.write_bytes(capture(25000).replace(
+        b'glIssueUs\n', b'glIssueUs,prebuiltCommands,gxmVariantHits,gxmRebuilds,cityFallbacks,cityPrepared,cityLookMiss\n').replace(
+        struct.pack('<IQIII', 5, 22000, 2, 55, 1500),
+        struct.pack('<IQ9I', 5, 22000, 2, 55, 1500, 120, 40, 12, 6, 97, 10)).replace(
+        struct.pack('<IQIII', 5, 200000, 4, 42, 1000),
+        struct.pack('<IQ9I', 5, 200000, 4, 42, 1000, *([0]*6))))
+    out = invoke(pipeline, '--between', '1', '2', '--compare', a)
+    assert 'strips prepared 97   setup fallbacks/present 1.50' in out, out
+    assert 'City commands per present   reused 30.00   misses 2.50' in out, out
+    assert 'GXM per present   variant hits 10.00   patcher requests 3.00' in out and 'cityLookMiss' not in out, out
     workers = folder / 'workers.bin'
     workers.write_bytes(capture(25000).replace(
         b'glIssueUs\n', b'glIssueUs,parallelWater,parallelCity,renderWorker,'

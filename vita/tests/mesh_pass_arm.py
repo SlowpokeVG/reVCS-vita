@@ -9,7 +9,7 @@ from unicorn.arm_const import UC_ARM_REG_FPSCR
 from render_direct_arm import Machine, hooks
 
 
-def renderer(elf, cache):
+def renderer(elf, cache, reuse=False, city=None):
     m = Machine(elf)
     cpu, sym, hook = m.cpu, m.symbols, hooks(m)
     gfx, gl = '_ZN3gfxL', '_ZN2rw3gl3'
@@ -29,6 +29,10 @@ def renderer(elf, cache):
         hits = sym['_ZN5revcs5trace4hitsE'] + option * 4
     else:
         assert not cache
+    if reuse:
+        option = metrics.index(b'staticUniforms')
+        m.put(sym['_ZN5revcs5trace11experimentsE'] + option, 'B', 1)
+        skipped = sym['_ZN5revcs5trace4hitsE'] + option * 4
     hook('sceClibMemcpy', 3, lambda d, s, n: cpu.mem_write(d, bytes(cpu.mem_read(s, n))) or d)
     hook('sceClibMemset', 3, lambda d, v, n: cpu.mem_write(d, bytes([v & 255])*n) or d)
     hook('sceClibMemcmp', 3, lambda a, b, n: cpu.mem_read(a, n) != cpu.mem_read(b, n))
@@ -39,15 +43,33 @@ def renderer(elf, cache):
     for name in ('12VitaSubtractEb', '13setAlphaBlendEi', '15setAlphaReplaceEi'):
         hook(gl + name, 1, lambda v, key=name: values.update({key: v}))
     hook(gl + '11VitaScissorEiiii', 4, lambda *rect: values.update(scissor=rect))
-    hook(gfx + '13GetMeshShaderEji', 2, lambda stages, how: values.update(stages=stages, how=how) or shader)
-    hook(gl + '6Shader3useEv', 0, lambda: 0)
+    # A prebuilt pass requests both plain and page shaders. Record the one bound.
+    shaders = {}
+
+    def get_shader(stages, how):
+        handle = shader + len(shaders) * 4
+        shaders[handle] = (stages, how)
+        return handle
+
+    def use_shader(handle):
+        values['stages'], values['how'] = shaders[handle]
+
+    hook(gfx + '13GetMeshShaderEji', 2, get_shader)
+    hook(gl + '6Shader3useEv', 1, use_shader)
     sizes = {'target': 16, 'place': 16, 'simple': 64, 'vertex': 448, 'pixel': 192}
     for i, name in enumerate(sizes):
         m.put(sym[gfx + str(len(name)+2) + 'u_' + name + 'E'], 'I', i)
 
+    def change(name, value):
+        if reuse and uniforms.get(name) != value:
+            # Match the Vita registry serial when a different value is set.
+            serial = sym[gl + '15uniformRegistryE'] + 4 + list(sizes).index(name) * 20 + 8
+            m.put(serial, 'I', m.read(serial) + 1)
+        uniforms[name] = value
+
     def uniform(i, ptr):
         name = list(sizes)[i]
-        uniforms[name] = bytes(cpu.mem_read(ptr, sizes[name]))
+        change(name, bytes(cpu.mem_read(ptr, sizes[name])))
 
     def draw():
         block = 'pixel' if values['how'] == 0xffffffff else 'simple'
@@ -69,7 +91,39 @@ def renderer(elf, cache):
               0x30 | (blend << 6), raster, 0, target)
         m.put(c, 'f', len(draws) * 0.25)
         m.put(c + 38*4, 'f', 0.4 + texture)
-        assert m.call(submit, state, 1, c, mesh, part, 0) == 1
+        if city is None:
+            assert m.call(submit, state, 1, c, mesh, part, 0) == 1
+        else:
+            m.call(draw_mesh, state, 1, c, mesh, 0)
+            m.call(flush)
+
+    if city is not None:
+        # Linked ARM code, including MakeLook and the per-part command lookup.
+        attr = mesh + 256
+        m.put(mesh + 8, 'I', 1)
+        m.put(mesh + 24, 'II', 4, attr)
+        m.put(attr + 28, 'I', 0x1406)
+        m.put(mesh + 52, 'I', part)
+        m.put(part, '5I', 24, 1, 16, 0, 128)
+        table = sym[gfx + '12gLookNumbersE']
+        m.put(table, '4IfII', table + 24, 1, 0, 0, 1., 0, 0)
+        pool = iter(range(0x10060000, 0x10160000, 4096))
+        hook('_Znwj', 1, lambda n: next(pool) if n <= 4096 else 0)
+        hook('_ZdlPv', 1, lambda *_: 0)
+        opt = metrics.index(b'prebuiltCommands')
+        m.put(sym['_ZN5revcs5trace11experimentsE'] + opt, 'B', city)
+        hit = sym['_ZN5revcs5trace4hitsE'] + opt * 4
+        miss = sym['_ZN5revcs5trace4hitsE'] + metrics.index(b'cityLookMiss') * 4
+        draw_mesh = next(n for n in sym if n.startswith('_ZN3gfx8DrawMeshE'))
+        flush = next(n for n in sym if n.startswith(gfx + '15DrawWaitingMeshEv'))
+        for i, fog in enumerate((0x121415, 0x332211, 0x263443, 0x121415)):
+            render(fog=fog, texture=i//2)
+        assert (m.read(hit), m.read(miss)) == ((2, 2) if city else (0, 0))
+        assert len(draws) == 4
+        for _, blocks, _ in draws:
+            # Plain vertices have baked UVs and do not use the lighting/skin tail.
+            blocks[2] = blocks[2][:96] + blocks[2][144:224]
+        return draws
 
     # Include two-pass alpha, changing clip, streamed texture addresses, wrap,
     # depth, fixed alpha, scaled surfaces, complete shader and cache evictions.
@@ -89,7 +143,19 @@ def renderer(elf, cache):
         for fpscr in (0, 0x01c00000, 0x01c00000, 0):
             cpu.reg_write(UC_ARM_REG_FPSCR, fpscr)
             render(fog=0x313b65)
+    # A weather transition must update both alpha passes without evicting
+    # the draw template. Other draws may overwrite u_place and u_simple.
+    for test in (0x5180d, 0x50000):
+        render(test)
+        previous = m.read(hits) if cache else 0
+        for fog in (0, 0x313b65, 0xffffff, 0x121415):
+            render(test, fog=fog)
+        if cache:
+            assert m.read(hits) - previous == (4 if reuse else 0)
+    for name in ('place', 'simple'):
+        change(name, bytes([0xcd]) * sizes[name])
     render()
+    previous = m.read(skipped) if reuse else 0
     count = 0
 
     def count_instruction(*_):
@@ -101,6 +167,8 @@ def renderer(elf, cache):
     render(texture=1)
     if cache:
         assert m.read(hits) >= 180, m.read(hits)
+    if reuse:
+        assert m.read(skipped) == previous + 2
     return draws, count
 
 
@@ -127,8 +195,12 @@ def texture(elf):
 if __name__ == '__main__':
     original, before = renderer(sys.argv[1], False)
     cached, after = renderer(sys.argv[1], True)
-    assert original == cached and after < before, (before, after)
+    dynamic, _ = renderer(sys.argv[1], True, True)
+    assert original == cached == dynamic and after < before, (before, after)
     if len(sys.argv) > 2:
         assert original == renderer(sys.argv[2], False)[0]
     print(f'Mesh pass cache: {len(cached)} ARM draws matched, warm draw {before} -> {after} instructions')
+    print('Static uniforms: changing fog, both passes, registry overwrite and two skipped uniform updates OK')
+    assert renderer(sys.argv[1], True, True, False) == renderer(sys.argv[1], True, True, True)
+    print('Prebuilt commands: four ARM draws matched with moving camera, fog and texture switches')
     texture(sys.argv[1])

@@ -1524,6 +1524,9 @@ inline void EndList(uint8 *tag) { *(uint64*)tag = 0x60000000; ((uint32*)tag)[2] 
 
 #ifdef LCS_LIBRW
 static gfx::Mesh *gWorldMesh;	// the vertices of `model`
+#ifdef REVCS_TRACE
+static const sCityMaterial *gWorldMaterials;
+#endif
 #endif
 
 bool cWorldStream::RenderModel(sModelData *model, bool clip)
@@ -1538,6 +1541,9 @@ bool cWorldStream::RenderModel(sModelData *model, bool clip)
 	bool ambientChanged = false;
 #ifdef LCS_LIBRW
 	sWorldStrips strips(gWorldMesh);
+#ifdef REVCS_TRACE
+	const bool native = gWorldMaterials && !gDirectCityModel && revcs::trace::enabled(revcs::trace::NativeCity);
+#endif
 #endif
 
 	while(strip != end){
@@ -1569,16 +1575,33 @@ bool cWorldStream::RenderModel(sModelData *model, bool clip)
 #ifdef LCS_LIBRW
 			if(!strips.DrawKept(strip, strip - model->strips, resource)){
 				RslRaster *raster = GetWorldTexture(resource);
-				device->Flush();
-				device->SetWrap(texture->GetWrapU(), texture->GetWrapV());
-				float u = HalfToFloat(strip->uvScale[0]) * 2.0f;
-				float v = HalfToFloat(strip->uvScale[1]) * 2.0f;
-				if(texture->IsScrolling())
-					SetTextureScroll(texture, m_scroll1, m_scroll2, u, v, &lastMode, &matrixChanged, &ambientChanged);
-				else
-					SetTextureScale(u, v);
-				SetTexture((C_Texture*)raster, 1.0f);
-				TakeGSRegisters();	// a model can have more than a hundred strips
+#ifdef REVCS_TRACE
+				const sCityMaterial *m = gWorldMaterials ? &gWorldMaterials[strip - model->strips] : nil;
+				if(m && m->tex0 && !strip->decal && !texture->IsScrolling() &&
+				   m->flags == (uint32)texture->flags && IS_ADDRESS(raster) && !((uintptr)raster & 3)){
+					BindCityMaterial(*m, raster, native);
+					if(native && strips.DrawNative(strip - model->strips)){
+						data += strip->size;
+						strip++;
+						continue;
+					}
+				}else{
+					if(m) revcs::trace::hit(revcs::trace::CityFallbacks);
+					strips.constantsReady = false;
+#endif
+					device->Flush();
+					device->SetWrap(texture->GetWrapU(), texture->GetWrapV());
+					float u = HalfToFloat(strip->uvScale[0]) * 2.0f;
+					float v = HalfToFloat(strip->uvScale[1]) * 2.0f;
+					if(texture->IsScrolling())
+						SetTextureScroll(texture, m_scroll1, m_scroll2, u, v, &lastMode, &matrixChanged, &ambientChanged);
+					else
+						SetTextureScale(u, v);
+					SetTexture((C_Texture*)raster, 1.0f);
+					TakeGSRegisters();	// a model can have more than a hundred strips
+#ifdef REVCS_TRACE
+				}
+#endif
 				strips.Start(strip, strip - model->strips, resource);
 			}
 #else
@@ -1618,8 +1641,12 @@ bool cWorldStream::RenderModel(sModelData *model, bool clip)
 				}
 			}
 #endif
-		}else
+		}else{
 			SetTexture(nil, 1.0f);
+#if defined(REVCS_TRACE) && defined(LCS_LIBRW)
+			strips.constantsReady = false;
+#endif
+		}
 		if(strip->decal){
 			PS2SetDepthOffset(m_depthOffset + 2.0f);
 			SetDecal(true);
@@ -1683,6 +1710,10 @@ void cWorldStream::RenderInstance(sInstance *instance)
 #ifdef LCS_LIBRW
 	gGSDevice.Flush();
 	gWorldMesh = GetWorldMesh(resource);
+#ifdef REVCS_TRACE
+	gWorldMaterials = gWorldMesh && StaticSphere(*instance) && !IsRecording() &&
+		revcs::trace::enabled(revcs::trace::PrecompiledMaterials) ? GetCityMaterials(resource) : nil;
+#endif
 	still.drawn = true;
 #endif
 	if(visible == 2){
