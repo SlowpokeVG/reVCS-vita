@@ -40,7 +40,7 @@ struct sWorldDraw { gfx::State state; gfx::Constants constants; cVuMatrix world;
 struct sClearing { gfx::Surface *surface; bool colour, depth; };
 struct sSprite { float world[3], x, y, w, flare, visible; uintptr key; };	// a point of the world and where it lies on the screen; w 0: none, -1: none, it moves on the screen (drops on the glass). flare 1: the sprite goes with it. visible: see FadeCloud
 enum { DRAW_MESH, DRAW_CITY, DRAW_SCREEN, DRAW_WORLD, CLEAR, DRAW_JOINED, DRAW_KEPT };
-struct sJoined { int32 look, place, constants, page; uint32 first, num; };	// many parts of the city that look the same; first, num: of the indices of the tick
+struct sJoined { int32 look, place, constants, page; uint32 first, num, mirror; };	// many parts of the city that look the same; first, num: of the indices of the tick. mirror: as many of them for the reflection of the cars
 struct sKeptDraw { int32 look; uint32 serial; const uint16 *indices; uint32 num; bool free, decal; float centre[3], half[3]; };	// free: may be drawn in any order. decal: see sKeptPart. The box lies in the coordinates of the page
 struct sKeptModel {
 	int32 page; uint32 first;
@@ -116,6 +116,7 @@ static bool gSingle;		// 30 pictures a second: one for each tick, of its end. Th
 static bool gCutTold;		// ReplayCut: the game knows that its camera jumps, also if it does not go far
 bool gReplaying;
 
+static const float SPECK = 2.0f;		// pixels of the small picture that the cars reflect
 static const float JUMP = 5.0f;		// units in a tick (150 a second): not a movement
 static const float GLASS_JUMP = 100.0f;	// the same on the screen: a drop of rain falls up to 67 of its 448 lines
 static const float CAMERA_JUMP = 20.0f, CAMERA_TURN = 0.9f;	// the same for the camera; cosine
@@ -1424,10 +1425,37 @@ ReadAhead(const sTick &t, uint32 n, bool linked)
 }
 #endif
 
+// What the cars reflect is a picture of 128 * 128 pixels that has the whole city in it once more, and most of the city is far away.
+// What covers next to nothing there is left out
+static bool
+IsSpeck(const float *m, const float *centre, const float *half)		// m: to the pixels of the large picture, times w
+{
+	const float share = 4.0f * 128.0f * 128.0f / (FAKERSL_PICTURE_WIDTH * FAKERSL_PICTURE_HEIGHT);	// of the small ones in a large one. 4: half * half
+	const float w = m[3] * centre[0] + m[7] * centre[1] + m[11] * centre[2] + m[15];
+	const float close = w - fabsf(m[3]) * half[0] - fabsf(m[7]) * half[1] - fabsf(m[11]) * half[2];
+	if(!(close > 0.0f))
+		return false;
+	const float q = 1.0f / w, x = (m[0] * centre[0] + m[4] * centre[1] + m[8] * centre[2] + m[12]) * q, y = (m[1] * centre[0] + m[5] * centre[1] + m[9] * centre[2] + m[13]) * q;
+	const float width = fabsf(m[0] - x * m[3]) * half[0] + fabsf(m[4] - x * m[7]) * half[1] + fabsf(m[8] - x * m[11]) * half[2];
+	const float height = fabsf(m[1] - y * m[3]) * half[0] + fabsf(m[5] - y * m[7]) * half[1] + fabsf(m[9] - y * m[11]) * half[2];
+	return width * height * share < SPECK * close * close;
+}
+
+static bool
+ThinMirror()
+{
+#ifdef REVCS_TRACE
+	return revcs::trace::enabled(revcs::trace::ThinMirror) && revcs::trace::enabled(revcs::trace::OwnMirror);
+#else
+	static const bool on = getenv(GAME_ENV "THINMIRROR") != nil;
+	return on;
+#endif
+}
+
 static bool gLinked;	// what is drawn now is not simply the picture of the tick: things lie between two ticks, or the camera was turned
 
 static void
-ReplayMesh(sTick &t, const sPictureViews &views, uint32 n, float a)
+ReplayMesh(sTick &t, const sPictureViews &views, uint32 n, float a, bool thin)
 {
 #if defined(__vita__) && defined(REVCS_TRACE)
 	ReadAhead(t, n, !t.cut && a < 1.0f);
@@ -1455,6 +1483,14 @@ ReplayMesh(sTick &t, const sPictureViews &views, uint32 n, float a)
 		}
 	}
 	const float *toScreen = GetModelMatrix(t, views, d.place, old, shift, a);
+	float centre[3], half[3];
+	if(thin && d.bones < 0 && gfx::GetBox(d.mesh, d.part, centre, half)){
+		for(int32 k = 0; k < 3; k++){
+			centre[k] = centre[k] * c.positionScale[k] + c.positionOffset[k];
+			half[k] *= fabsf(c.positionScale[k]);
+		}
+		if(IsSpeck(toScreen, centre, half)) return;
+	}
 	if(d.bones >= 0)
 		SetBones(&c, t, d.bones, oldBones, shift, a);
 	gfx::DrawKeptMesh(&d.state, &d.known, d.stages, c, toScreen, gModelMatrixSerial, d.mesh, d.part);
@@ -1678,7 +1714,7 @@ GetBoxes()	// once for all pictures of the tick
 }
 
 // The city: the order counts only for what is mixed with the picture and for layers. All others with one look become one draw, where the first of them was. Once for all pictures of the tick
-struct sItem { const uint16 *indices; uint32 num, base; int32 joined; };
+struct sItem { const uint16 *indices; uint32 num, base; int32 joined; bool speck; };
 static std::vector<sItem> gItems;
 
 static bool
@@ -1744,7 +1780,7 @@ AddItem(int32 look, int32 place, int32 constants, int32 view, int32 page, bool f
 	}
 	if(number < 0){
 		number = t.joined.size();
-		const sJoined j = { look, place, constants, page, free ? 1u : 0u, 0 };
+		const sJoined j = { look, place, constants, page, free ? 1u : 0u, 0, 0 };
 		t.joined.push_back(j);
 		const sCommand joined = { DRAW_JOINED, (uint32)number };
 		if(free){
@@ -1755,6 +1791,7 @@ AddItem(int32 look, int32 place, int32 constants, int32 view, int32 page, bool f
 			t.drawn.push_back(joined);
 	}
 	t.joined[number].num += from.num;
+	if(!from.speck) t.joined[number].mirror += from.num;
 	gItems.push_back(from);
 	gItems.back().joined = number;
 }
@@ -1797,13 +1834,14 @@ JoinCity()
 		roomX = t.look.room * (1.0f + v.width * v.width) / v.width;
 		roomY = t.look.room * (1.0f + v.height * v.height) / v.height;
 	}
-	for(int32 i = 0; i < numTimes; i++){
+	for(int32 i = numTimes - 1; i >= 0; i--){	// views: at the end those of the end
 		MixViews(&views, t, 1.0f - i * 0.5f);
 		GetPageMatrices(&views, t);
 		for(uint32 v = 0; v < numViews; v++)
 			for(uint32 k = 0; k < numPages && t.sameView[v] == (int32)v; k++)
 				GetEdges(&edges[(v * numPages + k) * 3 + i], &views.pages[(v * numPages + k) * 16], widths[v * 2], widths[v * 2 + 1], 2.0f + roomX * 0.5f * widths[v * 2], 2.0f + roomY * 0.5f * widths[v * 2 + 1]);
 	}
+	const bool thin = t.before->needs.squeezed && ThinMirror();	// most likely it is wanted again
 	gInsertAt = -1;
 	gSlotTurn++;
 	for(uint32 i = 0; i < t.commands.size(); i++){
@@ -1829,7 +1867,7 @@ JoinCity()
 					time++;
 				if(time == numTimes)
 					continue;
-				const sItem item = { d.indices, d.num, m.first, 0 };
+				const sItem item = { d.indices, d.num, m.first, 0, thin && IsSpeck(&views.pages[(view * numPages + m.page) * 16], d.centre, d.half) };
 				AddItem(d.look, use.place[d.decal], use.constants[d.decal], view, m.page, d.free, item);
 			}
 		}else if(c.kind == DRAW_CITY && t.city[c.index].at.page >= 0){
@@ -1844,16 +1882,21 @@ JoinCity()
 				time++;
 			if(time == numTimes)
 				continue;
-			const sItem item = { d.at.indices + d.range.firstIndex, d.range.numIndices, d.at.first, 0 };
+			const sItem item = { d.at.indices + d.range.firstIndex, d.range.numIndices, d.at.first, 0, thin && IsSpeck(&views.pages[(view * numPages + d.at.page) * 16], centre, half) };
 			AddItem(d.look, d.place, d.constants, view, d.at.page, d.range.solid && !d.range.layer, item);
 		}else
 			t.drawn.push_back(c);
 	}
 	uint32 num = 0;
+	static std::vector<uint32> specks;	// where the next one goes: behind the others
+	specks.resize(t.joined.size());
 	for(uint32 i = 0; i < t.joined.size(); i++){
-		t.joined[i].first = num;
-		num += t.joined[i].num;
-		t.joined[i].num = 0;
+		sJoined &j = t.joined[i];
+		if(j.first == 0 && j.mirror) j.mirror = j.num;	// has to keep its order: all of it, or nothing
+		specks[i] = j.mirror < j.num ? j.mirror : 0;
+		j.first = num;
+		num += j.num;
+		j.num = 0;
 	}
 	if(num == 0)
 		return;
@@ -1867,8 +1910,9 @@ JoinCity()
 		}
 #endif
 		sJoined &j = t.joined[gItems[i].joined];
-		RebaseCityIndices(&indices[j.first + j.num], gItems[i].indices, gItems[i].num, gItems[i].base);
-		j.num += gItems[i].num;
+		uint32 &at = gItems[i].speck && specks[gItems[i].joined] ? specks[gItems[i].joined] : j.num;
+		RebaseCityIndices(&indices[j.first + at], gItems[i].indices, gItems[i].num, gItems[i].base);
+		at += gItems[i].num;
 	}
 	t.joinedIndices = gfx::MakeWorldIndices(indices, num);
 }
@@ -1967,6 +2011,7 @@ Replay(sTick &t, float a)
 		gfx::SetWorldIndices(t.joinedIndices);
 	gfx::StartPictures();
 	const std::vector<sCommand> &commands = t.drawn;
+	bool thin = false;	// what is drawn now is the reflection, without what nobody sees there
 	const auto draw = [&](uint32 first, uint32 end){
 		for(uint32 i = first; i < end; i++){
 #ifdef REVCS_TRACE
@@ -1985,10 +2030,12 @@ Replay(sTick &t, float a)
 			switch(commands[i].kind){
 			case DRAW_JOINED: {
 				const sJoined &j = t.joined[n];
+				const uint32 num = thin ? j.mirror : j.num;
+				if(num == 0) break;
 #if defined(__vita__) && defined(REVCS_TRACE)
 				if(n + 2 < t.joined.size()) gfx::ReadAhead((&j)[2].look);
 #endif
-				gfx::DrawLookOfPage(j.look, &views.pages[(t.sameView[t.places[j.place].view] * numPages + j.page) * 16], t.cityConstants[j.constants].rows, t.pages[j.page].mesh, j.first, j.num);
+				gfx::DrawLookOfPage(j.look, &views.pages[(t.sameView[t.places[j.place].view] * numPages + j.page) * 16], t.cityConstants[j.constants].rows, t.pages[j.page].mesh, j.first, num);
 				break;
 			}
 			case DRAW_CITY: {
@@ -2001,11 +2048,11 @@ Replay(sTick &t, float a)
 					else memcpy(matrix, p.toScreen, 64);
 					GetEdges(&edges, matrix, p.width, p.height);
 				}
-				if(IsOutside(edges, d.centre, d.half)) break;
+				if(IsOutside(edges, d.centre, d.half) || (thin && IsSpeck(matrix, d.centre, d.half))) break;
 				gfx::DrawLook(d.look, matrix, t.cityConstants[d.constants].rows, d.mesh, d.range);
 				break;
 			}
-			case DRAW_MESH: ReplayMesh(t, views, n, a); break;
+			case DRAW_MESH: ReplayMesh(t, views, n, a, thin); break;
 			case DRAW_WORLD: ReplayWorld(t, views, n, a); break;
 			case DRAW_SCREEN: ReplayScreen(t, n, a, toScreen, limit, factor); break;
 			case CLEAR: Clear(t.clears[n]); break;
@@ -2016,7 +2063,9 @@ Replay(sTick &t, float a)
 	if(gfx::DrawsReflectionAside()){
 		left = t.needs.at[0]; next = t.needs.at[1];
 		gfx::BeginReflection();
+		thin = ThinMirror();
 		draw(0, left);
+		thin = false;
 		gfx::EndReflection();
 		draw(left + 1, next);
 		gfx::FlushMesh();

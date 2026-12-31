@@ -93,6 +93,7 @@ Mesh *TryStreamWater(const WaterVertex *vertices, Word numVertices, Word stripSi
 void FlushWaterMesh(Mesh *mesh);
 #endif
 void DestroyMesh(Mesh *mesh);	// also when it was drawn in this picture
+bool GetBox(const Mesh *mesh, Word part, float *centre, float *half);	// around the positions as they are stored. false: not known (water)
 
 enum Stage {	// parts of the vertex program, as in the lists of stages of the original
 	STAGE_COLOUR = 1,	// 0x2074C0: colour of the vertex * ambient + diffuse

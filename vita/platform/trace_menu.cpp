@@ -69,7 +69,7 @@ constexpr Row threads[] = {
 constexpr Row render[] = {
 	{&Options::meshPassCache, "meshPassCache", nullptr, "MESH PASS CACHE", "REUSE BLEND AND DEPTH SETTINGS FOR MATCHING MATERIALS"},
 	{&Options::fastBoxCull, "fastBoxCull", nullptr, "FAST BOX CULL", "STOP BOX TESTS EARLY WHEN VISIBILITY IS KNOWN"},
-	{&Options::deepQueue, "deepQueue", nullptr, "DEEP QUEUE", "WITH RENDER ON CORE 2 USE FOUR SLOTS INSTEAD OF TWO"},
+	{&Options::deepQueue, "deepQueue", nullptr, "DEEP QUEUE", "WITH RENDER ON CORE 2. ROOM FOR MOST OF A PICTURE"},
 	{&Options::boneUploads, "boneUploads", nullptr, "BONE UPLOADS", "SEND ONLY THE CHANGED BONE RANGE TO A CURRENT SHADER"},
 	{&Options::asyncSwap, "asyncSwap", nullptr, "ASYNC SWAP", "WITH RENDER ON CORE 2. START A FRAME DURING THE SWAP"},
 	{&Options::asyncUploads, "asyncUploads", nullptr, "ASYNC UPLOADS", "WITH RENDER ON CORE 2. LARGE UPLOADS WITHOUT WAITING"},
@@ -94,6 +94,7 @@ constexpr Row card[] = {
 };
 constexpr Row screen[] = {
 	{&Options::leanWorld, "leanWorld", nullptr, "SHORT WORLD SHADERS", "CITY, CARS AND PEOPLE WITH LESS WORK FOR EACH PIXEL"},
+	{&Options::thinMirror, "thinMirror", nullptr, "MIRROR WITHOUT SPECKS", "LEAVE OUT WHAT IS UNDER 2 PIXELS IN WHAT CARS REFLECT", &Options::ownMirror},
 	{&Options::leanSprites, "leanSprites", nullptr, "LEAN SPRITES", "SHORTER PROGRAMS FOR RAIN AND LIGHTS, NO BLACK ONES"},
 	{&Options::smallRain, "smallRain", nullptr, "RAIN IN A SMALL PICTURE", "THE SHEETS OF THE OLD RAIN COST THE CARD AN EIGHTH", &Options::softGlow},
 	{&Options::softenPicture, "softenPicture", nullptr, "SOFTEN THE SKYLINE", "PS2 EFFECT: EDGES AGAINST THE SKY MOVE BY A PIXEL"},

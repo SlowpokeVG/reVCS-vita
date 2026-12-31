@@ -100,10 +100,10 @@ int main()
 
 	options.test.place = Haiti;
 	check(options);
-	assert(!strcmp(seriesNames(), "base,-drawThread,-pacing,-steadyThirty,-renderWorker,-asyncSwap,-asyncUploads,-precompiledMaterials,-nativeCity,"
+	assert(!strcmp(seriesNames(), "base,-drawThread,-pacing,-steadyThirty,-renderWorker,-asyncSwap,-deepQueue,-asyncUploads,-precompiledMaterials,-nativeCity,"
 	               "-prebuiltCommands,-gxmVariants,-meshPassCache,-staticUniforms,-uniformMatrixCache,-boneUploads,"
 	               "-parallelWater,-parallelCity,-lazyBones,-animCache,-scriptArgs,-fastBoxCull,-waveNoiseCache,"
-	               "-waterMeshes,-skipReplaySetup,-leanEffects,-glowInFilter,-leanDepth,-ownMirror,-leanWorld,-leanSprites,-smallRain,+cityMerge,+unlock,-all"));
+	               "-waterMeshes,-skipReplaySetup,-leanEffects,-glowInFilter,-leanDepth,-ownMirror,-thinMirror,-leanWorld,-leanSprites,-smallRain,+cityMerge,+unlock,-all"));
 	assert(strlen(seriesNames()) < sizeof(names) - 32);
 
 	// What the menu switched off has no thread and no storage: it stays off.
@@ -113,7 +113,7 @@ int main()
 	check(options);
 	assert(!strstr(seriesNames(), "renderWorker") && !strstr(seriesNames(), "async") && !strstr(seriesNames(), "drawThread") &&
 	       !strstr(seriesNames(), "parallelWater") && !strstr(seriesNames(), "gxmVariants"));
-	assert(strstr(seriesNames(), ",-leanDepth,-tickMirror,-ownMirror,-leanWorld,-leanSprites,-smallRain,-cityMerge,-unlock,-all") && !strstr(seriesNames(), "pacing"));
+	assert(strstr(seriesNames(), ",-leanDepth,-tickMirror,-ownMirror,-thinMirror,-leanWorld,-leanSprites,-smallRain,-cityMerge,-unlock,-all") && !strstr(seriesNames(), "pacing"));
 	options.renderWorker = true;
 	check(options);
 	assert(strstr(seriesNames(), "base,-drawThread,-pacing,-renderWorker,"));

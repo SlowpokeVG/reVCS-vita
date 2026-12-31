@@ -10,7 +10,7 @@ namespace revcs::trace {
 namespace {
 // Only switches that are safe to turn between two ticks, the costly ones first.
 #define REVCS_SERIES(X) \
- X(DrawThread, drawThread) X(Pacing, pacing) X(SteadyThirty, steadyThirty) X(RenderWorker, renderWorker) X(AsyncSwap, asyncSwap) X(AsyncUploads, asyncUploads) \
+ X(DrawThread, drawThread) X(Pacing, pacing) X(SteadyThirty, steadyThirty) X(RenderWorker, renderWorker) X(AsyncSwap, asyncSwap) X(DeepQueue, deepQueue) X(AsyncUploads, asyncUploads) \
  X(PrecompiledMaterials, precompiledMaterials) X(NativeCity, nativeCity) \
  X(PrebuiltCommands, prebuiltCommands) X(GxmVariants, gxmVariants) \
  X(MeshPassCache, meshPassCache) X(StaticUniforms, staticUniforms) \
@@ -19,7 +19,7 @@ namespace {
  X(AnimCache, animCache) X(ScriptArgs, scriptArgs) X(FastBoxCull, fastBoxCull) \
  X(WaveNoiseCache, waveNoiseCache) X(WaterMeshes, waterMeshes) \
  X(SkipReplaySetup, skipReplaySetup) X(LeanEffects, leanEffects) X(GlowInFilter, glowInFilter) \
- X(LeanDepth, leanDepth) X(TickMirror, tickMirror) X(OwnMirror, ownMirror) X(LeanWorld, leanWorld) X(LeanSprites, leanSprites) X(SmallRain, smallRain) X(SoftenPicture, softenPicture) X(CityMerge, cityMerge)
+ X(LeanDepth, leanDepth) X(TickMirror, tickMirror) X(OwnMirror, ownMirror) X(ThinMirror, thinMirror) X(LeanWorld, leanWorld) X(LeanSprites, leanSprites) X(SmallRain, smallRain) X(SoftenPicture, softenPicture) X(CityMerge, cityMerge)
 struct Switch { Experiment id; const char *key; bool Options::*field; };
 #define REVCS_SWITCH(id, field) {id, #field, &Options::field},
 constexpr Switch switches[] = { REVCS_SERIES(REVCS_SWITCH) };
@@ -73,7 +73,7 @@ void prepareSeries(const Options &options)
 		chosen[i] = options.*s.field;
 		const bool thread = options.drawThread && options.renderWorker, recorded = options.unlock || (options.steadyThirty && thread);
 		if(s.id == TickMirror && !options.unlock) continue; // one picture a tick
-		if((s.id == OwnMirror || s.id == Pacing) && !recorded) continue;
+		if((s.id == OwnMirror || s.id == ThinMirror || s.id == Pacing) && !recorded) continue;
 		if(s.id == SteadyThirty && (options.unlock || !thread)) continue;
 		if(s.id == Pacing && !thread) continue;
 		// Off in the menu stays off: its thread or storage was never made.

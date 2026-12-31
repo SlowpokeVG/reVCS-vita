@@ -1849,6 +1849,18 @@ struct Box {	// of each part of a mesh: where its vertices lie, and how it was d
 };
 static Box *Boxes(const Mesh *m) { return (Box*)(m->inst + m->numMeshes); }
 
+bool
+GetBox(const Mesh *mesh, Word part, float *centre, float *half)
+{
+	if(mesh->numAttribs == 3) return false;		// WaterVertex
+	const Box &b = Boxes(mesh)[part];
+	for(int k = 0; k < 3; k++){
+		centre[k] = (b.low[k] + b.high[k]) * 0.5f;
+		half[k] = (b.high[k] - b.low[k]) * 0.5f;
+	}
+	return true;
+}
+
 static Mesh *
 MakeMesh(const void *vertices, gl3::AttribDesc *a, int numAttribs, Word numVertices, const Half *indices, Word numIndices, const Part *parts, Word numParts)
 {
@@ -2788,7 +2800,7 @@ DrawsReflectionAside()
 #endif
 }
 
-static struct { Raster *raster; Camera *camera; Word rasterWidth, rasterHeight, alphaVersion, stencilVersion, sameVersion; float scaleX, scaleY; bool allOne; Surface *stale, *staleFrom; } gAside;	// of the large one
+static struct { Raster *raster; Camera *camera; Word rasterWidth, rasterHeight, alphaVersion, stencilVersion, sameVersion; float scaleX, scaleY; bool allOne; Surface *copy, *stale, *staleFrom; } gAside;	// of the large one
 
 void
 BeginReflection()
@@ -2796,8 +2808,8 @@ BeginReflection()
 	Surface *s = (Surface*)gNeeds->world, *to = (Surface*)gNeeds->reflection;
 	DrawWaiting();
 	SetTarget(nil);
-	gAside = { s->raster, s->camera, s->rasterWidth, s->rasterHeight, s->alphaVersion, s->stencilVersion, s->sameVersion, s->scaleX, s->scaleY, s->allOne, gStale, gStaleFrom };
-	s->raster = to->raster; s->camera = to->camera;
+	gAside = { s->raster, s->camera, s->rasterWidth, s->rasterHeight, s->alphaVersion, s->stencilVersion, s->sameVersion, s->scaleX, s->scaleY, s->allOne, s->copy, gStale, gStaleFrom };
+	s->raster = to->raster; s->camera = to->camera; s->copy = to->copy;		// it has the size of what it is a copy of
 	s->rasterWidth = to->rasterWidth; s->rasterHeight = to->rasterHeight;
 	s->scaleX = (float)s->rasterWidth / s->width; s->scaleY = (float)s->rasterHeight / s->height;
 	gStale = nil;
@@ -2812,7 +2824,8 @@ EndReflection()
 	DrawWaiting();
 	SetTarget(nil);
 	ForgetAlpha(s);
-	s->raster = gAside.raster; s->camera = gAside.camera;
+	to->copy = s->copy;
+	s->raster = gAside.raster; s->camera = gAside.camera; s->copy = gAside.copy;
 	s->rasterWidth = gAside.rasterWidth; s->rasterHeight = gAside.rasterHeight;
 	s->scaleX = gAside.scaleX; s->scaleY = gAside.scaleY;
 	s->alphaVersion = gAside.alphaVersion + 1;	// what is known of the stencil and the alpha is that of the small one
