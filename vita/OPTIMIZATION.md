@@ -768,6 +768,11 @@ against 0.25:
 * **Threads.** The race detector looked at 435 million accesses of a drive at 960×544 in real time, with a hand on the
   stick. It found one mistake in this version: the pass aside changed the size of a surface for a moment that the
   game's thread reads. That has numbers of its own now, and nothing is left but the counters made for it.
+  It was a real one: two runs of the same street, 3,399 pictures each, differed at random places (12 and 25 of the
+  first 599 pictures). With it gone runs are equal again, and a series differs from a plain run only in the windows
+  whose switch is meant to change something, until the window without the unlock moves the time.
+* **Room at the edges.** Pictures of a drive turned by force to the limit, 0.06 rad to the left and to the right: no
+  hole at an edge in the ones looked at.
 * **Resolution and camera** were changed 69 times in a drive in real time, with all threads. 960×544 takes 8 MB more
   of the card's memory, 72 of 92 MB in that drive.
 * **A saved game** with subtitles off and the inverted camera, loaded with the settings the other way round, and the
