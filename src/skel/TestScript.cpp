@@ -121,6 +121,10 @@ static bool Is(const sTest &t, const char *name) { return strncmp(t.name, name, 
 static void
 Place(CPlayerPed *player, CVector pos)
 {
+	if(CCutsceneMgr::Instance()->IsCutsceneProcessing()){	// a large one takes the memory of the collision of the island: the game would wait for that for ever
+		printf("test: picture %u place %.1f %.1f %.1f: not during a cutscene\n", gNumPictures, pos.x, pos.y, pos.z);
+		return;
+	}
 	CPhysical *e = player->InVehicle() ? (CPhysical*)player->m_pMyVehicle : (CPhysical*)player;
 	CStreaming::LoadSceneCollision(pos);
 	bool found = true;
