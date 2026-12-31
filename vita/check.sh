@@ -21,6 +21,7 @@ python3 vita/tests/render_buffers_arm.py "$elf"
 python3 vita/tests/scale_arm.py "$elf"
 python3 vita/tests/city_indices_arm.py "$elf"
 python3 vita/tests/world_layers_arm.py "$elf"
+python3 vita/tests/start_tests.py
 python3 vita/tests/render_depth_arm.py "$elf"
 python3 vita/tests/render_direct_arm.py "$elf"
 python3 vita/tests/mesh_pass_arm.py "$elf"

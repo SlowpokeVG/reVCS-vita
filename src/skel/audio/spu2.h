@@ -16,9 +16,8 @@ struct tSpuVoice {
 	uint32 start;			// byte addresses
 	uint32 loop, next, current;
 	tAdpcmState state;
-	int16 samples[ADPCM_SAMPLES];
-	int32 index;			// next one of samples[]
-	int16 history[4];		// what the interpolation sees
+	int16 line[4 + ADPCM_SAMPLES];	// the last four samples of the block before, then those of this one
+	int32 index;			// next one of the block. The interpolation sees line[index] to line[index + 3]
 	uint32 fraction;		// 12 bits
 	int32 envelope;			// 0 to 0x7FFF
 	int32 phase, wait;
@@ -35,4 +34,6 @@ void SpuInit();
 void SpuKeyOn(int32 core, uint32 voices);
 void SpuKeyOff(int32 core, uint32 voices);
 extern bool gSpuLimiter;	// for ears: what is too loud becomes quieter for a moment, as with OpenAL Soft in reVC; the chip cuts it off at 16 bits, which crackles
-void SpuTick(int32 *left, int32 *right);	// one frame of 48 kHz, 16 bit
+enum { SPU_PIECE = 256 };
+void SpuMix(int16 *out, int32 frames);	// up to SPU_PIECE frames of 48 kHz, left and right; out may be nil
+int32 SpuUntilIrq(int32 frames);	// how many of them can be mixed at once: an interrupt comes in the last one, not before

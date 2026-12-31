@@ -1,9 +1,17 @@
-Diagnostic build 0.30-trace of the reVCS port for PlayStation Vita, based on
+Diagnostic build 0.31-trace of the reVCS port for PlayStation Vita, based on
 the American PS2 release (SLUS-21590). Requires your own extracted game files
 in `ux0:data/reVCS/disc/` and an installed `libshacccg.suprx`. It installs
 beside the ordinary build as `REVCS0002`.
 
-New controls. The setups of the PS2 need L2, R2 and buttons in the sticks, which the Vita does not have. CONTROLS in the pause menu has
+This build is about the heaviest views: crowds and explosions at night in the rain ran at 35 to 41 pictures a second in 0.30.
+
+* 0.29 and 0.30 drew the rain over the whole picture again instead of into its small one. A test at the start refused the short program
+  by mistake. That was about 6 of the 21 ms that the graphics chip needed for a picture, and it is fixed.
+* The last pass of a picture is drawn where the screen shows it, without a copy.
+* All three cores have less to do. The game's core hands the end of each tick to the next one, shadows and lights take a shorter way to the graphics
+  chip, and the sound mixer needs a third of the instructions.
+
+From 0.30: new controls. The setups of the PS2 need L2, R2 and buttons in the sticks, which the Vita does not have. CONTROLS in the pause menu has
 three others now, and a drawing of a Vita that shows them. Setup A accelerates with X as the PSP game does, setup B with R. Setup C
 drives with R and L like newer games, aims with L and shoots with R on foot, and shoots from the car to where the camera points.
 Setup A is the default. The help texts in the game name the right buttons.
@@ -44,6 +52,6 @@ Keep the matching ELF when reporting a crash. Include the whole folder of the
 run from `ux0:data/reVCS/logs/` and screenshots for rendering issues.
 
 0.26 showed 55 pictures a second on average in a drive of 15 minutes at 960 × 544.
-0.30 has not run on a console yet, only on a PC, with host and
+0.31 has not run on a console yet, only on a PC, with host and
 ARM tests and the whole program under an emulator of the processor. If it is too slow, take
 640 × 448 in DISPLAY. No original game assets are included.

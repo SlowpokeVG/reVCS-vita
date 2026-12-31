@@ -19,7 +19,7 @@ namespace {
  X(AnimCache, animCache) X(ScriptArgs, scriptArgs) X(FastBoxCull, fastBoxCull) \
  X(WaveNoiseCache, waveNoiseCache) X(WaterMeshes, waterMeshes) \
  X(SkipReplaySetup, skipReplaySetup) X(LeanEffects, leanEffects) X(GlowInFilter, glowInFilter) \
- X(LeanDepth, leanDepth) X(TickMirror, tickMirror) X(OwnMirror, ownMirror) X(ThinMirror, thinMirror) X(LeanWorld, leanWorld) X(LeanSprites, leanSprites) X(SmallRain, smallRain) X(SoftenPicture, softenPicture) X(CityMerge, cityMerge)
+ X(LeanDepth, leanDepth) X(TickMirror, tickMirror) X(OwnMirror, ownMirror) X(ThinMirror, thinMirror) X(LeanWorld, leanWorld) X(LeanSprites, leanSprites) X(SmallRain, smallRain) X(CardVertices, cardVertices) X(LateJoin, lateJoin) X(ScreenPass, screenPass) X(SoftenPicture, softenPicture) X(CityMerge, cityMerge)
 struct Switch { Experiment id; const char *key; bool Options::*field; };
 #define REVCS_SWITCH(id, field) {id, #field, &Options::field},
 constexpr Switch switches[] = { REVCS_SERIES(REVCS_SWITCH) };
@@ -29,7 +29,7 @@ enum : unsigned { FrameRate = switchCount, Everything }; // not a single switch
 
 bool chosen[switchCount], unlocked;
 unsigned turns[switchCount + 2], turnCount;
-char names[896];
+char names[1024];
 bool wanted;
 unsigned now, window, ticksLeft;
 
@@ -73,9 +73,9 @@ void prepareSeries(const Options &options)
 		chosen[i] = options.*s.field;
 		const bool thread = options.drawThread && options.renderWorker, recorded = options.unlock || (options.steadyThirty && thread);
 		if(s.id == TickMirror && !options.unlock) continue; // one picture a tick
-		if((s.id == OwnMirror || s.id == ThinMirror || s.id == Pacing) && !recorded) continue;
+		if((s.id == OwnMirror || s.id == ThinMirror || s.id == Pacing || s.id == LateJoin) && !recorded) continue;
 		if(s.id == SteadyThirty && (options.unlock || !thread)) continue;
-		if(s.id == Pacing && !thread) continue;
+		if((s.id == Pacing || s.id == LateJoin) && !thread) continue;
 		// Off in the menu stays off: its thread or storage was never made.
 		// The merged city can be tried without preparation. The softened picture is not tried any more: its cost
 		// is known, and a window that is softer than the others looks like a fault of the far trees.

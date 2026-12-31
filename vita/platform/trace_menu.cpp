@@ -94,7 +94,7 @@ constexpr Row card[] = {
 };
 constexpr Row screen[] = {
 	{&Options::leanWorld, "leanWorld", nullptr, "SHORT WORLD SHADERS", "CITY, CARS AND PEOPLE WITH LESS WORK FOR EACH PIXEL"},
-	{&Options::thinMirror, "thinMirror", nullptr, "MIRROR WITHOUT SPECKS", "LEAVE OUT WHAT IS UNDER 2 PIXELS IN WHAT CARS REFLECT", &Options::ownMirror},
+	{&Options::thinMirror, "thinMirror", nullptr, "MIRROR WITHOUT SPECKS", "LEAVE OUT WHAT IS UNDER 6*6 PIXELS IN WHAT CARS REFLECT", &Options::ownMirror},
 	{&Options::leanSprites, "leanSprites", nullptr, "LEAN SPRITES", "SHORTER PROGRAMS FOR RAIN AND LIGHTS, NO BLACK ONES"},
 	{&Options::smallRain, "smallRain", nullptr, "RAIN IN A SMALL PICTURE", "THE SHEETS OF THE OLD RAIN COST THE CARD AN EIGHTH", &Options::softGlow},
 	{&Options::softenPicture, "softenPicture", nullptr, "SOFTEN THE SKYLINE", "PS2 EFFECT: EDGES AGAINST THE SKY MOVE BY A PIXEL"},
@@ -103,6 +103,9 @@ constexpr Row screen[] = {
 constexpr Row pace[] = {
 	{&Options::pacing, "pacing", nullptr, "PICTURES ON TIME", "EACH PICTURE IS MADE FOR ITS OWN REFRESH OF THE SCREEN", &Options::drawThread},
 	{&Options::steadyThirty, "steadyThirty", nullptr, "30 FPS ON TWO CORES", "AT 30, TOO, A TICK IS RECORDED AND DRAWN ON CORE 1", &Options::drawThread},
+	{&Options::lateJoin, "lateJoin", nullptr, "JOIN THE CITY ON CORE 1", "THE GAME GOES ON WHILE ITS LAST TICK IS PUT TOGETHER", &Options::drawThread},
+	{&Options::screenPass, "screenPass", nullptr, "LAST PASS ON THE SCREEN", "EFFECTS AND HUD WHERE THEY ARE SHOWN, WITHOUT A COPY"},
+	{&Options::cardVertices, "cardVertices", nullptr, "VERTICES TO THE CARD", "SHADOWS, LIGHTS AND LETTERS WITHOUT COPIES ON THE WAY"},
 };
 
 struct Section {

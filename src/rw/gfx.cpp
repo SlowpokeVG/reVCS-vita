@@ -42,6 +42,7 @@ struct Surface {
 	Word alphaVersion, stencilVersion;	// the stencil holds alpha >= 0x80 of this version
 	Word sameVersion; bool allOne;		// in this version all pixels have alpha >= 0x80, or none has
 	Word madeWidth, madeHeight; float madeX, madeY;	// the size of the raster and its scale for the thread of the game: those above are others for a moment while another thread draws, see BeginReflection
+	Raster *under;			// its own one, while raster belongs to the screen, see ScreenPicture
 };
 
 Counters gCounters;
@@ -222,6 +223,9 @@ static rw::Texture *gBeforeName;	// only names for rasters that belong to others
 static Surface *gStale, *gStaleFrom;	// the first one should hold what is in the second, see ShowSurface
 static Surface *gFresh;		// its depth was cleared and nothing is drawn yet, see IsSky
 static void Restore(Surface *s);
+static Surface *gSwapped;	// for ScreenPicture: drawn to in the picture before, and that one was shown without a copy: it will be so again
+static Surface *gOnScreen;	// the one that has one of the buffers
+static bool IsOfScreen(Raster *r);
 static void ForgetAlpha(Surface *s);
 
 static const Surface *gComeTo;	// where the card was sent last
@@ -337,7 +341,7 @@ CreateSurface(Word width, Word height, bool half, Word rasterWidth, Word rasterH
 #ifdef __vita__
 	if(width < 512) gl3::VitaNoDepth(s->raster);	// the reflections, the glow: drawn in one go, without tests
 #endif
-	s->copy = nil; s->spare = nil;
+	s->copy = nil; s->spare = s->under = nil;
 	s->alphaVersion = 1; s->stencilVersion = s->sameVersion = 0; s->allOne = false;
 	ClearSurface(s, 0, true);
 	return s;
@@ -357,8 +361,14 @@ DestroySurface(Surface *s)
 #endif
 	ForgetAlpha(s);
 	if(gTarget == s) SetTarget(nil);
+	if(gSwapped == s) gSwapped = nil;
+	if(gOnScreen == s) gOnScreen = nil;
 	DestroySurface(s->copy);
 	if(s->spare) s->spare->destroy();
+	if(s->under || IsOfScreen(s->raster)){
+		s->raster = s->camera->frameBuffer = s->under;	// nil: the camera has none to destroy
+		s->under = nil;
+	}
 	DestroyCamera(s->camera);
 	delete s;
 }
@@ -405,24 +415,107 @@ ClearDepth(Surface *s)
 	gFresh = s;
 }
 
+// ----- the last pass where it is shown
+// The effects cover the whole picture and everything after them lies on top, so they may as well be drawn into the buffer that the screen shows next: the copy at the end of each picture
+// (1.1 ms of the card at 960x544) is not needed then. These buffers are pictures like all others here and can be read until the screen has gone on by two; what is drawn first in a
+// picture must never come into one of them, as the player may still see it
+static float gShownPart[2];	// see EndFrame
+
+#ifdef __vita__
+static bool IsOfScreen(Raster *r) { return gl3::VitaIsOfScreen(r); }
+static Raster *NextOfScreen(Word width, Word height) { return gl3::VitaNextOfScreen(width, height); }
+#else
+// LCS_SCREENPASS=1, to test it: three pictures instead of the buffers of the screen. The one that comes next has lost what was in it
+static Raster *gOfScreen[3];
+static Word gScreenTurn;
+static bool IsOfScreen(Raster *r) { return r && (r == gOfScreen[0] || r == gOfScreen[1] || r == gOfScreen[2]); }
+static Raster *
+NextOfScreen(Word width, Word height)
+{
+	static const bool on = getenv(GAME_ENV "SCREENPASS") != nil;
+	if(!on) return nil;
+	Raster *&r = gOfScreen[gScreenTurn % 3];
+	if(r && ((Word)r->width != width || (Word)r->height != height)) return nil;
+	if(r == nil) r = Raster::create(width, height, 32, Raster::CAMERATEXTURE | Raster::C8888);
+	return r;
+}
+#endif
+
+static Raster *
+ScreenPicture(const Surface *s)	// nil: not this time
+{
+	return s == gSwapped && gSimple && s->under == nil && gShownPart[0] == 1.0f && gShownPart[1] == 1.0f ? NextOfScreen(s->rasterWidth, s->rasterHeight) : nil;
+}
+
+static Raster *CreatePicture(const Surface *s) { return Raster::create(s->rasterWidth, s->rasterHeight, 32, Raster::CAMERATEXTURE | Raster::C8888); }
+
+static void
+TakeOwn(Surface *s)	// after ShowSurface: the next picture begins in one of its own
+{
+	Raster *own = s->under;
+	s->under = nil;
+	if(IsOfScreen(s->raster)){
+		if(own == nil){ own = s->spare; s->spare = nil; }
+		s->raster = s->camera->frameBuffer = own ? own : CreatePicture(s);
+	}else if(own && s->spare == nil) s->spare = own;
+	else if(own) own->destroy();
+}
+
+static void ResetState();
+static void SetBlend(bool on, uint32 source, uint32 dest);
+static gl3::Shader *GetCopyShader(bool solid);
+static void DrawCopy(Raster *source, float mode, int filter, float x = 1.0f, float y = 1.0f, gl3::Shader *shader = nil);
+static void
+CopyToOwn(Surface *s)	// what it has from the screen would be drawn over
+{
+	if(gStaleFrom == s) Restore(gStale);	// as long as it is there
+	Raster *old = s->raster, *own = s->under ? s->under : CreatePicture(s);
+	Surface *before = gTarget;
+	s->under = nil;
+	SetTarget(nil);
+	s->raster = s->camera->frameBuffer = own;
+	SetTarget(s);
+	ResetState();
+	SetRenderStatePtr(TEXTURERASTER, old);
+	SetBlend(false, 0, 0);
+	DrawCopy(old, 0, rw::Texture::NEAREST, 1.0f, 1.0f, GetCopyShader(false));
+	SetTarget(before);
+}
+
 // The two pictures change places and nothing is copied. The game expects its old picture in the one that it draws, but always covers it: only when that
 // does not happen (Restore) is it copied
 bool
 ShowSurface(Surface *drawn, Surface *shown)
 {
 	Own();
-	if(!gSimple || drawn->rasterWidth != shown->rasterWidth || drawn->rasterHeight != shown->rasterHeight || drawn->half != shown->half) return false;
+	if(!gSimple || drawn->rasterWidth != shown->rasterWidth || drawn->rasterHeight != shown->rasterHeight || drawn->half != shown->half){
+		if(IsOfScreen(drawn->raster)) CopyToOwn(drawn);
+		return false;
+	}
 	DrawWaiting();
 #ifdef __vita__
 	AddSheets();
 #endif
 	Restore(drawn);
+#ifdef __vita__
+	if(IsOfScreen(drawn->raster)){	// here and not in EndFrame
+		SetTarget(drawn);
+		ResetState();
+		SetBlend(false, 0, 0);
+		const float copy[4] = { 2, 0, 0, 0 };
+		gl3::setUniform(u_copy, copy);
+		gl3::VitaDrawFPS(gCopyShader);
+	}
+#endif
 	SetTarget(nil);
 	Raster *r = drawn->raster;
 	drawn->raster = drawn->camera->frameBuffer = shown->raster;
 	shown->raster = shown->camera->frameBuffer = r;
 	drawn->alphaVersion++; shown->alphaVersion++;
 	gStale = drawn; gStaleFrom = shown;
+	TakeOwn(drawn);
+	gSwapped = drawn;
+	gOnScreen = IsOfScreen(shown->raster) ? shown : nil;
 	return true;
 }
 
@@ -486,7 +579,7 @@ GetCopyShader(bool solid)	// without a test; nil: the usual one, which looks at 
 
 struct CopyVertex { float x, y, u, v; };
 static void
-DrawCopy(Raster *source, float mode, int filter, float x = 1.0f, float y = 1.0f, gl3::Shader *shader = nil)	// into the target that is set; x, y: the part of it, around the centre
+DrawCopy(Raster *source, float mode, int filter, float x, float y, gl3::Shader *shader)	// into the target that is set; x, y: the part of it, around the centre
 {
 	CopyVertex vertices[4] = { { -x, y, 0, 0 }, { x, y, 1, 0 }, { -x, -y, 0, 1 }, { x, -y, 1, 1 } };
 	static uint16 indices[6] = { 0, 1, 2, 2, 1, 3 };
@@ -693,7 +786,12 @@ Prepare(const State &st, bool cut, float nearZ, float farZ, Prepared *p, bool ex
 	else if(last > GetTextureInfo(st.texture)->numLevels - 1u) last = GetTextureInfo(st.texture)->numLevels - 1u;
 	int k = (int)BITS(st.tex1, 32, 12); if(k & 0x800) k -= 0x1000;
 	f[3][0] = (float)(1 << BITS(st.tex1, 19, 2)); f[3][1] = k / 16.0f; f[3][2] = (float)last; f[3][3] = (float)BITS(st.tex1, 0, 1);
-	if(scaled && f[3][3] == 0.0f) f[3][1] -= log2f(sqrtf(scaleX * scaleY));	// the level for the pixels that are there
+	if(scaled && f[3][3] == 0.0f){	// the level for the pixels that are there
+		static struct { float x, y, level; } known[2];	// a scale stays, and this comes once for each draw. Two: the thread of the game prepares ahead while another one draws
+		auto &k = known[ahead];
+		if(k.x != scaleX || k.y != scaleY) k = { scaleX, scaleY, log2f(sqrtf(scaleX * scaleY)) };
+		f[3][1] -= k.level;
+	}
 	f[4][0] = (float)BITS(st.tex1, 5, 1); f[4][1] = (float)BITS(st.tex1, 6, 3); f[4][2] = !st.textureSurface ? 255.0f : st.textureSurface->half ? 0.0f : 128.0f; f[4][3] = cut;
 	f[6][0] = (float)BITS(st.fogColour, 0, 8); f[6][1] = (float)BITS(st.fogColour, 8, 8); f[6][2] = (float)BITS(st.fogColour, 16, 8);
 	f[8][0] = (float)BITS(st.scissor, 0, 11); f[8][1] = (float)BITS(st.scissor, 32, 11); f[8][2] = (float)BITS(st.scissor, 16, 11); f[8][3] = (float)BITS(st.scissor, 48, 11);
@@ -1292,11 +1390,18 @@ DrawEffect()	// what AddToEffect has taken
 	}
 	Surface *s = e.shrink.textureSurface;
 	Raster *from = s->raster;
-	if(s->spare == nil) s->spare = Raster::create(s->rasterWidth, s->rasterHeight, 32, Raster::CAMERATEXTURE | Raster::C8888);
 	SetTarget(nil);
-	s->raster = s->spare; s->spare = from;
+	if(Raster *screen = ScreenPicture(s)){
+		s->under = from; s->raster = screen;
+	}else if(s->under){	// for the second time in this picture
+		s->raster = s->under; s->under = nil;
+	}else{
+		s->raster = s->spare ? s->spare : CreatePicture(s);
+		s->spare = from;
+	}
 	s->camera->frameBuffer = s->raster;
-	NAME_PASS(Effects);
+	if(s->under) NAME_PASS(Final);
+	else NAME_PASS(Effects);
 	RGBA c = makeRGBA(0, 0, 0, 0);
 	Clear(s, &c, Camera::CLEARIMAGE | (e.clearDepth ? Camera::CLEARZ : 0));
 	SetTarget(s);
@@ -2453,6 +2558,95 @@ DrawMeshNow(const MeshDraw &draw, gl3::InstanceData *inst, const State *shine = 
 	return true;
 }
 
+// Shadows, marks of tyres: until 0.30 the processor brought them to the screen, corner by corner and again for each picture. The card has a program for the
+// city whose vertices look the same (WORLD), and it cuts at both planes
+static bool
+CardTakesVertices()
+{
+#ifdef REVCS_TRACE
+	return gSimple && revcs::trace::enabled(revcs::trace::CardVertices);
+#else
+	static const bool on = getenv(GAME_ENV "CARDVERTICES") != nil;
+	return gSimple && on;
+#endif
+}
+
+static const std::vector<Half>&
+StripIndices(bool fan, Word num)	// of a strip or a fan with num corners, as triangles. The longer ones begin with the shorter ones
+{
+	static std::vector<Half> both[2];
+	std::vector<Half> &indices = both[fan];
+	for(Word i = indices.size() / 3; i + 2 < num; i++){
+		indices.push_back(fan ? 0 : i); indices.push_back(i + 1); indices.push_back(i + 2);
+	}
+	return indices;
+}
+
+bool
+DrawInSpace(const State &state, const Constants &c, Primitive primitive, const WorldVertex *vertices, Word num)
+{
+	static const float one[3][4] = { { 1.0f, 0.0f }, { 0.0f, 1.0f }, { 0.0f, 0.0f } };
+	if(!CardTakesVertices() || num < 3 || num > 0xFFFF || state.prim & PRIM_SHEETS) return false;
+	for(int i = 0; i < 3; i++)
+		if(c.uv[i][0] != one[i][0] || c.uv[i][1] != one[i][1]) return false;
+	if(state.target == nil || state.target == gFresh || gSky.size() || state.textureSurface || BITS(state.test, 14, 1) || BITS(state.tex0, 35, 2) == 1) return false;	// see IsSky; a copy of the target; the texture alone
+	Own();
+#ifdef __vita__
+	if(gSheets.now == SHEETS_DRAWN || gSteps.num) return false;
+#endif
+#ifdef REVCS_TRACE
+	if(revcs::trace::enabled(revcs::trace::LeanSprites) && AddsItsColour(state)){
+		Word i = 0;
+		while(i < num && !(vertices[i].colour[0] | vertices[i].colour[1] | vertices[i].colour[2])) i++;
+		if(i == num){
+			revcs::trace::hit(revcs::trace::LeanSprites);
+			return true;
+		}
+	}
+#endif
+	DrawWaiting();
+	WriteAlpha(state);
+	Prepared p;
+	if(!Prepare(state, true, c.nearZ, c.farZ, &p)) return true;
+	if(p.before) return false;
+	float simple[4][4];
+	for(int i = 0; i < p.numPasses; i++)
+		if(SimplePass(state, p, i, simple) < 0) return false;
+	float v[28][4];
+	memset(v, 0, sizeof(v));
+	memcpy(v, c.toScreen, 64);
+	v[9][0] = c.fogScale; v[9][1] = c.fogOffset; v[9][2] = c.nearZ;
+	for(int i = 0; i < 4; i++){ v[11][i] = 1.0f; v[13][i] = 255.0f; }	// the colour as it is
+	gl3::setUniform(u_vertex, v);
+	static gl3::AttribDesc a[3] = {
+		{ 0, gl3::ATTRIBTYPE_FLOAT, 0, 3, sizeof(WorldVertex), 0 },
+		{ 1, gl3::ATTRIBTYPE_FLOAT, 0, 2, sizeof(WorldVertex), offsetof(WorldVertex, uv) },
+		{ 2, gl3::ATTRIBTYPE_UBYTE, 0, 4, sizeof(WorldVertex), offsetof(WorldVertex, colour) } };
+	static std::vector<Half> count;
+	const Half *indices;
+	Word numIndices;
+	if(primitive == TRIANGLES){
+		for(Word i = count.size(); i < num; i++) count.push_back(i);
+		indices = count.data(); numIndices = num / 3 * 3;
+	}else{
+		indices = StripIndices(primitive == TRIANGLE_FAN, num).data(); numIndices = (num - 2) * 3;
+	}
+	for(int i = 0; i < p.numPasses; i++){
+		SetPass(&p, i);
+		const int how = SimplePass(state, p, i);
+		gl3::Shader *shader = GetMeshShader(STAGE_COLOUR | STAGE_WORLD, how);
+		if(shader == nil) return true;
+		ListDraw("space", state, nil, STAGE_COLOUR | STAGE_WORLD, how, numIndices, i);
+		gl3::im2dOverrideShader = shader;
+		gl3::im2DRenderIndexedPrimitiveCustom(PRIMTYPETRILIST, a, 3, (void*)vertices, num, (void*)indices, numIndices);
+	}
+	gl3::im2dOverrideShader = nil;
+#ifdef REVCS_TRACE
+	revcs::trace::hit(revcs::trace::CardVertices);
+#endif
+	return true;
+}
+
 static void
 DrawWaiting()
 {
@@ -3399,6 +3593,7 @@ EndFrame(Surface *picture, bool vsync)
 	gSheets.over = false;
 #endif
 	float x = 1.0f, y = 1.0f;
+	gSwapped = picture && picture == gStaleFrom ? gSwapped : nil;
 	if(picture && gOutput.shownWidth && gOutput.shownHeight && !gOutputByLibrw){
 		Word w, h;
 		GetWindowSize(&w, &h);
@@ -3408,7 +3603,25 @@ EndFrame(Surface *picture, bool vsync)
 			x /= most; y /= most;
 		}
 	}
+	gShownPart[0] = x; gShownPart[1] = y;
 	RGBA black = makeRGBA(0, 0, 0, 255);
+	if(gOnScreen){
+		if(gOnScreen != picture || picture->raster != NextOfScreen(picture->rasterWidth, picture->rasterHeight)){	// an older one: the screen goes on with its buffers
+			CopyToOwn(gOnScreen);
+			gOnScreen = nil;
+			SetTarget(nil);
+		}
+#ifdef __vita__
+		else{	// there already
+			gWindowCamera->showRaster(vsync ? Raster::FLIPWAITVSYNCH : 0);
+			gPicture++;
+			return;
+		}
+#else
+		static Word count;
+		if(gOnScreen && ++count % 256 == 1) printf("screen pass: %u of %u pictures\n", count, gPicture + 1);
+#endif
+	}
 	gWindowCamera->clear(&black, Camera::CLEARIMAGE | Camera::CLEARZ);
 	gWindowCamera->beginUpdate();
 	if(picture){
@@ -3423,6 +3636,15 @@ EndFrame(Surface *picture, bool vsync)
 	gWindowCamera->endUpdate();
 	gWindowCamera->showRaster(vsync ? Raster::FLIPWAITVSYNCH : 0);
 	gPicture++;
+#ifndef __vita__
+	if(Raster *next = gOfScreen[++gScreenTurn % 3]){	// the card draws there soon, or the screen has gone on
+		RGBA lost = makeRGBA(255, 0, 255, 255);
+		Raster *before = gWindowCamera->frameBuffer;
+		gWindowCamera->frameBuffer = next;
+		gWindowCamera->clear(&lost, Camera::CLEARIMAGE);
+		gWindowCamera->frameBuffer = before;
+	}
+#endif
 }
 
 void

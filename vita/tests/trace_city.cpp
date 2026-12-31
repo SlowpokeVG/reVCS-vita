@@ -11,6 +11,13 @@ revcs::draw::StackRange revcs::draw::stack;
 int probes;
 cVuMatrix::cVuMatrix(){}
 cVuMatrix &cVuMatrix::operator=(const cVuMatrix &src){ memcpy(this,&src,sizeof(*this)); return *this; }
+// Of the join with pages, which this test does not have
+void cVuMatrix::SetIdentity(){ abort(); }
+CVuVector::CVuVector(float, float, float, float){ abort(); }
+namespace gfx {
+Half *RoomForWorldIndices(Word){ abort(); }
+Mesh *MakeWorldIndices(Half *, Word){ abort(); }
+}
 int CityNumPages(){ return 0; }
 bool CityFindPlace(sCityPlace *, gfx::Mesh *, const cVuMatrix &, const CVuVector &){ probes++; return false; }
 const cVuMatrix& GetWorldMatrix(){ static cVuMatrix m; return m; }
@@ -217,8 +224,9 @@ int main(int argc,char **argv){
   AddCity(nullptr,r,1,start);
   AddCity(nullptr,r,2,start);
   assert(probes==(int)enabled);
-  GetBoxes();
-  JoinCity();
+  gNew->pages.clear(); // of AskGame: there are none
+  GetBoxes(*gNew);
+  JoinCity(*gNew);
   assert(revcs::trace::phase()==revcs::trace::Game);
   assert(gNew->drawn.size()==2);
   for(int i=0;i<2;i++){

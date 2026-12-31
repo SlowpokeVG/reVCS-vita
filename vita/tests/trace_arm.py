@@ -97,7 +97,7 @@ def check(elf):
     # Enable the core switches, drawTimers, traceFlex and the draw/cache experiments.
     off = {'unlock', 'lazyBones', 'animCache', 'randomRate', 'particleRate', 'pedPush', 'aiTicks', 'softAlpha',
            'trimSprites', 'scale75', 'audioFlex', 'syncDisc', 'audioOne', 'scriptArgs'}
-    assert off < set(SWITCHES) and SWITCHES[-1] == 'steadyThirty'
+    assert off < set(SWITCHES) and SWITCHES[-1] == 'screenPass'
     cpu.mem_write(args, bytes([key not in off for key in SWITCHES] + [2, 0, 0, 0, 1]))
     call('8openLogsEv')
     call('5startERKNS0_7OptionsE', args)
@@ -239,7 +239,7 @@ def check(elf):
     names = run.header['series'].split(',')
     assert names[0] == 'base' and names[1:5] == ['-drawThread', '-pacing', '-steadyThirty', '-renderWorker'] and names[-3:] == ['-cityMerge', '+unlock', '-all'], names
     assert {name[1:] for name in names[1:-2]} < set(options) and 'animCache' not in run.header['series']
-    assert run.header['passes'].split(',') == ['World', 'Copy', 'Mirror', 'Shrink', 'Blur', 'Effects', 'Screen', 'Rain']
+    assert run.header['passes'].split(',') == ['World', 'Copy', 'Mirror', 'Shrink', 'Blur', 'Effects', 'Screen', 'Rain', 'Final']
     assert [tuple(p) for p in run.passes] == [
         (1083600, 0, 4, 640 << 16 | 448, 400, 1, 1002600, 1002400, 1000000, 0, 1000000),
         (1083600, 5, 4, 640 << 16 | 448, 410, 2, 1001400, 1001200, 0, 1000000, 1000000),

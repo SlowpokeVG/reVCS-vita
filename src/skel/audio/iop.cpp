@@ -38,6 +38,7 @@ struct tFile { int32 handle; uint32 size; };
 
 static tAudioConfig gConfig;
 static uint32 gTime;
+static bool gSettled;	// both threads wait, and only for what Advance knows of
 static int32 CopyFrames(int32 bytes) { return (bytes * TRANSFER + 0x1FFF) / 0x2000; }
 static uint32 NextVblank() { return (gTime / VBLANK + 1) * VBLANK; }	// WaitVblankEnd
 static void Log(const char *text) { if(gConfig.log) gConfig.log(text); }
@@ -934,19 +935,37 @@ static int32 gNumKept, gKeptStart;
 static void
 Threads()
 {
+	alignas(4) char disc[sizeof(gDisc)], music[sizeof(gMusic)];
+	memcpy(disc, &gDisc, sizeof(disc));
+	memcpy(music, &gMusic, sizeof(music));
+	const auto load = gSamples.load; const int32 wanted = gSamples.bankWanted, comment = gSamples.comment, wait = gSamples.wait;
 	MusicThread();
 	LoaderThread();
+	gSettled = memcmp(disc, &gDisc, sizeof(disc)) == 0 && memcmp(music, &gMusic, sizeof(music)) == 0 &&
+		load == gSamples.load && wanted == gSamples.bankWanted && comment == gSamples.comment && wait == gSamples.wait;
 }
-static void
-TickChip(int16 *out)
+static int32
+Advance(int16 *out, int32 frames)	// up to so many, but not past one in which something happens: the threads have their turn after it. Result: how many
 {
-	int32 left, right;
-	SpuTick(&left, &right);
-	if(out){
-		out[0] = left;
-		out[1] = right;
-	}
-	gTime++;
+	frames = gSettled ? Min<int32>(frames, SPU_PIECE) : 1;
+	if(gDisc.active >= 0)
+		frames = Min(frames, gDisc.left);
+	if(gMusic.transfer)
+		frames = Min(frames, gMusic.transfer);
+	if(gSamples.wait > 0)
+		frames = Min(frames, gSamples.wait);
+	if(gMusic.thread == THREAD_LOADS && gMusic.loadTime > gTime)	// a picture, or ~0: it waits for the disc
+		frames = Min<uint32>(frames, gMusic.loadTime - gTime);
+	frames = SpuUntilIrq(frames > 1 ? frames : 1);
+	SpuMix(out, frames);
+	const int32 quiet = frames - 1;	// in all but the last one time goes by, no more
+	if(gDisc.active >= 0)
+		gDisc.left -= quiet;
+	if(gMusic.transfer)
+		gMusic.transfer -= quiet;
+	if(gSamples.wait > 0)
+		gSamples.wait -= quiet;
+	gTime += frames;
 	DiscTick();
 	MusicTransferTick();
 	if(gSpu.irqHappened){	// 0x25F0
@@ -956,12 +975,7 @@ TickChip(int16 *out)
 	}
 	if(gSamples.wait > 0)
 		gSamples.wait--;
-}
-static void
-Tick(int16 *out)
-{
-	TickChip(out);
-	Threads();
+	return frames;
 }
 
 static int32
@@ -971,8 +985,9 @@ PreloadMusic(int32 file)	// 0x1394: comes back only when the old file has ended 
 	if(gMusic.preloading)
 		return 0;
 	StopMusic();
-	for(bool ready = gMusic.status == MUSIC_IDLE; !ready && frames < MAX_KEPT_FRAMES - 1 - gNumKept; ){
-		TickChip(gKeptFrames + 2 * (gNumKept + frames++));
+	const int32 room = MAX_KEPT_FRAMES - 1 - gNumKept;
+	for(bool ready = gMusic.status == MUSIC_IDLE; !ready && frames < room; ){
+		frames += Advance(gKeptFrames + 2 * (gNumKept + frames), Min<int32>(room - frames, NextVblank() - gTime));
 		ready = gMusic.status == MUSIC_IDLE && gTime % VBLANK == 0;	// it looks once per picture, before the other threads have their turn
 		if(!ready)
 			Threads();
@@ -982,8 +997,10 @@ PreloadMusic(int32 file)	// 0x1394: comes back only when the old file has ended 
 	if(started)
 		gMusic.preloading = true;
 	Threads();
-	while(started && gMusic.thread != THREAD_PRELOADED && frames < MAX_KEPT_FRAMES - 1 - gNumKept)
-		Tick(gKeptFrames + 2 * (gNumKept + frames++));
+	while(started && gMusic.thread != THREAD_PRELOADED && frames < room){
+		frames += Advance(gKeptFrames + 2 * (gNumKept + frames), room - frames);
+		Threads();
+	}
 	if(gMusic.thread != THREAD_PRELOADED)
 		Log("preload: not ready after 4 seconds");
 	gNumKept += frames;
@@ -1083,6 +1100,7 @@ AudioInit(const tAudioConfig *config)
 		gKeptFrames = (int16*)malloc(MAX_KEPT_FRAMES * 2 * sizeof(int16));
 	gNumKept = gKeptStart = 0;
 	gTime = 0;
+	gSettled = false;
 	return gSpu.memory != nil && gKeptFrames != nil;
 }
 int32
@@ -1107,10 +1125,12 @@ AudioMix(int16 *out, int32 frames)
 		}
 	if(gNumKept == 0)
 		gKeptStart = 0;
-	for(; frames > 0; frames--){
-		Tick(out);
+	while(frames > 0){
+		const int32 n = Advance(out, frames);
+		Threads();
+		frames -= n;
 		if(out)
-			out += 2;
+			out += 2 * n;
 	}
 }
 uint32 AudioTime() { return gTime; }

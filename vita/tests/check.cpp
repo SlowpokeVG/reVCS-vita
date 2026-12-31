@@ -179,6 +179,21 @@ static void checkAhead()
 	bool heard = false;
 	for(int16 s : sound[0]) heard |= s != 0;
 	assert(heard && memcmp(sound[0], sound[1], sizeof(sound[0])) == 0);
+
+	// The mixer takes as many frames at once as go by before something happens. One after the other must sound the same
+	static int16 single[2 * 48000 * 12];
+	assert(SoundHostInit(&host));
+	gAhead.state = AHEAD_OFF;
+	int32 arg = 1, out = 0;
+	AudioRpc(AUDIO_SERVER_MUSIC, 0x80000, &arg, &out);
+	arg = 0;
+	AudioRpc(AUDIO_SERVER_MUSIC, 0x80200 | 7, &arg, &out);
+	arg = 0x3FFF3FFF;
+	AudioRpc(AUDIO_SERVER_MUSIC, 0xC00, &arg, &out);
+	for(int i = 0; i < 48000 * 12; ++i) AudioMix(single + 2 * i, 1);
+	assert(memcmp(sound[0], single, sizeof(single)) == 0 && AudioTime() == 48000 * 12);
+	SoundHostClose();
+	printf("sound in pieces and one frame after the other: the same\n");
 	printf("sound with files read ahead: the same, %u times too late\n", late);
 }
 

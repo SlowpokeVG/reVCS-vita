@@ -26,6 +26,8 @@ unsigned short *VitaStageIndices(unsigned size);	// memory for the indices of a 
 void VitaGiveIndices(InstanceDataHeader *header, unsigned short *staged, unsigned size);
 struct Shader;
 void VitaDrawFPS(Shader *copyShader);
+Raster *VitaNextOfScreen(unsigned width, unsigned height);	// the buffer of the display that the next swap shows, as a picture. nil: not of that size, or not wanted
+bool VitaIsOfScreen(Raster *raster);
 void VitaScissor(int x, int y, int w, int h);	// in pixels of the target from its upper left corner; w 0: none
 void VitaSubtract(bool on);	// picture - source
 Shader *VitaCopyShader(bool solid);	// from one picture to another without tests, solid: with an alpha of 1. nil: there is none

@@ -573,6 +573,18 @@ static int gActiveTexture = -1;
 static bool IsPicture(const Raster *r) { return r->type == Raster::CAMERATEXTURE; }
 enum { DEPTH_UNUSED = 1, DEPTH_NOT_READ = 2, DEPTH_NOT_WRITTEN = 4 };	// in Gl3Raster::maxAnisotropy, which means nothing for a picture
 
+static void
+SetParameters(Gl3Raster *n)	// of a picture
+{
+	glActiveTexture(GL_TEXTURE0);
+	glBindTexture(GL_TEXTURE_2D, n->texid);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+	n->filterMode = Texture::LINEAR; n->addressU = n->addressV = Texture::CLAMP;
+}
+
 Raster *
 rasterCreate(Raster *raster)
 {
@@ -594,11 +606,7 @@ rasterCreate(Raster *raster)
 			glActiveTexture(GL_TEXTURE0);
 			glBindTexture(GL_TEXTURE_2D, n->texid);
 			glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, raster->width, raster->height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
-			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-			n->filterMode = Texture::LINEAR; n->addressU = n->addressV = Texture::CLAMP;
+			SetParameters(n);
 			if(gDepth == 0){
 				glGenRenderbuffers(1, &gDepth);
 				glBindRenderbuffer(GL_RENDERBUFFER, gDepth);
@@ -974,12 +982,12 @@ static bool gDirect = true;
 static VkGeoBuffers *
 MeshLayout(const AttribDesc *a, int32 n)
 {
-	static VkGeoBuffers layouts[8];
+	static VkGeoBuffers layouts[12];
 	static int used;
 	if(!gDirect || n <= 0 || n > NUM_ATTRIBUTES) return nil;
 	for(int i = 0; i < used; i++)
 		if(layouts[i].count == n && memcmp(layouts[i].desc, a, n * sizeof(*a)) == 0) return &layouts[i];
-	if(used == 8) return nil;
+	if(used == std::size(layouts)) return nil;
 	VkGeoBuffers &layout = layouts[used];
 	for(int i = 0; i < n; i++){
 		if(!a[i].stride || a[i].stride != a[0].stride || a[i].offset >= a[i].stride) return nil;
@@ -1180,12 +1188,19 @@ QueueImmediate(GLenum mode, const AttribDesc *attribs, int32 numAttribs, const v
 	return true;
 }
 
+#ifdef REVCS_TRACE
+static bool DrawStreamed(const AttribDesc *attribs, int32 numAttribs, const void *vertices, int32 numVertices, const uint16 *indices, int32 numIndices);
+#endif
+
 static void
 DrawImmediate(Shader *shader, PrimitiveType type, AttribDesc *attribs, int32 numAttribs,
               const void *vertices, int32 numVertices, const void *indices, int32 numIndices, bool gameDraw)
 {
 	static const GLenum modes[] = { GL_TRIANGLES, GL_LINES, GL_LINE_STRIP, GL_TRIANGLES, GL_TRIANGLE_STRIP, GL_TRIANGLE_FAN };	// PRIMTYPE...
 	shader->use();
+#ifdef REVCS_TRACE
+	if(gameDraw && type == PRIMTYPETRILIST && DrawStreamed(attribs, numAttribs, vertices, numVertices, static_cast<const uint16 *>(indices), numIndices)) return;
+#endif
 	if(!Ready(gameDraw)) return;
 	const GLenum mode = type <= PRIMTYPETRIFAN ? modes[type] : GL_TRIANGLES;
 	const bool threaded = gpu::active();
@@ -1354,20 +1369,19 @@ static bool gCityAllocationFailed;
 // The pinned vitaGL maps the actual GPU allocation. Both draw paths read it
 // directly and unmapping only resets the usage stamp. This slot owns its
 // storage until device close, with no SubData or invalidating maps.
-static uint16 *
-OpenCitySlot(GLuint &ibo)
+static void *
+OpenSlot(GLuint &buffer, unsigned bytes, GLenum usage)
 {
-	return gpu::call([&]() -> uint16 *{
-		const unsigned slotBytes = CityIndicesPerSlot * sizeof(uint16);
-		glGenBuffers(1, &ibo);
-		if(!ibo) return nil;
-		glNamedBufferData(ibo, slotBytes, nil, GL_STATIC_DRAW);
-		void *dst = glMapNamedBufferRange(ibo, 0, slotBytes, GL_MAP_WRITE_BIT);
+	return gpu::call([&]() -> void *{
+		glGenBuffers(1, &buffer);
+		if(!buffer) return nil;
+		glNamedBufferData(buffer, bytes, nil, usage);
+		void *dst = glMapNamedBufferRange(buffer, 0, bytes, GL_MAP_WRITE_BIT);
 		if(!dst){
-			glDeleteBuffers(1, &ibo);
-			ibo = 0;
+			glDeleteBuffers(1, &buffer);
+			buffer = 0;
 		}
-		return static_cast<uint16 *>(dst);
+		return dst;
 	});
 }
 
@@ -1378,7 +1392,7 @@ VitaReserveCityIndices(unsigned count, InstanceDataHeader *&buffer, unsigned &fi
 	CitySlot &slot = gCityIndices[gCitySlot];
 	if(!slot.indices){
 		if(gCityAllocationFailed) return nil;
-		slot.indices = OpenCitySlot(slot.mesh.ibo);
+		slot.indices = static_cast<uint16 *>(OpenSlot(slot.mesh.ibo, CityIndicesPerSlot * sizeof(uint16), GL_STATIC_DRAW));
 		if(!slot.indices){
 			gCityAllocationFailed = true;
 			return nil;
@@ -1395,11 +1409,78 @@ VitaReserveCityIndices(unsigned count, InstanceDataHeader *&buffer, unsigned &fi
 	return slot.indices + first;
 }
 
+// The vertices of one picture that the game makes for one draw each: letters, lights, particles, shadows. They were copied into the packet and by vitaGL into its
+// pool, which looked up a vertex program for every draw, too. Here they are written once, to memory that the card reads, and the draw is that of a mesh.
+// The slots change with those above: nothing is written to again before the card is done with it
+enum { StreamBytes = 512 * 1024 };
+struct StreamSlot { GLuint vbo; uint8 *memory; };
+static StreamSlot gStreams[CitySlots];
+static unsigned gStreamUsed;
+static bool gStreamFailed;
+
+static bool
+AddBase(uint16 *to, const uint16 *from, unsigned num, unsigned base, unsigned numVertices)	// false: one of them lies outside
+{
+	unsigned i = 0, most = 0;
+	const uint16x8_t offset = vdupq_n_u16(base);
+	uint16x8_t high = vdupq_n_u16(0);
+	for(; i + 8 <= num; i += 8){
+		const uint16x8_t v = vld1q_u16(from + i);
+		high = vmaxq_u16(high, v);
+		vst1q_u16(to + i, vaddq_u16(v, offset));
+	}
+	uint16x4_t half = vmax_u16(vget_low_u16(high), vget_high_u16(high));
+	half = vpmax_u16(half, half); half = vpmax_u16(half, half);
+	most = vget_lane_u16(half, 0);
+	for(; i < num; i++){
+		most = std::max<unsigned>(most, from[i]);
+		to[i] = from[i] + base;
+	}
+	return most < numVertices;
+}
+
+static bool
+DrawStreamed(const AttribDesc *attribs, int32 numAttribs, const void *vertices, int32 numVertices, const uint16 *indices, int32 numIndices)	// false: nothing is done
+{
+	if(!gpu::active() || !revcs::trace::enabled(revcs::trace::CardVertices) || gStreamFailed || numVertices <= 0 || numIndices <= 0) return false;
+	VkGeoBuffers *layout = MeshLayout(attribs, numAttribs);
+	if(!DirectLayout(layout)) return false;
+	const unsigned stride = layout->desc[0].stride, first = (gStreamUsed + stride - 1) / stride, bytes = stride * unsigned(numVertices);
+	if(first + unsigned(numVertices) > 0xFFFF || first * stride + bytes > StreamBytes) return false;
+	StreamSlot &slot = gStreams[gCitySlot];
+	if(!slot.memory){
+		slot.memory = static_cast<uint8 *>(OpenSlot(slot.vbo, StreamBytes, GL_DYNAMIC_DRAW));
+		if(!slot.memory){ gStreamFailed = true; return false; }
+		Count(gVita.meshBytes, StreamBytes);
+		Count(gVita.meshes, 1);
+	}
+	InstanceDataHeader *buffer;
+	unsigned firstIndex;
+	uint16 *to = VitaReserveCityIndices((numIndices + 7) & ~7, buffer, firstIndex);
+	if(!to || !AddBase(to, indices, numIndices, first, numVertices)) return false;
+	memcpy(slot.memory + first * stride, vertices, bytes);
+	if(!DrawAtOnce(slot.vbo, buffer->ibo, firstIndex, numIndices)) return false;
+	gStreamUsed = first * stride + bytes;
+	gVita.indices += numIndices;
+	gpu::countImmediate(true);
+	return true;
+}
+
 static void
 CloseCityIndices()
 {
 	gpu::call([]{
 		bool finished = false;
+		for(auto &slot : gStreams){
+			if(!slot.memory) continue;
+			if(!finished){ glFinish(); finished = true; }
+			glUnmapNamedBuffer(slot.vbo);
+			glDeleteBuffers(1, &slot.vbo);
+			Count(gVita.meshBytes, -int(StreamBytes));
+			Count(gVita.meshes, -1);
+			slot = {};
+		}
+		gStreamUsed = 0; gStreamFailed = false;
 		for(auto &slot : gCityIndices){
 			if(!slot.indices) continue;
 			if(!finished){ glFinish(); finished = true; }
@@ -1429,6 +1510,43 @@ KeepDepth(Gl3Raster *n)
 }
 void VitaKeepDepth(bool needed, bool again) { gReadDepth = needed; gWriteDepth = again; }
 void VitaNoDepth(Raster *r) { GETGL3RASTEREXT(r)->maxAnisotropy |= DEPTH_UNUSED; }
+
+// ----- the buffers of the display as pictures. They are used in turn, so the number of swaps tells which one comes next, though the owner of vitaGL may be behind
+enum { SCREENS = 3 };
+static struct { Raster *rasters[SCREENS]; unsigned first; bool made; std::atomic<bool> failed; } gScreens;
+
+bool VitaIsOfScreen(Raster *r) { return r && (r == gScreens.rasters[0] || r == gScreens.rasters[1] || r == gScreens.rasters[2]); }
+
+Raster *
+VitaNextOfScreen(unsigned width, unsigned height)
+{
+	if(width != SCREEN_WIDTH || height != SCREEN_HEIGHT || gScreens.failed.load(std::memory_order_relaxed)) return nil;
+#ifdef REVCS_TRACE
+	if(!revcs::trace::enabled(revcs::trace::ScreenPass)) return nil;
+#endif
+	if(!gScreens.made){
+		gScreens.made = true;
+		for(Raster *&r : gScreens.rasters) r = Raster::create(width, height, 32, Raster::CAMERATEXTURE | Raster::C8888 | Raster::DONTALLOCATE);
+		bool good = true;
+		gpu::call([&]{	// everything before it is done then, the swaps too
+			for(unsigned i = 0; i < SCREENS; i++){
+				Gl3Raster *n = GETGL3RASTEREXT(gScreens.rasters[i]);
+				glGenTextures(1, (GLuint*)&n->texid);
+				glGenFramebuffers(1, (GLuint*)&n->fbo);
+				good = good && vglFramebufferDisplay(n->fbo, n->texid, i);
+				SetParameters(n);
+				vglSetFramebufferStoreLoadMode(n->fbo, GL_TRUE, GL_TRUE);
+			}
+			glActiveTexture(GL_TEXTURE0);
+			gScreens.first = (vglGetBackBufferIndex() + SCREENS - gVita.pictures % SCREENS) % SCREENS;
+		});
+		gActiveTexture = 0;
+		gBound[0] = ~0u;
+		printf("vita: the last pass goes %s\n", good ? "straight to the screen" : "to a picture of its own: no way to the buffers of the display");
+		if(!good){ gScreens.failed = true; return nil; }
+	}
+	return gScreens.rasters[(gVita.pictures + gScreens.first) % SCREENS];
+}
 
 static unsigned gPass = revcs::passes::PassCount;
 void VitaPass(unsigned pass) { gPass = pass; }
@@ -1507,6 +1625,8 @@ ShowRaster(Raster *, uint32 flags)
 	const bool threaded = gpu::active();
 	sSwapped *out = &gSwapped[gVita.pictures & 1];
 	const GLuint number = gVita.pictures + 1;
+	const bool screens = gScreens.made;
+	const unsigned first = gScreens.first;
 	gpu::post([=]{
 		if(tell){
 			sceGxmDisplayQueueFinish();	// the pictures of the splash screen
@@ -1514,6 +1634,8 @@ ShowRaster(Raster *, uint32 flags)
 		}
 		if(change >= 0) vglWaitVblankStart(change ? GL_TRUE : GL_FALSE);
 		vglSetSwapTag(number);
+		if(screens && vglGetBackBufferIndex() != (number - 1 + first) % SCREENS && !gScreens.failed.exchange(true))
+			fprintf(stderr, "vita: the display is at another buffer than thought, the last pass goes back to a picture of its own\n");
 		out->from = sceKernelGetProcessTimeWide();
 		vglSwapBuffers(GL_FALSE);
 		out->end = sceKernelGetProcessTimeWide();
@@ -1563,7 +1685,7 @@ ShowRaster(Raster *, uint32 flags)
 	if(revcs::trace::enabled(revcs::trace::GxmVariants)) revcs::trace::hit(revcs::trace::GxmVariants);
 	if(revcs::trace::enabled(revcs::trace::GpuTimers)) revcs::trace::hit(revcs::trace::GpuTimers);
 	gCitySlot = (gCitySlot + 1) % CitySlots;
-	gCityUsed = 0;
+	gCityUsed = gStreamUsed = 0;
 #endif
 	gVita.swapMs += swapUs / 1000.0f;
 	// The game does not wait for this thread: no need to be more than one
@@ -2193,6 +2315,15 @@ TestPicture(Shader *const (&shaders)[2], bool inSpace, uint8 less, const char *n
 	return result;
 }
 
+// The programs cut at the near plane of the game (0.29), which has the depth -1. A test with corners nearer than that draws nothing: so it was in 0.29 and 0.30, and
+// the rain went back to the long way. The numbers are those of the programs, see tests/start_tests.py
+static constexpr bool
+InView(float32 z)
+{
+	const float32 depth = 1.0204082f - z * 1.9462742e-6f;
+	return depth > -0.95f && depth < 1.0f;
+}
+
 // The sheets of the rain: a sheet in space that goes through a surface. With the program that is known to be right it is drawn in front of the surface and is covered
 // by it, with the one for the small picture it goes to a picture of its own, and the depth comes out of the buffer of the first one
 static int
@@ -2213,7 +2344,8 @@ TestSheets(Shader *known)
 		picture->unlock(0);
 	}
 	// x, y, z of the surface, z of the sheet, u, v, q. Behind the first two corners there is nothing at all
-	static const float32 corners[4][7] = { { 0, 0, 0, 3000000, 0.1f, 0.2f, 1.0f }, { N, 0, 0, 2500000, 1.4f, 0.1f, 0.5f }, { 0, N, 6500000, 3500000, 0.2f, 1.3f, 0.3f }, { N, N, 5000000, 4100000, 1.2f, 1.1f, 0.7f } };
+	static constexpr float32 corners[4][7] = { { 0, 0, 0, 375000, 0.1f, 0.2f, 1.0f }, { N, 0, 0, 312500, 1.4f, 0.1f, 0.5f }, { 0, N, 812500, 437500, 0.2f, 1.3f, 0.3f }, { N, N, 625000, 512500, 1.2f, 1.1f, 0.7f } };
+	static_assert(InView(corners[0][3]) && InView(corners[1][3]) && InView(corners[2][2]) && InView(corners[2][3]) && InView(corners[3][2]) && InView(corners[3][3]));
 	static uint16 indices[6] = { 0, 1, 2, 2, 1, 3 };
 	static const int32 states[] = { STENCILENABLE, ZTESTENABLE, ZWRITEENABLE };
 	sVertex vertices[2][4];
@@ -2290,7 +2422,9 @@ TestWorld(Shader *known, Shader *lean, bool direct, int numbers, const char *nam
 		}
 		picture->unlock(0);
 	}
-	static const float32 corners[4][5] = { { 0, 0, 1.0f, 0.1f, 0.2f }, { 1, 0, 1.7f, 1.4f, 0.1f }, { 0, 1, 3.1f, 0.2f, 1.3f }, { 1, 1, 2.3f, 1.2f, 1.1f } };	// x, y, how far, u, v
+	static constexpr float32 corners[4][5] = { { 0, 0, 1.0f, 0.1f, 0.2f }, { 1, 0, 1.7f, 1.4f, 0.1f }, { 0, 1, 3.1f, 0.2f, 1.3f }, { 1, 1, 2.3f, 1.2f, 1.1f } };	// x, y, how far, u, v
+	constexpr float32 Z = 375000, Z1 = 512500;	// the depth: Z + Z1 / how far
+	static_assert(InView(Z + Z1 / corners[0][2]) && InView(Z + Z1 / corners[1][2]) && InView(Z + Z1 / corners[2][2]) && InView(Z + Z1 / corners[3][2]));
 	static const uint8 colours[4][4] = { { 255, 128, 20, 128 }, { 40, 200, 90, 64 }, { 128, 128, 128, 0 }, { 70, 10, 250, 255 } };
 	static uint16 indices[6] = { 0, 1, 2, 2, 1, 3 };
 	static const int32 states[] = { STENCILENABLE, ZTESTENABLE, ZWRITEENABLE };
@@ -2305,7 +2439,7 @@ TestWorld(Shader *known, Shader *lean, bool direct, int numbers, const char *nam
 		{ 2, ATTRIBTYPE_UBYTE, 0, 4, sizeof(sVertex), offsetof(sVertex, colour) },
 		{ 3, ATTRIBTYPE_FLOAT, 0, 4, sizeof(sVertex), offsetof(sVertex, normal) } };
 	float32 rows[28][4] = {
-		{ N, 0, 0, 0 }, { 0, N, 0, 0 }, { 0, 0, 3000000, 1 }, { 0, 0, 4100000, 0 }, { 1, 1, 1, 0 }, { 0, 0, 0, 0 }, { 255, 0, 0, 0 }, { 0, 255, 0, 0 }, { 0, 0, 0, 0 },
+		{ N, 0, 0, 0 }, { 0, N, 0, 0 }, { 0, 0, Z, 1 }, { 0, 0, Z1, 0 }, { 1, 1, 1, 0 }, { 0, 0, 0, 0 }, { 255, 0, 0, 0 }, { 0, 255, 0, 0 }, { 0, 0, 0, 0 },
 		{ -61, 233, 0, 0 },	// fog
 		{ 100, 140, 60, 90 }, { 0.98f, 0.94f, 0.9f, 1 }, { 3, 5, 7, 0 }, { 255, 255, 255, 255 },	// colours
 		{ 0.5f, -0.4f, 0.1f, 0.3f }, { 0.2f, 0.6f, -0.3f, 0.5f }, { 0.7f, 0.3f, 0.8f, -0.2f }, { 90, 80, 70, 0 }, { 40, 60, 90, 0 }, { 80, 20, 30, 0 }, { 10, 50, 20, 0 }, { 40, 40, 50, 0 }, { 255, 255, 255, 0 },

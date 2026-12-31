@@ -1,4 +1,4 @@
-# reVCS on the PS Vita (0.30-trace)
+# reVCS on the PS Vita (0.31-trace)
 
 Vita port of [Polarrrris/reVCS](https://github.com/Polarrrris/reVCS), based on the
 American PS2 release SLUS-21590. The Vita changes are applied directly to this
@@ -19,7 +19,7 @@ Original author credits and licensing notices remain in the [root README](../REA
 | `VERSION`, `APP_VERSION` | Release version and Vita package upgrade version |
 | `trace_report.py` | Offline analysis and comparisons of trace runs |
 
-## Diagnostic build 0.30-trace
+## Diagnostic build 0.31-trace
 
 The launcher opens on RUN. Playing and measuring need nothing but this page:
 
@@ -52,6 +52,17 @@ New in 0.30, on by default:
   less, L and R turn. A and B follow [RemasteredControls](https://github.com/TheOfficialFloW/RemasteredControls) by TheFloW
   for the PSP game: B its first layout, A its second. The four setups of the PS2 are still there with `VCS_LAYOUT=0`.
 
+New in 0.31, on by default, for the heaviest views:
+
+* The rain is drawn into its small picture again. 0.29 moved the near plane, the test of that program at the start still used
+  depths in front of it, saw nothing and refused the program. Since then the GPU drew the sheets over the whole picture, about 6 ms more.
+* Last Pass on the Screen (page Pace): filter, trails and HUD go straight into the picture that the display shows next. The copy was
+  1.1 ms of the GPU.
+* Join the City on Core 1 (page Pace): the game's thread hands over a recorded tick and goes on. What used to be done at its end,
+  8 % of that core, is done where it is drawn.
+* Vertices to the Card (page Pace): shadows, lights and letters without copies on the way.
+* The sound mixer needs a third of the instructions, with the same samples.
+
 New in 0.29, on by default:
 
 * Cutscenes no longer look at a wall. The GPU cut things off much closer to the camera than the game does, so a wall
@@ -60,7 +71,7 @@ New in 0.29, on by default:
   leave core 1 idle and miss most of what the GPU was spared since 0.24, and the stress test ran at 21 to 24.
 * Deep Queue (page Render) has room for most of a picture. The drawing thread used to stand in it for 3 to 5 ms
   of each picture on a full street, unlocked.
-* Mirror without Specks (page Screen): what is smaller than 2 pixels is left out of the 128 × 128 picture that cars reflect.
+* Mirror without Specks (page Screen): what is smaller than 2 pixels (32 since 0.31) is left out of the 128 × 128 picture that cars reflect.
 * The sky's short program works. A wrong number had kept it from being used since 0.27.
 
 New in 0.28, on by default:

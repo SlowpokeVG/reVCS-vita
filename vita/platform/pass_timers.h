@@ -9,7 +9,7 @@
 
 namespace revcs::passes {
 // Append only: the numbers are in trace.bin.
-#define REVCS_PASSES(X) X(World) X(Copy) X(Mirror) X(Shrink) X(Blur) X(Effects) X(Screen) X(Rain)
+#define REVCS_PASSES(X) X(World) X(Copy) X(Mirror) X(Shrink) X(Blur) X(Effects) X(Screen) X(Rain) X(Final)
 #define REVCS_PASS(name) name,
 enum Pass : unsigned { REVCS_PASSES(REVCS_PASS) PassCount };
 #undef REVCS_PASS

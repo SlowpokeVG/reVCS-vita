@@ -127,6 +127,8 @@ class Capture:
                 continue
             label = 'test ' + TEST_EVENTS[mark.number] if mark.number in TEST_EVENTS else f'mark {mark.number}'
             print(f'  {label} at {mark.us/SECOND:.3f} s, last picture {mark.picture}')
+        for line in refused_programs(self.path):
+            print(f'  AT THE START: {line}')
 
     def windows(self, args):
         start, stop = args.start, args.stop
@@ -297,6 +299,7 @@ def smooth_report(run, first, last, stats):
               + (f': {", ".join(f"{n:+d} {k}x" for n, k in sorted(missed.items()))}' if missed else ''))
 
 
+SCREEN = 'Screen', 'Final'   # the copy of the finished picture, and since 0.31 the pass of the effects where it goes to the screen itself
 INEXACT = 4000  # the writer looks at the card about every 1000 us. A picture with a longer pause in it is left out
 Work = namedtuple('Work', 'name size draws pixels idle vertices')
 
@@ -339,7 +342,7 @@ def card_report(run, start, stop, stats):
     if not pictures:
         return
     # What the pass to the screen waits for is the display: it cannot be told from its work
-    screen = lambda row: row.name == 'Screen'
+    screen = lambda row: row.name in SCREEN
     count = len(pictures)
     work = sum(r.pixels for rows in pictures.values() for r in rows if not screen(r)) / count
     idle = sum(r.idle for rows in pictures.values() for r in rows) / count
@@ -385,7 +388,7 @@ def scene_report(run, start, stop):
         times = sorted(f.frame / 1000 for f in frames if f.frame)
         if not times:
             continue
-        work = [sum(r.pixels for r in card[f.picture][1] if r.name != 'Screen') for f in frames if f.picture in card]
+        work = [sum(r.pixels for r in card[f.picture][1] if r.name not in SCREEN) for f in frames if f.picture in card]
         counters = run.counters[slice(*run.bounds(COUNTERS, begin, end))]
         cpu = [sum(row[c] for row in counters) / len(frames) / 1000 if c is not None else None for c in clocks]
         rank = lambda p: times[(len(times) * p - 1) // 100]
@@ -405,7 +408,7 @@ def series_report(run, start, stop):
     threads = [(key, name) for key, name in (('gameCpuUs', 'game thread'), ('drawCpuUs', 'drawing'), ('renderCpuUs', 'GL thread'))
                if key in run.metrics]
     which, *clocks = (run.metrics.index(key) for key in ('series', *(key for key, _ in threads)))
-    card = {n: sum(r.pixels for r in rows if r.name != 'Screen') for n, (us, rows) in card_pictures(run).items()}
+    card = {n: sum(r.pixels for r in rows if r.name not in SCREEN) for n, (us, rows) in card_pictures(run).items()}
     first, last = run.bounds(FRAME, start, stop)
     a, b = run.bounds(COUNTERS, start, stop)
     counters = dict(zip(run.times[COUNTERS][a:b], run.counters[a:b]))
@@ -615,6 +618,18 @@ def seconds(text):
     if not math.isfinite(n * SECOND) or n < 0:
         raise argparse.ArgumentTypeError('expected finite, nonnegative seconds')
     return round(n * SECOND)
+
+
+def refused_programs(trace):
+    """The lines of log.txt about short programs that the console did not take: then the long way is drawn, with the same picture and a slower card"""
+    log = (trace if trace.is_dir() else trace.parent) / 'log.txt'
+    try:
+        lines = log.read_text(errors='replace').splitlines()
+    except OSError:
+        return []
+    found = [line for line in lines if line.startswith('short shader') and line.endswith(('WRONG', 'does not compile', 'do not compile'))]
+    untested = [line for line in lines if line.startswith('short shader') and line.endswith('not tested')]
+    return found + ([f'{len(untested)} short programs were not tested, the first: {untested[0]}'] if untested else [])
 
 
 def main():

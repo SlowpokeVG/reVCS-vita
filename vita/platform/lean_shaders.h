@@ -255,7 +255,7 @@ constexpr const char *shortVertex =
 "uniform float u_flip;\n"
 "varying out float4 gl_Position : POSITION;\n"
 "#ifdef PROJECTED\n"
-"varying out float4 v_uv : TEXCOORD0;\n"
+"varying out float3 v_uv : TEXCOORD0;\n"
 "#else\n"
 "varying out float2 v_uv : TEXCOORD0;\n"
 "#endif\n"
@@ -271,7 +271,7 @@ constexpr const char *shortVertex =
 "	v_colour = in_colour * float4(1.0 / 128.0, 1.0 / 128.0, 1.0 / 128.0, u_simple[1].y / 128.0);\n"
 "#endif\n"
 "#ifdef PROJECTED\n"
-"	v_uv = float4(in_uv.xy * u_place.xy + u_place.zw * in_uv.z, 0.0, in_uv.z);\n"
+"	v_uv = float3(in_uv.xy * u_place.xy + u_place.zw * in_uv.z, in_uv.z);\n"	// with four numbers the compiler takes the read for one of a shadow
 "#elif defined(SPACE)\n"
 "	float w = 1.0 / in_uv.z;\n"
 "	gl_Position = gl_Position * w;\n"
@@ -284,7 +284,7 @@ constexpr const char *shortVertex =
 
 constexpr const char *shortFragment =
 "#ifdef PROJECTED\n"
-"varying in float4 v_uv : TEXCOORD0;\n"
+"varying in float3 v_uv : TEXCOORD0;\n"
 "varying in half4 v_colour : TEXCOORD1;\n"
 "#else\n"
 "varying in float2 v_uv : TEXCOORD0;\n"

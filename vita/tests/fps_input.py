@@ -107,6 +107,12 @@ def scripted_radio(elf):
 
 def cutscene_preload(elf):
     m = Machine(elf)
+
+    def copy(to, source, length):  # normally a firmware stub
+        m.cpu.mem_write(to, bytes(m.cpu.mem_read(source, length)))
+        return to
+
+    hooks(m)('memcpy', 3, copy)
     music = m.symbols['_ZL6gMusic']
     arg, result = 0x10010000, 0x10010004
 

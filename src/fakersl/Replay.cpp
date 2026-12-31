@@ -40,7 +40,7 @@ struct sWorldDraw { gfx::State state; gfx::Constants constants; cVuMatrix world;
 struct sClearing { gfx::Surface *surface; bool colour, depth; };
 struct sSprite { float world[3], x, y, w, flare, visible; uintptr key; };	// a point of the world and where it lies on the screen; w 0: none, -1: none, it moves on the screen (drops on the glass). flare 1: the sprite goes with it. visible: see FadeCloud
 enum { DRAW_MESH, DRAW_CITY, DRAW_SCREEN, DRAW_WORLD, CLEAR, DRAW_JOINED, DRAW_KEPT };
-struct sJoined { int32 look, place, constants, page; uint32 first, num, mirror; };	// many parts of the city that look the same; first, num: of the indices of the tick. mirror: as many of them for the reflection of the cars
+struct sJoined { int32 look, place, constants, page; uint32 first, num, firstOfMirror, mirror; };	// many parts of the city that look the same; first, num: of the indices of the tick. The last two: for the reflection of the cars, the same ones or a list of its own without the specks
 struct sKeptDraw { int32 look; uint32 serial; const uint16 *indices; uint32 num; bool free, decal; float centre[3], half[3]; };	// free: may be drawn in any order. decal: see sKeptPart. The box lies in the coordinates of the page
 struct sKeptModel {
 	int32 page; uint32 first;
@@ -85,7 +85,7 @@ struct sTick {
 	int32 camera;			// view of the world, -1: none was drawn
 	// Made at the end of the tick for its pictures (Link, JoinCity). They are drawn from what is here and in the tick before, nothing else of the game is looked at
 	const sTick *before;
-	bool cut;
+	bool cut, complete;		// complete: the rest of this is made, too. Else the drawing thread does it before its first picture, see CompleteTick
 	gfx::TickNeeds needs;
 	sLookTick look;			// what the stick does to the camera
 	std::vector<int32> meshLinks, screenLinks, worldLinks, spriteLinks;	// this one -> the one before, -1
@@ -116,7 +116,7 @@ static bool gSingle;		// 30 pictures a second: one for each tick, of its end. Th
 static bool gCutTold;		// ReplayCut: the game knows that its camera jumps, also if it does not go far
 bool gReplaying;
 
-static const float SPECK = 2.0f;		// pixels of the small picture that the cars reflect
+static const float SPECK = 32.0f;	// pixels of the small picture that the cars reflect, for the box. 2 until 0.30. In Ocean Drive 312 -> 201 draws a tick; of the 286720 pixels on the screen 100 at most change by more than 2 steps of 255, all on cars
 static const float JUMP = 5.0f;		// units in a tick (150 a second): not a movement
 static const float GLASS_JUMP = 100.0f;	// the same on the screen: a drop of rain falls up to 67 of its 448 lines
 static const float CAMERA_JUMP = 20.0f, CAMERA_TURN = 0.9f;	// the same for the camera; cosine
@@ -384,11 +384,10 @@ AddCity(gfx::Mesh *mesh, const gfx::Range &range, int32 look, const sCityStart &
 
 // The box of a part, in the coordinates of its page
 static void
-GetPageBox(float *centre, float *half, const gfx::Range &r, const cVuMatrix &world, const CVuVector &offset, int32 page)
+GetPageBox(float *centre, float *half, const gfx::Range &r, const cVuMatrix &world, const CVuVector &offset, const float *origin)	// origin: of the page
 {
 	const float *w = &world.right.x, *o = &offset.x;
-	float origin[3], c[3], h[3];
-	CityPage(page, origin);
+	float c[3], h[3];
 	for(int32 k = 0; k < 3; k++){
 		c[k] = (r.low[k] + r.high[k]) * (0.5f / 32768.0f);
 		h[k] = (r.high[k] - r.low[k]) * (0.5f / 32768.0f);
@@ -518,6 +517,18 @@ ForgetEntry(const void *instance)
 		e.number = 0;
 }
 
+// Before a model that the last tick may have drawn is changed: the thread that draws may still be reading it (CompleteTick). Most often it is done long before
+static void
+WaitForJoin()
+{
+#ifdef REVCS_TRACE
+	if(revcs::draw::prepared(0))
+		return;
+	REVCS_PHASE(RenderQueueWait);
+	while(!revcs::draw::prepared(2000)) {}
+#endif
+}
+
 // Those of sectors that are gone, a few in each tick. All of them at once took 20 ms, and everything in sight had to be worked out again in the same tick
 static void
 DropOldKept()
@@ -537,6 +548,8 @@ DropOldKept()
 				old[num++] = it->first;
 		}
 	}
+	if(num)
+		WaitForJoin();
 	for(uint32 i = 0; i < num; i++){
 		ForgetEntry(old[i]);	// it points to the model
 		gKept.erase(old[i]);
@@ -600,8 +613,10 @@ TakeOver(sKeptModel *m, const void *instance, uint32 resource, gfx::Mesh *mesh, 
 		return nil;
 	if(m == nil)
 		m = &gKept[instance];	// the other one stays where it is
-	if(m != &other)		// else this one lies where that one has been
+	if(m != &other){	// else this one lies where that one has been
+		WaitForJoin();
 		*m = other;
+	}
 	m->resource = resource; m->world = world; m->offset = offset;
 	gKeptAt[slot] = instance;
 	return m;
@@ -658,6 +673,7 @@ KeepModel(const void *instance, uint32 resource, gfx::Mesh *mesh, const cVuMatri
 	if(IsDrawnAlready(&m))	// with another state
 		return;
 	ForgetEntry(instance);
+	WaitForJoin();
 	m.draws.clear();
 	m.tried = CityTick(); m.used = false;
 	m.mesh = mesh; m.resource = resource; m.world = world;
@@ -696,10 +712,12 @@ KeepModel(const void *instance, uint32 resource, gfx::Mesh *mesh, const cVuMatri
 	m.page = at.page; m.first = at.first; m.tick = at.tick;
 	m.slot = at.slot; m.slotVersion = at.version; m.looksVersion = gfx::LooksVersion(); m.texturesVersion = gTexturesVersion;
 	m.parts.assign(parts, parts + num);
+	float origin[3];
+	CityPage(at.page, origin);
 	for(uint32 i = 0; i < all.size(); i++){
 		const gfx::Range &r = all[i].range;
 		sKeptDraw d = { all[i].look, gfx::LookSerial(all[i].look), at.indices + r.firstIndex, r.numIndices, r.solid && !r.layer, all[i].decal };
-		GetPageBox(d.centre, d.half, r, world, m.offset, at.page);
+		GetPageBox(d.centre, d.half, r, world, m.offset, origin);
 		m.draws.push_back(d);
 	}
 	if(at.slot >= gKeptAt.size())
@@ -877,15 +895,17 @@ SubmitWorld(const gfx::State &state, const gfx::Constants &constants, uint32 pri
 	memcpy(d.position, gMovePosition, sizeof(d.position));
 	d.first = gNew->points.size();
 	d.num = indices ? numIndices : numVertices;
-	for(uint32 i = 0; i < d.num; i++)
-		gNew->points.push_back(vertices[indices ? indices[i] : i]);
+	if(indices)
+		for(uint32 i = 0; i < d.num; i++)
+			gNew->points.push_back(vertices[indices[i]]);
+	else
+		gNew->points.insert(gNew->points.end(), vertices, vertices + d.num);
 	d.before = -1;
 	if(!gParts->empty() && indices == nil){
 		static std::vector<cVertex3D> before;
 		GetPartsBefore(&before, vertices, numVertices);
 		d.before = gNew->points.size();
-		for(uint32 i = 0; i < d.num; i++)
-			gNew->points.push_back(before[i]);
+		gNew->points.insert(gNew->points.end(), before.begin(), before.begin() + d.num);
 	}
 	gNew->worlds.push_back(d);
 	AddCommand(DRAW_WORLD, gNew->worlds.size() - 1);
@@ -1176,23 +1196,23 @@ MeshPosition(const sTick &t, int32 i)
 }
 
 static void
-Link()
+Link(sTick &t)
 {
-	SortKeys(&gNew->meshKeys, gNew->meshes, [](const sMeshDraw &d){ return d.key; });
-	SortKeys(&gNew->screenKeys, gNew->screens, [](const sScreenDraw &d){ return d.key; });
-	SortKeys(&gNew->worldKeys, gNew->worlds, [](const sWorldDraw &d){ return d.key; });
-	SortKeys(&gNew->spriteKeys, gNew->sprites, [](const sSprite &s){ return s.w != 0.0f ? s.key : (uintptr)0; });
-	gNew->cut = gCutTold || gNew->camera < 0 || gOld->camera < 0 || IsCut(gOld->views[gOld->camera], gNew->views[gNew->camera]);
-	if(gNew->cut)
+	const sTick &old = *t.before;
+	SortKeys(&t.meshKeys, t.meshes, [](const sMeshDraw &d){ return d.key; });
+	SortKeys(&t.screenKeys, t.screens, [](const sScreenDraw &d){ return d.key; });
+	SortKeys(&t.worldKeys, t.worlds, [](const sWorldDraw &d){ return d.key; });
+	SortKeys(&t.spriteKeys, t.sprites, [](const sSprite &s){ return s.w != 0.0f ? s.key : (uintptr)0; });
+	if(t.cut)
 		return;
-	LinkKeys(&gNew->meshLinks, gNew->meshes.size(), gNew->meshKeys, gOld->meshKeys, false, [](int32 a, int32 b){ return DistanceSqr(&MeshPosition(*gNew, a).x, &MeshPosition(*gOld, b).x); });
-	LinkKeys(&gNew->screenLinks, gNew->screens.size(), gNew->screenKeys, gOld->screenKeys, false, [](int32, int32){ return 1e30f; });
-	LinkKeys(&gNew->spriteLinks, gNew->sprites.size(), gNew->spriteKeys, gOld->spriteKeys, false, [](int32 a, int32 b){ return DistanceSqr(gNew->sprites[a].world, gOld->sprites[b].world); });
-	LinkKeys(&gNew->worldLinks, gNew->worlds.size(), gNew->worldKeys, gOld->worldKeys, true, [](int32 a, int32 b){
-		const sWorldDraw &x = gNew->worlds[a], &y = gOld->worlds[b];
+	LinkKeys(&t.meshLinks, t.meshes.size(), t.meshKeys, old.meshKeys, false, [&](int32 a, int32 b){ return DistanceSqr(&MeshPosition(t, a).x, &MeshPosition(old, b).x); });
+	LinkKeys(&t.screenLinks, t.screens.size(), t.screenKeys, old.screenKeys, false, [](int32, int32){ return 1e30f; });
+	LinkKeys(&t.spriteLinks, t.sprites.size(), t.spriteKeys, old.spriteKeys, false, [&](int32 a, int32 b){ return DistanceSqr(t.sprites[a].world, old.sprites[b].world); });
+	LinkKeys(&t.worldLinks, t.worlds.size(), t.worldKeys, old.worldKeys, true, [&](int32 a, int32 b){
+		const sWorldDraw &x = t.worlds[a], &y = old.worlds[b];
 		if(x.moves && y.moves) return DistanceSqr(x.position, y.position);
 		if(x.moves != y.moves || x.num != y.num || x.primitive != y.primitive) return 1e30f;
-		return DistanceSqr(&gNew->points[x.first].x, &gOld->points[y.first].x);
+		return DistanceSqr(&t.points[x.first].x, &old.points[y.first].x);
 	});
 }
 
@@ -1698,14 +1718,14 @@ IsOutside(const sEdges &e, const float *centre, const float *half)
 }
 
 static void
-GetBoxes()	// once for all pictures of the tick
+GetBoxes(sTick &t)	// once for all pictures of the tick
 {
 	REVCS_PHASE(CityBoxes);
-	const bool pages = CityNumPages() != 0;
-	for(uint32 i = 0; i < gNew->city.size(); i++){
-		sCityDraw &d = gNew->city[i];
+	const bool pages = !t.pages.empty();
+	for(uint32 i = 0; i < t.city.size(); i++){
+		sCityDraw &d = t.city[i];
 		if(pages && d.at.page >= 0) continue; // JoinCity uses the box in page space
-		const float (*rows)[4] = gNew->cityConstants[d.constants].rows;	// scale, offset
+		const float (*rows)[4] = t.cityConstants[d.constants].rows;	// scale, offset
 		for(int32 k = 0; k < 3; k++){
 			d.centre[k] = (d.range.low[k] + d.range.high[k]) * 0.5f * rows[0][k] + rows[1][k];
 			d.half[k] = (d.range.high[k] - d.range.low[k]) * 0.5f * fabsf(rows[0][k]);
@@ -1760,9 +1780,8 @@ FindSlot(uint64 key)
 }
 
 static void
-AddItem(int32 look, int32 place, int32 constants, int32 view, int32 page, bool free, const sItem &from)
+AddItem(sTick &t, int32 look, int32 place, int32 constants, int32 view, int32 page, bool free, const sItem &from)
 {
-	sTick &t = *gNew;
 	int32 number = -1;
 	sSlot *slot = nil;
 	if(free){
@@ -1780,7 +1799,7 @@ AddItem(int32 look, int32 place, int32 constants, int32 view, int32 page, bool f
 	}
 	if(number < 0){
 		number = t.joined.size();
-		const sJoined j = { look, place, constants, page, free ? 1u : 0u, 0, 0 };
+		const sJoined j = { look, place, constants, page, free ? 1u : 0u, 0, 0, 0 };
 		t.joined.push_back(j);
 		const sCommand joined = { DRAW_JOINED, (uint32)number };
 		if(free){
@@ -1797,16 +1816,12 @@ AddItem(int32 look, int32 place, int32 constants, int32 view, int32 page, bool f
 }
 
 static void
-JoinCity()
+JoinCity(sTick &t)
 {
 	REVCS_PHASE(CityJoin);
-	sTick &t = *gNew;
-	const uint32 numPages = CityNumPages(), numViews = t.views.size();
+	const uint32 numPages = t.pages.size(), numViews = t.views.size();
 	t.drawn.clear(); t.joined.clear(); t.sameView.clear(); gItems.clear();
 	t.joinedIndices = nil;
-	t.pages.resize(numPages);
-	for(uint32 i = 0; i < numPages; i++)
-		t.pages[i].mesh = CityPage(i, t.pages[i].origin);
 	if(numPages == 0){
 		t.drawn = t.commands;
 		return;
@@ -1868,7 +1883,7 @@ JoinCity()
 				if(time == numTimes)
 					continue;
 				const sItem item = { d.indices, d.num, m.first, 0, thin && IsSpeck(&views.pages[(view * numPages + m.page) * 16], d.centre, d.half) };
-				AddItem(d.look, use.place[d.decal], use.constants[d.decal], view, m.page, d.free, item);
+				AddItem(t, d.look, use.place[d.decal], use.constants[d.decal], view, m.page, d.free, item);
 			}
 		}else if(c.kind == DRAW_CITY && t.city[c.index].at.page >= 0){
 			const sCityDraw &d = t.city[c.index];
@@ -1876,27 +1891,31 @@ JoinCity()
 			const int32 view = t.sameView[place.view];
 			const sEdges *e = &edges[(view * numPages + d.at.page) * 3];
 			float centre[3], half[3];
-			GetPageBox(centre, half, d.range, place.world, t.views[place.view].offset, d.at.page);
+			GetPageBox(centre, half, d.range, place.world, t.views[place.view].offset, t.pages[d.at.page].origin);
 			int32 time = 0;
 			while(time < numTimes && IsOutside(e[time], centre, half))
 				time++;
 			if(time == numTimes)
 				continue;
 			const sItem item = { d.at.indices + d.range.firstIndex, d.range.numIndices, d.at.first, 0, thin && IsSpeck(&views.pages[(view * numPages + d.at.page) * 16], centre, half) };
-			AddItem(d.look, d.place, d.constants, view, d.at.page, d.range.solid && !d.range.layer, item);
+			AddItem(t, d.look, d.place, d.constants, view, d.at.page, d.range.solid && !d.range.layer, item);
 		}else
 			t.drawn.push_back(c);
 	}
 	uint32 num = 0;
-	static std::vector<uint32> specks;	// where the next one goes: behind the others
-	specks.resize(t.joined.size());
 	for(uint32 i = 0; i < t.joined.size(); i++){
 		sJoined &j = t.joined[i];
-		if(j.first == 0 && j.mirror) j.mirror = j.num;	// has to keep its order: all of it, or nothing
-		specks[i] = j.mirror < j.num ? j.mirror : 0;
 		j.first = num;
 		num += j.num;
-		j.num = 0;
+	}
+	// Surfaces that lie in each other show the last one: what is a speck must not change the order in the picture, or they blink when the camera moves
+	const uint32 numOfPicture = num;
+	for(uint32 i = 0; i < t.joined.size(); i++){
+		sJoined &j = t.joined[i];
+		const bool own = j.mirror && j.mirror < j.num;
+		j.firstOfMirror = own ? num : j.first;
+		if(own) num += j.mirror;
+		j.num = j.mirror = 0;
 	}
 	if(num == 0)
 		return;
@@ -1910,9 +1929,13 @@ JoinCity()
 		}
 #endif
 		sJoined &j = t.joined[gItems[i].joined];
-		uint32 &at = gItems[i].speck && specks[gItems[i].joined] ? specks[gItems[i].joined] : j.num;
-		RebaseCityIndices(&indices[j.first + at], gItems[i].indices, gItems[i].num, gItems[i].base);
-		at += gItems[i].num;
+		const bool own = j.firstOfMirror >= numOfPicture;
+		RebaseCityIndices(&indices[j.first + j.num], gItems[i].indices, gItems[i].num, gItems[i].base);
+		j.num += gItems[i].num;
+		if(!own && !gItems[i].speck) j.mirror = j.num;
+		if(!own || gItems[i].speck) continue;
+		RebaseCityIndices(&indices[j.firstOfMirror + j.mirror], gItems[i].indices, gItems[i].num, gItems[i].base);
+		j.mirror += gItems[i].num;
 	}
 	t.joinedIndices = gfx::MakeWorldIndices(indices, num);
 }
@@ -2035,7 +2058,7 @@ Replay(sTick &t, float a)
 #if defined(__vita__) && defined(REVCS_TRACE)
 				if(n + 2 < t.joined.size()) gfx::ReadAhead((&j)[2].look);
 #endif
-				gfx::DrawLookOfPage(j.look, &views.pages[(t.sameView[t.places[j.place].view] * numPages + j.page) * 16], t.cityConstants[j.constants].rows, t.pages[j.page].mesh, j.first, num);
+				gfx::DrawLookOfPage(j.look, &views.pages[(t.sameView[t.places[j.place].view] * numPages + j.page) * 16], t.cityConstants[j.constants].rows, t.pages[j.page].mesh, thin ? j.firstOfMirror : j.first, num);
 				break;
 			}
 			case DRAW_CITY: {
@@ -2177,21 +2200,39 @@ FindNeeds(sTick &t)
 }
 
 static void
-CompleteTick()	// what all of its pictures need
+AskGame(sTick &t)	// what all pictures of the tick have to know and only the game's thread can tell
 {
-	GetBoxes();
-	JoinCity();
-	FindNeeds(*gNew);
-	GetPointViewport(&gNew->pointViewport);
-	GetPictureSurfaces(&gNew->surfaces);
+	t.cut = gCutTold || t.camera < 0 || t.before->camera < 0 || IsCut(t.before->views[t.before->camera], t.views[t.camera]);
+	t.complete = false;
+	t.pages.resize(CityNumPages());
+	for(uint32 i = 0; i < t.pages.size(); i++)
+		t.pages[i].mesh = CityPage(i, t.pages[i].origin);
+	GetPointViewport(&t.pointViewport);
+	GetPictureSurfaces(&t.surfaces);
+}
+
+// The rest of it. The thread that draws does this, too, then the game is with the next tick already. Beside the two ticks it reads what kept models draw (sKeptModel::draws, page, first: see
+// WaitForJoin) and the indices of the models of the city (they stay for two ticks when a model goes, see CityPages.cpp), nothing else of the game
+static void
+CompleteTick(sTick &t)
+{
+	{
+		REVCS_PHASE(ReplayLink);
+		Link(t);
+	}
+	GetBoxes(t);
+	JoinCity(t);
+	FindNeeds(t);
+	t.complete = true;
 }
 
 void
 ReplayOnce()
 {
 	if(gRecording){
+		AskGame(*gNew);
 		gNew->cut = true;
-		CompleteTick();
+		CompleteTick(*gNew);
 		gfx::StartPicture(true, &gNew->needs);
 		Replay(*gNew, 1.0f);
 	}
@@ -2343,6 +2384,11 @@ static void
 DrawTick(void *data)	// on that thread
 {
 	sTick &t = *(sTick*)data;
+	if(!t.complete){
+		revcs::trace::hit(revcs::trace::LateJoin);
+		CompleteTick(t);
+	}
+	revcs::draw::prepare();		// the kept models may change
 	t.numPictures = 0;
 	t.drawing = t.showing = 0.0;
 	if(!gRealTime){
@@ -2490,8 +2536,11 @@ ReplayTick()
 	}
 	{
 		REVCS_TIME(Link);
-		Link();
-		CompleteTick();
+		AskGame(*gNew);
+#ifdef REVCS_TRACE
+		if(!(revcs::draw::active() && revcs::trace::enabled(revcs::trace::LateJoin)))
+#endif
+		CompleteTick(*gNew);
 	}
 	{
 		REVCS_PHASE(SectorPrep);

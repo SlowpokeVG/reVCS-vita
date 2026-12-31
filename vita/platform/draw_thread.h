@@ -33,6 +33,10 @@ void hand(void (*run)(void *), void *data);
 bool released(unsigned us);
 bool finished(unsigned us);
 void release(); // on the thread: the tick is drawn, only showing its last picture is left
+// Before the first picture the thread may have to look at what belongs to the
+// game and may change with the next tick.
+void prepare(); // on the thread: that is over
+bool prepared(unsigned us); // game thread: for the last one that was handed over. 0: only asks
 
 // Each picture for a certain refresh of the screen (src/fakersl/replayclock.h).
 // They are counted like sceDisplayGetVcount() does. All times are microseconds

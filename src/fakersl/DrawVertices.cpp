@@ -287,6 +287,11 @@ DrawWorldNow(const gfx::State &state, const gfx::Constants &constants, uint32 pr
 	uint32 type = primitive & 7, num = indices ? numIndices : numVertices, n = 0;
 	if(num == 0)
 		return;
+#ifdef LCS_LIBRW
+	if(!indices && (type == PRIMTYPE_TRIANGLE || type == PRIMTYPE_TRISTRIP || type == PRIMTYPE_TRIFAN) &&
+	   gfx::DrawInSpace(state, constants, type == PRIMTYPE_TRIANGLE ? gfx::TRIANGLES : type == PRIMTYPE_TRIFAN ? gfx::TRIANGLE_FAN : gfx::TRIANGLE_STRIP, (const gfx::WorldVertex*)vertices, num))
+		return;
+#endif
 	transform.constants = constants;
 	memcpy((void*)&transform.matrix, constants.toScreen, sizeof(transform.matrix));
 	const gfx::Constants &c = transform.constants;

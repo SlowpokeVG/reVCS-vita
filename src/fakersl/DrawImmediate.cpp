@@ -7,6 +7,9 @@
 #include "lights.h"
 #include "fakersl.h"
 #include "gameside.h"
+#if defined(REVCS_TRACE) && defined(__ARM_NEON)
+#include <arm_neon.h>
+#endif
 
 static inline uint16 GetIndex(const uint16 *indices, uint32 i) { return indices ? indices[i] : i; }
 void InitDisplay();	// 0x29CF80
@@ -369,24 +372,42 @@ DrawVertices3D(uint32 primitive, const uint16 *indices, uint32 num)
 	DrawWorldVertices((GetGsState().prim & ~7) | primitive | (gRain3D ? gfx::PRIM_SHEETS : 0), vertices, num, nil, 0);
 }
 
+// The box around the vertices of a draw; written out in both functions below in the original
+static void
+GetBox3D(RslV4 *box, const uint16 *indices, uint32 num)
+{
+	CVuVector &low = *(CVuVector*)&box[0], &high = *(CVuVector*)&box[1];
+	low = CVuVector(MAX_FLOAT, MAX_FLOAT, MAX_FLOAT, 0.0f);
+	high = CVuVector(-MAX_FLOAT, -MAX_FLOAT, -MAX_FLOAT, 0.0f);
+#if defined(REVCS_TRACE) && defined(__ARM_NEON)	// a call of Min and one of Max for every vertex were 2% of a busy tick
+	float32x4_t least = vld1q_f32(&low.x), most = vld1q_f32(&high.x);
+	for(uint32 i = 0; i < num; i++){
+		const float32x4_t pos = vld1q_f32(&gVertices3D[GetIndex(indices, i)].x);	// and its u, which nobody looks at
+		least = vminq_f32(pos, least);	// not vcltq_f32 and vbslq_f32: without -ffast-math GCC makes four comparisons of that, one after the other
+		most = vmaxq_f32(pos, most);
+	}
+	vst1q_f32(&low.x, vsetq_lane_f32(0.0f, least, 3));
+	vst1q_f32(&high.x, vsetq_lane_f32(0.0f, most, 3));
+#else
+	CVuVector pos;
+	pos.w = 0.0f;
+	for(uint32 i = 0; i < num; i++){
+		const cVertex3D &v = gVertices3D[GetIndex(indices, i)];
+		pos.x = v.x;
+		pos.y = v.y;
+		pos.z = v.z;
+		low = Min(pos, low);
+		high = Max(pos, high);
+	}
+#endif
+}
+
 bool
 Draw3DIndexedPrimitive(uint32 type, uint16 *indices, int32 numIndices)
 {
-	CVuVector pos;
 	RslV4 box[2];
-	*(CVuVector*)&box[0] = CVuVector(MAX_FLOAT, MAX_FLOAT, MAX_FLOAT, 0.0f);
-	*(CVuVector*)&box[1] = CVuVector(-MAX_FLOAT, -MAX_FLOAT, -MAX_FLOAT, 0.0f);
-	uint32 i;
 	uint32 num = numIndices;
-	uint16 *index = indices;
-	pos.w = 0.0f;
-	for(i = 0; i < num; i++, index++){
-		pos.x = gVertices3D[*index].x;
-		pos.y = gVertices3D[*index].y;
-		pos.z = gVertices3D[*index].z;
-		*(CVuVector*)&box[0] = Min(pos, *(CVuVector*)&box[0]);
-		*(CVuVector*)&box[1] = Max(pos, *(CVuVector*)&box[1]);
-	}
+	GetBox3D(box, indices, num);
 	int32 visible = TestBound(box, true);
 	if(visible == 0)
 		return true;
@@ -428,18 +449,8 @@ Draw3DIndexedPrimitive(uint32 type, uint16 *indices, int32 numIndices)
 bool
 Draw3DPrimitive(uint32 type)
 {
-	CVuVector pos;
 	RslV4 box[2];
-	*(CVuVector*)&box[0] = CVuVector(MAX_FLOAT, MAX_FLOAT, MAX_FLOAT, 0.0f);
-	*(CVuVector*)&box[1] = CVuVector(-MAX_FLOAT, -MAX_FLOAT, -MAX_FLOAT, 0.0f);
-	pos.w = 0.0f;
-	for(uint32 i = 0; i < gNumVertices3D; i++){
-		pos.x = gVertices3D[i].x;
-		pos.y = gVertices3D[i].y;
-		pos.z = gVertices3D[i].z;
-		*(CVuVector*)&box[0] = Min(pos, *(CVuVector*)&box[0]);
-		*(CVuVector*)&box[1] = Max(pos, *(CVuVector*)&box[1]);
-	}
+	GetBox3D(box, nil, gNumVertices3D);
 	int32 visible = TestBound(box, true);
 	if(visible == 0)
 		return true;

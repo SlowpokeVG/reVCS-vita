@@ -75,14 +75,23 @@ Leave(sAtPlace *p, uint32 wait)
 	p->page = -1;
 }
 
+// The indices of models that have gone, for two ticks: the thread that draws may not have joined the last one yet (CompleteTick in Replay.cpp)
+static std::vector<std::vector<uint16> > gGoneIndices[2];
+
 void
 CityForgetModels(gfx::Mesh *const *meshes, uint32 num)
 {
 	static std::vector<gfx::Mesh*> gone;
 	gone.clear();
-	for(uint32 i = 0; i < num; i++)
-		if(gModels.erase(meshes[i]))
-			gone.push_back(meshes[i]);
+	for(uint32 i = 0; i < num; i++){
+		std::unordered_map<gfx::Mesh*, sCityModel>::iterator model = gModels.find(meshes[i]);
+		if(model == gModels.end())
+			continue;
+		gGoneIndices[0].push_back(std::vector<uint16>());
+		gGoneIndices[0].back().swap(model->second.indices);
+		gModels.erase(model);
+		gone.push_back(meshes[i]);
+	}
 	if(gone.empty())
 		return;
 	std::sort(gone.begin(), gone.end());
@@ -120,6 +129,8 @@ CityStartTick()
 	}
 	const double from = log ? ThreadTime() : 0.0;
 	gTick++;
+	gGoneIndices[1].swap(gGoneIndices[0]);
+	gGoneIndices[0].clear();
 	gLeft = VERTICES_PER_TICK;
 	if(gTick % 64 == 0)	// what moves leaves an entry for each of its matrices
 		for(std::unordered_map<uint64, sAtPlace>::iterator it = gAtPlaces.begin(); it != gAtPlaces.end(); )

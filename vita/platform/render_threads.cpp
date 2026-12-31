@@ -602,7 +602,7 @@ struct Order {
 } orders[2]; // the last picture of one can still be on its way to the screen when the next one comes
 SceUID thread = -1, wake = -1, changed = -1;
 std::atomic<bool> exiting{};
-std::atomic<unsigned> drawn{}, shown{};
+std::atomic<unsigned> begun{}, drawn{}, shown{};
 unsigned handed; // game thread only
 unsigned now; // drawing thread only: the number of the one that it works on
 
@@ -624,6 +624,7 @@ int worker(SceSize, void *)
 		SetFloatMode(order.fp);
 		rw::gl3::VitaRunKept(order.resources);
 		order.run(order.data);
+		prepare();
 		release();
 		report(shown);
 	}
@@ -632,6 +633,7 @@ int worker(SceSize, void *)
 bool wait(const std::atomic<unsigned> &count, unsigned us)
 {
 	if(count.load(std::memory_order_acquire) == handed) return true;
+	if(us == 0) return false;
 	SceUInt timeout = us;
 	sceKernelWaitSema(changed, 1, &timeout);
 	return count.load(std::memory_order_acquire) == handed;
@@ -654,7 +656,7 @@ bool start()
 	changed = sceKernelCreateSema("reVCS draw done", 0, 0, 1, nullptr);
 	if(wake >= 0 && changed >= 0){
 		exiting.store(false, std::memory_order_relaxed);
-		handed = drawn = shown = 0;
+		handed = begun = drawn = shown = 0;
 		// Below the visibility worker, whose jobs the game waits for.
 		thread = sceKernelCreateThread("reVCS draw", worker, 150, stackBytes, 0, SCE_KERNEL_CPU_MASK_USER_1, nullptr);
 		if(thread >= 0){
@@ -726,6 +728,8 @@ bool refresh(unsigned *number, unsigned long long *when)
 
 bool released(unsigned us) { return wait(drawn, us); }
 bool finished(unsigned us) { return wait(shown, us); }
+void prepare() { if(begun.load(std::memory_order_relaxed) != now) report(begun); }
+bool prepared(unsigned us) { return wait(begun, us); }
 void release() { if(drawn.load(std::memory_order_relaxed) != now) report(drawn); }
 
 void takeBack()

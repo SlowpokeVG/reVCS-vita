@@ -1024,3 +1024,79 @@ A shot shorter than two seconds can have been missed.
 * The series that turns switches while it plays, with all threads on, 2600 pictures in each mode, and the stress test at 30 to its end: no error.
 * The race detector: 5.6 million shared accesses Unlocked, 15.5 million at 30, no pair without a lock.
 * Not measured: anything on the console.
+
+## 0.31
+
+The aim: 60 pictures a second in the stress test, or no less than 55 in the worst of it.
+
+### What 0.30 did on the console
+
+| Place | 30 FPS | Unlocked, pictures | Ticks | Card, ms a picture | in 0.28 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Little Haiti | 27.4 | 35.4 | 26 | 21.2 | 15.0 |
+| Ocean Drive | 25.1 | 40.6 | 26 | 19.4 | 13.6 |
+| Vice Beach | 24.8 | 38.8 | 26 | 22.5 | 16.9 |
+
+60 pictures leave the card 16.7 ms for each, and a tick 33.3 ms of the game's thread. A tick of the game took 31.5 ms on average, a picture 14 ms of the drawing thread.
+
+### The rain was back at its full size
+
+Our own mistake of 0.29. The short programs are tried at every start, with sheets at depths that are written in the test. 0.29 moved the near
+plane, three of those depths were in front of it now, the program drew nothing and was called wrong. The rain went over the whole
+picture as before 0.28, and 18 programs of the world were not tested. `log.txt` said it, nobody was told. Now the compiler checks the depths
+of the tests (`InView`), `vita/tests/start_tests.py` that all programs have the same near plane, and the report repeats what the console refused.
+
+### Without a copy at the end
+
+The last pass (filter, trails, HUD) drew a picture of its own, and one more pass copied it to the display: 1.1 ms. With **Last Pass on the
+Screen** it draws into the next picture of the display. vitaGL got two calls for that
+([patch](toolchain/vitagl-display.patch)). When an older picture is shown again, or the size changes, the picture is copied back into its own place first.
+
+### The mirror
+
+The threshold of **Mirror without Specks** is 32 pixels of the 128×128 picture instead of 2: 201 instead of 312 draws a tick in Ocean Drive.
+
+Parts that look the same are one draw, and the specks lay at its end, so that the reflection could leave them out. That moved them in the picture
+too, and where two surfaces lie in each other the last one wins: a strip of 20×5 pixels changed at a wall in Vice Beach. The
+reflection has indices of its own now where it needs them, and the picture keeps its order.
+
+### The drawing thread and the GL thread
+
+* **Vertices to the Card**: vertices of shadows, lights, letters and sprites were copied two or three times on their way. They are now worked out where the card reads them.
+* Numbers for 16-bit parameters of the shaders: four at a time.
+* Both together: 3.20 → 2.55 million instructions a picture in Little Haiti.
+
+### The game's thread
+
+* **Join the City on Core 1.** At the end of a tick the game put the parts of the city together by pages and worked out what the pictures will need:
+  8 % of that core in the runs of 0.30. The drawing thread does it now, before the first picture of the tick.
+* The box around every particle, shadow and drop of rain, the search for triangles under a shadow, and the buildings with lamps that are too far away for any
+  of their effects. 2.84 → 2.73 million instructions a picture.
+* `vcltq_f32` and its like are a trap: without `-ffast-math` GCC makes four comparisons of one, with a wait for each. `vminq_f32` stays what it is.
+
+### The sound
+
+The mixer went through its 48 voices for each sample. Now it goes through the samples of a voice, a block at a time, with the
+same rules for loops, envelopes and the reverb: 1.00 → 0.35 million instructions a picture's time. It shares core 2 with the GL thread, and the
+game waits for it when it asks for a sound at the wrong moment.
+
+### Looked at and left
+
+* **What stands behind houses.** Of 249 parts of the city in a view of Little Haiti 173 are hidden, but tests with boxes find 84 to 106 of
+  them, of 79 in Ocean Drive 10. The search costs about as much as it saves, and the card throws hidden pixels away by itself.
+
+### Checks
+
+* The stress test under the emulator of the processor, all three places, the draws of the tree before this section's
+  work on the game's thread, the sound and the threads against the new ones: the same at every picture.
+  Haiti 1600 pictures (493,983 draws), Ocean Drive 1500 (527,273), Vice Beach 1500 (623,445), a ride 1700 (609,899); at 960×544 Haiti 1300 (388,746) and Vice Beach 1300
+  (605,573), there with the threshold of the mirror and **Last Pass on the Screen** off, which change what is drawn. With the threshold a tick has 124 draws less
+  in Haiti and 287 less in Vice Beach. 0.30 itself against the new tree without **Vertices to the Card**: 1700 pictures, 548,863 draws, the same.
+* Pictures of the PC build: Haiti, Ocean Drive and Vice Beach. **Vertices to the Card** changes at most 37 of 286,720 pixels by more
+  than 2 steps of 255 (rounding), **Last Pass on the Screen** none. The mirror's threshold: at most 6 pixels in Haiti and 100 in Vice Beach, single points on the paint and the
+  chrome of cars, 19 steps at most.
+* The rules for the pictures of the display (the right sync object, nothing drawn into the one that is shown) are checked for every scene by the
+  model of the card, in both modes, with changes of the size and the pause menu. A wrong index put in on purpose is found.
+* The race detector: 597 million shared accesses in Haiti and Vice Beach at 960×544, no pair. Without the lock of the late join 14 pairs.
+* The sound of 40 seconds of the stress test, old and new mixer: the same bytes.
+* Not measured: anything on the console.
