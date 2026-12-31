@@ -527,6 +527,17 @@ Instructions, counted on the host for the fullest street, thousands for one pict
 | World of a storm, drawing thread | 461 | 222 |
 | 700 sparks and puffs of a crash, drawing thread | 700 | 323 |
 
+Whole ticks of the game (two pictures) with everything that 0.25 has, against 0.24, millions,
+the median and the worst one. The sound is not in it:
+
+| | Game thread, 0.24 | 0.25 | Drawing thread, 0.24 | 0.25 |
+| --- | ---: | ---: | ---: | ---: |
+| A ride through several districts | 4.30, 8.18 | 3.16, 5.63 | 3.01, 5.52 | 2.01, 3.29 |
+| Police cars that ram the player | 3.75, 7.11 | 3.08, 5.16 | 2.40, 4.51 | 1.48, 2.51 |
+| Little Haiti, the full street | 4.92, 7.78 | 4.14, 5.86 | 4.29, 4.99 | 2.77, 3.06 |
+
+In the ride 84 of 795 ticks of the game thread took more than 5 million, now 6 of 783.
+
 * **Houses.** One that is what it was in the tick before is found by a single entry. Checked
   against the long way at each of 60,000 hits: 0 wrong.
 * **Models of the record** are drawn from pointers into it. The state is worked out once, parts
