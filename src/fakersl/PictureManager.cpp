@@ -173,6 +173,17 @@ PictureSize(int32 scale, gfx::Word *width, gfx::Word *height, gfx::Word *shownWi
 	return true;
 }
 
+// Where the window has no size to follow: the Vita, whose picture is stretched over the whole screen at the end
+static void
+OwnSize(gfx::Word *width, gfx::Word *height)
+{
+#ifdef __vita__
+	const bool panel = GetSetting(SETTING_PANEL) != 0;
+	*width = panel ? 960 : FAKERSL_PICTURE_WIDTH;
+	*height = panel ? 544 : FAKERSL_PICTURE_HEIGHT;
+#endif
+}
+
 #ifdef REVCS_TRACE
 static void ApplyTraceScale(gfx::Word &w, gfx::Word &h)
 {
@@ -185,7 +196,7 @@ void
 GetPictureSize(int32 scale, uint32 *width, uint32 *height)
 {
 	gfx::Word w = FAKERSL_PICTURE_WIDTH, h = FAKERSL_PICTURE_HEIGHT, shownWidth, shownHeight;
-	PictureSize(scale, &w, &h, &shownWidth, &shownHeight);
+	if(!PictureSize(scale, &w, &h, &shownWidth, &shownHeight)) OwnSize(&w, &h);
 #ifdef REVCS_TRACE
 	if(revcs::trace::enabled(revcs::trace::Scale75)) ApplyTraceScale(w, h);
 #endif
@@ -199,6 +210,7 @@ FollowWindow()
 {
 	gfx::Word w = FAKERSL_PICTURE_WIDTH, h = FAKERSL_PICTURE_HEIGHT, shownWidth, shownHeight;
 	const bool hasWindowSize = PictureSize(GetSetting(SETTING_SCALE), &w, &h, &shownWidth, &shownHeight);
+	if(!hasWindowSize) OwnSize(&w, &h);
 #ifdef REVCS_TRACE
 	if(revcs::trace::enabled(revcs::trace::Scale75)){
 		ApplyTraceScale(w, h);

@@ -90,11 +90,13 @@ constexpr Row card[] = {
 	{&Options::softGlow, "softGlow", nullptr, "GLOW IN TWO PASSES", "BLUR THE GLOW IN TWO PASSES OF THE CARD INSTEAD OF FOUR", &Options::leanEffects},
 	{&Options::leanDepth, "leanDepth", nullptr, "LEAN DEPTH", "DO NOT LOAD AND STORE A DEPTH BUFFER THAT NOBODY READS"},
 	{&Options::tickMirror, "tickMirror", nullptr, "MIRROR ONCE PER TICK", "UNLOCKED ONLY: CARS REFLECT THE FIRST PICTURE OF A TICK"},
-	{&Options::gpuTimers, "gpuTimers", nullptr, "GPU TIMERS", "WRITE TO TRACE.BIN HOW LONG THE CARD NEEDS FOR EACH PASS"},
+	{&Options::ownMirror, "ownMirror", nullptr, "MIRROR ASIDE", "DRAW WHAT CARS REFLECT STRAIGHT INTO ITS SMALL PICTURE"},
 };
 constexpr Row screen[] = {
 	{&Options::pacing, "pacing", nullptr, "PICTURES ON TIME", "UNLOCKED ONLY: EACH PICTURE IS MADE FOR ITS REFRESH", &Options::drawThread},
+	{&Options::leanWorld, "leanWorld", nullptr, "SHORT WORLD SHADERS", "CITY, CARS AND PEOPLE WITH LESS WORK FOR EACH PIXEL"},
 	{&Options::softenPicture, "softenPicture", nullptr, "SOFTEN THE SKYLINE", "PS2 EFFECT: EDGES AGAINST THE SKY MOVE BY A PIXEL"},
+	{&Options::gpuTimers, "gpuTimers", nullptr, "GPU TIMERS", "WRITE TO TRACE.BIN HOW LONG THE CARD NEEDS FOR EACH PASS"},
 };
 
 struct Section {

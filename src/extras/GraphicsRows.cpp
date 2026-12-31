@@ -14,24 +14,44 @@ const sGraphicsPage gGraphicsPages[NUM_GRAPHICS_PAGES] = {
 	}, 5 },
 	{ "OWN_TIT", "OWN_PS2", {
 		{ OWN_PS2GRAPHICS, "OWN_PS2", { "FEM_OFF", "FEM_ON" }, SETTING_PS2GRAPHICS, false },
+#ifndef VITA_ROWS	// they belong to the way of the picture into a window
 		{ OWN_PS2RESOLUTION, "OWN_PRS", { "FEM_OFF", "OWN_448" }, SETTING_PS2RESOLUTION, true },
 		{ OWN_SOFTENING, "OWN_SFT", { "FEM_OFF", "FEM_ON" }, SETTING_TVSOFTENING, true },
 		{ OWN_COLOURS16, "OWN_DTH", { "FEM_OFF", "FEM_ON" }, SETTING_COLOURS16BIT, true },
+#endif
 		{ OWN_GLOW, "OWN_GLW", { "FEM_OFF", "FEM_ON" }, SETTING_GLOW, true },
 		{ OWN_FILTER, "OWN_FLT", { "FEM_OFF", "FEM_ON" }, SETTING_COLOURFILTER, true },
 #ifdef HAS_TRAILS
 		{ OWN_TRAILS, "OWN_TRL", { "FEM_OFF", "FEM_ON" }, NUM_SETTINGS, true },
+#endif
 		{ OWN_ORIGINAL, nil, { "OWN_ORG" }, NUM_SETTINGS, false },
+#if defined(HAS_TRAILS) && defined(VITA_ROWS)
+	}, 5 },
+#elif defined(HAS_TRAILS)
 	}, 8 },
+#elif defined(VITA_ROWS)
+	}, 4 },
 #else
-		{ OWN_ORIGINAL, nil, { "OWN_ORG" }, NUM_SETTINGS, false },
 	}, 7 },
 #endif
 };
 
+#ifdef VITA_ROWS
+const sGraphicsRow gDisplayRows[NUM_DISPLAY_ROWS] = {
+	{ OWN_PANEL, "OWN_RES", { "OWN_448", "OWN_544" }, SETTING_PANEL, false },
+	{ OWN_FRAMERATE, "OWN_FPS", { "OWN_30", "OWN_40", "OWN_60", "OWN_90", "OWN_120", "OWN_SCR" }, NUM_SETTINGS, false },
+	{ OWN_CAMERA, "OWN_CAM", { "OWN_CM0", "OWN_CM1", "OWN_CM2" }, SETTING_NEWCAMERA, false },
+};
+#endif
+
 const sGraphicsRow *
 FindGraphicsRow(int32 id)
 {
+#ifdef VITA_ROWS
+	for(const sGraphicsRow &r : gDisplayRows)
+		if(r.option == id)
+			return &r;
+#endif
 	for(const sGraphicsPage &p : gGraphicsPages)
 		for(int32 i = 0; i < p.num; i++)
 			if(p.rows[i].option == id)
@@ -42,7 +62,8 @@ FindGraphicsRow(int32 id)
 bool
 IsRowDark(const sGraphicsRow &row)
 {
-	return row.needsPs2 && !GetSetting(SETTING_PS2GRAPHICS) || row.option == OWN_RESOLUTION && SettingPs2(SETTING_PS2RESOLUTION);
+	return row.needsPs2 && !GetSetting(SETTING_PS2GRAPHICS) || row.option == OWN_RESOLUTION && SettingPs2(SETTING_PS2RESOLUTION) ||
+		row.option == OWN_CAMERA && !SettingHighRate();	// a picture for every tick: nothing in between
 }
 
 int32
@@ -80,6 +101,7 @@ LikeTheOriginal()
 {
 	SetSetting(SETTING_PS2GRAPHICS, 1);
 	SetSetting(SETTING_PS2RESOLUTION, 1);
+	SetSetting(SETTING_PANEL, 0);
 	SetSetting(SETTING_TVSOFTENING, 1);
 	SetSetting(SETTING_COLOURS16BIT, 0);
 	SetSetting(SETTING_GLOW, 1);
@@ -114,7 +136,9 @@ FindOwnText(const char *key)
 		{ "OWN_TRL", "TRAILS", "TRAINEES", "NACHZIEHEN", "SCIE", "ESTELAS" },
 		{ "OWN_SMO", "SMOOTH", "LISSE", "WEICH", "MORBIDA", "SUAVE" },
 		{ "OWN_SHA", "SHARP", "NETTE", "SCHARF", "NITIDA", "N\315TIDO" },
-		{ "OWN_43", "4:3" }, { "OWN_448", "640 X 448" }, { "OWN_R0", "" }, { "OWN_R1", "" }, { "OWN_R2", "" },	// R0 to R2: worked out for this window
+		{ "OWN_CAM", "CAMERA", "CAMERA", "KAMERA", "VISUALE", "C\301MARA" },
+		{ "OWN_CM0", "ORIGINAL", "ORIGINALE", "ORIGINAL", "ORIGINALE", "ORIGINAL" }, { "OWN_CM1", "NEW", "NOUVELLE", "NEU", "NUOVA", "NUEVA" }, { "OWN_CM2", "NEW, FAST", "NOUVELLE, RAPIDE", "NEU, SCHNELL", "NUOVA, VELOCE", "NUEVA, R\301PIDA" },
+		{ "OWN_544", "960 X 544" }, { "OWN_43", "4:3" }, { "OWN_448", "640 X 448" }, { "OWN_R0", "" }, { "OWN_R1", "" }, { "OWN_R2", "" },	// R0 to R2: worked out for this window
 		{ "OWN_30", "30" }, { "OWN_40", "40" }, { "OWN_60", "60" }, { "OWN_90", "90" }, { "OWN_120", "120" },
 	};
 	enum { LONGEST = 32 };

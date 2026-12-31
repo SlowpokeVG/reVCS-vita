@@ -1,6 +1,6 @@
 # Vita optimization notes
 
-[0.21](#021), [0.22](#022), [0.23](#023) and [0.24](#024) are described last. Everything before them records the 0.10
+[0.21](#021), [0.22](#022), [0.23](#023), [0.24](#024), [0.25](#025) and [0.26](#026) are described last. Everything before them records the 0.10
 development build and its measurements. See [0.13 timing and jump
 tests](FPS_FIXES.md) for the current clock, PSP reference and additional
 fixes. In particular the game clock now carries 33 game ms per PSP tick.
@@ -662,3 +662,116 @@ fit lies in the main memory, which the card reads more slowly. Models and textur
 the moment keep 16 MB now instead of 24: in the session that needs the most memory 141 pieces did not fit
 instead of 674, in the next one none instead of 138, for 3% more models made again. `log.txt` says every
 1,024 pictures how much is used.
+
+## 0.26
+
+The port draws with the 960×544 pixels of the screen by default now; until 0.25 it drew the 640×448 of the
+PS2 and made them larger. That is 1.82 times the pixels, so this version is about the card. And the camera
+follows the stick from picture to picture.
+
+### The stick turns the picture, not the tick
+
+The game turns its camera once in a tick, and a picture shows the time between two ticks that are over. From
+the stick to the screen that took about 40 ms, plus the wait for the next tick.
+
+* `src/fakersl/latecamera.h`: the filters of the new camera as formulas of the time (a turn that follows the
+  stick, a height that follows the turn). The game and every picture use the same ones.
+* The game says at the end of a tick what the camera turned around, how fast, and how near walls come within
+  the next moment (`FinishLook`). The picture reads the stick when it is begun, turns the camera on from the
+  last tick to the moment it will be seen, and tells the game how far that was; the next tick begins there.
+  So the two never drift apart.
+* The sky, the horizon and the far water turn with it. The tick is culled with 0.06 rad of room on both sides
+  while the stick is held and 0.03 while it is not, so nothing is missing at the edges.
+* On foot, in cars and in boats, looking ahead. Not while aiming, looking back or to a side, between two
+  cameras, in cutscenes, or with the original camera.
+* The pad is read by the thread of the window for each tick anew. It used to be the one of the picture before.
+
+Under qemu in real time with a simulated card and screen, from a step of the stick to the first picture that
+turns:
+
+| | 0.25 | 0.26 |
+| --- | ---: | ---: |
+| On foot | 41 / 44 / 38 ms | 19 / 18 / 18 ms |
+| In a car | | 18 ms |
+| Off the way a perfect camera would turn | 0.44 to 1.0° | 0.03 to 0.08° |
+
+The refresh that the picture waits for adds 8 ms on average. And the camera of the game has its own weight: it
+follows the stick with 74 ms on foot and 107 in a car. That is how it is meant to feel, and it hides much of
+what is won here. CAMERA → NEW, FAST halves it.
+
+### Where the card's time goes
+
+The console runs of 0.24, ms of the card for one picture of 640×448, the fullest street and the drive.
+Vertices run beside the pixels of the pass before, the two columns do not add up:
+
+| Pass | Street: vertices, pixels | Drive: vertices, pixels |
+| --- | ---: | ---: |
+| World | 5.45, 5.14 | 2.48, 3.02 |
+| Glow (four passes then, two since 0.25) | 4.53, 2.69 | 3.22, 2.70 |
+| Colour filter, trails, HUD | 0.66, 1.74 | 0.57, 1.57 |
+| To the screen, 960×544 even then | 0.75, 1.08 | 0.83, 2.92 |
+| What cars reflect | 0.21, 0.54 | |
+| Small copy for the glow | 0.46, 0.46 | |
+| All of it | 10.58 | 8.33 |
+
+The series of that run says what a switch is worth in a tick (2.35 pictures): the reflection in every picture
++3.8 ms, depth buffers kept for nobody +1.6, the long filter shaders +14.6. A pass that is left and taken up
+again costs the card about 2.8 ms, because the whole picture goes to memory and comes back. That grows with
+the number of pixels, as do the pixels of the world, the filter and the trails.
+
+### Less for each pixel
+
+* **Mirror Aside.** What cars reflect is the world as far as it is drawn, made small. The game draws half the
+  world, copies it into 128×128 pixels and goes on: the card leaves the large picture and comes back, with
+  its depth. Now the same draws go straight into the small one first, and then the world is one pass.
+  That is a hundred draws more in one picture of a tick, and it is done only above 640 pixels. The reflection
+  is drawn sharp instead of made small, so on a car it differs by up to 22 steps of 255, by 0.2 on average.
+* **Short World Shaders.** vitaGL makes 32 bit numbers of everything that is written in GLSL. The programs of
+  the city, cars and people are made in Cg now, with 16 bits where that is enough, the fog worked out for the
+  corners as one factor and one colour (`platform/lean_world.h`).
+* **Depth** is written and read back only when something looks at it after the card was elsewhere. The recorded
+  tick is looked through for that (`TickNeeds`). A second reflection in one tick is not drawn.
+* A light that shines twice at one place no longer takes the entry of another one (`Coronas.cpp`).
+
+Drawn on the PC, the short programs and the long ones differ by at most 1 step of 255: 170 pairs of programs,
+44.6 million values. Their depth is equal to the bit. With numbers cut to 16 bits by hand 1,221 values differ by
+more, all at the edge where the alpha test decides. The console repeats a short form of this test at every
+start (not for people and water, whose pixels have the same programs), and where it fails the long program stays.
+
+What all of this gives cannot be measured here. By the numbers above a picture of the fullest street takes the
+card some 16 ms at 960×544 without it, for a refresh of 16.7.
+
+### Settings
+
+* DISPLAY has RESOLUTION (960 × 544 or 640 × 448), FRAME RATE and CAMERA (ORIGINAL, NEW, NEW FAST).
+* New at the first start: 960×544, the new camera, subtitles on, looking up and down not inverted. These four belong
+  to the console and are kept in `settings.txt`, a loaded game does not change them any more.
+
+### Checks
+
+The hash of everything the GPU gets, 0.26 with the new programs, passes and the new camera switched off,
+against 0.25:
+
+| Run | Pictures | Draws | Result |
+| --- | ---: | ---: | --- |
+| Drive through three districts, all threads | 1,699 | 611,338 | equal |
+| Cars ramming the player on a bridge, all threads | 1,299 | 257,084 | equal |
+| Opening cutscenes, not skipped | 2,999 | 1,238,967 | equal |
+| Jumps between ten places | 1,499 | 523,666 | equal |
+| Drive, the pause menu opened again and again | 1,699 | 461,240 | equal |
+| Drive, direct mode | 1,399 | 785,566 | equal |
+
+* **The new camera with the stick at rest** draws what it drew in 0.25, but for the room at the edges: with that
+  set to nothing all 1,299 pictures are equal.
+* **Depth.** A build that marks every depth buffer the card has thrown away saw 0 draws look at one: in two scenes at
+  960×544 and in three random sessions of 10,000 pictures. A mistake made on purpose gave 12,919.
+* **Threads.** The race detector looked at 435 million accesses of a drive at 960×544 in real time, with a hand on the
+  stick. It found one mistake in this version: the pass aside changed the size of a surface for a moment that the
+  game's thread reads. That has numbers of its own now, and nothing is left but the counters made for it.
+* **Resolution and camera** were changed 69 times in a drive in real time, with all threads. 960×544 takes 8 MB more
+  of the card's memory, 72 of 92 MB in that drive.
+* **A saved game** with subtitles off and the inverted camera, loaded with the settings the other way round, and the
+  reverse: the settings of the console count.
+* Six random sessions (districts, weather, chases, explosions, missions) at 960×544 with the new camera, three of
+  10,000 pictures and three of 6,000, ran to their end.
+

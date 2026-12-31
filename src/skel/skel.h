@@ -50,6 +50,7 @@ const char *DiscPath(const char *name);	// a file of the disc on this machine, n
 void SoundInit(const char *directory);
 void SampleRpc(uint32 function, const void *send, void *receive);
 void StreamRpc(uint32 function, const void *send, void *receive);
+bool FreshStick(float *stick);	// Input.cpp
 // Pads: Input.cpp. The state is the script of LCS_PAD or, without a script, what WindowPad gives
 void PadScriptInit(const char *file);
 void LeavePicture();		// after each picture: ends the program when SELECT and START are held

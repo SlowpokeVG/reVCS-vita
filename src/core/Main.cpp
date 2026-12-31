@@ -323,7 +323,7 @@ void SystemInit()
 	CGame::nastyGame = true;
 	cPreferences::Instance()->SetSubtitles(false);
 	cPreferences::Instance()->SetWidescreen(false);
-	REPLAY(cPreferences::Instance()->SetWidescreen(SettingWide());)
+	REPLAY(cPreferences::Instance()->SetWidescreen(SettingWide()); cPreferences::Instance()->FollowSettings();)
 	TheMemoryCard.Init();
 	CGame::nastyGame = true;
 	CGame::germanGame = false;

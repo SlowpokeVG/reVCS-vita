@@ -73,6 +73,18 @@ void cPreferences::SetDefaults()
 	m_bTrails = true;
 }
 
+#ifdef LCS_LIBRW
+void
+cPreferences::FollowSettings()
+{
+	if(!SettingAdapt())
+		return;
+	SetWidescreen(SettingWide());
+	SetSubtitles(GetSetting(SETTING_SUBTITLES) != 0);
+	SetInvertLook(!GetSetting(SETTING_INVERTLOOK));	// the name of the original says the opposite of its menu
+}
+#endif
+
 int32 cPreferences::Get(int32 id, _STL::string *text)
 {
 	int32 value = -1;
@@ -117,12 +129,12 @@ void cPreferences::Set(int32 id, int32 value)
 	switch(id){
 	case PREF_MUSIC_VOLUME: DMAudio.SetMusicMasterVolume(value); break;
 	case PREF_EFFECTS_VOLUME: DMAudio.SetEffectsMasterVolume(value); break;
-	case PREF_SUBTITLES: SetSubtitles(value != 0); break;
+	case PREF_SUBTITLES: SetSubtitles(value != 0); REPLAY(SetSetting(SETTING_SUBTITLES, value != 0);) break;
 	case PREF_BRIGHTNESS: SetBrightness(value); break;
 	case PREF_RADAR: SetRadarMode(value); break;
 	case PREF_HUD: SetShowHud(value != 0); break;
 	case PREF_PAD_CONFIG: SetPadConfig(value); break;
-	case PREF_INVERT_LOOK: SetInvertLook(value != 0); break;
+	case PREF_INVERT_LOOK: SetInvertLook(value != 0); REPLAY(SetSetting(SETTING_INVERTLOOK, value == 0);) break;
 	case PREF_SWAP_STICK_AND_DPAD: SetSwapStickAndDPad(value != 0); break;
 	case PREF_2C: Set2C(value != 0); break;
 	case PREF_RADIO_MODE: SetRadioMode(value); break;

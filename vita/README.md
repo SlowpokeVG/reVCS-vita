@@ -1,4 +1,4 @@
-# reVCS on the PS Vita (0.25-trace)
+# reVCS on the PS Vita (0.26-trace)
 
 Vita port of [Polarrrris/reVCS](https://github.com/Polarrrris/reVCS), based on the
 American PS2 release SLUS-21590. The Vita changes are applied directly to this
@@ -19,7 +19,7 @@ Original author credits and licensing notices remain in the [root README](../REA
 | `VERSION`, `APP_VERSION` | Release version and Vita package upgrade version |
 | `trace_report.py` | Offline analysis and comparisons of trace runs |
 
-## Diagnostic build 0.25-trace
+## Diagnostic build 0.26-trace
 
 The launcher opens on RUN. Playing and measuring need nothing but this page:
 
@@ -32,6 +32,20 @@ The launcher opens on RUN. Playing and measuring need nothing but this page:
 For a log worth reading choose Run → Street Series, press START, leave the
 sticks alone until DONE and send the run's folder. The report then prints what
 each switch is worth in ms per tick (see [TRACE.md](TRACE.md)).
+
+New in 0.26, on by default:
+
+* 960 × 544, a pixel for each pixel of the screen. The game's own menu, DISPLAY, has RESOLUTION
+  (640 × 448 as before), FRAME RATE and CAMERA. Subtitles are on, the camera is not inverted; these
+  belong to `settings.txt` and no longer to the save.
+* The new camera follows the right stick in every picture: the stick is read when a picture is begun.
+  On the host 18 ms from the stick to the screen instead of 40. CAMERA → NEW, FAST also halves
+  the weight that the game itself gives the camera.
+* Short World Shaders (page Screen): the city, cars and people with 16-bit numbers where
+  they are enough. Tested on the console at every start like the other short programs.
+* Mirror Aside (page GPU), above 640 pixels: what cars reflect goes straight into its small
+  picture, and the world is one pass of the GPU.
+* Depth buffers are only kept where something looks at them again.
 
 New in 0.25, on by default:
 

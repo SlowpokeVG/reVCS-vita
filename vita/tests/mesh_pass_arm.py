@@ -21,6 +21,7 @@ def renderer(elf, cache, reuse=False, city=None):
     m.put(part, 'I', 24)
     m.put(target, '4I2f', 640, 448, 640, 448, 1, 1)
     m.put(target + 44, 'I', 1)  # Surface::alphaVersion
+    m.put(target + 64, '2I2f', 640, 448, 1, 1)  # Surface::madeWidth to madeY
     m.put(c, '112f', *[i + 0.125 for i in range(112)])
     metrics = re.search(rb'lazyBones,animCache,[A-Za-z0-9,]+\x00', Path(elf).read_bytes())[0][:-1].split(b',')
     if b'meshPassCache' in metrics:

@@ -32,6 +32,10 @@ static struct sSetting {
 	{ "tvsoftening", GAME_ENV "TVSOFTENING", 0, 0, 1 },
 	{ "colours16bit", GAME_ENV "COLOURS16BIT", 0, 0, 1 },
 	{ "ps2resolution", GAME_ENV "PS2RESOLUTION", 0, 0, 1 },
+	{ "newcamera", GAME_ENV "NEWCAMERA", 1, 0, 2 },
+	{ "panel", GAME_ENV "PANEL", 1, 0, 1 },
+	{ "subtitles", GAME_ENV "SUBTITLES", 1, 0, 1 },
+	{ "invertlook", GAME_ENV "INVERTLOOK", 0, 1, 1 },
 };
 static char gPath[600];
 static bool gRealTime;

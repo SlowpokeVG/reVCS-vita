@@ -8,6 +8,7 @@
 #include "rsl.h"
 #include "replay.h"
 #include "replayclock.h"
+#include "latecamera.h"
 #include "../skel/skel.h"
 #include "../skel/phase.h"
 #include "../core/timer.h"
@@ -85,6 +86,8 @@ struct sTick {
 	// Made at the end of the tick for its pictures (Link, JoinCity). They are drawn from what is here and in the tick before, nothing else of the game is looked at
 	const sTick *before;
 	bool cut;
+	gfx::TickNeeds needs;
+	sLookTick look;			// what the stick does to the camera
 	std::vector<int32> meshLinks, screenLinks, worldLinks, spriteLinks;	// this one -> the one before, -1
 	std::vector<sCommand> drawn;		// in this order
 	std::vector<sJoined> joined;
@@ -973,9 +976,138 @@ ReplayScene()
 			GetPose(&b, to);
 			const float least = Min(Dot3(a.axes.at, b.axes.at), Dot3(a.axes.up, b.axes.up));
 			turn = acosf(Clamp(least, -1.0f, 1.0f)) + 0.03f;	// and a little for its way
+			if(gNew->look.epoch) turn += gNew->look.room - LOOK_ROOM_AT_REST * 0.01f;
 		}
 	}
 	SetTurn(turn);
+}
+
+// ----- the camera that the stick turns (latecamera.h). The game's side
+static struct {
+	bool runs;
+	uint32 epoch;
+	double time;
+	sLookState state;		// at the end of the last tick, as the game expected it
+	float beta, alpha, target;	// how far it has turned its camera
+} gLook;
+static struct sLookShown { uint32 epoch; sLookState state; } gLookShown, gLookTaken;	// of the pictures, when the last one of a tick was drawn; what the game has of it
+
+static bool
+FollowsStick()
+{
+	return gReplaying && GetSetting(SETTING_NEWCAMERA);
+}
+
+void ReplayLookStop() { gLook.runs = false; }
+float ReplayLookBehind() { return gLook.runs && FollowsStick() ? gLook.target - gLook.alpha : 0.0f; }
+
+static float Rate(float kept, float time) { return Clamp((1.0f - kept) / (Max(kept, 1e-3f) * time), 1e-3f, 1e3f); }	// that lags as much behind as the filter of the game does with one step for each tick
+
+bool
+ReplayLook(sReplayLook *look, float time)
+{
+	if(!FollowsStick() || !(time > 1e-3f)){
+		gLook.runs = false;
+		return false;
+	}
+	sLookTick &k = gNew->look;
+	if(!gLook.runs){
+		gLook.runs = true;
+		gLook.state.Begin(gLook.time);
+		gLook.beta = gLook.alpha = gLook.target = 0.0f;
+		gLook.epoch = 0;
+	}
+	sLookState s = gLook.state;
+	if(k.asked || gLook.epoch == 0 || gOld->look.epoch != gLook.epoch){	// a new camera, or one that was away: from what is known about the stick
+		static uint32 epochs;
+		gLook.epoch = ++epochs ? epochs : ++epochs;
+		s.beta = s.alpha = 0.0;
+		gLook.beta = gLook.alpha = 0.0f;
+		gLook.target = s.behind;
+	}else if(gRealTime && gLookTaken.epoch == gLook.epoch)
+		s = gLookTaken.state;
+	k.asked = true;
+	k.epoch = gLook.epoch;
+	k.start = gLook.state;
+	k.start.beta = gLook.beta; k.start.alpha = gLook.alpha; k.start.at = gLook.time;
+	const float quick = GetSetting(SETTING_NEWCAMERA) == 2 ? 2.0f : 1.0f;
+	k.filter.turn = Rate(look->turnKept, time) * quick;
+	k.filter.speed = Rate(look->riseKept, time) * quick;
+	k.filter.follow = Clamp((1.0f - look->alphaKept) / time, 1e-3f, 1e3f) * quick;
+	k.length = time;
+	k.end = gLook.time + time;
+	k.sideGain = look->side; k.upGain = look->up; k.upMore = look->upMore;
+	if(!gRealTime || !FreshStick(k.stick)){ k.stick[0] = look->stick[0]; k.stick[1] = look->stick[1]; }
+	k.low = look->low; k.high = look->high;
+	k.moves = !s.Rests() || k.stick[0] != 0.0f || k.stick[1] != 0.0f;
+	k.room = (k.moves ? LOOK_ROOM : LOOK_ROOM_AT_REST) * 0.01f;
+	k.beta[0] = gLook.beta; k.alpha[0] = gLook.alpha;
+	s.Advance(k.filter, k.Side(k.stick), k.Up(k.stick), k.end);
+	k.beta[1] = (float)s.beta; k.alpha[1] = (float)s.alpha;
+	const float target = (float)s.Target();
+	look->beta = k.beta[1] - k.beta[0];
+	look->alpha = k.alpha[1] - k.alpha[0];
+	look->target = target - gLook.target;
+	gLook.beta = k.beta[1]; gLook.alpha = k.alpha[1]; gLook.target = target;
+	gLook.state = s;
+	gLook.time = k.end;
+	return true;
+}
+
+bool ReplayLookMoves() { return gNew->look.epoch != 0 && gNew->look.moves; }
+
+void
+ReplayLookEnd(const float *target, float alpha, const float *reach)
+{
+	sLookTick &k = gNew->look;
+	if(target == nil || !k.asked){
+		k.epoch = 0;
+		return;
+	}
+	const sLookTick &last = gOld->look;
+	const bool goesOn = k.epoch != 0 && last.epoch != 0;
+	memcpy(k.target[1], target, sizeof(k.target[1]));
+	memcpy(k.target[0], goesOn ? last.target[1] : target, sizeof(k.target[0]));
+	memcpy(k.reach[1], reach, sizeof(k.reach[1]));
+	memcpy(k.reach[0], goesOn ? last.reach[1] : reach, sizeof(k.reach[0]));
+	k.angle[1] = alpha;
+	k.angle[0] = goesOn ? last.angle[1] : alpha;
+}
+
+// The side of the pictures
+static struct { uint32 epoch; sLookState state; float beta, alpha; } gLooking;	// beta, alpha: what the last picture added
+
+static sLookTurn
+LookOn(const sTick &t, float a)
+{
+	sLookTurn turn;
+	memset(&turn, 0, sizeof(turn));
+	const sLookTick &k = t.look;
+	if(k.epoch == 0 || t.before->look.epoch == 0){
+		gLooking.epoch = 0;
+		if(k.epoch == 0 && t.before->look.epoch != 0 && !t.cut){	// what the last camera has too much does not go away at once
+			turn.beta = gLooking.beta * (1.0f - a); turn.alpha = gLooking.alpha * (1.0f - a); turn.distance = 1.0f;
+			memcpy(turn.target, t.before->look.target[1], sizeof(turn.target));
+		}
+		return turn;
+	}
+	if(gLooking.epoch != k.epoch || !gRealTime){
+		gLooking.epoch = k.epoch;
+		gLooking.state = k.start;
+	}
+	float stick[2];
+	const bool fresh = gRealTime && FreshStick(stick);
+	turn = LookOn(&gLooking.state, k, fresh ? stick : k.stick, a);
+	if(t.cut) turn.beta = turn.alpha = 0.0f;
+	gLooking.beta = turn.beta; gLooking.alpha = turn.alpha;
+	return turn;
+}
+
+static void
+TellLook()	// the last picture of a tick is drawn
+{
+	gLookShown.epoch = gLooking.epoch;
+	gLookShown.state = gLooking.state;
 }
 
 // ----- which draw of the last tick is the same
@@ -1137,15 +1269,22 @@ MultiplyScreen(float *out, const cVuMatrix &view, const cVuMatrix &world)
 }
 
 static void
-MoveViews(std::vector<sView> *views, const sTick &t, float a)
+MoveViews(std::vector<sView> *views, const sTick &t, float a, const sLookTurn *turn)
 {
 	const sView &from = t.before->views[t.before->camera], &to = t.views[t.camera];
 	sPose p, q, r;
 	GetPose(&p, from);
 	GetPose(&q, to);
-	MixRotation(&r.axes, p.axes, q.axes, a);
-	for(int32 i = 0; i < 3; i++)
-		r.position[i] = Mix(p.position[i], q.position[i], a);
+	if(a < 1.0f){
+		MixRotation(&r.axes, p.axes, q.axes, a);
+		for(int32 i = 0; i < 3; i++)
+			r.position[i] = Mix(p.position[i], q.position[i], a);
+	}else
+		r = q;
+	if(turn && turn->Any()){
+		float *const axes[3] = { &r.axes.right.x, &r.axes.up.x, &r.axes.at.x };
+		TurnPose(*turn, r.position, axes);
+	}
 	for(uint32 i = 0; i < views->size(); i++){
 		sView &v = (*views)[i];
 		sPose own;
@@ -1160,10 +1299,10 @@ MoveViews(std::vector<sView> *views, const sTick &t, float a)
 }
 
 static void
-MixViews(sPictureViews *out, const sTick &t, float a)
+MixViews(sPictureViews *out, const sTick &t, float a, const sLookTurn *turn = nil)
 {
 	out->views = t.views;
-	if(!(t.cut || a >= 1.0f)) MoveViews(&out->views, t, a);
+	if(!t.cut && (a < 1.0f || (turn && turn->Any()))) MoveViews(&out->views, t, a, turn);
 	out->matrices.resize(out->views.size());
 	for(uint32 i = 0; i < out->views.size(); i++)
 		GetScreenMatrix(&out->matrices[i], out->views[i]);
@@ -1281,6 +1420,8 @@ ReadAhead(const sTick &t, uint32 n, bool linked)
 }
 #endif
 
+static bool gLinked;	// what is drawn now is not simply the picture of the tick: things lie between two ticks, or the camera was turned
+
 static void
 ReplayMesh(sTick &t, const sPictureViews &views, uint32 n, float a)
 {
@@ -1291,7 +1432,7 @@ ReplayMesh(sTick &t, const sPictureViews &views, uint32 n, float a)
 	const sMeshPlace &p = t.meshPlaces[d.place];
 	const sTick &before = *t.before;
 	gfx::Constants &c = t.constants[d.constants];
-	int32 old = AS_IN_THE_TICK, oldBones = -1;
+	int32 old = gLinked ? AS_IT_IS : AS_IN_THE_TICK, oldBones = -1;
 	float shift[3];
 	if(!t.cut && a < 1.0f){
 		const int32 link = t.meshLinks[n];
@@ -1360,7 +1501,8 @@ ReplayWorld(const sTick &t, const sPictureViews &views, uint32 n, float a)
 			points = &moved[0];
 		}
 		MultiplyScreen(c.toScreen, views.matrices[d.view], world);
-	}
+	}else if(gLinked)
+		MultiplyScreen(c.toScreen, views.matrices[d.view], d.world);
 	DrawWorldNow(d.state, c, d.primitive, points, d.num, nil, 0);
 }
 
@@ -1397,17 +1539,40 @@ MoveSprite(gfx::ScreenVertex *v, uint32 num, const sSprite &s, const sSprite *be
 
 static double gSpriteLayers;	// how often the sprites have covered the whole picture, summed over the last pictures of all ticks. For Report
 
+// The sky and its horizon are rectangles without a place in the world: they go up and down with the horizon. What covers the picture up to its edge still has to
+const uintptr KEY_HORIZON = 0x5C0, KEY_HORIZON_END = 0x5C4;	// Clouds.cpp
+static float gHorizonMoves;
+
+static float
+HorizonY(const cVuMatrix &toScreen, const sPose &camera)	// as CSprite::CalcHorizonCoors
+{
+	const CVuVector &at = camera.axes.at;
+	const float size = 3000.0f / Max(sqrtf(at.x * at.x + at.y * at.y), 1e-3f), x = camera.position[0] + at.x * size, y = camera.position[1] + at.y * size;
+	const float w = toScreen.right.w * x + toScreen.up.w * y + toScreen.pos.w;
+	return w > 0.2f ? (toScreen.right.y * x + toScreen.up.y * y + toScreen.pos.y) / w : 0.0f;
+}
+
+static void
+MoveHorizon(gfx::ScreenVertex *v, uint32 num)
+{
+	for(uint32 i = 0; i < num; i++){
+		const float y = v[i].y + gHorizonMoves;
+		v[i].y = v[i].y <= 0.0f ? Min(y, 0.0f) : v[i].y >= FAKERSL_PICTURE_HEIGHT ? Max(y, FAKERSL_PICTURE_HEIGHT * 1.0f) : y;
+	}
+}
+
 static void
 ReplayScreen(const sTick &t, uint32 n, float a, const cVuMatrix &toScreen, float limit, float factor)
 {
 	const sScreenDraw &d = t.screens[n];
 	const sTick &before = *t.before;
 	const int32 link = !t.cut && a < 1.0f ? t.screenLinks[n] : -1;
+	const bool horizon = gHorizonMoves != 0.0f && d.key >= KEY_HORIZON && d.key < KEY_HORIZON_END;
 	static std::vector<gfx::ScreenVertex> moved;
 	const gfx::ScreenVertex *vertices = &t.vertices[d.first];
 	const bool clouds = d.sprites >= 0 && IsCloud(t.sprites[d.sprites].key);
-	const bool moves = !t.cut && a < 1.0f && (d.sprites >= 0 || link >= 0);
-	if(moves || clouds)
+	const bool moves = d.sprites >= 0 ? gLinked && !t.cut : link >= 0;
+	if(moves || clouds || horizon)
 		moved.assign(vertices, vertices + d.num);
 	if(moves){
 		if(d.sprites >= 0){
@@ -1445,7 +1610,8 @@ ReplayScreen(const sTick &t, uint32 n, float a, const cVuMatrix &toScreen, float
 			}
 			FadeCloud(&moved[i * d.perSprite], d.perSprite, s.key, visible);
 		}
-	if(moves || clouds)
+	if(horizon) MoveHorizon(&moved[0], d.num);
+	if(moves || clouds || horizon)
 		vertices = &moved[0];
 	if(d.sprites >= 0 && a >= 1.0f)
 		for(uint32 i = 0; i + d.perSprite <= d.num; i += d.perSprite){
@@ -1465,14 +1631,14 @@ ReplayScreen(const sTick &t, uint32 n, float a, const cVuMatrix &toScreen, float
 struct sEdges { float plane[5][4], size[5][3]; };	// inside: plane * (x, y, z, 1) >= 0. size: its absolute values
 
 static void
-GetEdges(sEdges *e, const float *m, float width, float height)
+GetEdges(sEdges *e, const float *m, float width, float height, float roomX = 2.0f, float roomY = 2.0f)	// two pixels of room
 {
 	for(int32 i = 0; i < 4; i++){
 		const float x = m[i * 4], y = m[i * 4 + 1], w = m[i * 4 + 3];
-		e->plane[0][i] = x + 2.0f * w;	// two pixels of room
-		e->plane[1][i] = (width + 2.0f) * w - x;
-		e->plane[2][i] = y + 2.0f * w;
-		e->plane[3][i] = (height + 2.0f) * w - y;
+		e->plane[0][i] = x + roomX * w;
+		e->plane[1][i] = (width + roomX) * w - x;
+		e->plane[2][i] = y + roomY * w;
+		e->plane[3][i] = (height + roomY) * w - y;
 		e->plane[4][i] = w;
 	}
 	for(int32 k = 0; k < 5; k++)
@@ -1621,12 +1787,18 @@ JoinCity()
 	static sPictureViews views;
 	const int32 numTimes = t.cut ? 1 : 3;
 	edges.resize(numViews * numPages * 3);
+	float roomX = 0.0f, roomY = 0.0f;	// in halves of the picture: as far as the stick may still turn it
+	if(t.look.epoch && !t.cut){
+		const sView &v = t.views[t.camera];	// width, height: tangents
+		roomX = t.look.room * (1.0f + v.width * v.width) / v.width;
+		roomY = t.look.room * (1.0f + v.height * v.height) / v.height;
+	}
 	for(int32 i = 0; i < numTimes; i++){
 		MixViews(&views, t, 1.0f - i * 0.5f);
 		GetPageMatrices(&views, t);
 		for(uint32 v = 0; v < numViews; v++)
 			for(uint32 k = 0; k < numPages && t.sameView[v] == (int32)v; k++)
-				GetEdges(&edges[(v * numPages + k) * 3 + i], &views.pages[(v * numPages + k) * 16], widths[v * 2], widths[v * 2 + 1]);
+				GetEdges(&edges[(v * numPages + k) * 3 + i], &views.pages[(v * numPages + k) * 16], widths[v * 2], widths[v * 2 + 1], 2.0f + roomX * 0.5f * widths[v * 2], 2.0f + roomY * 0.5f * widths[v * 2 + 1]);
 	}
 	gInsertAt = -1;
 	gSlotTurn++;
@@ -1756,10 +1928,25 @@ Replay(sTick &t, float a)
 	cVuMatrix toScreen;
 	float limit = 0.0f, factor = 1.0f;
 	gPicture++;
-	MixViews(&views, t, a);
+	const sLookTurn turn = LookOn(t, a);
+	gLinked = !t.cut && (a < 1.0f || turn.Any());
+	gHorizonMoves = 0.0f;
+	if(turn.alpha != 0.0f && gLinked){
+		MixViews(&views, t, a);
+		sPose pose;
+		GetPose(&pose, views.views[t.camera]);
+		GetPointMatrix(&toScreen, &limit, &factor, views.views[t.camera], t.pointViewport);
+		gHorizonMoves = -HorizonY(toScreen, pose);
+	}
+	MixViews(&views, t, a, &turn);
 	if(t.camera >= 0)
 		GetPointMatrix(&toScreen, &limit, &factor, views.views[t.camera], t.pointViewport);
-	const bool linked = !t.cut && a < 1.0f;
+	if(gHorizonMoves != 0.0f){
+		sPose pose;
+		GetPose(&pose, views.views[t.camera]);
+		gHorizonMoves += HorizonY(toScreen, pose);
+	}
+	const bool linked = gLinked;
 	const uint32 numPages = t.pages.size();
 	// Only non-page city draws still need per-model transforms. Material
 	// passes for a model are adjacent. Keep a distinct matrix address for
@@ -1776,49 +1963,64 @@ Replay(sTick &t, float a)
 		gfx::SetWorldIndices(t.joinedIndices);
 	gfx::StartPictures();
 	const std::vector<sCommand> &commands = t.drawn;
-	for(uint32 i = 0; i < commands.size(); i++){
+	const auto draw = [&](uint32 first, uint32 end){
+		for(uint32 i = first; i < end; i++){
 #ifdef REVCS_TRACE
-		// Publish one phase per run of similar draws. Replay's outer scope
-		// restores the caller, and nested GPU submissions restore this run.
-		if(i == 0 || commands[i - 1].kind != commands[i].kind){
+			// Publish one phase per run of similar draws. Replay's outer scope
+			// restores the caller, and nested GPU submissions restore this run.
+			if(i == first || commands[i - 1].kind != commands[i].kind){
+				switch(commands[i].kind){
+				case DRAW_MESH:   REVCS_PHASE_SET(MeshReplay); break;
+				case DRAW_WORLD:  REVCS_PHASE_SET(WorldReplay); break;
+				case DRAW_SCREEN: REVCS_PHASE_SET(ScreenReplay); break;
+				default:          REVCS_PHASE_SET(ReplayDraw); break;
+				}
+			}
+#endif
+			const uint32 n = commands[i].index;
 			switch(commands[i].kind){
-			case DRAW_MESH:   REVCS_PHASE_SET(MeshReplay); break;
-			case DRAW_WORLD:  REVCS_PHASE_SET(WorldReplay); break;
-			case DRAW_SCREEN: REVCS_PHASE_SET(ScreenReplay); break;
-			default:          REVCS_PHASE_SET(ReplayDraw); break;
-			}
-		}
-#endif
-		const uint32 n = commands[i].index;
-		switch(commands[i].kind){
-		case DRAW_JOINED: {
-			const sJoined &j = t.joined[n];
+			case DRAW_JOINED: {
+				const sJoined &j = t.joined[n];
 #if defined(__vita__) && defined(REVCS_TRACE)
-			if(n + 2 < t.joined.size()) gfx::ReadAhead((&j)[2].look);
+				if(n + 2 < t.joined.size()) gfx::ReadAhead((&j)[2].look);
 #endif
-			gfx::DrawLookOfPage(j.look, &views.pages[(t.sameView[t.places[j.place].view] * numPages + j.page) * 16], t.cityConstants[j.constants].rows, t.pages[j.page].mesh, j.first, j.num);
-			break;
-		}
-		case DRAW_CITY: {
-			const sCityDraw &d = t.city[n];
-			float *matrix = &gPlaces[d.place * 16];
-			if(d.place != lastPlace){
-				lastPlace = d.place;
-				const sPlace &p = t.places[d.place];
-				if(linked) MultiplyScreen(matrix, views.matrices[p.view], p.world);
-				else memcpy(matrix, p.toScreen, 64);
-				GetEdges(&edges, matrix, p.width, p.height);
+				gfx::DrawLookOfPage(j.look, &views.pages[(t.sameView[t.places[j.place].view] * numPages + j.page) * 16], t.cityConstants[j.constants].rows, t.pages[j.page].mesh, j.first, j.num);
+				break;
 			}
-			if(IsOutside(edges, d.centre, d.half)) break;
-			gfx::DrawLook(d.look, matrix, t.cityConstants[d.constants].rows, d.mesh, d.range);
-			break;
+			case DRAW_CITY: {
+				const sCityDraw &d = t.city[n];
+				float *matrix = &gPlaces[d.place * 16];
+				if(d.place != lastPlace){
+					lastPlace = d.place;
+					const sPlace &p = t.places[d.place];
+					if(linked) MultiplyScreen(matrix, views.matrices[p.view], p.world);
+					else memcpy(matrix, p.toScreen, 64);
+					GetEdges(&edges, matrix, p.width, p.height);
+				}
+				if(IsOutside(edges, d.centre, d.half)) break;
+				gfx::DrawLook(d.look, matrix, t.cityConstants[d.constants].rows, d.mesh, d.range);
+				break;
+			}
+			case DRAW_MESH: ReplayMesh(t, views, n, a); break;
+			case DRAW_WORLD: ReplayWorld(t, views, n, a); break;
+			case DRAW_SCREEN: ReplayScreen(t, n, a, toScreen, limit, factor); break;
+			case CLEAR: Clear(t.clears[n]); break;
+			}
 		}
-		case DRAW_MESH: ReplayMesh(t, views, n, a); break;
-		case DRAW_WORLD: ReplayWorld(t, views, n, a); break;
-		case DRAW_SCREEN: ReplayScreen(t, n, a, toScreen, limit, factor); break;
-		case CLEAR: Clear(t.clears[n]); break;
-		}
+	};
+	uint32 left = commands.size(), next = left;		// what the reflection has had already
+	if(gfx::DrawsReflectionAside()){
+		left = t.needs.at[0]; next = t.needs.at[1];
+		gfx::BeginReflection();
+		draw(0, left);
+		gfx::EndReflection();
+		draw(left + 1, next);
+		gfx::FlushMesh();
+		lastPlace = -1;
+		gNumModelMatrices = 0;
 	}
+	draw(0, left);
+	draw(next, commands.size());
 	gfx::FlushMesh();
 }
 
@@ -1861,6 +2063,8 @@ BeginRecording()
 	if(revcs::draw::lent) std::swap(gNew, gSpare);
 #endif
 	gNew->Clear();
+	gNew->look.epoch = 0;
+	gNew->look.asked = gNew->look.moves = false;
 	gNew->before = gOld;
 	gRecording = SettingHighRate() && (gRealTime || TestParts() > 0);
 	gfx::StartTick(gRecording);
@@ -1883,10 +2087,33 @@ BeginRecording()
 }
 
 static void
+FindNeeds(sTick &t)
+{
+	gfx::TickNeeds needs;
+	for(uint32 i = 0; i < t.drawn.size(); i++){
+		const uint32 n = t.drawn[i].index;
+		switch(t.drawn[i].kind){
+		case DRAW_JOINED: needs.DrawLook(t.joined[n].look); break;
+		case DRAW_CITY: needs.DrawLook(t.city[n].look); break;
+		case DRAW_MESH: needs.Draw(t.meshes[n].state); break;
+		case DRAW_WORLD: needs.Draw(t.worlds[n].state); break;
+		case DRAW_SCREEN: {
+			const sScreenDraw &d = t.screens[n];
+			needs.Draw(d.state, &t.vertices[d.first], d.num, d.indexed ? &t.indices[d.firstIndex] : nil);
+			break;
+		}
+		case CLEAR: needs.Clear(t.clears[n].surface, t.clears[n].depth); break;
+		}
+	}
+	t.needs = needs;
+}
+
+static void
 CompleteTick()	// what all of its pictures need
 {
 	GetBoxes();
 	JoinCity();
+	FindNeeds(*gNew);
 	GetPointViewport(&gNew->pointViewport);
 	GetPictureSurfaces(&gNew->surfaces);
 }
@@ -1897,7 +2124,7 @@ ReplayOnce()
 	if(gRecording){
 		gNew->cut = true;
 		CompleteTick();
-		gfx::StartPicture(true);
+		gfx::StartPicture(true, &gNew->needs);
 		Replay(*gNew, 1.0f);
 	}
 }
@@ -2023,12 +2250,13 @@ ShowInTime(sTick &t)
 		begun[number % NUM_LAST].time = Microseconds(from);
 		begun[number % NUM_LAST].kind = kind;
 		revcs::trace::shows(Microseconds(t.from + clock.fraction * t.step), Microseconds(t.begun), Microseconds(clock.lead));
-		gfx::StartPicture(t.numPictures == 0);
+		gfx::StartPicture(t.numPictures == 0, &t.needs);
 		Replay(t, clock.fraction);
 		const double drawn = (double)WindowClock();
 		last = clock.IsLast(drawn + showing);
 		if(last){
 			gShown = clock;
+			TellLook();
 			revcs::draw::release();		// the game may begin the tick after the next one
 		}
 		ShowPicture(t.surfaces);
@@ -2051,9 +2279,12 @@ DrawTick(void *data)	// on that thread
 	if(!gRealTime){
 		const int32 parts = TestParts();
 		for(int32 i = 1; i <= parts; i++){
-			gfx::StartPicture(i == 1);
+			gfx::StartPicture(i == 1, &t.needs);
 			Replay(t, (float)i / parts);
-			if(i == parts) revcs::draw::release();
+			if(i == parts){
+				TellLook();
+				revcs::draw::release();
+			}
 			ShowPicture(t.surfaces, i < parts ? i : -1);
 		}
 		DestroyOld(t.oldMeshes, t.oldTextures, t.oldSurfaces);
@@ -2072,11 +2303,13 @@ DrawTick(void *data)	// on that thread
 		const double from = now;
 		const float fraction = clock.Fraction();
 		revcs::trace::shows(Microseconds(t.from + fraction * t.step), Microseconds(t.begun));
-		gfx::StartPicture(t.numPictures == 0);
+		gfx::StartPicture(t.numPictures == 0, &t.needs);
 		Replay(t, fraction);
 		const bool last = clock.IsLast();
-		if(last)
+		if(last){
+			TellLook();
 			revcs::draw::release();		// the game may begin the tick after the next one
+		}
 		const double drawn = (double)WindowClock();
 		ShowPicture(t.surfaces);
 		now = (double)WindowClock();
@@ -2146,6 +2379,7 @@ HandOver()
 			PlatformSpend(0);	// sound, disc and vertical blank go on
 		while(!revcs::draw::released(2000));
 	}
+	gLookTaken = gLookShown;	// the thread waits
 	const double work = (ready - begun) / CYCLES_PER_MS;
 	if(running && gSpare->numPictures)	// that one is finished: the thread has begun another one since
 		Report(ready - begun, gSpare->drawing, gSpare->showing, gSpare->numPictures, work, gSpare->drawing / CYCLES_PER_MS);
@@ -2211,7 +2445,7 @@ ReplayTick()
 		while((uint32)gDisplayList.m_vblanks < 2);
 		const int32 parts = TestParts();
 		for(int32 i = 1; i <= parts; i++){
-			gfx::StartPicture(i == 1);
+			gfx::StartPicture(i == 1, &gNew->needs);
 			Replay(*gNew, (float)i / parts);
 			ShowPicture(gNew->surfaces, i < parts ? i : -1);
 		}
@@ -2226,14 +2460,13 @@ ReplayTick()
 	double draw = 0.0, show = 0.0;
 	uint32 pictures = 0;
 	gReplayClock.Begin(now, CTimer::IsFrameRateFixEnabled());
-	const double length = gReplayClock.length;
 	bool more;
 	do{
 		const double from = (double)WindowClock();
 #ifdef REVCS_TRACE
-		revcs::trace::shows(Microseconds(gGameTime + gReplayClock.Fraction() * length), Microseconds(lastEnd));
+		revcs::trace::shows(Microseconds(gGameTime + gReplayClock.Fraction() * gReplayClock.length), Microseconds(lastEnd));
 #endif
-		gfx::StartPicture(pictures == 0);
+		gfx::StartPicture(pictures == 0, &gNew->needs);
 		Replay(*gNew, gReplayClock.Fraction());
 		const double drawn = (double)WindowClock();
 		ShowPicture(gNew->surfaces);
@@ -2252,8 +2485,10 @@ ReplayTick()
 		PlatformSpend(0);	// sound, disc and vertical blank go on
 	}while(more);
 #ifdef REVCS_TRACE
-	gGameTime += length;
+	gGameTime += gReplayClock.length;
 #endif
+	TellLook();
+	gLookTaken = gLookShown;
 	lastEnd = (double)WindowClock();
 	gCityMark[2] = ThreadTime();
 	lastWork = ThreadTime();

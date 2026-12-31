@@ -8,7 +8,7 @@ here = Path(__file__).resolve().parent
 root = here.parents[1]
 src = root / 'src'
 with tempfile.TemporaryDirectory() as tmp:
-    for target in ('trace_menu', 'trace_series', 'trace_hud', 'trace_sprites', 'trace_city_pages', 'trace_city', 'render_threads', 'pass_timers', 'program_log', 'soft_glow'):
+    for target in ('trace_menu', 'trace_series', 'trace_hud', 'trace_sprites', 'trace_city_pages', 'trace_city', 'render_threads', 'pass_timers', 'program_log', 'soft_glow', 'late_camera'):
         exe = Path(tmp) / target
         flags = ['g++', '-std=gnu++17', '-O2', '-DREVCS_TRACE', '-Ivita/platform', '-iquote', src / 'skel', '-iquote', src / 'rw']
         if target in ('trace_city', 'trace_city_pages'):

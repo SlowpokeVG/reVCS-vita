@@ -15,6 +15,8 @@
 //   N garages         log: list of the garages
 //   N forklift        log: height of the fork, crates near it
 //   N god 1           health of the player and his vehicle full at every picture, the police leave him alone (0: off)
+//   N panel 1         the menu's resolution on the Vita: 1: 960 x 544, 0: 640 x 448
+//   N camera 1        the menu's camera: 0: that of the PS2, 1: new, 2: new, fast
 //   N language 2      the menu's choice: 0 American, 1 French, 2 German, 3 Italian, 4 Spanish
 //   N god 2           and all persons and vehicles of the mission that have no red marker (Lance, the girls, the car to protect)
 //   N near M DX DY    beside the nearest person of the mission with model M (0: any)
@@ -82,6 +84,7 @@
 #include "ropes.h"
 #include "menu.h"
 #include "menuitem.h"
+#include "settings.h"
 typedef struct _IO_FILE FILE;
 extern "C" { FILE *fopen(const char *, const char *); char *fgets(char *, int, FILE *); int fclose(FILE *); int sscanf(const char *, const char *, ...); }
 
@@ -766,6 +769,8 @@ Run(const sTest &t)
 		CExplosion::AddExplosion(nil, nil, (eExplosionType)(int32)t.a[0], pos, 0, 1, true, false);
 	}else if(Is(t, "god")) gGod = (int32)t.a[0];
 	else if(Is(t, "kill") && t.a[0] == 0.0f && t.a[1] == 0.0f) CWorld::Players[0].KillPlayer();
+	else if(Is(t, "panel")) SetSettingForNow(SETTING_PANEL, (int)t.a[0]);
+	else if(Is(t, "camera")) SetSettingForNow(SETTING_NEWCAMERA, (int)t.a[0]);
 	else if(Is(t, "language")) cPreferences::Instance()->Set(PREF_LANGUAGE, (int32)t.a[0]);
 	else if(Is(t, "exit")) exit(1);
 	else if(Is(t, "arrest")) CWorld::Players[0].ArrestPlayer();

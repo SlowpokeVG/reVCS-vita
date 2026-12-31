@@ -24,6 +24,7 @@ uint32 GetCameraSerial(){	// a number for each camera, as in Display.cpp
 }
 namespace gfx {
 bool IsSimple(){ return true; }
+TickNeeds::TickNeeds() {}
 int FindBase(const State &, Word, const Constants &){ return 1; }
 bool JoinRange(Range *, const Range &){ return false; }
 void GetSurfaceSize(const Surface *, Word *w, Word *h){ *w=960; *h=544; }

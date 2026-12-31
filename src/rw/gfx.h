@@ -143,8 +143,44 @@ void InvalidateCityUniforms(); // direct batches reuse matrix and constant stora
 void StartTick(bool recorded);	// before the first MakeLook of a tick. recorded: its draws are kept until its end. A look that is forgotten during a tick can still be drawn in it and in the next one
 void ForgetLooks(Texture *const *textures, Word num);	// they go
 void ForgetLooks();		// all of them: a surface goes
+// What a recorded tick needs of its pictures; goes through all of its draws in their order.
+// Vita: a card that draws in tiles writes the depth of a picture to memory when it goes to another one, and reads it when it comes back, only if it is told to.
+// The small picture that the cars reflect is made in the middle of the world, so for that the card goes away from it and comes back
+struct TickNeeds {
+	enum { FIRST, LATER, WAYS };	// the pictures that make the reflection, and those that leave it out
+	enum { MAX_SURFACES = 4 };
+	const Surface *surfaces[MAX_SURFACES], *reflection;
+	int numSurfaces;
+	bool depth[MAX_SURFACES][WAYS];	// is it looked at after the card was somewhere else?
+	bool again[MAX_SURFACES];	// FIRST: also when the card has come back from the reflection and goes away once more?
+	bool reflects;			// something is drawn with the reflection
+	// The reflection is nothing but the whole of one picture as far as it is drawn then, made small: so what is drawn until then may as well be drawn a second time,
+	// into the small one, and the card need not go away from the large one. squeezed: that is so; at: of the draws, where it is made, and the first one after it
+	bool squeezed;
+	const Surface *world;
+	int num, at[2];
+	TickNeeds();
+	// for each command
+	void Clear(const Surface *surface, bool depth);
+	void Draw(const State &state, const ScreenVertex *vertices = 0, Word numVertices = 0, const Half *indices = 0);
+	void DrawLook(int look);
+	bool HasDepth(const Surface *surface, int way, bool *again) const;
+private:
+	// where the card is; its depth was cleared since it came there; one draw has set the alpha of all pixels: the test of the destination alpha need not look at them
+	const Surface *now[WAYS];
+	bool intact[WAYS], sameAlpha[WAYS];
+	int returns;		// how often it left a surface since the reflection was made. FIRST only
+	int reflections;	// how often the game makes it: only the first time counts, see IsReflection
+	bool elsewhere;		// something was drawn to another surface before it
+	const Surface *mesh; Word how;	// the command before was a mesh without a picture as its texture, with this part of the state: another one like it changes nothing. nil: something else
+	bool ComeTo(const Surface *surface, int way);
+};
+// In those pictures that make it, for TickNeeds::squeezed. Between the two calls everything that goes to needs->world lands in the reflection
+bool DrawsReflectionAside();
+void BeginReflection();
+void EndReflection();
 void StartPictures();		// before DrawLook: matrices and constants at the same address as before are others now
-void StartPicture(bool first);	// of those that a recorded tick gets: small pictures of its own (reflections) are only made again for the first one
+void StartPicture(bool first, const TickNeeds *needs);	// of those that a recorded tick gets: small pictures of its own (reflections) are only made again for the first one. needs: nil if nobody has looked
 // The parts of a mesh remember their look, as reVC prepares its models when they are loaded. base: number of what the parts of a model have in common, all but the texture; -1: not possible
 int FindBase(const State &state, Word stages, const Constants &constants);
 bool FindPart(Mesh *mesh, Word part, int base, Texture *texture, int *look, Range *range);

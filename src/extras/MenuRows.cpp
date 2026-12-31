@@ -94,11 +94,46 @@ GoUpAndDown(cMenuItem *item, const char *up, const char *down)
 	Go(item, TRIGGER_DOWN_PRESSED, ACTION_HIGHLIGHT_ELEMENT_BY_NAME, down);
 }
 
-// Two rows that lead to our pages. Those of the game for the wide screen and the trails are in these pages, so they go. The first and the last row stay where they were
+// A row of ours, which looks like one of the game
+static cOwnMenuItem *
+MakeRow(const sGraphicsRow &r, const char *name, const cMultiStateMenuItem *like)
+{
+	enum { WIDTH = 220 };
+	cOwnMenuItem *row = new cOwnMenuItem;
+	CopyLook(row, like);
+	row->m_row = &r;
+	row->m_bright = row->m_colour;
+	row->m_brightFocus = row->m_focusColour;
+	row->m_name = _STL::string(name);
+	row->m_option = r.option;
+	if(r.label){
+		row->m_width = WIDTH;
+		char label[16];
+		strcpy(label, r.label);
+		memcpy(label, "own_", 4);	// with a colon, see FindOwnText
+		row->m_label = _STL::string(label);
+		Go(row, TRIGGER_LEFT_PRESSED, ACTION_PREV_MENU_STATE, name);
+		Go(row, TRIGGER_RIGHT_PRESSED, ACTION_NEXT_MENU_STATE, name);
+	}
+	for(uint32 k = 0; k < ARRAY_SIZE(r.choices) && r.choices[k]; k++){
+		row->m_choices.push_back(_STL::string(r.choices[k]));
+		row->m_numChoices++;
+	}
+	return row;
+}
+
+// Rows that lead to our pages. Those of the game for the wide screen and the trails are in these pages, so they go. The first and the last row stay where they were.
+// The Vita: what it has of the page "GRAPHICS" stands here itself
 void
 AddOwnRows(cMenuPage *page)
 {
+#ifdef VITA_ROWS
+	static const char *const rows[] = { "Brightness_MI", "Subtitles_MI", "RADAR_MODE_MI", "HUD_MODE_MI", "own_display_0", "own_display_1", "own_display_2", RowOfPage(PAGE_PS2GRAPHICS), LAST };
+	enum { FIRST_PAGE = PAGE_PS2GRAPHICS };
+#else
 	static const char *const rows[] = { "Brightness_MI", "Subtitles_MI", "RADAR_MODE_MI", "HUD_MODE_MI", RowOfPage(PAGE_GRAPHICS), RowOfPage(PAGE_PS2GRAPHICS), LAST };
+	enum { FIRST_PAGE = PAGE_GRAPHICS };
+#endif
 	enum { NUM_KEPT = 4, NUM = ARRAY_SIZE(rows) };
 	if(strcmp(page->m_name.c_str(), DISPLAY) != 0)
 		return;
@@ -108,7 +143,7 @@ AddOwnRows(cMenuPage *page)
 			return;
 	if(last == nil)
 		return;
-	for(int32 i = 0; i < NUM_GRAPHICS_PAGES; i++){
+	for(int32 i = FIRST_PAGE; i < NUM_GRAPHICS_PAGES; i++){
 		cMultiStateMenuItem *entry = new cMultiStateMenuItem;
 		CopyLook(entry, last);
 		entry->m_name = _STL::string(RowOfPage(i));
@@ -118,6 +153,13 @@ AddOwnRows(cMenuPage *page)
 		Go(entry, TRIGGER_CANCEL_PRESSED, ACTION_FOCUS_TO_MASTER_PAGE, "");
 		page->AddItem(entry);
 	}
+#ifdef VITA_ROWS
+	for(int32 i = 0; i < NUM_DISPLAY_ROWS; i++){
+		cOwnMenuItem *row = MakeRow(gDisplayRows[i], rows[NUM_KEPT + i], FindRow(page, "Subtitles_MI"));
+		Go(row, TRIGGER_CANCEL_PRESSED, ACTION_FOCUS_TO_MASTER_PAGE, "");
+		page->AddItem(row);
+	}
+#endif
 	RemoveRow(page, "wide_scr_MI");
 	RemoveRow(page, "Trails_MI");
 	const int32 top = page->FindItem(_STL::string(rows[0]))->m_y, height = last->m_y - top;
@@ -141,7 +183,7 @@ RowName(int32 page, int32 i)
 cMenuPage *
 MakeOwnPage(int32 which)
 {
-	enum { TOP = 44, BOTTOM = 192, WIDTH = 220 };
+	enum { TOP = 44, BOTTOM = 192 };
 	const sGraphicsPage &g = gGraphicsPages[which];
 	cMenuPage *page = new cMenuPage("DspPg_US");
 	cMultiStateMenuItem *normal = FindRow(page, "Subtitles_MI"), *centred = FindRow(page, LAST), *title = FindRow(page, "UnNamed Asset4");
@@ -152,27 +194,8 @@ MakeOwnPage(int32 which)
 	cOwnMenuItem *rows[MAX_GRAPHICS_ROWS];
 	for(int32 i = 0; i < g.num; i++){
 		const sGraphicsRow &r = g.rows[i];
-		cOwnMenuItem *row = rows[i] = new cOwnMenuItem;
-		CopyLook(row, r.label ? normal : centred);
-		row->m_row = &r;
-		row->m_bright = row->m_colour;
-		row->m_brightFocus = row->m_focusColour;
-		row->m_name = _STL::string(RowName(which, i));
+		cOwnMenuItem *row = rows[i] = MakeRow(r, RowName(which, i), r.label ? normal : centred);
 		row->m_y = TOP + (BOTTOM - TOP) * i / (g.num - 1);
-		row->m_option = r.option;
-		if(r.label){
-			row->m_width = WIDTH;
-			char label[16];
-			strcpy(label, r.label);
-			memcpy(label, "own_", 4);	// with a colon, see FindOwnText
-			row->m_label = _STL::string(label);
-			Go(row, TRIGGER_LEFT_PRESSED, ACTION_PREV_MENU_STATE, RowName(which, i));
-			Go(row, TRIGGER_RIGHT_PRESSED, ACTION_NEXT_MENU_STATE, RowName(which, i));
-		}
-		for(uint32 k = 0; k < ARRAY_SIZE(r.choices) && r.choices[k]; k++){
-			row->m_choices.push_back(_STL::string(r.choices[k]));
-			row->m_numChoices++;
-		}
 		GoUpAndDown(row, RowName(which, (i + g.num - 1) % g.num), RowName(which, (i + 1) % g.num));
 		Go(row, TRIGGER_CANCEL_PRESSED, ACTION_SET_ACTIVE_PAGE, DISPLAY);
 		Go(row, TRIGGER_CANCEL_PRESSED, ACTION_HIGHLIGHT_ELEMENT_BY_NAME, RowOfPage(which));

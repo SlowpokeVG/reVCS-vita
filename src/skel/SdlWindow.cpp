@@ -123,6 +123,7 @@ WindowPad(int port, sPadState *state)
 	return true;
 }
 
+bool WindowStick(unsigned char *, unsigned char *) { return false; }
 unsigned short WindowControllers() { return gOpen ? SkelInputControllers() : 0; }
 
 void

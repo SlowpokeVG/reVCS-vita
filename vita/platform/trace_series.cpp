@@ -19,7 +19,7 @@ namespace {
  X(AnimCache, animCache) X(ScriptArgs, scriptArgs) X(FastBoxCull, fastBoxCull) \
  X(WaveNoiseCache, waveNoiseCache) X(WaterMeshes, waterMeshes) \
  X(SkipReplaySetup, skipReplaySetup) X(LeanEffects, leanEffects) X(GlowInFilter, glowInFilter) \
- X(LeanDepth, leanDepth) X(TickMirror, tickMirror) X(SoftenPicture, softenPicture) X(CityMerge, cityMerge)
+ X(LeanDepth, leanDepth) X(TickMirror, tickMirror) X(OwnMirror, ownMirror) X(LeanWorld, leanWorld) X(SoftenPicture, softenPicture) X(CityMerge, cityMerge)
 struct Switch { Experiment id; const char *key; bool Options::*field; };
 #define REVCS_SWITCH(id, field) {id, #field, &Options::field},
 constexpr Switch switches[] = { REVCS_SERIES(REVCS_SWITCH) };
@@ -71,7 +71,7 @@ void prepareSeries(const Options &options)
 	for(unsigned i = 0; i < switchCount; ++i){
 		const Switch &s = switches[i];
 		chosen[i] = options.*s.field;
-		if((s.id == TickMirror || s.id == Pacing) && !options.unlock) continue; // one picture a tick
+		if((s.id == TickMirror || s.id == OwnMirror || s.id == Pacing) && !options.unlock) continue; // one picture a tick
 		if(s.id == Pacing && !(options.drawThread && options.renderWorker)) continue;
 		// Off in the menu stays off: its thread or storage was never made.
 		// Only these two can be tried without preparation.

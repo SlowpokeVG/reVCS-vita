@@ -99,6 +99,20 @@ void ReplayFlush(int32 num);	// CSprite: so many are drawn now
 void ReplayFrameTime(uint32 *cycles);	// CTimer: how long the tick is shown
 float ReplayWiden(float window);	// tangent of the half angle of view, with room for the camera of the last tick
 extern bool gReplaying;		// pictures between the ticks are made: nothing may be cut off at the edge
+// The camera behind the player: the stick turns it from picture to picture and not from tick to tick (latecamera.h). Off, or for another camera: nothing changes
+struct sReplayLook {
+	float stick[2];			// as the game read it
+	float side, up, upMore;		// speed for the stick times its amount; upMore: factor for up
+	float turnKept, riseKept, alphaKept;	// what the smoothing keeps of a speed in this tick; the last one: of the way that alpha has to go
+	float low, high;		// limits of alpha
+	float beta, target, alpha;	// result: to be added
+};
+bool ReplayLook(sReplayLook *look, float time);	// false: the game does what the stick says itself. time: of this tick
+float ReplayLookBehind();	// how much of the way that alpha has to go belongs to the stick
+void ReplayLookStop();		// the camera begins anew
+bool ReplayLookMoves();		// the stick turns it or did a moment ago
+void ReplayLookEnd(const float *target, float alpha, const float *reach);	// the camera of the tick is complete and turns around target. reach: how much of the distance is free at its four sides, for LOOK_SIDE. nil: this one is not turned by the stick
+static const float LOOK_SIDE = 0.06f;
 void HudLayout(bool on);	// 2D drawing keeps its shape in windows for which the game has no layout
 void HudPlace(int32 x, int32 y);	// the next group of it stays at this side of the picture: -1 left or top, 0 centre, 1 right or bottom
 bool WideLayoutFits();

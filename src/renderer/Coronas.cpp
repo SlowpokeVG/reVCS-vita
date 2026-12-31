@@ -133,6 +133,10 @@ void CCoronas::Update()
 			aCoronas[i].Update();
 }
 
+#ifdef LCS_LIBRW
+static uint32 CoronaKey(const CRegisteredCorona &c) { return c.id * 0x9E3779B1u ^ (uint32)(uintptr)&c; }	// the ids are neighbours as the addresses are: without the factor two lights could have the same key
+#endif
+
 void CCoronas::Render()
 {
 	int16 i;
@@ -165,7 +169,7 @@ void CCoronas::Render()
 
 		CVector spriteCoors;
 		float spritew, spriteh;
-		REPLAY(ReplayKey((uintptr)&aCoronas[i] ^ aCoronas[i].id << 8);)
+		REPLAY(ReplayKey(CoronaKey(aCoronas[i]));)
 		if(CSprite::CalcScreenCoors(aCoronas[i].coors, &spriteCoors, &spritew, &spriteh, true)){
 			aCoronas[i].offScreen = false;
 
@@ -322,7 +326,7 @@ void CCoronas::Render()
 			vertexbufferX[1].SetPos(aCoronas[i].prevX[j + 1], aCoronas[i].prevY[j + 1]);
 			vertexbufferX[0].SetRGBA((alpha1 * aCoronas[i].prevRed[j]) >> 8, (alpha1 * aCoronas[i].prevGreen[j]) >> 8, (alpha1 * aCoronas[i].prevBlue[j]) >> 8, 255);
 			vertexbufferX[1].SetRGBA((alpha2 * aCoronas[i].prevRed[j + 1]) >> 8, (alpha2 * aCoronas[i].prevGreen[j + 1]) >> 8, (alpha2 * aCoronas[i].prevBlue[j + 1]) >> 8, 255);
-			REPLAY(ReplayKey(((uintptr)&aCoronas[i] ^ aCoronas[i].id << 8) + 2 + j);)
+			REPLAY(ReplayKey(CoronaKey(aCoronas[i]) + 2 + j);)
 			Draw2DLine(vertexbufferX, 2, 0, 1);
 			REPLAY(ReplayKey(0);)
 		}
@@ -380,7 +384,7 @@ void CCoronas::RenderReflections()
 					coors = aCoronas[i].coors;
 					coors.z -= 2.0f * heightAboveRoad;
 
-					REPLAY(ReplayKey((uintptr)&aCoronas[i] ^ aCoronas[i].id << 8 ^ 1);)
+					REPLAY(ReplayKey(CoronaKey(aCoronas[i]) ^ 1);)
 					if(CSprite::CalcScreenCoors(coors, &spriteCoors, &spritew, &spriteh, true)){
 						float drawDist = FMin(aCoronas[i].drawDist * 0.75f, 55.0f);
 						if(spriteCoors.z < drawDist){

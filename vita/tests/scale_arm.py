@@ -26,6 +26,7 @@ def check(path):
         rasters.append((raster_width, raster_height))
         surface = 0x10050000
         m.put(surface, '4I', width, height, raster_width, raster_height)
+        m.put(surface + 64, '2I', raster_width, raster_height)  # Surface::madeWidth, madeHeight
         return surface
 
     def print_message(fmt, width, height):

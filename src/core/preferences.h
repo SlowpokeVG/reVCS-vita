@@ -85,6 +85,7 @@ class cPreferences : public base::cSingleton<cPreferences> { public:	// size 0x9
 
 	cPreferences();
 	void SetDefaults();
+	PC_ONLY(void FollowSettings();)	// what belongs to the machine and not to a save game
 	int32 Get(int32 id, _STL::string *text);
 	void Set(int32 id, int32 value);
 

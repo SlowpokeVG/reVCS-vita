@@ -103,7 +103,8 @@ main(int argc, char **argv)
 
 // ----- the screen: librw's device shows the picture (gl3_vita.cpp)
 static bool gOpen;
-static sPadState gPad;
+static sPadState gPad;	// as it was at the last picture, without what the trace UI takes from it
+static bool gPadTaken;	// it took something
 
 void
 WindowInit()
@@ -114,10 +115,9 @@ WindowInit()
 	gPad.leftX = gPad.leftY = gPad.rightX = gPad.rightY = 128;
 }
 
-static void
-ReadPad(unsigned vblank)
+static sPadState
+PeekPad()
 {
-	static revcs::trace::HudInput hud;
 	static const struct { unsigned int vita; unsigned short pad; } buttons[] = {
 		{ SCE_CTRL_LTRIGGER, SKELPAD_L1 }, { SCE_CTRL_RTRIGGER, SKELPAD_R1 }, { SCE_CTRL_TRIANGLE, SKELPAD_TRIANGLE }, { SCE_CTRL_CIRCLE, SKELPAD_CIRCLE },
 		{ SCE_CTRL_CROSS, SKELPAD_CROSS }, { SCE_CTRL_SQUARE, SKELPAD_SQUARE }, { SCE_CTRL_SELECT, SKELPAD_SELECT }, { SCE_CTRL_START, SKELPAD_START },
@@ -129,6 +129,16 @@ ReadPad(unsigned vblank)
 		pad = { 0, c.lx, c.ly, c.rx, c.ry };
 		for(auto &b : buttons) if(c.buttons & b.vita) pad.buttons |= b.pad;
 	}
+	return pad;
+}
+
+// Once for each refresh of the screen: what the trace UI wants to see of it
+static void
+ReadPad(unsigned vblank)
+{
+	static revcs::trace::HudInput hud;
+	sPadState pad = PeekPad();
+	const unsigned short buttons = pad.buttons;
 	// Front touch is reserved for the trace UI. Only the physical pad feeds the game.
 	SceTouchData touch;
 	memset(&touch, 0, sizeof(touch));
@@ -141,6 +151,7 @@ ReadPad(unsigned vblank)
 		case Input::NoTap: break;
 		}
 	}
+	gPadTaken = pad.buttons != buttons;
 	gPad = pad;
 }
 
@@ -175,7 +186,24 @@ void WindowExit()
 		fflush(stderr);
 	}
 }
-bool WindowPad(int port, sPadState *state) { if(!gOpen || port != 0) return false; *state = gPad; return true; }
+bool
+WindowPad(int port, sPadState *state)	// not gPad: that is as old as the last picture
+{
+	if(!gOpen || port != 0) return false;
+	*state = PeekPad();
+	const unsigned short taken = SKELPAD_SELECT | (gPadTaken || (state->buttons & SKELPAD_SELECT) ? SKELPAD_R1 : 0);
+	state->buttons = (state->buttons & ~taken) | (gPad.buttons & taken);
+	return true;
+}
+bool
+WindowStick(unsigned char *x, unsigned char *y)
+{
+	SceCtrlData c;
+	if(!gOpen || sceCtrlPeekBufferPositive(0, &c, 1) <= 0) return false;
+	*x = c.rx;
+	*y = c.ry;
+	return true;
+}
 unsigned short WindowControllers() { return gOpen ? gPad.buttons : 0; }
 void WindowShake(int, bool, unsigned char) {}
 unsigned long long WindowClock() { return sceKernelGetProcessTimeWide() * CYCLES_PER_MS / 1000; }

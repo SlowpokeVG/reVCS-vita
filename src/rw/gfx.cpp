@@ -41,6 +41,7 @@ struct Surface {
 	Surface *copy;			// when it is drawn to and used as texture at the same time
 	Word alphaVersion, stencilVersion;	// the stencil holds alpha >= 0x80 of this version
 	Word sameVersion; bool allOne;		// in this version all pixels have alpha >= 0x80, or none has
+	Word madeWidth, madeHeight; float madeX, madeY;	// the size of the raster and its scale for the thread of the game: those above are others for a moment while another thread draws, see BeginReflection
 };
 
 Counters gCounters;
@@ -48,6 +49,9 @@ static Word gPicture;		// number of EndFrame, for LCS_DRAWLIST
 static Word gTick;		// number of StartTick
 static bool gRecorded;		// the draws of this tick are kept, and those of the last one are drawn (Replay.cpp)
 static bool gFirstPicture = true;	// of its tick, see StartPicture
+static const TickNeeds *gNeeds;
+static int gWay;
+static bool gReadsOldReflection;	// something shows it before it is made
 static void DrawWaiting();	// see DrawMesh
 #ifdef REVCS_TRACE
 static inline void Own() { revcs::draw::own(); }	// before everything that draws: another thread may do that at the moment, with a tick that Replay.cpp gave it
@@ -219,6 +223,29 @@ static Surface *gFresh;		// its depth was cleared and nothing is drawn yet, see 
 static void Restore(Surface *s);
 static void ForgetAlpha(Surface *s);
 
+static const Surface *gComeTo;	// where the card was sent last
+static bool gReflected;		// the reflection was made in this picture
+
+static void
+ComeTo(Surface *s)	// before that
+{
+#ifdef __vita__
+	bool again = true;
+	const bool keep = gNeeds == nil || gNeeds->HasDepth(s, gWay, &again);
+	if(!keep && s != gComeTo && revcs::trace::enabled(revcs::trace::LeanDepth)) s->stencilVersion = 0;	// a part of the depth
+	gl3::VitaKeepDepth(keep, keep && (again || !gReflected));
+	gReflected |= s->width == 128;
+#endif
+	gComeTo = s;
+}
+
+static void
+Clear(Surface *s, RGBA *colour, uint32 mode)
+{
+	ComeTo(s);
+	s->camera->clear(colour, mode);
+}
+
 static void
 SetTarget(Surface *s)
 {
@@ -228,7 +255,10 @@ SetTarget(Surface *s)
 	if(gTarget) gTarget->camera->endUpdate();
 	gTarget = s;
 	gCounters.targets++;
-	if(s) s->camera->beginUpdate();
+	if(s){
+		ComeTo(s);
+		s->camera->beginUpdate();
+	}
 }
 
 // As librw does it, but for Frame::syncDirty: the list that it goes through is also in the hands of the game, which copies its nodes
@@ -274,6 +304,7 @@ CreateSurface(Word width, Word height, bool half, Word rasterWidth, Word rasterH
 	s->width = width; s->height = height;
 	s->rasterWidth = rasterWidth ? rasterWidth : width; s->rasterHeight = rasterHeight ? rasterHeight : height;
 	s->scaleX = (float)s->rasterWidth / width; s->scaleY = (float)s->rasterHeight / height;
+	s->madeWidth = s->rasterWidth; s->madeHeight = s->rasterHeight; s->madeX = s->scaleX; s->madeY = s->scaleY;
 	s->raster = Raster::create(s->rasterWidth, s->rasterHeight, 32, Raster::CAMERATEXTURE | Raster::C8888);
 	s->depth = Raster::create(s->rasterWidth, s->rasterHeight, 0, Raster::ZBUFFER);
 	s->camera = CreateCamera(s->raster, s->depth);
@@ -304,8 +335,8 @@ DestroySurface(Surface *s)
 }
 
 void GetSurfaceSize(const Surface *s, Word *width, Word *height) { *width = s->width; *height = s->height; }
-void GetRasterSize(const Surface *s, Word *width, Word *height) { *width = s->rasterWidth; *height = s->rasterHeight; }
-void GetSurfaceScale(const Surface *s, float *x, float *y) { *x = s ? s->scaleX : 1.0f; *y = s ? s->scaleY : 1.0f; }
+void GetRasterSize(const Surface *s, Word *width, Word *height) { *width = s->madeWidth; *height = s->madeHeight; }
+void GetSurfaceScale(const Surface *s, float *x, float *y) { *x = s ? s->madeX : 1.0f; *y = s ? s->madeY : 1.0f; }
 static bool IsScaled(const Surface *s) { return s->rasterWidth != s->width || s->rasterHeight != s->height; }
 
 static Word AlphaToCard(Word a) { return a >= 0x80 ? 255 : a * 255 / 128; }
@@ -328,7 +359,7 @@ ClearSurface(Surface *s, Word colour, bool depth)
 	if(s == gStaleFrom) Restore(gStale);
 	if(s == gStale) gStale = nil;
 	SetTarget(nil);
-	s->camera->clear(&c, Camera::CLEARIMAGE | (depth ? Camera::CLEARZ : 0));
+	Clear(s, &c, Camera::CLEARIMAGE | (depth ? Camera::CLEARZ : 0));
 	if(depth) gFresh = s;
 	s->alphaVersion++;
 }
@@ -340,7 +371,7 @@ ClearDepth(Surface *s)
 	DrawWaiting();
 	SetTarget(nil);
 	RGBA c = makeRGBA(0, 0, 0, 0);
-	s->camera->clear(&c, Camera::CLEARZ | (s == gStale ? Camera::CLEARIMAGE : 0));
+	Clear(s, &c, Camera::CLEARZ | (s == gStale ? Camera::CLEARIMAGE : 0));
 	ForgetStencil(s);
 	gFresh = s;
 }
@@ -502,7 +533,7 @@ MarkAlpha(Surface *s)	// alpha >= 0x80 of the picture -> stencil 1, for the test
 	gCounters.marks++;
 	SetTarget(nil);
 	RGBA c = makeRGBA(0, 0, 0, 0);
-	s->camera->clear(&c, Camera::CLEARSTENCIL);
+	Clear(s, &c, Camera::CLEARSTENCIL);
 	SetTarget(s);
 	ResetState();
 	SetRenderState(STENCILENABLE, 1);
@@ -582,12 +613,14 @@ BindPrepared(const State &st, Raster *raster, const Prepared &p)
 
 // The registers -> constants of the shader and passes. False: nothing would be drawn
 static bool
-Prepare(const State &st, bool cut, float nearZ, float farZ, Prepared *p, bool exact = false, bool dry = false)	// dry: only p, nothing is set
+Prepare(const State &st, bool cut, float nearZ, float farZ, Prepared *p, bool exact = false, bool dry = false, bool ahead = false)	// dry: only p, nothing is set. ahead: by the thread of the game, for later
 {
 	memset(p, 0, sizeof(*p));
 	Surface *target = st.target;
 	if(target == nil) return false;
 	if(dry && (st.textureSurface == target || BITS(st.test, 14, 1))) return false;
+	const float scaleX = ahead ? target->madeX : target->scaleX, scaleY = ahead ? target->madeY : target->scaleY;
+	const bool scaled = scaleX != 1.0f || scaleY != 1.0f;
 	if(!dry){ Restore(target); Restore(st.textureSurface); }
 	Word mask = (Word)(st.frame >> 32);
 	bool writeColour = (mask & 0xFFFFFF) != 0xFFFFFF, writeAlpha = mask >> 24 != 0xFF;
@@ -599,7 +632,7 @@ Prepare(const State &st, bool cut, float nearZ, float farZ, Prepared *p, bool ex
 	bool textured = (st.prim & 0x10) != 0 && (st.texture || st.textureSurface);
 	Raster *raster = nil;
 	float width = 1, height = 1;
-	f[11][0] = target->scaleX; f[11][1] = target->scaleY;
+	f[11][0] = scaleX; f[11][1] = scaleY;
 	if(textured){
 		width = (float)(1 << BITS(st.tex0, 26, 4)); height = (float)(1 << BITS(st.tex0, 30, 4));
 		if(st.textureSurface) raster = st.textureSurface == target ? CopyOf(target) : st.textureSurface->raster;
@@ -612,8 +645,8 @@ Prepare(const State &st, bool cut, float nearZ, float farZ, Prepared *p, bool ex
 		const Surface *s = st.textureSurface;
 		f[1][0] = width * s->scaleX; f[1][1] = height * s->scaleY; f[1][2] = f[1][3] = 1.0f;	// the size is no power of 2: no repetition
 		if(!cut){
-			f[11][2] = 0.5f * s->scaleX * (1.0f - 1.0f / target->scaleX);
-			f[11][3] = 0.5f * s->scaleY * (1.0f - 1.0f / target->scaleY);
+			f[11][2] = 0.5f * s->scaleX * (1.0f - 1.0f / scaleX);
+			f[11][3] = 0.5f * s->scaleY * (1.0f - 1.0f / scaleY);
 		}
 	}
 	Word last = BITS(st.tex1, 2, 3);
@@ -621,7 +654,7 @@ Prepare(const State &st, bool cut, float nearZ, float farZ, Prepared *p, bool ex
 	else if(last > GetTextureInfo(st.texture)->numLevels - 1u) last = GetTextureInfo(st.texture)->numLevels - 1u;
 	int k = (int)BITS(st.tex1, 32, 12); if(k & 0x800) k -= 0x1000;
 	f[3][0] = (float)(1 << BITS(st.tex1, 19, 2)); f[3][1] = k / 16.0f; f[3][2] = (float)last; f[3][3] = (float)BITS(st.tex1, 0, 1);
-	if(IsScaled(target) && f[3][3] == 0.0f) f[3][1] -= log2f(sqrtf(target->scaleX * target->scaleY));	// the level for the pixels that are there
+	if(scaled && f[3][3] == 0.0f) f[3][1] -= log2f(sqrtf(scaleX * scaleY));	// the level for the pixels that are there
 	f[4][0] = (float)BITS(st.tex1, 5, 1); f[4][1] = (float)BITS(st.tex1, 6, 3); f[4][2] = !st.textureSurface ? 255.0f : st.textureSurface->half ? 0.0f : 128.0f; f[4][3] = cut;
 	f[6][0] = (float)BITS(st.fogColour, 0, 8); f[6][1] = (float)BITS(st.fogColour, 8, 8); f[6][2] = (float)BITS(st.fogColour, 16, 8);
 	f[8][0] = (float)BITS(st.scissor, 0, 11); f[8][1] = (float)BITS(st.scissor, 32, 11); f[8][2] = (float)BITS(st.scissor, 16, 11); f[8][3] = (float)BITS(st.scissor, 48, 11);
@@ -719,15 +752,14 @@ Prepare(const State &st, bool cut, float nearZ, float farZ, Prepared *p, bool ex
 	p->raster = raster;
 	// More pixels than the game knows: nobody compares them with those of the GS. The card filters by itself, one read in place of eight, and finer
 	Word mag = BITS(st.tex1, 5, 1), min = BITS(st.tex1, 6, 3);
-	if(textured && (gSimple || IsScaled(target)) && mag == 1 && (min == 1 || min >= 4) && f[1][2] < 2 && f[1][3] < 2 && f[4][2] != 0.0f){
+	if(textured && (gSimple || scaled) && mag == 1 && (min == 1 || min >= 4) && f[1][2] < 2 && f[1][3] < 2 && f[4][2] != 0.0f){
 		f[7][1] = 1;
 		p->linear = true;
 		p->wrapU = f[1][2] == 0 ? rw::Texture::WRAP : rw::Texture::CLAMP;
 		p->wrapV = f[1][3] == 0 ? rw::Texture::WRAP : rw::Texture::CLAMP;
 	}
 	p->replaceAlpha = writeAlpha && f[7][0] != 2.0f;
-	bool scaled = IsScaled(target);
-	float t[4] = { 2.0f / target->width, 2.0f / target->height, scaled ? 0.5f / target->scaleX : 0.5f, scaled ? 0.5f / target->scaleY : 0.5f };
+	float t[4] = { 2.0f / target->width, 2.0f / target->height, scaled ? 0.5f / scaleX : 0.5f, scaled ? 0.5f / scaleY : 0.5f };
 	if(scaled && t[2] == 0.5f && t[3] == 0.5f) t[2] = 0.50001f;
 	memcpy(p->place, t, sizeof(t));
 	if(!dry) BindPrepared(st, raster, *p);
@@ -962,7 +994,7 @@ DrawScreenNow(const State &given, Primitive primitive, const ScreenVertex *verti
 	if(gSimple && IsWholeTarget(state, vertices, numVertices, indices)){
 		RGBA c = makeRGBA(0, 0, 0, 0);
 		SetTarget(nil);
-		state.target->camera->clear(&c, Camera::CLEARIMAGE);
+		Clear(state.target, &c, Camera::CLEARIMAGE);
 	}
 	if(numVertices == 0 || !Prepare(state, false, 0, 0, &p, ExactBlending(state))) return;
 	const bool hasIndices = indices != nil;
@@ -1206,7 +1238,7 @@ DrawEffect()	// what AddToEffect has taken
 	s->camera->frameBuffer = s->raster;
 	NAME_PASS(Effects);
 	RGBA c = makeRGBA(0, 0, 0, 0);
-	s->camera->clear(&c, Camera::CLEARIMAGE | (e.clearDepth ? Camera::CLEARZ : 0));
+	Clear(s, &c, Camera::CLEARIMAGE | (e.clearDepth ? Camera::CLEARZ : 0));
 	SetTarget(s);
 	ResetState();
 	gl3::PS2Final f;
@@ -1240,7 +1272,7 @@ DrawBlur(const State &st, const ScreenVertex *v, int soft = 0)	// BLUR in gfx.h.
 	NAME_PASS(Blur);
 	SetTarget(s);
 	RGBA c = makeRGBA(0, 0, 0, 0);
-	s->camera->clear(&c, Camera::CLEARIMAGE);
+	Clear(s, &c, Camera::CLEARIMAGE);
 	ResetState();
 	gl3::PS2Bloom b;
 	for(int i = 0; i < 4; i++){ b.moves[i][0] = v[i].s; b.moves[i][1] = v[i].t; }
@@ -1342,7 +1374,7 @@ IsWithoutColour(const State &st, Primitive primitive, const ScreenVertex *v, Wor
 	if(writeZ){
 		for(int i = 0; i < 4; i++) if(v[i].z != 0.0f) return false;
 		SetTarget(st.target);
-		st.target->camera->clear(nil, Camera::CLEARZ);
+		Clear(st.target, nil, Camera::CLEARZ);
 		ForgetStencil(st.target);
 	}
 	return true;
@@ -1502,11 +1534,12 @@ DrawSky()
 static Surface *gReflection;
 static Word gReflectionPicture;
 enum Reflection { NO_REFLECTION, REFLECTION_LEFT_OUT, REFLECTION_NOW };	// now: before the effects that wait
+static Reflection gHowReflection;
 
 static Reflection
 IsReflection(const State &st, const ScreenVertex *vertices, Word numVertices, const Half *indices)
 {
-	static Reflection how;
+	Reflection &how = gHowReflection;
 	if(!gSimple || st.target == nil || st.target->width != 128) return how = NO_REFLECTION;
 	if(st.textureSurface && st.textureSurface->width >= 512){
 		const bool end = gEffect.shrunk && gEffect.numLayers && gEffect.shrink.textureSurface == st.textureSurface;
@@ -1516,6 +1549,9 @@ IsReflection(const State &st, const ScreenVertex *vertices, Word numVertices, co
 			gReflectionPicture = gPicture;
 			return how = REFLECTION_LEFT_OUT;
 		}
+#ifdef GTA_VCS
+		if(!end && gNeeds && gReflection == st.target && gReflectionPicture == gPicture && revcs::trace::enabled(revcs::trace::TickMirror)) return how = REFLECTION_LEFT_OUT;	// TickNeeds counts on it
+#endif
 #endif
 #ifdef GTA_VCS
 		how = !end ? NO_REFLECTION : gReflection == st.target && gReflectionPicture == gPicture ? REFLECTION_LEFT_OUT : REFLECTION_NOW;
@@ -1892,6 +1928,9 @@ GetMeshShader(Word stages, int how = -1)	// how: SimplePass
 		if(stages & (STAGE_PLAIN | STAGE_WORLD)) strcat(defines, "#define PLAIN\n");
 		if(stages & STAGE_WORLD) strcat(defines, "#define WORLD\n");
 		shader = MakeShader(defines, gMeshVertexSource, how < 0 ? gFragmentSource : gSimpleFragmentSource);
+#ifdef __vita__
+		if(how >= 0) gl3::VitaShortWorld(shader, defines, gMeshVertexSource, gMakingShaders);
+#endif
 		if(gSimple && !gMakingShaders)
 			if(FILE *f = fopen(GetShaderList(), "a")){
 				fprintf(f, "%u %d\n", stages, how);
@@ -2471,6 +2510,96 @@ bool IsSingleOpaqueCityLook(int number)
 void InvalidateCityUniforms() { gLastLook = -1; }
 #endif
 
+TickNeeds::TickNeeds() : reflection(nil), numSurfaces(0), reflects(false), squeezed(false), world(nil), num(0), returns(0), reflections(0), elsewhere(false), mesh(nil), how(0)
+{
+	at[0] = at[1] = -1;
+	for(int way = 0; way < WAYS; way++){ now[way] = nil; intact[way] = sameAlpha[way] = false; }
+}
+
+bool
+TickNeeds::ComeTo(const Surface *s, int way)	// false: the card does not go there
+{
+	if(s == nil || (s->width == 128 && (way == LATER || reflections > 1))) return false;
+	if(s != now[way]){
+		if(way == FIRST && reflection && s != reflection) returns++;
+		now[way] = s; intact[way] = sameAlpha[way] = false;
+	}
+	return true;
+}
+
+void
+TickNeeds::Clear(const Surface *s, bool depth)
+{
+	num++;
+	mesh = nil;
+	if(world == nil) world = s;
+	elsewhere |= reflections == 0 && s != world;
+	for(int way = 0; way < WAYS; way++) if(ComeTo(s, way)){ intact[way] |= depth; sameAlpha[way] = false; }
+}
+
+void
+TickNeeds::Draw(const State &st, const ScreenVertex *vertices, Word numVertices, const Half *indices)
+{
+	const Surface *s = st.target;
+	const int number = num++;
+	const Word kind = (Word)st.test >> 14 & 0x1F | (Word)(st.frame >> 56) << 8;	// its lowest bit: the alpha of the picture is looked at
+	if(!vertices && mesh == s && how == kind && s && !st.textureSurface) return;
+	mesh = vertices || st.textureSurface || kind & 1 ? nil : s;
+	how = kind;
+	if(world == nil) world = s;
+	if(at[0] >= 0 && at[1] < 0 && s != reflection) at[1] = number;
+	if(st.textureSurface && st.textureSurface->width == 128){
+		if(reflection == nil) gReadsOldReflection = true;	// of the tick before
+		reflects = true;
+	}
+	if(s == nil) return;
+	if(s->width == 128){
+		reflection = s;
+		if(st.textureSurface && st.textureSurface->width >= 512 && ++reflections == 1){
+			at[0] = number;
+			squeezed = !elsewhere && st.textureSurface == world && !(st.prim & 0x40) && st.frame >> 32 == 0 && vertices && CoversTarget(st, vertices, numVertices, indices) &&
+			           vertices[0].s == 0.0f && vertices[0].t == 0.0f && vertices[3].s * (1 << BITS(st.tex0, 26, 4)) == world->width && vertices[3].t * (1 << BITS(st.tex0, 30, 4)) == world->height &&
+			           IsAllOne(vertices, numVertices);
+		}
+	}else elsewhere |= reflections == 0 && s != world;
+	// see IsWithoutColour
+	const bool writeAlpha = st.frame >> 56 != 0xFF, destAlpha = BITS(st.test, 14, 1), depthTest = BITS(st.test, 16, 1) && BITS(st.test, 17, 2) >= 2;
+	const bool all = vertices && ((Word)(st.frame >> 32) & 0xFFFFFF) == 0xFFFFFF && CoversTarget(st, vertices, numVertices, indices);
+	const bool writeZ = !BITS(st.zbuf, 32, 1);
+	bool one = all && !writeZ && !(st.prim & 0x10 && BITS(st.tex0, 34, 1)), clears = all && writeZ && !writeAlpha;
+	for(int i = 0; i < 4 && one; i++) one = (vertices[i].colour[3] >= 0x80) == (vertices[0].colour[3] >= 0x80);
+	for(int i = 0; i < 4 && clears; i++) clears = vertices[i].z == 0.0f;
+	for(int way = 0; way < WAYS; way++){
+		if(!ComeTo(s, way)) continue;
+		if(st.textureSurface == s || (destAlpha && (writeAlpha || !sameAlpha[way] || !gSimple))){	// may be copied first (CopyOf)
+			intact[way] = false;
+			if(way == FIRST && reflection) returns++;
+		}
+		if(writeAlpha) sameAlpha[way] = one;
+		intact[way] |= clears;
+		if(intact[way] || !depthTest || s->width < 512) continue;	// the depth of small ones is never kept
+		int i = 0;
+		while(i < numSurfaces && surfaces[i] != s) i++;
+		if(i == MAX_SURFACES) continue;
+		if(i == numSurfaces){ numSurfaces++; surfaces[i] = s; depth[i][FIRST] = depth[i][LATER] = again[i] = false; }
+		depth[i][way] = true;
+		again[i] |= way == FIRST && returns > 1;
+	}
+}
+
+void TickNeeds::DrawLook(int look) { Draw(GetLook(look).state); }
+
+bool
+TickNeeds::HasDepth(const Surface *s, int way, bool *more) const
+{
+	*more = true;
+	for(int i = 0; i < numSurfaces; i++) if(surfaces[i] == s){
+		*more = again[i];
+		return depth[i][way];
+	}
+	return numSurfaces == MAX_SURFACES;
+}
+
 void
 StartTick(bool recorded)
 {
@@ -2479,6 +2608,7 @@ StartTick(bool recorded)
 		Own();
 		gRecorded = recorded;
 		gFirstPicture = true;
+		gNeeds = nil; gComeTo = nil;
 	}
 	if(gLookNumbers.size() > 4096 || gBases.size() > MOST_BASES) ForgetLooks();
 	if(gBases.size() > FEW_BASES && gTick % 8 == 0) ForgetOldBases();
@@ -2488,7 +2618,69 @@ StartTick(bool recorded)
 }
 
 void StartPictures() { gLastLook = -1; }
-void StartPicture(bool first) { gFirstPicture = first; }
+
+void
+StartPicture(bool first, const TickNeeds *needs)
+{
+	gFirstPicture = first;
+	gNeeds = needs;
+	gComeTo = nil; gReflected = false;
+#ifdef REVCS_TRACE
+	if(needs == nil) return;
+	const bool canLeaveOut = gSimple && gReflection && gReflection == needs->reflection && revcs::trace::enabled(revcs::trace::TickMirror);
+	if(canLeaveOut && !needs->reflects && !gReadsOldReflection && revcs::trace::enabled(revcs::trace::LeanEffects)) gFirstPicture = false;	// no car to be seen
+	gWay = (canLeaveOut && !gFirstPicture) || DrawsReflectionAside() ? TickNeeds::LATER : TickNeeds::FIRST;
+#endif
+}
+
+bool
+DrawsReflectionAside()
+{
+	if(!gSimple || !gNeeds || !gFirstPicture || !gNeeds->squeezed || gNeeds->at[1] <= 0) return false;
+#ifdef REVCS_TRACE	// it saves the card the way away from the picture and back, which costs as much as the picture is large, and draws a hundred things or two once more
+	return revcs::trace::enabled(revcs::trace::OwnMirror) && gNeeds->world->rasterWidth > 640;
+#else
+	static const bool on = getenv(GAME_ENV "OWNMIRROR") != nil;
+	return on;
+#endif
+}
+
+static struct { Raster *raster; Camera *camera; Word rasterWidth, rasterHeight, alphaVersion, stencilVersion, sameVersion; float scaleX, scaleY; bool allOne; Surface *stale, *staleFrom; } gAside;	// of the large one
+
+void
+BeginReflection()
+{
+	Surface *s = (Surface*)gNeeds->world, *to = (Surface*)gNeeds->reflection;
+	DrawWaiting();
+	SetTarget(nil);
+	gAside = { s->raster, s->camera, s->rasterWidth, s->rasterHeight, s->alphaVersion, s->stencilVersion, s->sameVersion, s->scaleX, s->scaleY, s->allOne, gStale, gStaleFrom };
+	s->raster = to->raster; s->camera = to->camera;
+	s->rasterWidth = to->rasterWidth; s->rasterHeight = to->rasterHeight;
+	s->scaleX = (float)s->rasterWidth / s->width; s->scaleY = (float)s->rasterHeight / s->height;
+	gStale = nil;
+	gLastLook = -1; gComeTo = nil;
+	NAME_PASS(Mirror);
+}
+
+void
+EndReflection()
+{
+	Surface *s = (Surface*)gNeeds->world, *to = (Surface*)gNeeds->reflection;
+	DrawWaiting();
+	SetTarget(nil);
+	ForgetAlpha(s);
+	s->raster = gAside.raster; s->camera = gAside.camera;
+	s->rasterWidth = gAside.rasterWidth; s->rasterHeight = gAside.rasterHeight;
+	s->scaleX = gAside.scaleX; s->scaleY = gAside.scaleY;
+	s->alphaVersion = gAside.alphaVersion + 1;	// what is known of the stencil and the alpha is that of the small one
+	s->stencilVersion = s->sameVersion = 0;
+	gStale = gAside.stale; gStaleFrom = gAside.staleFrom;
+	gFresh = nil;
+	to->alphaVersion++;
+	gLastLook = -1; gComeTo = nil;
+	gReflection = to; gReflectionPicture = gPicture;
+	gHowReflection = NO_REFLECTION;		// what the game still adds to it
+}
 
 int
 FindBase(const State &st, Word stages, const Constants &c)
@@ -2561,7 +2753,7 @@ MakeLook(const State &given, Word stages, const Constants &c, const Mesh *mesh, 
 	for(auto it = range.first; it != range.second; ++it)
 		if(GetLook(it->second).full == full && IsSameState(GetLook(it->second).state, st)) return it->second;
 	Prepared p;
-	if(!Prepare(st, true, c.nearZ, c.farZ, &p, false, true) || p.before || p.numPasses > 2 || (p.raster && !p.linear)) return -1;
+	if(!Prepare(st, true, c.nearZ, c.farZ, &p, false, true, true) || p.before || p.numPasses > 2 || (p.raster && !p.linear)) return -1;
 	Look l;
 	memset((void*)&l, 0, sizeof(l));
 	l.state = st; l.raster = p.raster; l.wrapU = p.wrapU; l.wrapV = p.wrapV; l.source = p.source; l.dest = p.dest;

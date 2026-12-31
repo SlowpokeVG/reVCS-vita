@@ -33,6 +33,7 @@
 #include "trace_vita.h"
 #include "render_submit.h"
 #include "lean_shaders.h"
+#include "lean_world.h"
 #include "pass_timers.h"
 #include <psp2/display.h>
 
@@ -258,6 +259,7 @@ struct VkShaderData {
 	uint16 vertexSteps, pixelSteps, pixelRegisters;	// instructions, and registers for values in between
 	uint32 seen;		// of gUniformChanges
 	uint32 mostWrites, mostBytes;	// when all of them change
+	Shader *lean;		// does the same with less work, see lean_world.h
 };
 
 static GLuint gProgram;	// that is bound when the commands so far are done, 0: not known
@@ -364,6 +366,7 @@ Shader::destroy()
 	if(currentShader == this) currentShader = nil;
 	if(gProgram == program) gProgram = 0;
 	gpu::call([&]{ glDeleteProgram(program); });
+	if(vk->lean) vk->lean->destroy();
 	delete vk;
 	delete this;
 }
@@ -530,7 +533,13 @@ FlushTo(Shader *s, float flip)
 	}
 }
 
-void Shader::use() { currentShader = this; }	// bound with the next draw
+void
+Shader::use()	// bound with the next draw
+{
+	const bool lean = vk->lean && revcs::trace::enabled(revcs::trace::LeanWorld);
+	currentShader = lean ? vk->lean : this;
+	if(lean) revcs::trace::hit(revcs::trace::LeanWorld);
+}
 static void BindProgram() { if(gProgram != currentShader->program) QueueGL<glUseProgram>(gProgram = currentShader->program); }
 
 // ----- rasters. Gl3Raster::texid and fbo; a depth buffer belongs to the FBO in vitaGL, a raster for it holds nothing
@@ -543,7 +552,7 @@ static GLuint gBound[NUM_UNITS];
 static int gActiveTexture = -1;
 
 static bool IsPicture(const Raster *r) { return r->type == Raster::CAMERATEXTURE; }
-enum { DEPTH_UNUSED = 1, DEPTH_DROPPED = 2 };	// in Gl3Raster::maxAnisotropy, which means nothing for a picture
+enum { DEPTH_UNUSED = 1, DEPTH_NOT_READ = 2, DEPTH_NOT_WRITTEN = 4 };	// in Gl3Raster::maxAnisotropy, which means nothing for a picture
 
 Raster *
 rasterCreate(Raster *raster)
@@ -1388,14 +1397,17 @@ CloseCityIndices()
 
 // ----- device
 // The depth of small pictures and of copies is only that of one scene. Changed between two scenes, never in one
+static bool gReadDepth = true, gWriteDepth = true;
 static void
 KeepDepth(Gl3Raster *n)
 {
-	const bool keep = !(n->maxAnisotropy & DEPTH_UNUSED) || !revcs::trace::enabled(revcs::trace::LeanDepth);
-	if(keep == !(n->maxAnisotropy & DEPTH_DROPPED)) return;
-	n->maxAnisotropy ^= DEPTH_DROPPED;
-	QueueGL<vglSetFramebufferStoreLoadMode>(GLuint(n->fbo), GLboolean(keep), GLboolean(keep));
+	const bool all = !revcs::trace::enabled(revcs::trace::LeanDepth), used = !(n->maxAnisotropy & DEPTH_UNUSED), read = all || (used && gReadDepth), write = all || (used && gWriteDepth);
+	const int mode = (n->maxAnisotropy & DEPTH_UNUSED) | (read ? 0 : DEPTH_NOT_READ) | (write ? 0 : DEPTH_NOT_WRITTEN);
+	if(mode == n->maxAnisotropy) return;
+	n->maxAnisotropy = mode;
+	QueueGL<vglSetFramebufferStoreLoadMode>(GLuint(n->fbo), GLboolean(write), GLboolean(read));
 }
+void VitaKeepDepth(bool needed, bool again) { gReadDepth = needed; gWriteDepth = again; }
 void VitaNoDepth(Raster *r) { GETGL3RASTEREXT(r)->maxAnisotropy |= DEPTH_UNUSED; }
 
 static unsigned gPass = revcs::passes::PassCount;
@@ -2098,6 +2110,122 @@ TestPicture(Shader *const (&shaders)[2], bool inSpace, uint8 less, const char *n
 	for(int i = 0; i < 3; i++) SetState(states[i], before[i]);
 	target->destroy(); picture->destroy();
 	return result;
+}
+
+// A surface in space with both programs for the models. Each draws it over a black one of the other, which it covers only where both work out the same depth.
+// -1: the card's pictures cannot be read back, 0: they differ, 1: right
+static int
+TestWorld(Shader *known, Shader *lean, bool direct, int numbers, const char *name)	// numbers: of a position
+{
+	enum { N = 64 };
+	if(!gCanRead) return -1;
+	struct sVertex { float32 pos[4], uv[2], normal[4]; uint8 colour[4]; };
+	static uint8 seen[2][N * N * 4];
+	Raster *target = Raster::create(N, N, 32, Raster::CAMERATEXTURE | Raster::C8888), *picture = Raster::create(N, N, 32, Raster::TEXTURE | Raster::C8888);
+	if(uint8 *pixels = picture->lock(0, Raster::LOCKWRITE | Raster::LOCKNOFETCH)){
+		for(int y = 0; y < N; y++) for(int x = 0; x < N; x++) for(int k = 0; k < 4; k++){
+			const int v = (x * (k + 3) + y * (6 - k)) & 511;
+			pixels[(y * N + x) * 4 + k] = v < 256 ? v : 511 - v;
+		}
+		picture->unlock(0);
+	}
+	static const float32 corners[4][5] = { { 0, 0, 1.0f, 0.1f, 0.2f }, { 1, 0, 1.7f, 1.4f, 0.1f }, { 0, 1, 3.1f, 0.2f, 1.3f }, { 1, 1, 2.3f, 1.2f, 1.1f } };	// x, y, how far, u, v
+	static const uint8 colours[4][4] = { { 255, 128, 20, 128 }, { 40, 200, 90, 64 }, { 128, 128, 128, 0 }, { 70, 10, 250, 255 } };
+	static uint16 indices[6] = { 0, 1, 2, 2, 1, 3 };
+	static const int32 states[] = { STENCILENABLE, ZTESTENABLE, ZWRITEENABLE };
+	sVertex vertices[4];
+	for(int i = 0; i < 4; i++){
+		const float32 *c = corners[i];
+		vertices[i] = { { c[0] * c[2], c[1] * c[2], c[2], 1.0f }, { c[3], c[4] }, { 0.6f - i * 0.3f, 0.2f + i * 0.2f, 0.7f, 0.0f }, { colours[i][0], colours[i][1], colours[i][2], colours[i][3] } };
+	}
+	AttribDesc a[4] = {
+		{ 0, ATTRIBTYPE_FLOAT, 0, numbers, sizeof(sVertex), offsetof(sVertex, pos) },
+		{ 1, ATTRIBTYPE_FLOAT, 0, 2, sizeof(sVertex), offsetof(sVertex, uv) },
+		{ 2, ATTRIBTYPE_UBYTE, 0, 4, sizeof(sVertex), offsetof(sVertex, colour) },
+		{ 3, ATTRIBTYPE_FLOAT, 0, 4, sizeof(sVertex), offsetof(sVertex, normal) } };
+	float32 rows[28][4] = {
+		{ N, 0, 0, 0 }, { 0, N, 0, 0 }, { 0, 0, 3000000, 1 }, { 0, 0, 4100000, 0 }, { 1, 1, 1, 0 }, { 0, 0, 0, 0 }, { 255, 0, 0, 0 }, { 0, 255, 0, 0 }, { 0, 0, 0, 0 },
+		{ -61, 233, 0, 0 },	// fog
+		{ 100, 140, 60, 90 }, { 0.98f, 0.94f, 0.9f, 1 }, { 3, 5, 7, 0 }, { 255, 255, 255, 255 },	// colours
+		{ 0.5f, -0.4f, 0.1f, 0.3f }, { 0.2f, 0.6f, -0.3f, 0.5f }, { 0.7f, 0.3f, 0.8f, -0.2f }, { 90, 80, 70, 0 }, { 40, 60, 90, 0 }, { 80, 20, 30, 0 }, { 10, 50, 20, 0 }, { 40, 40, 50, 0 }, { 255, 255, 255, 0 },
+		{ 0.4f, 0.1f, 0, 0 }, { -0.1f, 0.4f, 0, 0 }, { 0.2f, 0.1f, 0, 0 }, { 120, 90, 60, 0 }, { -40, 200, 20, 128 } };
+	float32 place[4] = { 1, 1, 0, 0 }, onto[4] = { 2.0f / N, 2.0f / N, 0, 0 };
+	float32 simple[4][4] = { { 1, 0, 0, 1 }, { 0.25f, 0.75f, 0, 0.4f }, { 0, 0, 0, 1 }, { 0.3f, 0.5f, 0.7f, 0 } };	// alpha: a quarter and three times that of the texture; the test; the colour of the fog
+	float32 shine[3][4] = { { 1, 1, 0, 0 }, { 0.6f, 0, 0, 0 }, { 0.25f, 0.75f, 0, 0 } };
+	if(!direct){ simple[0][0] = 0.6f; simple[0][1] = 0.3f; simple[0][2] = 0.1f; simple[0][3] = 0.8f; }
+	void *before[3];
+	for(int i = 0; i < 3; i++){ before[i] = GetState(states[i]); SetState(states[i], (void*)(uintptr)(i > 0)); }
+	setAlphaBlend(0);
+	const int32 shines = findUniform("u_shine");
+	Shader *const both[2] = { known, lean };
+	int result = 1, far = 0, most = 0;
+	for(int i = 0; i < 2 && result > 0; i++){
+		SetTarget(target);
+		VitaScissor(0, 0, 0, 0);
+		gpu::call([]{ glDepthMask(GL_TRUE); glClearDepthf(1.0f); glClearColor(0.0f, 0.0f, 0.0f, 0.0f); glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT); });
+		gDirty |= DEPTH;
+		setUniform(findUniform("u_place"), place);
+		setUniform(findUniform("u_target"), onto);
+		if(shines >= 0) setUniform(shines, shine);
+		for(int black = 1; black >= 0; black--){	// nothing but fog, which is black
+			float32 own[28][4], ownSimple[4][4];
+			memcpy(own, rows, sizeof(own)); memcpy(ownSimple, simple, sizeof(ownSimple));
+			if(black){ own[9][0] = own[9][1] = 0.0f; ownSimple[3][0] = ownSimple[3][1] = ownSimple[3][2] = 0.0f; }
+			setUniform(findUniform("u_vertex"), own);
+			setUniform(findUniform("u_simple"), ownSimple);
+			for(int unit = 0; unit < 2; unit++){
+				gCurrent[unit] = picture;
+				gWanted[unit].filter = Texture::LINEAR; gWanted[unit].u = gWanted[unit].v = Texture::WRAP;
+			}
+			im2dOverrideShader = both[black ? !i : i];
+			im2DRenderIndexedPrimitiveCustom(PRIMTYPETRILIST, a, 4, vertices, 4, indices, 6);
+			im2dOverrideShader = nil;
+		}
+		const uint8 *got = target->lock(0, Raster::LOCKREAD);
+		if(got) memcpy(seen[i], got, sizeof(seen[i]));
+		if(got) target->unlock(0);
+		if(!got || (i == 0 && std::all_of(seen[0], seen[0] + sizeof(seen[0]), [](uint8 v){ return v == seen[0][0]; }))) result = -1;
+	}
+	for(int i = 0; i < N * N * 4 && result > 0; i++){
+		const int off = abs(seen[0][i] - seen[1][i]);
+		far += off > 2;
+		most = std::max(most, off);
+	}
+	if(result > 0){
+		printf("shader test: %s: off by %d at most, by more than 2 at %d of %d\n", name, most, far, N * N * 4);
+		if(far > N * N * 4 / 64) result = 0;
+	}
+	gCurrent[0] = gCurrent[1] = nil;
+	SetTarget(nil);
+	for(int i = 0; i < 3; i++) SetState(states[i], before[i]);
+	target->destroy(); picture->destroy();
+	return result;
+}
+
+// known: the long program with these defines, its texts begin with the same ones. starting: nothing is being drawn yet, there is time for a test
+void
+VitaShortWorld(Shader *known, const char *defines, const char *vertex, bool starting)
+{
+	static unsigned first;		// of the ways
+	if(!known || known->vk->lean || !revcs::trace::enabled(revcs::trace::LeanWorld)) return;
+	const std::string own = lean::worldVertex(vertex);
+	if(own.empty()) return;
+	const auto has = [&](const char *what){ return strstr(defines, what) != nil; };
+	std::string name = "world";
+	for(const char *at = defines; (at = strstr(at, "#define ")) != nil;){
+		at += 8;
+		const char *end = strchr(at, '\n');
+		name += " " + std::string(at, end ? end - at : strlen(at));
+	}
+	for(unsigned way = first; way < std::size(lean::pictureWays); way++){
+		const std::string head = std::string(lean::ways[way].defines) + defines;
+		Shader *s = CreateShader("#define FARCUT\n" + head + own, head + lean::worldFragment, true);
+		const bool tested = s && starting && !has("SKIN") && !has("WATER");
+		const int result = !s ? 0 : tested ? TestWorld(known, s, has("DIRECT"), has("WORLD") ? 3 : 4, name.c_str()) : -1;
+		if(!s || tested) printf("short shader (%s): %s: %s\n", lean::ways[way].name, name.c_str(), !s ? "does not compile" : result > 0 ? "right" : result < 0 ? "not tested" : "WRONG");
+		if(result){ known->vk->lean = s; first = way; return; }
+		if(s) s->destroy();
+	}
 }
 
 // The two passes of the glow over noise, against the same sums here

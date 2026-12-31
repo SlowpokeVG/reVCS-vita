@@ -858,6 +858,41 @@ void CCamera::LoadPathSplines(CCamPathSplines *splines)
 #endif
 }
 
+#ifdef LCS_LIBRW
+// Whether the pictures may go on turning this camera (ReplayLook), and how close to walls that brings it
+static void
+FinishLook(const CCamera &camera)
+{
+	const CCam &cam = camera.Cams[camera.ActiveCam];
+	const bool follows = cam.Mode == CCam::MODE_FOLLOWPED || cam.Mode == CCam::MODE_CAM_ON_A_STRING || cam.Mode == CCam::MODE_BEHINDBOAT;
+	if(!follows || camera.m_uiTransitionState != 0 || cam.DirectionWasLooking != LOOKING_FORWARD || cam.LookingBehind || cam.LookingLeft || cam.LookingRight || camera.m_bJust_Switched){
+		ReplayLookEnd(nil, 0.0f, nil);
+		return;
+	}
+	const CVector &target = cam.m_cvecTargetCoorsForFudgeInter;
+	float reach[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
+	if(ReplayLookMoves()){
+		CVector away = cam.Source - target;
+		const float distance = away.Magnitude(), ground = away.Magnitude2D(), c = Cos(LOOK_SIDE), s = Sin(LOOK_SIDE);
+		for(int32 i = 0; i < 4 && ground > 0.1f; i++){
+			CVector side;
+			if(i < 2){
+				const float t = i ? s : -s;
+				side = CVector(away.x * c - away.y * t, away.x * t + away.y * c, away.z);
+			}else{		// alpha more: the camera goes down
+				const float t = i == 3 ? s : -s, k = c + away.z * t / ground;
+				side = CVector(away.x * k, away.y * k, away.z * c - ground * t);
+			}
+			CColPoint point;
+			CEntity *entity = nil;
+			if(CWorld::ProcessLineOfSight(target, target + side, point, entity, true, false, false, true, false, false, true, false, false))
+				reach[i] = Max((point.GetPoint() - target).Magnitude() / distance - 0.03f, 0.1f);
+		}
+	}
+	ReplayLookEnd(&target.x, cam.Alpha, reach);
+}
+#endif
+
 // 28fac8
 void CCamera::Process()
 {
@@ -1201,6 +1236,7 @@ void CCamera::Process()
 
 	// Keep track of speed
 	REPLAY(if(m_bJust_Switched) ReplayCut();)
+	REPLAY(FinishLook(*this);)
 	if(m_bJustInitalised == true || m_bJust_Switched == true){
 		m_PreviousCameraPosition.x = px;
 		m_PreviousCameraPosition.y = py;

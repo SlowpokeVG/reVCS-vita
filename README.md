@@ -94,6 +94,10 @@ The pause menu has two pages for the picture, both in Display. GRAPHICS: the sha
 | `colours16bit` | `VCS_COLOURS16BIT` | 16 bit colours with dithering |
 | `sharpscaling` | `VCS_SHARPSCALING` | hard pixels when a smaller picture is enlarged |
 | `fullscreen` | `VCS_FULLSCREEN` | |
+| `newcamera` | `VCS_NEWCAMERA` | the right stick turns the camera: 0: as on the PS2, 1: with the weight of the game's camera, 2: with half of it |
+| `subtitles` | `VCS_SUBTITLES` | |
+| `invertlook` | `VCS_INVERTLOOK` | the stick up looks down |
+| `panel` | `VCS_PANEL` | PS Vita: drawn with the 960 x 544 pixels of the screen; off: 640 x 448 |
 | `simpleshaders` | `VCS_SIMPLE` | the short way of drawing, for handhelds; from the next start |
 
 ## Folders

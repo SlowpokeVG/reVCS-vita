@@ -92,6 +92,20 @@ PadState(int32 port)
 	return state;
 }
 
+// The right stick as CPad reads it (Pad.cpp, unk_16f7e8), but at this moment: for the camera between the ticks. false: the pad does not come from the window
+bool
+FreshStick(float *stick)
+{
+	uint8 raw[2];
+	if(gScripted || !WindowStick(&raw[0], &raw[1]))
+		return false;
+	for(int32 i = 0; i < 2; i++){
+		const int32 v = raw[i] - 128;
+		stick[i] = v < 43 && v >= -42 ? 0 : v > 0 ? (v - 42) * 127 / 85 : (v + 42) * 127 / 85;
+	}
+	return true;
+}
+
 extern "C" {
 int
 scePadRead(int port, int slot, unsigned char *r)

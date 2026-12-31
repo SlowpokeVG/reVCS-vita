@@ -31,12 +31,14 @@ void VitaSubtract(bool on);	// picture - source
 Shader *VitaCopyShader(bool solid);	// from one picture to another without tests, solid: with an alpha of 1. nil: there is none
 Shader *VitaPictureShader(bool inSpace);	// colour * texture, no fog, no test. inSpace: with a q that is not the same everywhere. nil: there is none
 void VitaOpenPictures(Shader *flat, Shader *inSpace);
+void VitaShortWorld(Shader *known, const char *defines, const char *vertex, bool starting);	// a program with less work, used in the place of this one from now on
 bool VitaTakesSoftGlow();	// the glow in two passes: a small copy with VitaPictureLess, then VitaSoftGlow to the sides and to the corners. false: four with drawPS2Bloom
 Shader *VitaPictureLess(float limit);	// as VitaPictureShader(false), less a colour (0 to 1)
 void VitaSoftGlow(Raster *source, bool corners, float brightness);	// two rounds of the blur at once, over the whole target; both are 256 x 256
 bool VitaTakesGlow();		// can drawPS2Final add the blurred copy too?
 void VitaAddGlow(Raster *glow, float factor, float x, float y);	// for the next drawPS2Final; x, y: so far it reads beside its place
 void VitaNoDepth(Raster *picture);	// what lies in its depth buffer is not used once another picture was drawn to
+void VitaKeepDepth(bool needed, bool again);	// for the next target alone: is what lies in its depth buffer used, and will it be when another picture was drawn to?
 void VitaPass(unsigned pass);	// what the next change of the target is for, see pass_timers.h. Without it: what the size tells
 void VitaGivePixels(Raster *raster, unsigned char *pixels);	// of a new texture; memory of malloc that the upload frees
 } }

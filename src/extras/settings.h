@@ -14,6 +14,10 @@ enum eSetting {
 	SETTING_TVSOFTENING,	// (PS2) neighbouring lines are blended, as the video output does
 	SETTING_COLOURS16BIT,	// (PS2) dithered
 	SETTING_PS2RESOLUTION,	// (PS2) drawn with 640 x 448 pixels, whatever SETTING_SCALE says
+	SETTING_NEWCAMERA,	// the right stick turns the camera from picture to picture instead of from tick to tick (fakersl/latecamera.h). 0: as on the PS2, 1: new, 2: new, and it follows the stick in half the time
+	SETTING_PANEL,		// Vita: drawn with the 960 x 544 pixels of its screen; otherwise 640 x 448
+	SETTING_SUBTITLES,	// these two are in the menu of the game. They belong to the machine and not to a save game
+	SETTING_INVERTLOOK,	// stick down: look up. The PS2 begins like that
 	NUM_SETTINGS
 };
 enum { SCALE_HALF, SCALE_THREE_QUARTERS, SCALE_FULL, NUM_SCALES };	// full: as many pixels as are shown
