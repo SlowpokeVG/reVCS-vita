@@ -675,9 +675,31 @@ int main()
 	allowRenderPriority = false;
 	assert(!gpu::start() && gpu::call([]{return core;}) == 0);
 	allowRenderPriority = true;
-	trace::experiments[trace::DeepQueue] = true;
 	assert(gpu::start());
-	assert(semaphores[gpu::space].limit == 4);
+	// How many packets can wait for the worker. Turned between two pictures, also while the worker is still busy
+	releaseSwap = true;
+	for(const bool deep : {true, false, true, false, false, true, true}){
+		trace::experiments[trace::DeepQueue] = deep;
+		gpu::post(swap);
+		gpu::awaitSwaps(deep);
+		gpu::call([]{});
+		const int slots = deep ? 32 : 4;
+		assert(semaphores[gpu::space].count == slots);
+		std::atomic<bool> go{};
+		unsigned order = 0;
+		render::takeStats();
+		for(int i = 0; i < slots; ++i){
+			gpu::post([&go, &order, i]{
+				while(!go.load(std::memory_order_acquire)) std::this_thread::yield();
+				assert(order++ == unsigned(i));
+			});
+			gpu::flush();
+		}
+		assert(semaphores[gpu::space].count == 0 && render::takeStats().renderCapacityWaits == 0);
+		go = true;
+		assert(gpu::call([&]{return order;}) == unsigned(slots));
+	}
+	render::takeStats();
 	unsigned serial = 0;
 	for(unsigned i = 0; i < 256; ++i){
 		gpu::post([&serial, i]{ assert(core == 2 && serial++ == i); });

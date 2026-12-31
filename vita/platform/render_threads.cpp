@@ -221,8 +221,11 @@ unsigned takeTime() { return workUs.exchange(0, std::memory_order_relaxed); }
 namespace revcs::gpu {
 bool running, keeping;
 namespace {
-constexpr unsigned maxSlots = 4, bytesPerSlot = 32 * 1024, flushAt = 8 * 1024, maxSwapsAhead = 1;
-unsigned slotMask; // capacity is a power of two, fixed before the worker starts
+// Most of a picture (about 45 packets in a full street). Now and then the
+// worker is held up for some milliseconds in one command; whoever submits
+// must not stand still for that, and the worker catches up.
+constexpr unsigned maxSlots = 32, fewSlots = 4, slotMask = maxSlots - 1; // a power of two
+constexpr unsigned bytesPerSlot = 32 * 1024, flushAt = 8 * 1024, maxSwapsAhead = 1;
 struct Record {
 	void (*execute)(const void *);
 	unsigned size;
@@ -250,6 +253,7 @@ std::atomic<int> threadId{-1};
 std::atomic<unsigned> published{}, consumed{}, signalled{};
 std::atomic<unsigned> workUs{};
 unsigned next, used, acknowledged, swapsAhead;
+unsigned held; // slots that are not to be used
 struct SubmissionStats {
 	unsigned capacityUs, barrierUs, barriers, immediateQueued, immediateSync;
 	unsigned packets, capacityWaits;
@@ -301,15 +305,13 @@ void cleanup()
 bool start()
 {
 	if(started) return true;
-	const unsigned slotCount = trace::enabled(trace::DeepQueue) ? maxSlots : 2;
-	slotMask = slotCount - 1;
-	work = sceKernelCreateSema("reVCS GPU work", 0, 0, slotCount + 1, nullptr);
-	space = sceKernelCreateSema("reVCS GPU space", 0, slotCount, slotCount, nullptr);
+	work = sceKernelCreateSema("reVCS GPU work", 0, 0, maxSlots + 1, nullptr);
+	space = sceKernelCreateSema("reVCS GPU space", 0, maxSlots, maxSlots, nullptr);
 	barrier = sceKernelCreateSema("reVCS GPU barrier", 0, 0, 1, nullptr);
 	swaps = sceKernelCreateSema("reVCS GPU swaps", 0, 0, maxSwapsAhead + 1, nullptr);
 	leaving = sceKernelCreateSema("reVCS screen", 0, 0, 1, nullptr);
 	if(work >= 0 && space >= 0 && barrier >= 0 && swaps >= 0 && leaving >= 0){
-		next = used = acknowledged = swapsAhead = 0;
+		next = used = acknowledged = swapsAhead = held = 0;
 		stats = {};
 		editing = false;
 		published = consumed = signalled = workUs = 0;
@@ -346,6 +348,14 @@ void flush()
 	give(work);
 	used = 0;
 	editing = false;
+}
+
+namespace {
+void setDepth(unsigned slots) // whoever has the queue
+{
+	for(; held < maxSlots - slots; ++held) take(space);
+	for(; held > maxSlots - slots; --held) give(space);
+}
 }
 
 void *reserve(void (*execute)(const void *), unsigned bytes)
@@ -461,6 +471,7 @@ void awaitSwaps(unsigned ahead)
 {
 	if(!active()) return;
 	flush();
+	setDepth(trace::enabled(trace::DeepQueue) ? maxSlots : fewSlots);
 	++swapsAhead;
 	while(swapsAhead > ahead){
 		if(sceKernelPollSema(swaps, 1) < 0){
