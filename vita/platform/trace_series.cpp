@@ -10,7 +10,7 @@ namespace revcs::trace {
 namespace {
 // Only switches that are safe to turn between two ticks, the costly ones first.
 #define REVCS_SERIES(X) \
- X(DrawThread, drawThread) X(RenderWorker, renderWorker) X(AsyncSwap, asyncSwap) X(AsyncUploads, asyncUploads) \
+ X(DrawThread, drawThread) X(Pacing, pacing) X(RenderWorker, renderWorker) X(AsyncSwap, asyncSwap) X(AsyncUploads, asyncUploads) \
  X(PrecompiledMaterials, precompiledMaterials) X(NativeCity, nativeCity) \
  X(PrebuiltCommands, prebuiltCommands) X(GxmVariants, gxmVariants) \
  X(MeshPassCache, meshPassCache) X(StaticUniforms, staticUniforms) \
@@ -71,7 +71,8 @@ void prepareSeries(const Options &options)
 	for(unsigned i = 0; i < switchCount; ++i){
 		const Switch &s = switches[i];
 		chosen[i] = options.*s.field;
-		if(s.id == TickMirror && !options.unlock) continue; // one picture a tick
+		if((s.id == TickMirror || s.id == Pacing) && !options.unlock) continue; // one picture a tick
+		if(s.id == Pacing && !(options.drawThread && options.renderWorker)) continue;
 		// Off in the menu stays off: its thread or storage was never made.
 		// Only these two can be tried without preparation.
 		if(chosen[i] ? options.renderWorker || (s.id != AsyncSwap && s.id != AsyncUploads && s.id != DrawThread) :

@@ -214,6 +214,33 @@ with tempfile.TemporaryDirectory() as tmp:
     out = smooth_run(lambda i: 300 + i)
     assert ('replayed pictures 41   blanks on the screen 1: 100%   the step of the game differs from that by 4.00 ms on average, p95 4.' in out and
             'pad to swap 47.0 ms, to screen 77.1 ms' in out), out
+    assert 'drawn for a refresh' not in out
+    # Since 0.25 it also says for which blank a picture is drawn and how early it begins. Every tenth one is seen a blank later than that
+    aimed = []
+    for i in range(47):
+        us = 100000 + (298 + i) * 50050 // 3 + 1000
+        aimed += [struct.pack('<IQI', 6, us, 1), frame(us, i + 1, i // 2, 16683, 298 + i),
+                  struct.pack('<IQ9I', 5, us, 1, 3000, 2000, 9000, 16683 * i + 1, 47000, 297 + i if i >= 3 else 0,
+                              297 + i - (i % 10 == 3) if i >= 3 else 0, 27000 if i % 2 else 25000)]
+    seen = header.replace(b'metrics=lazyBones,drawTimers,glIssueUs\n', b'metrics=series,gameCpuUs,renderCpuUs,drawCpuUs,shownUs,padUs,flip,meant,leadUs\n')
+    run.write_bytes(seen + b''.join(aimed))
+    aims = invoke(run)
+    assert 'drawn for a refresh 44   begun 26.0 ms before it on average, at most 27.0   seen with another one 5 (11.36%): +1 5x' in aims, aims
+    # A series that changes what is seen: half of the pictures, their steps off by 4 ms, 10 ms later
+    changing, blank, moment, blanks = [], 300, 0, []
+    for i in range(24 * 9):
+        slow = i // 24 % 2
+        blank += 1 + slow
+        moment += (1 + slow) * 16683 + slow * (4000 if i % 2 else -4000)
+        blanks.append(blank)
+        us = 100000 + (blank - 2) * 50050 // 3 + 1000
+        changing += [struct.pack('<IQI', 6, us, 1), frame(us, i + 1, i // 2, 16683, blank - 2),
+                     struct.pack('<IQ9I', 5, us, 1 + slow, 3000, 2000, 9000, moment, 47000 + 10000 * slow, blanks[i - 3] if i >= 3 else 0, 0, 0)]
+    run.write_bytes(seen.replace(b'run=A\n', b'series=base,-renderWorker\n') + b''.join(changing))
+    both = invoke(run)
+    assert 'on the screen: 59.9 pictures a second, the step of the game is off by 0.0' in both and 'from the pad to the screen 80.4 ms' in both, both
+    row = [line.split() for line in both.splitlines() if line.endswith('ms to the screen')][0]
+    assert row[:2] == ['-renderWorker', '4'] and row[2] == '-29.97' and row[5] in ('+3.99', '+4.00') and row[9] == '+10.00', both
     held = smooth_run(lambda i: 300 + i * 3 // 2)
     assert ('blanks on the screen 1: 51% 2: 49%   the step of the game differs from that by 4.0' in held), held
     assert 'game thread 3.00 ms   GL thread 2.00 ms   drawing thread 9.00 ms' in out, out

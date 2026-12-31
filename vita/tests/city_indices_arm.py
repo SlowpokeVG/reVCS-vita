@@ -44,7 +44,7 @@ def check(path):
     hook('glFinish', 0, lambda: finishes.append(1))
     hook('sceKernelGetProcessTimeWide', 0, lambda: 1000000 + len(swaps))
     hook('sceDisplayGetVcount', 0, lambda: len(swaps))
-    hook('_ZN5revcs5trace9presentedEyjjj', 4, lambda *args: None)
+    hook('_ZN5revcs5trace9presentedEyjjjj', 5, lambda *args: None)
     hook('sceGxmDisplayQueueFinish', 0, lambda: 0)
     hook('vglSetDisplayCallback', 1, lambda _: None)
 

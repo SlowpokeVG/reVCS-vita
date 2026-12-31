@@ -113,7 +113,11 @@ int main()
 	check(options);
 	assert(!strstr(seriesNames(), "renderWorker") && !strstr(seriesNames(), "async") && !strstr(seriesNames(), "drawThread") &&
 	       !strstr(seriesNames(), "parallelWater") && !strstr(seriesNames(), "gxmVariants"));
-	assert(strstr(seriesNames(), ",-leanDepth,-tickMirror,+softenPicture,-cityMerge,-unlock,-all"));
+	assert(strstr(seriesNames(), ",-leanDepth,-tickMirror,+softenPicture,-cityMerge,-unlock,-all") && !strstr(seriesNames(), "pacing"));
+	options.renderWorker = true;
+	check(options);
+	assert(strstr(seriesNames(), "base,-drawThread,-pacing,-renderWorker,"));
+	options.renderWorker = false;
 	options.city = options.cityMerge = false;
 	begin(options);
 	assert(!strstr(seriesNames(), "cityMerge"));

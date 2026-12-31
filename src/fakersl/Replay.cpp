@@ -93,7 +93,8 @@ struct sTick {
 	std::vector<gfx::Texture*> oldTextures;
 	std::vector<gfx::Surface*> oldSurfaces;
 	double start, length;			// cycles; when it is to be seen
-	double begun, from, step;		// when the work on it began; the time in the game before it, and how much passes in it
+	double begun, from, step, lost;	// when the work on it began; the time in the game before it, how much passes in it, and how far the game is behind
+	bool timed;				// each of its pictures has its refresh of the screen
 	uint32 numPictures;			// what became of it
 	double drawing, showing;
 #endif
@@ -1742,10 +1743,73 @@ WaitForWantedRate(double *now)
 // ----- a thread for the pictures (vita/platform/draw_thread.h): the game goes on with the next tick while this one is shown
 static sTickClock gTickClock;
 static volatile uint32 gPicturePeriod;	// cycles, measured by the thread
+static sShowClock gShown;	// that thread's, as it was when a tick was drawn. Between released() and hand() it belongs to the game's
 
 static double gGameTime;		// cycles, of all ticks that were given away; for the trace
 
 static uint32 Microseconds(double cycles) { return (uint32)(uint64)(cycles * (1000.0 / CYCLES_PER_MS)); }
+
+static bool
+FollowScreen(sScreenClock *screen)
+{
+	unsigned refresh;
+	unsigned long long began;
+	if(!revcs::draw::refresh(&refresh, &began))
+		return false;
+	screen->See(began * (CYCLES_PER_MS / 1000.0), refresh);
+	return true;
+}
+
+// Each picture is made for a certain refresh of the screen (replayclock.h)
+static void
+ShowInTime(sTick &t)
+{
+	enum { NUM_LAST = 8 };
+	static sShowClock clock;
+	static struct { uint32 picture, time, kind; } begun[NUM_LAST];	// microseconds
+	static double showing;	// how long the end of a picture takes
+	FollowScreen(&clock.screen);
+	double now = (double)WindowClock();
+	clock.Tick(now, t.length, t.lost);
+	bool last;
+	do{
+		revcs::draw::Seen seen;
+		uint32 number = revcs::draw::aim(0) - 1;	// of the last one
+		while(revcs::draw::seen(&seen)){
+			const uint32 of = seen.picture % NUM_LAST;
+			if(begun[of].picture == seen.picture)
+				clock.Took((seen.ready - begun[of].time) * (CYCLES_PER_MS / 1000.0), begun[of].kind, seen.waited, seen.refresh, number - seen.picture);
+		}
+		const uint32 kind = t.numPictures == 0 ? sShowClock::FIRST : sShowClock::OTHER;
+		const double from = clock.Picture(now, kind);
+		while(now < from){
+			REVCS_PHASE(Limiter);
+			WindowSleep((uint64)(from - now));
+			now = (double)WindowClock();
+		}
+		number = revcs::draw::aim(clock.refresh);
+		begun[number % NUM_LAST].picture = number;
+		begun[number % NUM_LAST].time = Microseconds(from);
+		begun[number % NUM_LAST].kind = kind;
+		revcs::trace::shows(Microseconds(t.from + clock.fraction * t.step), Microseconds(t.begun), Microseconds(clock.lead));
+		gfx::StartPicture(t.numPictures == 0);
+		Replay(t, clock.fraction);
+		const double drawn = (double)WindowClock();
+		last = clock.IsLast(drawn + showing);
+		if(last){
+			gShown = clock;
+			revcs::draw::release();		// the game may begin the tick after the next one
+		}
+		ShowPicture(t.surfaces);
+		now = (double)WindowClock();
+		const double took = now - drawn - revcs::draw::waited * (CYCLES_PER_MS / 1000.0);
+		showing += (took - showing) / 16.0;
+		clock.Drew(drawn - from + took);
+		t.drawing += drawn - from;
+		t.showing += now - drawn;
+		t.numPictures++;
+	}while(!last);
+}
 
 static void
 DrawTick(void *data)	// on that thread
@@ -1764,7 +1828,12 @@ DrawTick(void *data)	// on that thread
 		DestroyOld(t.oldMeshes, t.oldTextures, t.oldSurfaces);
 		return;
 	}
-	static sPictureClock clock;
+	if(t.timed){
+		ShowInTime(t);
+		DestroyOld(t.oldMeshes, t.oldTextures, t.oldSurfaces);
+		return;
+	}
+	static sPictureClock clock;	// until 0.24
 	double now = (double)WindowClock();
 	clock.Begin(now, t.start, t.length);
 	bool more;
@@ -1796,6 +1865,15 @@ DrawTick(void *data)	// on that thread
 	DestroyOld(t.oldMeshes, t.oldTextures, t.oldSurfaces);
 }
 
+static bool
+IsTimed()	// does each picture have its refresh? Not when the player wants fewer than there are
+{
+	const int rate = GetSetting(SETTING_FRAMERATE);
+	unsigned refresh;
+	unsigned long long began;
+	return revcs::trace::enabled(revcs::trace::Pacing) && (rate <= 0 || rate >= 59) && revcs::draw::refresh(&refresh, &began);
+}
+
 static void
 HandOver()
 {
@@ -1813,9 +1891,20 @@ HandOver()
 		return;
 	}
 	static double begun;
+	static sShowClock shown;
+	static bool timed;	// the last one was
 	const double ready = (double)WindowClock();
+	t.timed = IsTimed();
+	if(t.timed != timed)
+		gTickClock.Stop();
+	timed = t.timed;
 	const bool running = gTickClock.running;
-	gTickClock.Ready(ready, &t.start, &t.length);
+	if(t.timed){
+		revcs::trace::hit(revcs::trace::Pacing);
+		gTickClock.Done(ready);
+		t.length = gTickClock.length;
+	}else
+		gTickClock.Ready(ready, &t.start, &t.length);
 	t.begun = running ? begun : ready;
 	t.from = gGameTime;
 	t.step = gTickClock.step;
@@ -1829,9 +1918,15 @@ HandOver()
 	const double work = (ready - begun) / CYCLES_PER_MS;
 	if(running && gSpare->numPictures)	// that one is finished: the thread has begun another one since
 		Report(ready - begun, gSpare->drawing, gSpare->showing, gSpare->numPictures, work, gSpare->drawing / CYCLES_PER_MS);
+	if(t.timed){
+		FollowScreen(&gShown.screen);
+		shown = gShown;
+		gTickClock.Give((double)WindowClock(), shown);
+		t.lost = gTickClock.lost;
+	}
 	revcs::draw::hand(DrawTick, &t);
 	begun = (double)WindowClock();
-	const double begin = gTickClock.Begin();
+	const double begin = t.timed ? gTickClock.BeginLate() : gTickClock.Begin();
 	if(begun < begin){
 		REVCS_PHASE(Limiter);
 		do{
@@ -1840,7 +1935,8 @@ HandOver()
 			begun = (double)WindowClock();
 		}while(begun < begin);
 	}
-	gTickClock.Next(begun, gPicturePeriod);
+	if(t.timed) gTickClock.Next(begun, shown);
+	else gTickClock.Next(begun, gPicturePeriod);
 }
 #endif
 

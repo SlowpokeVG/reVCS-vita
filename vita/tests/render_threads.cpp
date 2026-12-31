@@ -1,6 +1,7 @@
 // Use the production mailboxes and GPU packet queue with real host threads.
 // Emulate only the Vita thread, semaphore and floating-point control APIs.
 #include <array>
+#include <atomic>
 #include <cassert>
 #include <chrono>
 #include <condition_variable>
@@ -121,11 +122,17 @@ static unsigned long long sceKernelGetProcessTimeWide()
 	    std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
+static unsigned sceKernelGetProcessTimeLow() { return unsigned(sceKernelGetProcessTimeWide()); }
+static std::atomic<unsigned> blanks{1000}; // only one thread waits for them
+static int sceDisplayGetVcount() { return blanks; }
+static int sceDisplayWaitVblankStart() { ++blanks; return 0; }
+
 #include "../platform/render_threads.cpp"
 
 unsigned revcs::trace::current[revcs::trace::Sides];
 bool revcs::trace::experiments[revcs::trace::ExperimentCount];
 unsigned revcs::trace::hits[revcs::trace::Sides][revcs::trace::ExperimentCount];
+decltype(rw::gl3::gVita) rw::gl3::gVita;
 void rw::gl3::VitaRunKept(revcs::gpu::Chunk *first) { if(first) revcs::gpu::run(first); }
 
 static std::atomic<bool> releaseWater{};
@@ -378,71 +385,133 @@ static void testDrawing()
 	for(const auto &sema : semaphores) assert(!sema.open);
 }
 
-// The way to the screen: whoever draws is at most one picture ahead of the card, whatever it is told
+// The way to the screen: whoever draws is at most one picture ahead of the card, whatever it is told, and no picture is seen
+// before the refresh that it was drawn for
 static void testScreen()
 {
 	using namespace revcs;
 	assert(gpu::start());
-	const auto blankOf = [](unsigned n){ return 1000 + n * 3 / 2; };
-	std::atomic<unsigned> swapped{};
-	std::atomic<bool> end{};
+	unsigned &pictures = rw::gl3::gVita.pictures; // whoever draws
+	unsigned number;
+	unsigned long long began;
+	assert(!draw::refresh(&number, &began));
+
+	// vitaGL and the screen: goes(), the new picture is set, the next blank begins, shows()
+	std::mutex mutex;
+	std::condition_variable changed;
+	std::vector<unsigned> swapped;
+	bool end = false;
+	std::array<unsigned, 4000> on{}; // the refresh with which each one came on the screen
+	std::atomic<unsigned> idle{}; // blanks that pass before the card is done with a picture
 	std::thread screen([&]{
-		for(unsigned n = 1; ; ++n){
-			while(swapped.load(std::memory_order_acquire) < n){
-				if(end.load()) return;
-				std::this_thread::yield();
+		for(;;){
+			unsigned picture;
+			{
+				std::unique_lock<std::mutex> lock(mutex);
+				changed.wait(lock, [&]{ return end || !swapped.empty(); });
+				if(swapped.empty()) return;
+				picture = swapped.front();
+				swapped.erase(swapped.begin());
 			}
-			if(n % 7 == 0) std::this_thread::sleep_for(std::chrono::microseconds(300));
-			gpu::goes(blankOf(n));
+			for(unsigned i = idle; i; --i) sceDisplayWaitVblankStart();
+			if(picture % 7 == 0) std::this_thread::sleep_for(std::chrono::microseconds(500));
+			gpu::goes(picture);
+			sceDisplayWaitVblankStart();
+			on[picture] = sceDisplayGetVcount();
+			gpu::shows(picture);
 		}
 	});
-	unsigned known = 0;
-	for(unsigned n = 1; n <= 3000; ++n){
-		gpu::post([&swapped]{ swapped.fetch_add(1, std::memory_order_release); gpu::swapped(); });
+	const auto swap = [&](bool told = true){
+		const unsigned picture = ++pictures;
+		draw::aim(0);
+		gpu::post([&, picture, told]{
+			if(told){
+				std::lock_guard<std::mutex> lock(mutex);
+				swapped.push_back(picture);
+				changed.notify_one();
+			}
+			gpu::swapped();
+		});
 		gpu::awaitSwaps(1);
+		return picture;
+	};
+	unsigned known = 0, waited = 0, last = 0, meant;
+	draw::Seen seen;
+	for(unsigned n = 1; n <= 1000; ++n){
+		assert(draw::aim(0) == n && swap() == n);
 		gpu::awaitGoing(n - 1);
-		assert(gpu::gone >= n - 1 && gpu::lost == 0);
-		if(n < 4) continue;
-		const unsigned blank = gpu::goneIn(n - 3);
-		assert(blank == blankOf(n - 3));
+		assert(gpu::gone >= n - 1 && !gpu::givenUp);
+		while(draw::seen(&seen)){
+			assert(seen.picture == last + 1 && seen.refresh >= 1000 + seen.picture);
+			waited += seen.waited;
+			last = seen.picture;
+		}
+		if(n >= 4) assert(gpu::goneIn(n - 3, &meant) == 1000 + n - 3 && !meant); // one for each
 		known += gpu::goneIn(n) != 0;
 	}
-	assert(known < 3000);
-	gpu::awaitGoing(3000);
-	end = true;
-	screen.join();
-	assert(gpu::goneIn(3000) == blankOf(3000) && !gpu::goneIn(3001) && gpu::goneIn(2994) && !gpu::goneIn(2992));
+	assert(known < 1000 && waited && waited < 1000 && last >= 999);
+	gpu::awaitGoing(1000);
+	assert(draw::refresh(&number, &began) && number >= 1999 && began <= sceKernelGetProcessTimeWide() && began + 1000000 > sceKernelGetProcessTimeWide());
 
-	// Three swaps that never come to the screen: wait half a second, then go on without them
-	unsigned pictures = 3003;
-	const auto from = std::chrono::steady_clock::now();
-	gpu::awaitGoing(pictures);
-	const auto took = std::chrono::steady_clock::now() - from;
-	assert(took > std::chrono::milliseconds(400) && took < std::chrono::seconds(3) && gpu::lost == 3);
-	const auto next = [&](unsigned times){ // one more, which goes `times` times
-		++pictures;
-		std::thread thread([&]{
-			std::this_thread::sleep_for(std::chrono::milliseconds(2));
-			for(unsigned i = 0; i < times; ++i) gpu::goes(blankOf(pictures));
-		});
-		gpu::awaitGoing(pictures - 1);
-		assert(int(gpu::gone + gpu::lost - pictures) >= -1);
-		gpu::awaitGoing(pictures);
-		thread.join();
+	// Each one two blanks after the one before, some of them further away. The third one of twenty is late
+	const auto quiet = [&]{ // everything is on the screen
+		while(!gpu::goneIn(pictures) || on[pictures] == 0) std::this_thread::yield();
 	};
-	for(unsigned i = 0; i < 20; ++i){
-		next(1);
-		assert(gpu::goneIn(pictures) == blankOf(pictures) && gpu::lost == 3);
+	quiet();
+	unsigned aim = sceDisplayGetVcount() + 3, seenLate = 0;
+	for(unsigned n = 0; n < 200; ++n){
+		idle = n % 20 == 2 ? 4 : 0;
+		const unsigned picture = draw::aim(aim);
+		assert(swap() == picture);
+		quiet();
+		assert(gpu::goneIn(picture, &meant) == on[picture] && meant == aim);
+		assert(idle ? on[picture] > aim : on[picture] == aim);
+		seenLate += on[picture] != aim;
+		aim = on[picture] + 2 + n % 3;
 	}
-	// More of them than pictures, as from somebody else who swaps: no more than one of these stays in the count
-	next(5);
+	assert(seenLate == 10);
+	while(draw::seen(&seen)) last = seen.picture;
+	assert(last == pictures);
+	// So far away that it must be a mistake: shown at once
+	draw::aim(sceDisplayGetVcount() + 40);
+	const unsigned at = sceDisplayGetVcount();
+	swap();
+	quiet();
+	assert(on[pictures] == at + 1);
+
+	// Swaps that vitaGL does not tell about: wait half a second for the first one, then go on without it
+	auto from = std::chrono::steady_clock::now();
+	const auto took = [&]{
+		const auto time = std::chrono::steady_clock::now() - from;
+		from = std::chrono::steady_clock::now();
+		return time;
+	};
+	const unsigned missing = swap(false);
+	gpu::awaitGoing(missing);
+	const auto time = took();
+	assert(time > std::chrono::milliseconds(400) && time < std::chrono::seconds(3) && gpu::givenUp == missing);
+	gpu::awaitGoing(missing);
+	assert(took() < std::chrono::milliseconds(100) && !gpu::goneIn(missing));
 	for(unsigned i = 0; i < 20; ++i){
-		next(1);
-		assert(gpu::gone + gpu::lost == pictures + 1);
+		swap();
+		gpu::awaitGoing(pictures);
+		assert(gpu::gone == pictures);
 	}
+	assert(took() < std::chrono::milliseconds(300) && !gpu::goneIn(missing));
+	while(draw::seen(&seen)) assert(seen.picture != missing);
+	gpu::goes(0); // of somebody else
+	gpu::shows(0);
+	assert(gpu::gone == pictures);
+	quiet();
+	{
+		std::lock_guard<std::mutex> lock(mutex);
+		end = true;
+		changed.notify_one();
+	}
+	screen.join();
 	gpu::stop();
 	gpu::awaitGoing(pictures + 100); // nobody to wait for
-	gpu::goes(1);
+	gpu::goes(pictures + 1);
 	for(const auto &sema : semaphores) assert(!sema.open);
 }
 

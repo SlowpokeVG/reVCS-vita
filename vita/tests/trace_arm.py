@@ -97,7 +97,7 @@ def check(elf):
     # Enable the core switches, drawTimers, traceFlex and the draw/cache experiments.
     off = {'unlock', 'lazyBones', 'animCache', 'randomRate', 'particleRate', 'pedPush', 'aiTicks', 'softAlpha',
            'trimSprites', 'scale75', 'audioFlex', 'syncDisc', 'audioOne', 'scriptArgs'}
-    assert off < set(SWITCHES) and SWITCHES[-1] == 'gpuTimers'
+    assert off < set(SWITCHES) and SWITCHES[-1] == 'pacing'
     cpu.mem_write(args, bytes([key not in off for key in SWITCHES] + [2, 0, 0, 0, 1]))
     call('8openLogsEv')
     call('5startERKNS0_7OptionsE', args)
@@ -121,7 +121,7 @@ def check(elf):
         m.put(gl + 44, 'I', 72*picture)  # sVitaCounters.direct
         busy[42] = 5000 + 1700 * picture
         busy[43] = 9000 + 600 * picture
-        call('9presentedEyjjj', now & 0xffffffff, now >> 32, 2500, 32 + picture, 31 + picture if drawing else 0)
+        call('9presentedEyjjjj', now & 0xffffffff, now >> 32, 2500, 32 + picture, *((31 + picture, 30 + picture) if drawing else (0, 0)))
 
     now += 20000
     call('4tickEv')
@@ -149,7 +149,7 @@ def check(elf):
     call('4tickEv')
     drawing = True
     present(3)
-    call('5showsEjj', 123456, (now - 11000) & 0xffffffff)  # Which moment of the game is shown, when the pad was read
+    call('5showsEjjj', 123456, (now - 11000) & 0xffffffff, 27000)  # Which moment of the game is shown, when the pad was read, how early the picture begins
     now += 20000
     present(4)
     call('9testEventENS0_9TestEventEjj', END, 1500, 50000)
@@ -231,7 +231,7 @@ def check(elf):
     assert options['drawTimers'] == options['traceFlex'] == options['cityMerge'] == options['skipReplaySetup'] == '1' and options['syncDisc'] == '0'
     assert options['uniformMatrixCache'] == options['waveNoiseCache'] == '1'
     assert options['parallelWater'] == options['parallelCity'] == options['renderWorker'] == '1'
-    assert options['asyncSwap'] == options['asyncUploads'] == options['series'] == '1' and options['unlock'] == '0'
+    assert options['asyncSwap'] == options['asyncUploads'] == options['pacing'] == options['series'] == '1' and options['unlock'] == '0'
     assert all(options[key] == '1' for key in ('meshPassCache', 'deepQueue', 'fastBoxCull', 'waterMeshes', 'boneUploads'))
     assert all(options[key] == '1' for key in ('precompiledMaterials', 'nativeCity', 'staticUniforms',
                                                'gxmVariants', 'prebuiltCommands', 'sectorPrewarm'))
@@ -245,11 +245,11 @@ def check(elf):
         (1083600, 5, 4, 640 << 16 | 448, 410, 2, 1001400, 1001200, 0, 1000000, 1000000),
         (1083600, 6, 4, 640 << 16 | 448, 420, 3, 1000200, 1000000, 0, 1000000, 1000000)], run.passes
     assert not card_pictures(run)  # a second between two looks tells nothing
-    assert run.metrics[-21:] == ['waterJobs', 'waterLate', 'cityJobs', 'cityLate',
+    assert run.metrics[-23:] == ['waterJobs', 'waterLate', 'cityJobs', 'cityLate',
                                 'waterPrepUs', 'cityPrepUs', 'renderWorkUs', 'renderWaitUs',
                                 'renderBarrierUs', 'renderBarriers', 'renderImmediateQueued', 'renderImmediateSync',
                                 'renderPackets', 'renderCapacityWaits', 'series', 'gameCpuUs', 'renderCpuUs',
-                                'drawCpuUs', 'shownUs', 'padUs', 'flip']
+                                'drawCpuUs', 'shownUs', 'padUs', 'flip', 'meant', 'leadUs']
     assert (options['place'], options['heading'], options['preset'], options['trigger']) == (
         'haiti', '135', 'explosion', 'frame900')
     assert [run.phases[i] for i in run.samples] == ['Game', 'Game']
@@ -267,8 +267,8 @@ def check(elf):
         dict(drawTimers=1, traceFlex=1, cityMerge=7, uniformMatrixCache=34, waveNoiseCache=1,
              directSetupUs=16, directIssueUs=25, **pipeline),
         dict(drawTimers=1, glSetupUs=35, glIssueUs=77, hudUs=83, hudPage=2, series=1, gameCpuUs=1700),
-        dict(series=1, gameCpuUs=1700, flip=34),
-        dict(series=1, gameCpuUs=1700, drawCpuUs=600, shownUs=123456, padUs=31000, flip=35)]
+        dict(series=1, gameCpuUs=1700, flip=34, meant=33),
+        dict(series=1, gameCpuUs=1700, drawCpuUs=600, shownUs=123456, padUs=31000, flip=35, meant=34, leadUs=27000)]
     assert run.system == [(1083600, 1000000, 4200, 1700, 1800, 2200, 1000, 2000, 3000, 0, 0, 0, 8152)]
     print('ARM trace to desktop reader: 4 presents, both threads, 2 ticks, button and test marks, stages, metrics, a series, overlay and CPU snapshot OK')
 

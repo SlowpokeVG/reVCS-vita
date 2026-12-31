@@ -198,12 +198,113 @@ static void CheckTwoThreads()
 	assert(Size(more - 100.0 * CYCLES_PER_MS) < 100.0 && clock.lost < 1.0);
 }
 
+// Since 0.25 (ShowInTime): each picture is drawn for a refresh of the screen. The card needs some ms for one as well, and has three buffers:
+// one is on the screen, one waits for its refresh, one is drawn to
+enum { EVEN, LOADS, LONG_PICTURE, LONG_TICK };	// a tick in 25 takes 45 ms more; half a second more for one picture, as when a shader is new; or for one tick
+static sTwoThreads RunInTime(double work, double draw, double card, int what)
+{
+	const double period = sScreenClock::Period(), second = 1000.0 * CYCLES_PER_MS, zero = 0.3 * period;
+	sTickClock game;
+	sShowClock screen, shown, given;	// the drawing thread's; that one when a tick was drawn; what the game has seen of it
+	static double at[30000], moment[30000], from[30000], gone[30000];
+	static uint32 refresh[30000], kind[30000];
+	unsigned pictures = 0, taken = 0;
+	double begun = second, released = 0.0, finished = 0.0, free = 0.0, time = 0.0, wait = 0.0;
+	const int NUM_TICKS = 3000;
+	for(int i = 0; i < NUM_TICKS; i++){
+		uint32 cycles = 2 * CYCLES_PER_VBLANK;
+		game.FrameTime(&cycles);
+		assert(cycles >= 1.85 * CYCLES_PER_VBLANK && cycles <= MAX_TICK_CYCLES);
+		const double pad = begun, more = what == LOADS && i % 25 == 24 ? 45 : what == LONG_TICK && i == 1000 ? 500 : 0;
+		const double ready = begun + Work(work) + more * CYCLES_PER_MS;
+		game.Done(ready);
+		const double length = game.length, hand = Max(ready, released);
+		assert(length >= 1.85 * period && length <= MAX_TICK_CYCLES);
+		const uint32 seen = (uint32)((hand - zero) / period);
+		shown.screen.See(zero + seen * period + Work(0.1), seen);	// told a little late
+		game.Give(hand, given = shown);
+		double now = Max(hand, finished);
+		screen.screen.See(zero + seen * period + Work(0.1), seen);
+		screen.Tick(now, length, game.lost);
+		const unsigned first = pictures;
+		bool last;
+		do{
+			for(; taken < pictures && gone[taken] <= now; taken++)
+				screen.Took(gone[taken] - from[taken], kind[taken], taken && gone[taken] == at[taken-1], refresh[taken], pictures - 1 - taken);
+			const unsigned p = pictures++;
+			assert(p < 30000);
+			kind[p] = p == first ? sShowClock::FIRST : sShowClock::OTHER;
+			from[p] = screen.Picture(now, kind[p]);
+			assert(from[p] >= now && screen.fraction >= 0.0f && screen.fraction <= 1.0f);
+			const uint32 meant = screen.refresh;
+			now = from[p] + Work(draw) + (what == LONG_PICTURE && i == 1000 && p == first ? 500 * CYCLES_PER_MS : 0);
+			screen.Drew(now - from[p]);
+			free = Max(Max(free, from[p]) + Work(card), now);
+			if(p >= 2)
+				free = Max(free, at[p-2] + Work(card) * 0.1);
+			gone[p] = p ? Max(free, at[p-1]) : free;
+			refresh[p] = Max(meant, (uint32)((gone[p] - zero) / period + 1e-6) + 1);
+			assert(p == 0 || refresh[p] > refresh[p-1]);
+			at[p] = zero + refresh[p] * period;
+			moment[p] = time + screen.fraction * cycles;
+			wait += at[p] - pad;
+			last = screen.IsLast(now);
+			if(last){
+				shown = screen;
+				released = now;
+			}
+			if(p)
+				now = Max(now, gone[p-1]);	// at most one ahead of the card
+		}while(!last);
+		finished = now;
+		time += cycles;
+		begun = Max(hand, game.BeginLate());
+		game.Next(begun, given);
+	}
+	const unsigned begin = pictures / 10, n = pictures - begin - 1;
+	const double wall = at[pictures-1] - at[begin];
+	sTwoThreads out = { NUM_TICKS * second / (finished - second), n * second / wall, (moment[pictures-1] - moment[begin]) / wall, 0.0, wait / pictures / CYCLES_PER_MS };
+	for(unsigned i = begin + 1; i < pictures; i++)
+		out.uneven += Size(moment[i] - moment[i-1] - (at[i] - at[i-1]) * out.speed) / n / CYCLES_PER_MS;
+	return out;
+}
+
+static void CheckInTime()
+{
+	for(int work = 6; work <= 54; work += 4)
+		for(int draw = 3; draw <= 27; draw += 4)
+			for(int card = 7; card <= 23; card += 4)
+				for(int loads = 0; loads < 2; loads++){
+					const sTwoThreads r = RunInTime(work, draw, card, loads);
+					// The game keeps pace with the sound, whatever is slow
+					assert(r.speed > 0.999 && r.speed < 1.001);
+					if(work <= 22 && draw <= 11 && card <= 11){
+						// Each refresh shows exactly its moment
+						assert(r.pictures > (loads ? 57.0 : 59.9) && r.uneven < (loads ? 0.8 : 0.01));
+						assert(loads || r.ticks > 29.9);
+						// and what the pad does is seen soon
+						assert(r.wait < work + draw + card + (loads ? 34 : 22));
+					}
+					// The drawing thread is too slow for the screen: the pictures still show the moments at which they are seen
+					if(draw >= 19 && card <= 15 && !loads)
+						assert(r.uneven < 0.5);
+				}
+	for(int work = 6; work <= 30; work += 8)
+		for(int draw = 3; draw <= 19; draw += 8){
+			// The sound went on while one picture was drawn: a fifth of a second is made up for. When the game has loaded something, nothing is
+			const double seconds = 0.9 * 3000 * 1.001 / 30.0;
+			const double picture = (1.0 - RunInTime(work, draw, 7, LONG_PICTURE).speed) * seconds, tick = (1.0 - RunInTime(work, draw, 7, LONG_TICK).speed) * seconds;
+			assert(picture > 0.2 && picture < 0.31 && tick > 0.4 && tick < 0.52);
+		}
+}
+
 int main()
 {
 	const int rates[] = { 60, 50, 40, 30, 27, 24, 20, 18, 16, 15, 0 };
 	for(unsigned i = 0; i < sizeof(rates) / sizeof(rates[0]); i++)
 		CheckPacing(rates[i]);
 	CheckTwoThreads();
+	CheckInTime();
 	const uint32 tick = 2 * CYCLES_PER_VBLANK;
 	const uint32 psp = (33366ull * CYCLES_PER_MS + 500) / 1000;
 	setenv("VCS_FPS_FIX", "1", 1);

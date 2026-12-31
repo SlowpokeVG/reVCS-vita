@@ -13,7 +13,7 @@ void audioBlock(bool late);
 void slept(unsigned us);
 void drawCost(unsigned setup, unsigned issue, bool direct);
 // flip: the blank that showed the picture three before this one, 0 if not known
-void presented(unsigned long long end, unsigned swapUs, unsigned vblank, unsigned flip);
+void presented(unsigned long long end, unsigned swapUs, unsigned vblank, unsigned flip, unsigned meant);
 void tap();
 void toggleHud();
 void mark();

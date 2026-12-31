@@ -38,7 +38,7 @@
  X(SectorPrewarm, sectorPrewarm) X(AsyncSwap, asyncSwap) X(AsyncUploads, asyncUploads) \
  X(BackgroundPrep, backgroundPrep) X(DrawThread, drawThread) \
  X(LeanEffects, leanEffects) X(GlowInFilter, glowInFilter) X(LeanDepth, leanDepth) \
- X(TickMirror, tickMirror) X(SoftenPicture, softenPicture) X(GpuTimers, gpuTimers)
+ X(TickMirror, tickMirror) X(SoftenPicture, softenPicture) X(GpuTimers, gpuTimers) X(Pacing, pacing)
 
 // Statistics share the per-frame hit array but have no launcher switch.
 #define REVCS_STATISTICS(X) \
@@ -75,8 +75,9 @@ struct StageTimer {
 void tick();
 void nextTick(); // everything of the last tick is shown, nothing of the next is drawn
 // More pictures than ticks: which moment of the game the next picture shows, and
-// when the pad was read for it. Both in microseconds, only differences count
-void shows(unsigned game, unsigned pad);
+// when the pad was read for it. Both in microseconds, only differences count.
+// lead: it was begun so long before the refresh that it is meant for
+void shows(unsigned game, unsigned pad, unsigned lead = 0);
 struct Stops {
 	unsigned reads, disc, sound, models, textures;
 };

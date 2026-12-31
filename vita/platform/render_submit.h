@@ -27,13 +27,17 @@ void countImmediate(bool queued);
 // game thread then waits until at most `ahead` of its swaps are outstanding.
 void swapped();
 void awaitSwaps(unsigned ahead);
-// From its swap a picture goes on by itself. goes() is called on a thread of
-// vitaGL when the card is done with it and the one before it is on the screen:
-// it follows in `blank`, which goneIn() tells (0: not yet). Pictures are
-// counted from 1. awaitGoing() returns when so many of them have come that far.
-void goes(unsigned blank);
-void awaitGoing(unsigned pictures);
-unsigned goneIn(unsigned picture);
+// From its swap a picture goes on by itself. A thread of vitaGL calls goes()
+// when the card is done with it and the one before it is on the screen, and
+// shows() when it is on the screen itself. Pictures are counted from 1, others
+// than ours have no number. goes() returns when the next refresh of the screen
+// is the one that the picture was drawn for (draw::aim). awaitGoing() waits for
+// goes(). goneIn() tells the refresh that showed the picture first (0: not
+// known), and the one that it was drawn for (0: none in particular).
+void goes(unsigned picture);
+void shows(unsigned picture);
+void awaitGoing(unsigned picture);
+unsigned goneIn(unsigned picture, unsigned *meant = nullptr);
 
 // What the game thread keeps. Whoever has the queue submits it with run().
 struct Chunk;

@@ -33,4 +33,17 @@ void hand(void (*run)(void *), void *data);
 bool released(unsigned us);
 bool finished(unsigned us);
 void release(); // on the thread: the tick is drawn, only showing its last picture is left
+
+// Each picture for a certain refresh of the screen (src/fakersl/replayclock.h).
+// They are counted like sceDisplayGetVcount() does. All times are microseconds
+// of the process. Only for whoever draws.
+unsigned aim(unsigned refresh); // the next picture is not to be seen before that one. Returns the number of the picture
+struct Seen {
+	unsigned picture, refresh; // it is on the screen from that one on
+	unsigned ready; // since then: the card was done with it, and the one before it on the screen. The low half of the time
+	bool waited; // for the one before it, most likely
+};
+bool seen(Seen *picture); // the next one since the last call
+bool refresh(unsigned *number, unsigned long long *began); // one of the last. false: none has been seen yet
+extern unsigned waited; // with the last picture, for the GL owner and the card
 } }

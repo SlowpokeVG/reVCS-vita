@@ -89,8 +89,11 @@ constexpr Row card[] = {
 	{&Options::glowInFilter, "glowInFilter", nullptr, "GLOW IN THE FILTER", "ADD THE GLOW IN THE LAST PASS, NOT IN ONE OF ITS OWN", &Options::leanEffects},
 	{&Options::leanDepth, "leanDepth", nullptr, "LEAN DEPTH", "DO NOT LOAD AND STORE A DEPTH BUFFER THAT NOBODY READS"},
 	{&Options::tickMirror, "tickMirror", nullptr, "MIRROR ONCE PER TICK", "UNLOCKED ONLY: CARS REFLECT THE FIRST PICTURE OF A TICK"},
-	{&Options::softenPicture, "softenPicture", nullptr, "SOFTEN THE SKYLINE", "PS2 EFFECT: EDGES AGAINST THE SKY MOVE BY A PIXEL"},
 	{&Options::gpuTimers, "gpuTimers", nullptr, "GPU TIMERS", "WRITE TO TRACE.BIN HOW LONG THE CARD NEEDS FOR EACH PASS"},
+};
+constexpr Row screen[] = {
+	{&Options::pacing, "pacing", nullptr, "PICTURES ON TIME", "UNLOCKED ONLY: EACH PICTURE IS MADE FOR ITS REFRESH", &Options::drawThread},
+	{&Options::softenPicture, "softenPicture", nullptr, "SOFTEN THE SKYLINE", "PS2 EFFECT: EDGES AGAINST THE SKY MOVE BY A PIXEL"},
 };
 
 struct Section {
@@ -107,7 +110,8 @@ struct Section {
 };
 constexpr Section sections[] = {
 	{"CORE", core}, {"GAME", gameplay}, {"GRAPHICS", graphics},
-	{"CACHES", caches}, {"THREADS", threads}, {"RENDER", render}, {"PIPELINE", pipeline}, {"GPU", card}
+	{"CACHES", caches}, {"THREADS", threads}, {"RENDER", render}, {"PIPELINE", pipeline}, {"GPU", card},
+	{"SCREEN", screen}
 };
 // The launcher opens on RUN: all that a normal run needs is on it.
 constexpr unsigned switchPages = sizeof(sections) / sizeof(sections[0]);
@@ -369,7 +373,7 @@ struct Canvas {
 			{"RUN", mode < modeCount ? modes[mode].label : "OWN TEST",
 			 mode < modeCount ? modes[mode].hint : "AS SET ON THE TESTS PAGE", true},
 			{"FRAME RATE", options.unlock ? "UNLOCKED" : "30", options.unlock ?
-			 "PICTURES BETWEEN THE TICKS. SMOOTH ONLY WITH TIME TO SPARE" : "EVERY TICK IS DRAWN DIRECTLY. THE FASTEST KNOWN MODE", true},
+			 "UP TO 60 PICTURES A SECOND: MORE THAN ONE FOR EACH TICK" : "ONE PICTURE FOR EACH TICK OF THE GAME, AS ON THE PS2", true},
 			{"SETTINGS", changed ? count : "FASTEST", changed ?
 			 "X PUTS THE FASTEST KNOWN SET BACK" : "THE FASTEST KNOWN SET. OTHER PAGES ARE FOR EXPERIMENTS", changed != 0},
 		};

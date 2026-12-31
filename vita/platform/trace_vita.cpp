@@ -37,7 +37,7 @@ std::atomic<bool> quit{}, failed{};
 Time epoch, lastFrame;
 unsigned ticks, marks;
 unsigned stageUs[Sides][StageCount], sleepUs[Sides]; // only growing, as the hits
-unsigned shownUs, padUs; // of the next picture, by whoever shows it
+unsigned shownUs, padUs, leadUs; // of the next picture, by whoever shows it
 bool replayed;
 bool sampling;
 hud::State panel; // of the thread that shows the pictures
@@ -100,7 +100,7 @@ bool newFolder()
 enum Kind : unsigned { Frame = 1, Sample, System, Mark, Counters, DrawSample, Pass };
 static_assert(sizeof(render::Stats) == 14 * sizeof(unsigned));
 constexpr unsigned renderAt = ExperimentCount + 6, seriesAt = renderAt + sizeof(render::Stats) / sizeof(unsigned);
-constexpr unsigned maxPayloadWords = seriesAt + 7;
+constexpr unsigned maxPayloadWords = seriesAt + 9;
 static_assert(maxPayloadWords >= 22); // frame payload
 struct Record {
 	unsigned words[3 + maxPayloadWords];
@@ -390,7 +390,7 @@ void start(const Options &options)
 			"directSetupUs,directIssueUs,glSetupUs,glIssueUs,hudUs,hudPage,"
 			"waterJobs,waterLate,cityJobs,cityLate,waterPrepUs,cityPrepUs,renderWorkUs,renderWaitUs,"
 			"renderBarrierUs,renderBarriers,renderImmediateQueued,renderImmediateSync,renderPackets,renderCapacityWaits,"
-			"series,gameCpuUs,renderCpuUs,drawCpuUs,shownUs,padUs,flip";
+			"series,gameCpuUs,renderCpuUs,drawCpuUs,shownUs,padUs,flip,meant,leadUs";
 #undef REVCS_COUNTER
 		char names[PhaseCount * 24 + 1];
 		char *p = names;
@@ -451,7 +451,7 @@ void audioBlock(bool overdue)
 }
 
 void tick() { ++ticks; }
-void shows(unsigned game, unsigned pad) { shownUs = game; padUs = pad; replayed = true; }
+void shows(unsigned game, unsigned pad, unsigned lead) { shownUs = game; padUs = pad; leadUs = lead; replayed = true; }
 void slept(unsigned us) { sleepUs[draw::here()] += us; }
 StageTimer::StageTimer(Stage which) : stage(which), start(sceKernelGetProcessTimeWide()) {}
 StageTimer::~StageTimer() { stageUs[draw::here()][stage] += sceKernelGetProcessTimeWide() - start; }
@@ -462,7 +462,7 @@ static void turnPage()
 	if(panel.page != wanted) panel.pageTo(wanted);
 }
 
-void presented(Time end, unsigned swapUs, unsigned vblank, unsigned flip)
+void presented(Time end, unsigned swapUs, unsigned vblank, unsigned flip, unsigned meant)
 {
 	const bool recording = worker >= 0 && !failed.load(std::memory_order_relaxed);
 	using namespace rw::gl3;
@@ -510,9 +510,11 @@ void presented(Time end, unsigned swapUs, unsigned vblank, unsigned flip)
 	if(replayed){
 		metrics[seriesAt+4] = shownUs;
 		metrics[seriesAt+5] = unsigned(end) - padUs;
+		metrics[seriesAt+8] = leadUs;
 		replayed = false;
 	}
 	metrics[seriesAt+6] = flip;
+	metrics[seriesAt+7] = meant;
 	any |= metrics[seriesAt] || metrics[seriesAt+1];
 	if(any || hudPage){
 		memcpy(metrics + ExperimentCount, drawUs, sizeof(drawUs));

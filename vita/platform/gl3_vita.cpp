@@ -1276,7 +1276,7 @@ struct sSwapped {
 };
 static sSwapped gSwapped[2];
 
-static void PictureGoes(void *) { gpu::goes(sceDisplayGetVcount() + 1); }	// the display's thread
+static void PictureGoes(GLuint picture, GLboolean shown) { shown ? gpu::shows(picture) : gpu::goes(picture); }	// the display's thread
 
 static void
 ShowRaster(Raster *, uint32 flags)
@@ -1294,12 +1294,14 @@ ShowRaster(Raster *, uint32 flags)
 	REVCS_PHASE(Swap);
 	const bool threaded = gpu::active();
 	sSwapped *out = &gSwapped[gVita.pictures & 1];
+	const GLuint number = gVita.pictures + 1;
 	gpu::post([=]{
 		if(tell){
 			sceGxmDisplayQueueFinish();	// the pictures of the splash screen
-			vglSetDisplayCallback(PictureGoes);
+			vglSetSwapCallback(PictureGoes);
 		}
 		if(change >= 0) vglWaitVblankStart(change ? GL_TRUE : GL_FALSE);
+		vglSetSwapTag(number);
 		out->from = sceKernelGetProcessTimeWide();
 		vglSwapBuffers(GL_FALSE);
 		out->end = sceKernelGetProcessTimeWide();
@@ -1314,10 +1316,13 @@ ShowRaster(Raster *, uint32 flags)
 			gpu::swapped();
 		}
 	});
-	gVita.pictures++;
+	gVita.pictures = number;
+	revcs::draw::aim(0);	// that of the next picture is not known yet
 	// One picture ahead: the results of this swap are read at the next one.
 	const bool ahead = threaded && revcs::trace::enabled(revcs::trace::AsyncSwap);
+	SceUInt64 from = sceKernelGetProcessTimeWide();
 	gpu::awaitSwaps(ahead);
+	revcs::draw::waited = sceKernelGetProcessTimeWide() - from;
 	if(ahead) revcs::trace::hit(revcs::trace::AsyncSwap);
 	unsigned swapUs = 0;
 	while(shown < gVita.pictures - ahead){
@@ -1343,8 +1348,13 @@ ShowRaster(Raster *, uint32 flags)
 	gVita.swapMs += swapUs / 1000.0f;
 	// The game does not wait for this thread: no need to be more than one
 	// picture ahead of the card. What is seen would only be older.
+	from = sceKernelGetProcessTimeWide();
 	if(revcs::draw::here()) gpu::awaitGoing(gVita.pictures - 1);
-	revcs::trace::presented(sceKernelGetProcessTimeWide(), swapUs, sceDisplayGetVcount(), gpu::goneIn(gVita.pictures - 3));
+	const SceUInt64 now = sceKernelGetProcessTimeWide();
+	revcs::draw::waited += now - from;
+	unsigned meant;
+	const unsigned refresh = gpu::goneIn(gVita.pictures - 3, &meant);
+	revcs::trace::presented(now, swapUs, sceDisplayGetVcount(), refresh, meant);
 }
 
 #ifdef REVCS_TRACE

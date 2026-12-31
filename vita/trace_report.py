@@ -224,40 +224,69 @@ def frame_report(run, first, last, verbose):
 FLIP_BACK = 3   # a record tells which blank showed the picture that many before it
 
 
-def smooth_report(run, first, last, stats):
-    """With more pictures than ticks: does the game move on by as much as the screen does, and how old is what it shows?"""
+Seen = namedtuple('Seen', 'picture moment blank swap screen lead late')
+
+
+def seen_pictures(run, first, last):
+    """The replayed pictures: which moment of the game each of them shows (ms), the refresh of the screen that it was seen from, how old the pad was
+    when it was ready and when it was seen (ms). Since 0.25 also: how long before its refresh it began (ms), and how many refreshes late it was"""
     if 'flip' not in run.metrics:
-        return
+        return []
     shown, pad, flip = (run.metrics.index(key) for key in ('shownUs', 'padUs', 'flip'))
+    meant, lead = (run.metrics.index(key) if key in run.metrics else None for key in ('meant', 'leadUs'))
     a, b = run.bounds(COUNTERS, run.frames[first].us, math.inf)
     counters = dict(zip(run.times[COUNTERS][a:b], run.counters[a:b]))
-    flips = {(f.picture - FLIP_BACK) & NA: counters[f.us][flip] for f in run.frames[first:last + FLIP_BACK] if f.us in counters}
+    later = {(f.picture - FLIP_BACK) & NA: counters[f.us] for f in run.frames[first:last + FLIP_BACK] if f.us in counters}
     frames = run.frames[first:last]
-    steps, swaps, screens, before = [], [], [], None
+    # No record is written before the blank that it names begins, and many are right after it
+    zeros = [f.us - f.vblank * BLANK * 1000 for f in frames]
+    pictures = []
     for at, f in enumerate(frames):
-        row, blank = counters.get(f.us), flips.get(f.picture)
-        if row is None or not row[pad] or not blank:
-            before = None
+        row, then = counters.get(f.us), later.get(f.picture)
+        if row is None or not row[pad] or then is None or not then[flip]:
             continue
-        # No record is written before the blank that it names begins, and many are right after it
-        begins = min(g.us - g.vblank * BLANK * 1000 for g in frames[max(at - 100, 0):at + 100])
-        swaps.append(row[pad] / 1000)
-        screens.append((begins + blank * BLANK * 1000 - f.us + row[pad]) / 1000)
-        if before and ((f.picture - before[0]) & NA) == 1:
-            moved = ((row[shown] - before[1]) + (1 << 31)) % (1 << 32) - (1 << 31)
-            steps.append((moved / 1000, blank - before[2]))
-        before = f.picture, row[shown], blank
+        begins = min(zeros[max(at - 100, 0):at + 100])
+        aimed = meant is not None and then[meant]
+        pictures.append(Seen(f.picture, row[shown] / 1000, then[flip], row[pad] / 1000,
+                             (begins + then[flip] * BLANK * 1000 - f.us + row[pad]) / 1000,
+                             row[lead] / 1000 if aimed else None, then[flip] - then[meant] if aimed else None))
+    return pictures
+
+
+def even_steps(pictures):
+    """Between two pictures: for how many refreshes was the first one seen, and by how many ms is the step of the game off from that"""
+    steps = []
+    for one, two in zip(pictures, pictures[1:]):
+        if ((two.picture - one.picture) & NA) == 1:
+            moved = (two.moment - one.moment + (1 << 31) / 1000) % ((1 << 32) / 1000) - (1 << 31) / 1000
+            steps.append((moved, two.blank - one.blank))
     if not steps or not sum(n for _, n in steps):
-        return
+        return []
     speed = sum(m for m, _ in steps) / sum(n * BLANK for _, n in steps)
-    off = sorted(abs(m - n * BLANK * speed) for m, n in steps)
-    held = Counter(min(n, 4) for _, n in steps)
+    return [(n, abs(m - n * BLANK * speed)) for m, n in steps]
+
+
+def smooth_report(run, first, last, stats):
+    """With more pictures than ticks: does the game move on by as much as the screen does, and how old is what it shows?"""
+    pictures = seen_pictures(run, first, last)
+    steps = even_steps(pictures)
+    if not steps:
+        return
+    off = sorted(ms for _, ms in steps)
+    held = Counter(min(n, 4) for n, _ in steps)
     stats['uneven ms'] = sum(off) / len(off)
-    stats['pad ms'] = sum(screens) / len(screens)
-    print(f'  replayed pictures {len(swaps)}   blanks on the screen '
+    stats['pad ms'] = sum(p.screen for p in pictures) / len(pictures)
+    print(f'  replayed pictures {len(pictures)}   blanks on the screen '
           + ' '.join(f'{n}{"+" if n == 4 else ""}: {100 * held[n] / len(steps):.0f}%' for n in sorted(held))
           + f'   the step of the game differs from that by {stats["uneven ms"]:.2f} ms on average, p95 {off[(len(off)*95 - 1)//100]:.2f}'
-          f'   pad to swap {sum(swaps) / len(swaps):.1f} ms, to screen {stats["pad ms"]:.1f} ms')
+          f'   pad to swap {sum(p.swap for p in pictures) / len(pictures):.1f} ms, to screen {stats["pad ms"]:.1f} ms')
+    aimed = [p for p in pictures if p.lead is not None]
+    if aimed:
+        missed = Counter(p.late for p in aimed if p.late)
+        stats['late %'] = 100 * sum(missed.values()) / len(aimed)
+        print(f'  drawn for a refresh {len(aimed)}   begun {sum(p.lead for p in aimed) / len(aimed):.1f} ms before it on average, '
+              f'at most {max(p.lead for p in aimed):.1f}   seen with another one {sum(missed.values())} ({stats["late %"]:.2f}%)'
+              + (f': {", ".join(f"{n:+d} {k}x" for n, k in sorted(missed.items()))}' if missed else ''))
 
 
 INEXACT = 4000  # the writer looks at the card about every 1000 us. A picture with a longer pause in it is left out
@@ -338,9 +367,10 @@ def series_report(run, start, stop):
     counters = dict(zip(run.times[COUNTERS][a:b], run.counters[a:b]))
     # A tick has one picture when drawn directly and any number when replayed.
     # So everything is per tick, whatever the window does with the frame rate.
-    windows = []
+    windows, pictures = [], {}
     for f in run.frames[first:last]:
         row = counters.get(f.us)
+        pictures.setdefault(f.tick, []).append(f)
         turn = row[which] if row else 0
         if not windows or windows[-1][0] != turn:
             windows.append((turn, {}))
@@ -391,6 +421,33 @@ def series_report(run, start, stop):
         name = names[turn - 1] if turn <= len(names) else f'unknown #{turn}'
         tick, *others = (cell(column) for column in zip(*rows))
         print(f'    {name:<24}{len(rows):>7}{tick:>16}' + ''.join(f'{text:>18}' for text in others))
+    # What is seen of that: only the changes that can be told from chance
+    seen = {p.picture: p for p in seen_pictures(run, first, last)}
+    views = []
+    for turn, ticks in windows:
+        frames = [f for tick in list(ticks)[SETTLE:] for f in pictures[tick]]
+        replayed = [seen[f.picture] for f in frames if f.picture in seen]
+        steps = even_steps(replayed)
+        views.append((turn, [len(steps) * 1000 / (sum(n for n, _ in steps) * BLANK), sum(ms for _, ms in steps) / len(steps),
+                             sum(p.screen for p in replayed) / len(replayed)] if len(steps) >= 6 else None))
+    changes = {}
+    for before, (turn, view), after in zip(views, views[1:], views[2:]):
+        if turn > 1 and before[0] == after[0] == 1 and view and before[1] and after[1]:
+            changes.setdefault(turn, []).append([m - (p + n) / 2 for m, p, n in zip(view, before[1], after[1])])
+    base = [view for turn, view in views if turn == 1 and view]
+    if not base or not changes:
+        return
+
+    def sure(column):
+        mean = sum(column) / len(column)
+        return len(column) > 1 and abs(mean) > 3 * math.sqrt(sum((v - mean) ** 2 for v in column) / (len(column) - 1) / len(column))
+    print('    on the screen: {:.1f} pictures a second, the step of the game is off by {:.2f} ms, from the pad to the screen {:.1f} ms'.format(
+        *(sum(column) / len(column) for column in zip(*base))))
+    for turn, rows in sorted(changes.items(), key=lambda item: sum(r[0] for r in item[1]) / len(item[1])):
+        if any(sure(column) for column in zip(*rows)):
+            name = names[turn - 1] if turn <= len(names) else f'unknown #{turn}'
+            rate, step, pad = (cell(column) for column in zip(*rows))
+            print(f'    {name:<24}{len(rows):>7}{rate:>16} pictures{step:>16} ms off{pad:>16} ms to the screen')
 
 
 def phase_report(run, kind, samples, start, stop, title):

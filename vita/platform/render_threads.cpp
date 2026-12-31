@@ -12,6 +12,7 @@
 #ifdef __vita__
 #include <psp2/kernel/threadmgr.h>
 #include <psp2/kernel/processmgr.h>
+#include <psp2/display.h>
 #endif
 
 namespace {
@@ -474,39 +475,66 @@ void awaitSwaps(unsigned ahead)
 }
 
 namespace {
-constexpr unsigned numBlanks = 8;
-std::atomic<unsigned> gone{}, blanks[numBlanks]{};
-unsigned lost; // swaps that vitaGL has not told us about; whoever has the queue
+// From the swap to the screen. Three buffers: never more than three pictures at a time
+struct Way {
+	std::atomic<unsigned> aim; // set before the swap
+	std::atomic<unsigned> picture, ready, refresh;
+	std::atomic<bool> waited;
+} ways[8];
+constexpr unsigned numWays = sizeof(ways) / sizeof(ways[0]);
+constexpr int longestHold = 4; // refreshes
+std::atomic<unsigned> gone{}; // the last one that has come to goes()
+std::atomic<Clock> began{}; // a refresh: its number, the low half of the time
+unsigned givenUp; // vitaGL has not told us about it; whoever has the queue
 }
 
-void goes(unsigned blank)
+void goes(unsigned picture)
 {
-	const unsigned n = gone.load(std::memory_order_relaxed) + 1;
-	blanks[n % numBlanks].store(blank, std::memory_order_relaxed);
-	gone.store(n, std::memory_order_release);
+	if(!picture) return;
+	Way &way = ways[picture % numWays];
+	const unsigned now = sceKernelGetProcessTimeLow(), aim = way.aim.load(std::memory_order_relaxed);
+	const auto early = [=]{ return aim ? int(aim - 1 - sceDisplayGetVcount()) : 0; };
+	const int refreshes = early();
+	way.picture.store(picture, std::memory_order_relaxed);
+	way.ready.store(now, std::memory_order_relaxed);
+	way.refresh.store(refreshes > 0 && refreshes <= longestHold ? aim : sceDisplayGetVcount() + 1, std::memory_order_relaxed);
+	way.waited.store(now - unsigned(began.load(std::memory_order_relaxed)) < 300, std::memory_order_relaxed); // this thread has just shown the one before it
+	gone.store(picture, std::memory_order_release);
 	if(leaving >= 0) sceKernelSignalSema(leaving, 1); // one is enough: it is full if nobody has looked yet
+	if(refreshes <= longestHold)
+		while(early() > 0) sceDisplayWaitVblankStart();
 }
 
-void awaitGoing(unsigned pictures)
+void shows(unsigned picture)
+{
+	const unsigned now = sceKernelGetProcessTimeLow(), refresh = sceDisplayGetVcount();
+	Way &way = ways[picture % numWays];
+	if(!picture || int(refresh - way.refresh.load(std::memory_order_relaxed)) < 0) return; // no waiting for the screen
+	way.refresh.store(refresh, std::memory_order_relaxed);
+	began.store(Clock(refresh) << 32 | now, std::memory_order_relaxed);
+}
+
+void awaitGoing(unsigned picture)
 {
 	if(!active()) return;
-	const auto missing = [=]{ return int(pictures - gone.load(std::memory_order_acquire) - lost); };
-	if(missing() < -1) lost += missing() + 1; // only one more was swapped
-	if(missing() <= 0) return;
+	const auto missing = [=]{ return int(picture - gone.load(std::memory_order_acquire)) > 0 && int(picture - givenUp) > 0; };
+	if(!missing()) return;
 	trace::Scope phase(trace::phase() == trace::TraceHUD ? trace::TraceHUD : trace::RenderQueueWait);
 	const Clock from = sceKernelGetProcessTimeWide();
-	for(unsigned waits = 5; missing() > 0; ){
+	for(unsigned waits = 5; missing(); ){
 		SceUInt timeout = 100000;
-		if(sceKernelWaitSema(leaving, 1, &timeout) < 0 && --waits == 0) lost += missing();
+		if(sceKernelWaitSema(leaving, 1, &timeout) < 0 && --waits == 0) givenUp = picture;
 	}
 	stats.barrierUs += since(from);
 	++stats.barriers;
 }
 
-unsigned goneIn(unsigned picture)
+unsigned goneIn(unsigned picture, unsigned *meant)
 {
-	const unsigned n = gone.load(std::memory_order_acquire) + lost - picture;
-	return n < numBlanks - 1 ? blanks[(picture - lost) % numBlanks].load(std::memory_order_relaxed) : 0;
+	const Way &way = ways[picture % numWays];
+	const bool known = int(gone.load(std::memory_order_acquire) - picture) >= 0 && way.picture.load(std::memory_order_relaxed) == picture;
+	if(meant) *meant = known ? way.aim.load(std::memory_order_relaxed) : 0;
+	return known ? way.refresh.load(std::memory_order_relaxed) : 0;
 }
 
 void use(bool on)
@@ -651,6 +679,38 @@ void hand(void (*run)(void *), void *data)
 	orders[handed & 1] = {run, data, gpu::takeKept(), FloatMode() & fpControl};
 	if(!lent) lent = gpu::keeping = true; // the thread looks at the first one
 	give(wake);
+}
+
+unsigned waited;
+
+unsigned aim(unsigned refresh)
+{
+	const unsigned picture = rw::gl3::gVita.pictures + 1;
+	gpu::ways[picture % gpu::numWays].aim.store(refresh, std::memory_order_relaxed);
+	return picture;
+}
+
+bool seen(Seen *picture)
+{
+	static unsigned last;
+	const unsigned gone = gpu::gone.load(std::memory_order_acquire);
+	if(gone - last > 4) last = gone - 4; // the older ones are of no use any more
+	while(last != gone){
+		const gpu::Way &way = gpu::ways[++last % gpu::numWays];
+		if(way.picture.load(std::memory_order_relaxed) != last) continue; // vitaGL has not told us about it
+		*picture = {last, way.refresh.load(std::memory_order_relaxed), way.ready.load(std::memory_order_relaxed),
+		            way.waited.load(std::memory_order_relaxed)};
+		return true;
+	}
+	return false;
+}
+
+bool refresh(unsigned *number, unsigned long long *when)
+{
+	const Clock last = gpu::began.load(std::memory_order_relaxed), now = sceKernelGetProcessTimeWide();
+	*number = unsigned(last >> 32);
+	*when = now - (unsigned(now) - unsigned(last));
+	return last != 0;
 }
 
 bool released(unsigned us) { return wait(drawn, us); }
