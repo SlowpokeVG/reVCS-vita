@@ -266,7 +266,7 @@ constexpr const char *shortVertex =
 "	float y = 1.0 - p.y * u_target.y;\n"
 "	gl_Position = float4(p.x * u_target.x - 1.0, y * u_flip, z, 1.0);\n"
 "#ifdef PLAIN\n"
-"	v_colour = in_colour / 128.0;\n"
+"	v_colour = in_colour * float4(1.0 / 255.0, 1.0 / 255.0, 1.0 / 255.0, 1.0 / 128.0);\n"	// no texture to brighten, so 255 is all of a colour
 "#else\n"
 "	v_colour = in_colour * float4(1.0 / 128.0, 1.0 / 128.0, 1.0 / 128.0, u_simple[1].y / 128.0);\n"
 "#endif\n"

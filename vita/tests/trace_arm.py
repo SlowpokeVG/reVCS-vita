@@ -97,7 +97,7 @@ def check(elf):
     # Enable the core switches, drawTimers, traceFlex and the draw/cache experiments.
     off = {'unlock', 'lazyBones', 'animCache', 'randomRate', 'particleRate', 'pedPush', 'aiTicks', 'softAlpha',
            'trimSprites', 'scale75', 'audioFlex', 'syncDisc', 'audioOne', 'scriptArgs'}
-    assert off < set(SWITCHES) and SWITCHES[-1] == 'pacing'
+    assert off < set(SWITCHES) and SWITCHES[-1] == 'steadyThirty'
     cpu.mem_write(args, bytes([key not in off for key in SWITCHES] + [2, 0, 0, 0, 1]))
     call('8openLogsEv')
     call('5startERKNS0_7OptionsE', args)
@@ -237,7 +237,7 @@ def check(elf):
                                                'gxmVariants', 'prebuiltCommands', 'sectorPrewarm'))
     assert not (options.keys() & pipeline.keys())
     names = run.header['series'].split(',')
-    assert names[0] == 'base' and names[1:3] == ['-drawThread', '-renderWorker'] and names[-3:] == ['-cityMerge', '+unlock', '-all'], names
+    assert names[0] == 'base' and names[1:5] == ['-drawThread', '-pacing', '-steadyThirty', '-renderWorker'] and names[-3:] == ['-cityMerge', '+unlock', '-all'], names
     assert {name[1:] for name in names[1:-2]} < set(options) and 'animCache' not in run.header['series']
     assert run.header['passes'].split(',') == ['World', 'Copy', 'Mirror', 'Shrink', 'Blur', 'Effects', 'Screen', 'Rain']
     assert [tuple(p) for p in run.passes] == [

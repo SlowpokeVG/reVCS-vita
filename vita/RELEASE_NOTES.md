@@ -1,14 +1,19 @@
-Diagnostic build 0.28-trace of the reVCS port for PlayStation Vita, based on
+Diagnostic build 0.29-trace of the reVCS port for PlayStation Vita, based on
 the American PS2 release (SLUS-21590). Requires your own extracted game files
 in `ux0:data/reVCS/disc/` and an installed `libshacccg.suprx`. It installs
 beside the ordinary build as `REVCS0002`.
 
-Rain costs the graphics chip less in 0.28 and looks the same: the wide sheets of the PS2 are drawn into a picture with an
-eighth of the pixels, and the filter adds it. The glow of lights takes two passes instead of four, as it was
-meant to since 0.25. Where the chip is behind, the game itself keeps its pace better. How much
-that brings on a console is not known yet.
+Cutscenes in rooms no longer show a wall in front of the scene. The graphics chip cut things off far closer to the camera
+than the game does, so a wall just behind the camera was in view: in LOUA1 for 13 seconds, in LOUA2, RENIC6, DIAC2 and LANB4.
 
-New in the launcher are three runs. Cutscene shows one of the 49 cutscenes with the place, the
+30 frames a second now uses all three cores, as Unlocked does. In the heaviest views it ran at 21 to 24 in
+0.28, slower than Unlocked. Unlocked itself waits less between its threads: 38 to 45 pictures a second in the same views
+so far, 6 to 10 more are expected.
+
+From 0.28: rain costs the graphics chip less and looks the same. The wide sheets of the PS2 are drawn into a picture with an
+eighth of the pixels, and the filter adds it. With the rest of 0.28 Little Haiti at night in the rain went from 35 to 47 pictures a second.
+
+The launcher has three runs for the cutscenes and for heavy views. Cutscene shows one of the 49 cutscenes with the place, the
 hour and the weather it has in the game. All Cutscenes shows them one after the other, about an hour. Stress
 Test takes four minutes: the heaviest views of the city at night in the rain, with crowds and
 a car blown up every four seconds.
@@ -33,8 +38,7 @@ settings are the fastest known set.
 Keep the matching ELF when reporting a crash. Include the whole folder of the
 run from `ux0:data/reVCS/logs/` and screenshots for rendering issues.
 
-0.26 showed 55 pictures a second on average in a drive of 15 minutes at 960 × 544. On a full
-street at night in rain 0.27 showed 35.
-0.28 has not run on a console yet, only on a PC, with host and
+0.26 showed 55 pictures a second on average in a drive of 15 minutes at 960 × 544.
+0.29 has not run on a console yet, only on a PC, with host and
 ARM tests and the whole program under an emulator of the processor. If it is too slow, take
 640 × 448 in DISPLAY. No original game assets are included.

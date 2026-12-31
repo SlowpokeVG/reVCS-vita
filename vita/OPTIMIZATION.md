@@ -1,6 +1,6 @@
 # Vita optimization notes
 
-[0.21](#021), [0.22](#022), [0.23](#023), [0.24](#024), [0.25](#025), [0.26](#026), [0.27](#027) and [0.28](#028) are described last. Everything before them records the 0.10
+[0.21](#021), [0.22](#022), [0.23](#023), [0.24](#024), [0.25](#025), [0.26](#026), [0.27](#027), [0.28](#028) and [0.29](#029) are described last. Everything before them records the 0.10
 development build and its measurements. See [0.13 timing and jump
 tests](FPS_FIXES.md) for the current clock, PSP reference and additional
 fixes. In particular the game clock now carries 33 game ms per PSP tick.
@@ -946,3 +946,73 @@ The steps from picture to picture are up to 1.3 ms less even than before in the 
   34 people and 23 cars; at 30 pictures a second as far as its third place. Two random sessions of 6,000 ticks.
 * The old test of `picture - limit`, worked out on the PC with its bright corners, is wrong at 1,651 values, by 60 at most. The console
   had reported 1,647, by 60 at most. With the new corners none is wrong.
+
+## 0.29
+
+### What 0.28 did on the console
+
+Street series, Little Haiti at night in the rain, 960×544, unlocked:
+
+| | 0.27 | 0.28 |
+| --- | ---: | ---: |
+| Card, ms of all passes of a picture | 23.3 | 17.9 |
+| Pictures a second | 34.6 | 46.7 |
+| Ticks a second | 22.4 | 28.9 |
+
+Without the small picture for the rain a tick takes 6.1 ms more of the card. The stress test:
+
+| Place | 30 FPS | Unlocked, pictures | Unlocked, ticks |
+| --- | ---: | ---: | ---: |
+| Little Haiti | 23.8 | 45.1 | 27 |
+| Ocean Drive | 21.4 | 38.0 | 27 |
+| Vice Beach | 24.4 | 39.3 | 27 |
+
+### 30 pictures a second
+
+This mode still drew as in 0.20: the game's thread did a tick and then its whole picture, 35 ms together, while core 1 had
+nothing to do. The reflection of the cars broke the scene into 2.8 passes. With **30 FPS on Two Cores**
+(`steadyThirty`, page Pace) a tick is recorded here too and gets one picture, the one of its end: nothing is guessed in between. By the
+model of the threads 27 to 30 in the three places.
+
+### The queue
+
+Unlocked, a picture took the drawing thread 18.8 ms, of which it worked 12.9. In most of the rest it waited for a place
+in the queue to the GL thread: 4 packets, and a heavy picture has 44. Two pictures need 37 ms then, a tick has 33.3, so half of the
+ticks got one. The queue has 32 packets now (**Deep Queue**; off: 4). Model, pictures a second:
+
+| | Little Haiti | Ocean Drive | Vice Beach |
+| --- | ---: | ---: | ---: |
+| Console, 0.28 | 45.1 | 38.0 | 39.3 |
+| Model, 4 packets | 51.5 | 43.0 | 44.0 |
+| Model, 32 packets | 57.3 | 53.0 | 51.6 |
+
+The model is about 12 % too fast, so its differences count, not its numbers.
+
+### The near plane
+
+On the PS2 the vector unit throws away what is closer than the near plane of the game. Ours left that to the card, with a depth that
+cut at 0.06 of that distance. Cameras of cutscenes stand inside walls: in RENIC6 5 cm behind one, with the near plane at
+30 cm, and the wall filled the picture. Now the near plane has the depth at which the card cuts, in all programs of the world.
+Pictures of the old and the new plane on the PC, one a second, cutscenes in rows. They are equal to the pixel but for these:
+
+| Cutscene | What stood in the way | Pictures of one a second |
+| --- | --- | ---: |
+| LOUA1 | black, a wall | 13 of 65 |
+| RENIC6 | the wall behind the mirror | in the shot with the mirror |
+| DIAC2 | a wall | 2 of 41 |
+| LANB4 | a head, seen from inside | 1 of 33 |
+| LOUA2 | a blue triangle | 1 of 50 |
+
+### Smaller things
+
+* **Mirror without Specks.** Parts of the city under 2 pixels in the reflection of 128×128: about 100 of 450 draws in Ocean Drive, 30 of
+  320 in Little Haiti. The final pictures by day with a car in view differ in 4 pixels at most.
+* **The sky's program** (`sprite without texture`): it had been `WRONG` in `log.txt` since 0.27. Without a texture 255 is all of a colour, not 128.
+* **Soften the Skyline** is no longer in the series. Its windows came back every 25 s, and trees against the sky seemed to
+  change their level of detail.
+
+### Checks
+
+* The tests of `vita/check.sh`, with one for the deep queue and for the 30 mode.
+* The whole program under the emulator of the processor: with the new switches off every picture of a ride has the draws of
+  before, 759 of 759. The 30 mode on two cores draws what Unlocked draws with one picture a tick, 759 of 759. Both modes in real time without a stop.

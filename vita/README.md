@@ -1,4 +1,4 @@
-# reVCS on the PS Vita (0.28-trace)
+# reVCS on the PS Vita (0.29-trace)
 
 Vita port of [Polarrrris/reVCS](https://github.com/Polarrrris/reVCS), based on the
 American PS2 release SLUS-21590. The Vita changes are applied directly to this
@@ -19,19 +19,30 @@ Original author credits and licensing notices remain in the [root README](../REA
 | `VERSION`, `APP_VERSION` | Release version and Vita package upgrade version |
 | `trace_report.py` | Offline analysis and comparisons of trace runs |
 
-## Diagnostic build 0.28-trace
+## Diagnostic build 0.29-trace
 
 The launcher opens on RUN. Playing and measuring need nothing but this page:
 
 | Row | Choices |
 |---|---|
 | Run | **Play**: a normal start. **Street Test**: Little Haiti at noon, 20 game seconds with one set of switches, about a minute in all. **Street Series**: the same place, every switch measured in one run, about four minutes. **Cutscene**: one of the 49, chosen in the row below. **All Cutscenes**: one after the other, about an hour. **Stress Test**: three places at night in the rain with crowds and explosions, four minutes |
-| Frame Rate | **30** draws every tick directly. **Unlocked** records the ticks and shows pictures between them, since 0.23 on a core of their own |
+| Frame Rate | **30**: a picture for each tick, since 0.29 drawn on a core of its own too. **Unlocked** records the ticks and shows pictures between them, since 0.23 on a core of their own |
 | Settings | **Fastest**: the defaults. **N changed**: something differs on another page, X puts the defaults back |
 
 For a log worth reading choose Run → Street Series, press START, leave the
 sticks alone until DONE and send the run's folder. The report then prints what
 each switch is worth in ms per tick (see [TRACE.md](TRACE.md)).
+
+New in 0.29, on by default:
+
+* Cutscenes no longer look at a wall. The GPU cut things off much closer to the camera than the game does, so a wall
+  just behind the camera came into view: LOUA1, LOUA2, RENIC6, DIAC2 and LANB4 at least.
+* 30 FPS on Two Cores (page Pace): Frame Rate → 30 takes the same way as Unlocked, with one picture for each tick. It used to
+  leave core 1 idle and miss most of what the GPU was spared since 0.24, and the stress test ran at 21 to 24.
+* Deep Queue (page Render) has room for most of a picture. The drawing thread used to stand in it for 3 to 5 ms
+  of each picture on a full street, unlocked.
+* Mirror without Specks (page Screen): what is smaller than 2 pixels is left out of the 128 × 128 picture that cars reflect.
+* The sky's short program works. A wrong number had kept it from being used since 0.27.
 
 New in 0.28, on by default:
 
@@ -70,7 +81,7 @@ New in 0.26, on by default:
 
 New in 0.25, on by default:
 
-* Pictures on Time (page Screen), for Frame Rate → Unlocked: the drawing thread knows
+* Pictures on Time (page Pace), for Frame Rate → Unlocked: the drawing thread knows
   when the screen refreshes, draws the moment of the game that belongs to a refresh and
   begins only just early enough for it. Steps between pictures are even, also when 60 is
   out of reach. By a model fed with the runs of 0.24 the pad is 18 to 25 ms younger when a
