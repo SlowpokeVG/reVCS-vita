@@ -135,6 +135,17 @@ AddOwnRows(cMenuPage *page)
 	enum { FIRST_PAGE = PAGE_GRAPHICS };
 #endif
 	enum { NUM_KEPT = 4, NUM = ARRAY_SIZE(rows) };
+#ifdef VITA_ROWS
+	if(strncmp(page->m_name.c_str(), "CONTROLS_PAGE", 13) == 0)
+		if(cMultiStateMenuItem *setup = FindRow(page, "Config_MI")){	// the setups of the PS2 need L2 and R2 (padlayouts.h)
+			setup->m_option = OWN_LAYOUT;
+			setup->m_choices.erase_elements();
+			setup->m_choices.push_back(_STL::string("OWN_LA"));
+			setup->m_choices.push_back(_STL::string("OWN_LB"));
+			setup->m_choices.push_back(_STL::string("OWN_LC"));
+			setup->m_numChoices = 3;
+		}
+#endif
 	if(strcmp(page->m_name.c_str(), DISPLAY) != 0)
 		return;
 	const cMultiStateMenuItem *last = FindRow(page, LAST);

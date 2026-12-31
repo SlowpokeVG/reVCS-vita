@@ -58,6 +58,9 @@ extern int16 nThreatReactionRangeMultiplier, nEnterCarRangeMultiplier;
 extern float gParticleValue556;	// 0x489EC4, name ours: script command 0x556, 0.1 or 1.0
 extern CPad Pads[2];
 #include "scripttable.h"
+#ifdef LCS_LIBRW
+#include "../extras/padlayouts.h"
+#endif
 
 // initialised data (0x3CF0F0)
 int32 gScriptsFile = -1;
@@ -1946,6 +1949,7 @@ void CRunningScript::DoDeatharrestCheck()
 int16 CRunningScript::GetPadState(uint16 pad, uint16 button)
 {
 	CPad *pPad = CPad::GetPad(pad);
+	REPLAY(if(PadLayout() && (button == 5 || button == 7)) return button == 5 ? pPad->GetDPadLeft() : pPad->GetDPadRight();)	// L2 and R2: the arms of the robot in DIA_C3
 	switch(button){
 	case 0: return pPad->GetLeftStickX();
 	case 1: return pPad->GetLeftStickY();

@@ -6,6 +6,9 @@
 #include "camera.h"
 #include "pad.h"
 #include "netped.h"
+#ifdef LCS_LIBRW
+#include "../extras/padlayouts.h"
+#endif
 static int32 gNumPlayerMovesStarting;	// 0x488764: depth of StartMove; not read anywhere else
 
 cPedFightPlayer::cPedFightPlayer()
@@ -137,10 +140,18 @@ void cPedFightPlayer::GetKeys(CPed *ped, CPad *pad, sFightKeys *keys)
 		return;
 	AddButton(keys, FIGHTKEY_SQUARE, pad->NewState.Square, pad->OldState.Square);
 	AddButton(keys, FIGHTKEY_TRIANGLE, pad->NewState.Triangle, pad->OldState.Triangle);
+#ifdef LCS_LIBRW
+	if(PadLayout() == LAYOUT_C){	// L aims, R strikes like Circle
+		AddButton(keys, FIGHTKEY_CIRCLE, pad->NewState.Circle | pad->NewState.RightShoulder1, pad->OldState.Circle | pad->OldState.RightShoulder1);
+		AddButton(keys, FIGHTKEY_CROSS, pad->NewState.Cross, pad->OldState.Cross);
+		AddButton(keys, FIGHTKEY_R1, pad->NewState.LeftShoulder1, pad->OldState.LeftShoulder1);
+	}else{
+#endif
 	AddButton(keys, FIGHTKEY_CIRCLE, pad->NewState.Circle, pad->OldState.Circle);
 	AddButton(keys, FIGHTKEY_CROSS, pad->NewState.Cross, pad->OldState.Cross);
 	AddButton(keys, FIGHTKEY_L1, pad->NewState.LeftShoulder1, pad->OldState.LeftShoulder1);
 	AddButton(keys, FIGHTKEY_R1, pad->NewState.RightShoulder1, pad->OldState.RightShoulder1);
+	REPLAY(})
 	int32 x = pad->GetLeftStickX();
 	int32 y = pad->GetLeftStickY();
 	int32 oldX = pad->GetOldLeftStickX();

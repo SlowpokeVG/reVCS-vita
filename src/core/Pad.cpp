@@ -32,6 +32,9 @@
 #include "effects.h"
 #include "handling.h"
 #include "damagemanager.h"
+#ifdef LCS_LIBRW
+#include "../extras/padlayouts.h"
+#endif
 
 #define CHEATED CStats::CheatedCount += 1000; CPad::bHasPlayerCheated = true
 
@@ -1072,6 +1075,7 @@ int16 CPad::GetSteeringLeftRight()
 		sDrift = 0;
 	if(ArePlayerControlsDisabled())
 		return 0;
+	REPLAY(if(PadLayout()){ SteeringLeftRightBuffer[0] = value; return !PlayerFlies() && ActionHeld(this, ACTION_LOOK) ? 0 : SteeringLeftRightBuffer[DrunkDrivingBufferUsed] + sDrift; })
 	switch(Mode){
 	case 0:
 	case 1:
@@ -1095,6 +1099,7 @@ int16 CPad::GetSteeringUpDown()
 {
 	if(ArePlayerControlsDisabled())
 		return 0;
+	REPLAY(if(PadLayout()) return !PlayerFlies() && ActionHeld(this, ACTION_LOOK) ? 0 : GetLeftStickY();)
 	switch(Mode){
 	case 2:
 	case 3: {
@@ -1133,12 +1138,14 @@ int16 CPad::GetTurretUpDown()
 	CVehicle *vehicle = FindPlayerVehicle();
 	if(vehicle && vehicle->GetModelIndex() != MI_251)
 		return 0;
+	REPLAY(if(PadLayout()) return (GetDPadRight() - GetDPadLeft()) / 2;	/* up is a job */)
 	return (GetDPadDown() - GetDPadUp()) / 2;
 }
 int16 CPad::GetCarGunLeftRight(bool)
 {
 	if(ArePlayerControlsDisabled())
 		return 0;
+	REPLAY(if(PadLayout()) return NewState.RightStickX;)
 	switch(Mode){
 	case 0:
 	case 1:
@@ -1167,6 +1174,7 @@ int16 CPad::GetPedWalkLeftRight()
 }
 int16 CPad::GetAnalogueLeftRight()
 {
+	REPLAY(if(PadLayout()) return GetLeftStickX();)
 	switch(Mode){
 	case 0:
 	case 2: {
@@ -1201,6 +1209,7 @@ int16 CPad::GetPedWalkUpDown()
 }
 int16 CPad::GetAnalogueUpDown()
 {
+	REPLAY(if(PadLayout()) return GetLeftStickY();)
 	switch(Mode){
 	case 0:
 	case 2: {
@@ -1225,12 +1234,43 @@ static const int16 VehicleLookThreshold = 24;
 static const int16 VehicleLookThreshold = 10;
 #endif
 
+#ifdef LCS_LIBRW	// for the setups A, B and C, see extras/padlayouts.h
+static int32
+LookSideOfLayout(CPad *pad)
+{
+	if(PlayerFlies())
+		return (pad->NewState.RightShoulder1 != 0) - (pad->NewState.LeftShoulder1 != 0);
+	if(PadLayout() == LAYOUT_C)
+		return SideOfStick(pad);
+	if(!ActionHeld(pad, ACTION_LOOK) || Abs(pad->GetLeftStickX()) <= VehicleLookThreshold)
+		return 0;
+	return pad->GetLeftStickX() < 0 ? -1 : 1;
+}
+static bool
+LookBehindOfLayout(CPad *pad)
+{
+	if(PlayerFlies())
+		return (pad->NewState.LeftShoulder1 || pad->OldState.LeftShoulder1) && (pad->NewState.RightShoulder1 || pad->OldState.RightShoulder1);
+	if(PadLayout() == LAYOUT_C)
+		return ActionHeld(pad, ACTION_CARLOOKBACK);
+	return ActionHeld(pad, ACTION_LOOK) && Abs(pad->GetLeftStickX()) < 30 && pad->GetLeftStickY() > VehicleLookThreshold;
+}
+static int16
+HandBrakeOfLayout(CPad *pad)
+{
+	if(PlayerFlies())	// the cannon of the Hunter: as on the PSP
+		return FindPlayerVehicle()->GetModelIndex() == MI_275 && pad->NewState.Square ? pad->NewState.Cross : 0;
+	return ActionValue(pad, ACTION_HANDBRAKE);
+}
+#endif
+
 bool CPad::GetLookLeft()
 {
 	if(ArePlayerControlsDisabled())
 		return false;
 	if(CWorld::Players[CWorld::PlayerInFocus].m_pRemoteVehicle && TheCamera.Cams[TheCamera.ActiveCam].Mode == CCam::MODE_1STPERSON)
 		return false;
+	REPLAY(if(PadLayout()) return LookSideOfLayout(this) < 0;)
 	CVehicle *vehicle = FindPlayerVehicle();
 	if(vehicle && (vehicle->GetVehicleAppearance() == VEHICLE_APPEARANCE_HELI ||
 	               vehicle->GetVehicleAppearance() == VEHICLE_APPEARANCE_PLANE && vehicle->GetModelIndex() != MI_198))
@@ -1257,6 +1297,7 @@ bool CPad::GetLookRight()
 		return false;
 	if(CWorld::Players[CWorld::PlayerInFocus].m_pRemoteVehicle && TheCamera.Cams[TheCamera.ActiveCam].Mode == CCam::MODE_1STPERSON)
 		return false;
+	REPLAY(if(PadLayout()) return LookSideOfLayout(this) > 0;)
 	CVehicle *vehicle = FindPlayerVehicle();
 	if(vehicle && (vehicle->GetVehicleAppearance() == VEHICLE_APPEARANCE_HELI ||
 	               vehicle->GetVehicleAppearance() == VEHICLE_APPEARANCE_PLANE && vehicle->GetModelIndex() != MI_198))
@@ -1283,6 +1324,7 @@ bool CPad::GetLookBehindForCar()
 		return false;
 	if(CWorld::Players[CWorld::PlayerInFocus].m_pRemoteVehicle && TheCamera.Cams[TheCamera.ActiveCam].Mode == CCam::MODE_1STPERSON)
 		return false;
+	REPLAY(if(PadLayout()) return LookBehindOfLayout(this);)
 	switch(Mode){
 	case 0:
 	case 1: {
@@ -1313,12 +1355,14 @@ bool CPad::GetLookBehindForPed()
 		return false;
 	if(ArePlayerControlsDisabled())
 		return false;
+	REPLAY(if(PadLayout()) return ActionHeld(this, ACTION_LOOKBACK) && !GetTarget();)
 	return NewState.RightShock != 0;
 }
 bool CPad::GetHorn()
 {
 	if(ArePlayerControlsDisabled())
 		return false;
+	REPLAY(if(PadLayout()) return ActionHeld(this, ACTION_HORN);)
 	switch(Mode){
 	case 0:
 		return NewState.LeftShock != 0;
@@ -1335,6 +1379,7 @@ bool CPad::HornJustDown()
 {
 	if(ArePlayerControlsDisabled())
 		return false;
+	REPLAY(if(PadLayout()) return ActionJustDown(this, ACTION_HORN);)
 	switch(Mode){
 	case 0:
 		return NewState.LeftShock && !OldState.LeftShock;
@@ -1369,6 +1414,7 @@ int16 CPad::GetHandBrake()
 {
 	if(ArePlayerControlsDisabled())
 		return 0;
+	REPLAY(if(PadLayout()) return HandBrakeOfLayout(this);)
 	switch(Mode){
 	case 0:
 	case 1:
@@ -1387,12 +1433,14 @@ int16 CPad::GetBrake()
 {
 	if(ArePlayerControlsDisabled())
 		return 0;
+	REPLAY(if(PadLayout()) return ActionValue(this, ACTION_BRAKE);)
 	return NewState.Square;
 }
 bool CPad::JumpJustDown()
 {
 	if(ArePlayerControlsDisabled())
 		return false;
+	REPLAY(if(PadLayout()) return ActionJustDown(this, ACTION_JUMP);)
 	switch(Mode){
 	case 0:
 	case 1:
@@ -1426,6 +1474,7 @@ int32 CPad::GetWeapon()
 {
 	if(ArePlayerControlsDisabled())
 		return 0;
+	REPLAY(if(PadLayout()) return ActionValue(this, ACTION_FIRE);)
 	switch(Mode){
 	case 0:
 	case 1:
@@ -1439,6 +1488,7 @@ bool CPad::WeaponJustDown()
 {
 	if(ArePlayerControlsDisabled())
 		return false;
+	REPLAY(if(PadLayout()) return ActionJustDown(this, ACTION_FIRE);)
 	switch(Mode){
 	case 0:
 	case 1:
@@ -1452,6 +1502,7 @@ int16 CPad::GetAccelerate()
 {
 	if(ArePlayerControlsDisabled())
 		return 0;
+	REPLAY(if(PadLayout()) return ActionValue(this, ACTION_GAS);)
 	return NewState.Cross;
 }
 // 2861f0, new, name ours
@@ -1459,10 +1510,12 @@ bool CPad::AccelerateJustDown()
 {
 	if(ArePlayerControlsDisabled())
 		return false;
+	REPLAY(if(PadLayout()) return ActionJustDown(this, ACTION_SPRINT);	/* the pedals of a bicycle, or running */)
 	return NewState.Cross && !OldState.Cross;
 }
 bool CPad::CycleCameraModeUpJustDown()
 {
+	REPLAY(if(PadLayout()) return NewState.Select && !OldState.Select;)
 	switch(Mode){
 	case 0:
 	case 2:
@@ -1475,6 +1528,7 @@ bool CPad::CycleCameraModeUpJustDown()
 }
 bool CPad::CycleCameraModeDownJustDown()
 {
+	REPLAY(if(PadLayout()) return false;)
 	switch(Mode){
 	case 0:
 	case 2:
@@ -1493,6 +1547,7 @@ bool CPad::ChangeStationUpJustDown()
 {
 	if(ArePlayerControlsDisabled())
 		return false;
+	REPLAY(if(PadLayout()) return ActionJustDown(this, ACTION_NEXTSTATION);)
 	switch(Mode){
 	case 0:
 		return NewState.LeftShoulder1 && !OldState.LeftShoulder1;
@@ -1509,6 +1564,7 @@ bool CPad::ChangeStationDownJustDown()
 {
 	if(ArePlayerControlsDisabled())
 		return false;
+	REPLAY(if(PadLayout()) return ActionJustDown(this, ACTION_PREVSTATION);)
 	switch(Mode){
 	case 0:
 	case 1:
@@ -1522,6 +1578,7 @@ bool CPad::CycleWeaponLeftJustDown()
 {
 	if(ArePlayerControlsDisabled())
 		return false;
+	REPLAY(if(PadLayout()) return ActionJustDown(this, ACTION_PREVWEAPON);)
 	switch(Mode){
 	case 0:
 	case 1:
@@ -1535,6 +1592,7 @@ bool CPad::CycleWeaponRightJustDown()
 {
 	if(ArePlayerControlsDisabled())
 		return false;
+	REPLAY(if(PadLayout()) return ActionJustDown(this, ACTION_NEXTWEAPON);)
 	switch(Mode){
 	case 0:
 	case 1:
@@ -1548,6 +1606,7 @@ bool CPad::GetTarget()
 {
 	if(ArePlayerControlsDisabled())
 		return false;
+	REPLAY(if(PadLayout()) return ActionHeld(this, ACTION_TARGET);)
 	switch(Mode){
 	case 0:
 	case 1:
@@ -1562,6 +1621,7 @@ bool CPad::TargetJustDown()
 {
 	if(ArePlayerControlsDisabled())
 		return false;
+	REPLAY(if(PadLayout()) return ActionJustDown(this, ACTION_TARGET);)
 	switch(Mode){
 	case 0:
 	case 1:
@@ -1580,6 +1640,7 @@ bool CPad::GetSprint()
 {
 	if(ArePlayerControlsDisabled())
 		return false;
+	REPLAY(if(PadLayout()) return ActionHeld(this, ACTION_SPRINT) && Abs(GetPedWalkLeftRight()) + Abs(GetPedWalkUpDown()) > 64;)
 	switch(Mode){
 	case 0:
 	case 1:
@@ -1596,6 +1657,7 @@ bool CPad::ForceCameraBehindPlayer()
 		return false;
 	if(GetLookBehindForPed() && (FindPlayerPed()->m_nPedState == PED_ATTACK || FindPlayerPed()->m_nPedState == PED_FIGHT))
 		return false;
+	REPLAY(if(PadLayout()) return BehindHeld(this);)
 	return NewState.LeftShoulder1 != 0;
 }
 // 2866a8, new, name ours: CCam::Process_FollowCar_SA
@@ -1603,6 +1665,8 @@ bool CPad::GetLookDownForCar()
 {
 	if(ArePlayerControlsDisabled())
 		return false;
+	REPLAY(if(PadLayout())	/* L alone puts the camera behind the car */
+		return !PlayerFlies() && ActionHeld(this, ACTION_LOOK) && Abs(GetLeftStickX()) <= VehicleLookThreshold && GetLeftStickY() <= VehicleLookThreshold;)
 	CVehicle *vehicle = FindPlayerVehicle();
 	if(vehicle && (vehicle->GetVehicleAppearance() == VEHICLE_APPEARANCE_HELI || vehicle->GetVehicleAppearance() == VEHICLE_APPEARANCE_PLANE))
 		return GetDPadDown() != 0;
@@ -1633,6 +1697,7 @@ bool CPad::SniperZoomOut()
 {
 	if(ArePlayerControlsDisabled())
 		return false;
+	REPLAY(if(PadLayout()) return NewState.Cross != 0;)
 	switch(Mode){
 	case 0:
 	case 1:
@@ -1647,6 +1712,7 @@ bool CPad::ShiftTargetLeftJustDown()
 {
 	if(ArePlayerControlsDisabled())
 		return false;
+	REPLAY(if(PadLayout()) return GetTarget() && (ActionJustDown(this, ACTION_PREVWEAPON) || FlickJustDown(this, -1));)
 	if(NewState.RightShoulder1 && GetLeftShoulder2JustDown())
 		return true;
 	return false;
@@ -1655,6 +1721,7 @@ bool CPad::ShiftTargetRightJustDown()
 {
 	if(ArePlayerControlsDisabled())
 		return false;
+	REPLAY(if(PadLayout()) return GetTarget() && (ActionJustDown(this, ACTION_NEXTWEAPON) || FlickJustDown(this, 1));)
 	if(NewState.RightShoulder1 && GetRightShoulder2JustDown())
 		return true;
 	return false;
@@ -1663,6 +1730,7 @@ bool CPad::ForceCameraBehindPlayerJustDown()
 {
 	if(ArePlayerControlsDisabled())
 		return false;
+	REPLAY(if(PadLayout()) return ActionJustDown(this, ACTION_PICKUP);)
 	switch(Mode){
 	case 0:
 	case 1:
@@ -1678,6 +1746,7 @@ int16 CPad::SniperModeLookLeftRight()
 {
 	int16 axis = GetLeftStickX();
 	int16 dpad = (GetDPadRight() - GetDPadLeft()) / 2;
+	REPLAY(if(PadLayout()){ if(Abs(NewState.RightStickX) > Abs(axis)) axis = NewState.RightStickX; if(FindPlayerPed()->GetFreeAim()) dpad = 0;	/* other weapons */ })
 	if(TheCamera.PlayerWeaponMode.Mode == 45 || TheCamera.PlayerWeaponMode.Mode == 11){
 		axis = axis * unk_CC;
 		dpad = dpad * unk_CC;
@@ -1697,6 +1766,7 @@ int16 CPad::SniperModeLookUpDown()
 		axis = GetLeftStickY();
 		dpad = (GetDPadDown() - GetDPadUp()) / 2;
 	}
+	REPLAY(if(PadLayout()){ if(Abs(NewState.RightStickY) > Abs(axis)) axis = bInvertLook4Pad ? -NewState.RightStickY : NewState.RightStickY; if(FindPlayerPed()->GetFreeAim()) dpad = 0; })
 	if(Abs(axis) > Abs(dpad))
 		return axis;
 	else
@@ -1774,8 +1844,15 @@ bool CPad::GetCrossJustDown()
 {
 	return NewState.Cross && !OldState.Cross;
 }
+// what the game asks the buttons themselves. PS2: the button named last
+bool CPad::GetBehindBeforeTarget() { REPLAY(if(PadLayout()) return PadLayout() != LAYOUT_C && ActionHeld(this, ACTION_BEHIND);) return NewState.LeftShoulder1 != 0; }	// L1: no aiming while it is held
+bool CPad::GetTurnsBehind() { REPLAY(if(PadLayout()) return BehindHeld(this);) return NewState.LeftShoulder1 != 0; }
+bool CPad::GearJustDown() { REPLAY(if(PadLayout()) return ActionJustDown(this, ACTION_HORN);) return GetLeftShockJustDown(); }
+bool CPad::GetHop() { REPLAY(if(PadLayout()) return ActionHeld(this, ACTION_HOP);) return NewState.LeftShoulder1 != 0; }
+bool CPad::HopJustDown() { REPLAY(if(PadLayout()) return ActionJustDown(this, ACTION_HOP);) return GetLeftShoulder1JustDown(); }
 bool CPad::GetOddJobTrigger()
 {
+	REPLAY(if(PadLayout()) return ActionHeld(this, ACTION_JOB);)
 	switch(Mode){
 	case 0:
 	case 1:
@@ -1788,6 +1865,7 @@ bool CPad::GetOddJobTrigger()
 }
 bool CPad::EnterFreeAim()
 {
+	REPLAY(if(PadLayout()) return ActionHeld(this, ACTION_FREEAIM);)
 	switch(Mode){
 	case 0:
 	case 1:

@@ -52,6 +52,9 @@
 #include "clock.h"
 #include "zones.h"
 #include "garages.h"
+#ifdef LCS_LIBRW
+#include "../extras/padlayouts.h"
+#endif
 float fHunterAimingAngle = 30.0f;	// 0x3D715C
 float fSeaSparrowAimingAngle = 10.0f;	// 0x3D7160
 // names of the next three are ours (used in CWeapon::FireInstantHit)
@@ -3369,6 +3372,7 @@ bool
 CPed::IsPedDoingDriveByShooting()
 {
 	if (this == FindPlayerPed() && GetWeapon()->m_eWeaponType == WEAPONTYPE_UZI) {
+		REPLAY(if (IsDriveByOn()) return true;)
 		if (TheCamera.Cams[TheCamera.ActiveCam].LookingLeft || TheCamera.Cams[TheCamera.ActiveCam].LookingRight)
 			return true;
 	}

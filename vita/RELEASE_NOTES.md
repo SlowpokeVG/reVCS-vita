@@ -1,9 +1,14 @@
-Diagnostic build 0.29-trace of the reVCS port for PlayStation Vita, based on
+Diagnostic build 0.30-trace of the reVCS port for PlayStation Vita, based on
 the American PS2 release (SLUS-21590). Requires your own extracted game files
 in `ux0:data/reVCS/disc/` and an installed `libshacccg.suprx`. It installs
 beside the ordinary build as `REVCS0002`.
 
-Cutscenes in rooms no longer show a wall in front of the scene. The graphics chip cut things off far closer to the camera
+New controls. The setups of the PS2 need L2, R2 and buttons in the sticks, which the Vita does not have. CONTROLS in the pause menu has
+three others now, and a drawing of a Vita that shows them. Setup A accelerates with X as the PSP game does, setup B with R. Setup C
+drives with R and L like newer games, aims with L and shoots with R on foot, and shoots from the car to where the camera points.
+Setup A is the default. The help texts in the game name the right buttons.
+
+From 0.29: cutscenes in rooms no longer show a wall in front of the scene. The graphics chip cut things off far closer to the camera
 than the game does, so a wall just behind the camera was in view: in LOUA1 for about 26 seconds, in LOUA2, LOUA3, RENIC6, DIAC2, LANB4 and LANC6.
 
 30 frames a second now uses all three cores, as Unlocked does. In the heaviest views it ran at 21 to 24 in
@@ -39,6 +44,6 @@ Keep the matching ELF when reporting a crash. Include the whole folder of the
 run from `ux0:data/reVCS/logs/` and screenshots for rendering issues.
 
 0.26 showed 55 pictures a second on average in a drive of 15 minutes at 960 × 544.
-0.29 has not run on a console yet, only on a PC, with host and
+0.30 has not run on a console yet, only on a PC, with host and
 ARM tests and the whole program under an emulator of the processor. If it is too slow, take
 640 × 448 in DISPLAY. No original game assets are included.

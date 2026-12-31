@@ -1,4 +1,4 @@
-# reVCS on the PS Vita (0.29-trace)
+# reVCS on the PS Vita (0.30-trace)
 
 Vita port of [Polarrrris/reVCS](https://github.com/Polarrrris/reVCS), based on the
 American PS2 release SLUS-21590. The Vita changes are applied directly to this
@@ -19,7 +19,7 @@ Original author credits and licensing notices remain in the [root README](../REA
 | `VERSION`, `APP_VERSION` | Release version and Vita package upgrade version |
 | `trace_report.py` | Offline analysis and comparisons of trace runs |
 
-## Diagnostic build 0.29-trace
+## Diagnostic build 0.30-trace
 
 The launcher opens on RUN. Playing and measuring need nothing but this page:
 
@@ -32,6 +32,25 @@ The launcher opens on RUN. Playing and measuring need nothing but this page:
 For a log worth reading choose Run → Street Series, press START, leave the
 sticks alone until DONE and send the run's folder. The report then prints what
 each switch is worth in ms per tick (see [TRACE.md](TRACE.md)).
+
+New in 0.30, on by default:
+
+* Controls for a pad without triggers and buttons in the sticks. The game's own menu, CONTROLS, has three setups and
+  draws a Vita with them; the help texts of the game name the buttons of the setup too.
+
+| | Setup A | Setup B | Setup C |
+|---|---|---|---|
+| Accelerate / brake | X / Square | R / Square | R / L |
+| Handbrake | R | X | X |
+| Look to the side, back from the car | L + left stick | L + left stick | right stick, Square looks back |
+| Shoot from the car | Circle, to where he looks | Circle, to where he looks | Circle, to where the camera points, otherwise at the nearest enemy |
+| Aim / shoot on foot | R / Circle | R / Circle | L / R or Circle |
+| Camera behind him | L | L | L |
+
+  The same in all: right stick camera, D-pad left and right weapon, target or radio, up side jobs (taxi, police …), down horn and
+  look back, or free aim while he aims. X runs, Square jumps, Triangle gets in and out. Helicopters and planes: X and Square for more and
+  less, L and R turn. A and B follow [RemasteredControls](https://github.com/TheOfficialFloW/RemasteredControls) by TheFloW
+  for the PSP game: B its first layout, A its second. The four setups of the PS2 are still there with `VCS_LAYOUT=0`.
 
 New in 0.29, on by default:
 

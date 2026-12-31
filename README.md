@@ -96,6 +96,7 @@ The pause menu has two pages for the picture, both in Display. GRAPHICS: the sha
 | `fullscreen` | `VCS_FULLSCREEN` | |
 | `newcamera` | `VCS_NEWCAMERA` | the right stick turns the camera: 0: as on the PS2, 1: with the weight of the game's camera, 2: with half of it |
 | `subtitles` | `VCS_SUBTITLES` | |
+| `layout` | `VCS_LAYOUT` | 1, 2, 3: setups A, B, C for a pad without triggers and stick buttons; 0: the setups of the PS2 |
 | `invertlook` | `VCS_INVERTLOOK` | the stick up looks down |
 | `panel` | `VCS_PANEL` | PS Vita: drawn with the 960 x 544 pixels of the screen; off: 640 x 448 |
 | `simpleshaders` | `VCS_SIMPLE` | the short way of drawing, for handhelds; from the next start |

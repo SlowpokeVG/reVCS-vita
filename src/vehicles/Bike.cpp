@@ -35,6 +35,9 @@
 #include "shadows.h"
 #include "specialfx.h"
 #include "skidmarks.h"
+#ifdef LCS_LIBRW
+#include "../extras/padlayouts.h"
+#endif
 
 #define FAKESUSPENSION (99999.992f)
 
@@ -1287,7 +1290,7 @@ CBike::ProcessControl()
 			wheelRight = CrossProduct(wheelFwd, m_aWheelColPoints[rearLine].GetNormal());
 			wheelRight.Normalise();
 
-			if(bIsHandbrakeOn && (CPad::GetPad(0)->Mode == 2 || CPad::GetPad(0)->Mode == 3 || bIsHandbrakeOn && Abs(fwdSpeed) > 0.01f)){
+			if(bIsHandbrakeOn && (REPLAY(!PadLayout() &&) (CPad::GetPad(0)->Mode == 2 || CPad::GetPad(0)->Mode == 3) || bIsHandbrakeOn && Abs(fwdSpeed) > 0.01f)){
 				rearBrake = 20000.0f;
 				m_fTireTemperature = 1.0f;
 			}else if(m_doingBurnout){

@@ -12,6 +12,12 @@ enum { SIMPLE_AT_FIRST = 1 };	// the handhelds
 enum { SIMPLE_AT_FIRST = 0 };
 #endif
 
+#ifdef __vita__
+enum { LAYOUT_AT_FIRST = 1 };	// it has no L2 and no R2
+#else
+enum { LAYOUT_AT_FIRST = 0 };
+#endif
+
 static struct sSetting {
 	const char *name, *environment;
 	int value, ps2;		// ps2: value for tests (virtual clock)
@@ -37,6 +43,7 @@ static struct sSetting {
 	{ "subtitles", GAME_ENV "SUBTITLES", 1, 0, 1 },
 	{ "invertlook", GAME_ENV "INVERTLOOK", 0, 1, 1 },
 	{ "newrain", GAME_ENV "NEWRAIN", 0, 0, 1 },
+	{ "layout", GAME_ENV "LAYOUT", LAYOUT_AT_FIRST, 0, 3 },
 };
 static char gPath[600];
 static bool gRealTime;

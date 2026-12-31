@@ -73,6 +73,7 @@ GetOwnPreference(int32 id)
 	switch(id){
 	case OWN_FRAMERATE: return FrameRateIndex();
 	case OWN_SHAPE: return !IsWideWanted();
+	case OWN_LAYOUT: return GetSetting(SETTING_LAYOUT) ? GetSetting(SETTING_LAYOUT) - 1 : 0;
 #ifdef HAS_TRAILS
 	case OWN_TRAILS: return AreTrailsWanted();
 #endif
@@ -87,6 +88,7 @@ SetOwnPreference(int32 id, int32 value)
 	switch(id){
 	case OWN_FRAMERATE: SetFrameRateIndex(value); return;
 	case OWN_SHAPE: SetWideWanted(!value); return;
+	case OWN_LAYOUT: SetSetting(SETTING_LAYOUT, value + 1); return;
 #ifdef HAS_TRAILS
 	case OWN_TRAILS: SetTrailsWanted(value != 0); return;
 #endif
@@ -140,6 +142,14 @@ FindOwnText(const char *key)
 		{ "OWN_CAM", "CAMERA", "CAMERA", "KAMERA", "VISUALE", "C\301MARA" },
 		{ "OWN_CM0", "ORIGINAL", "ORIGINALE", "ORIGINAL", "ORIGINALE", "ORIGINAL" }, { "OWN_CM1", "NEW", "NOUVELLE", "NEU", "NUOVA", "NUEVA" }, { "OWN_CM2", "NEW, FAST", "NOUVELLE, RAPIDE", "NEU, SCHNELL", "NUOVA, VELOCE", "NUEVA, R\301PIDA" },
 		{ "OWN_RAI", "RAIN", "PLUIE", "REGEN", "PIOGGIA", "LLUVIA" },
+		{ "OWN_LA", "SETUP A", "CONFIG. A", "KONFIG. A", "CONFIGURAZIONE A", "CONFIGURACI\323N A" }, { "OWN_LB", "SETUP B", "CONFIG. B", "KONFIG. B", "CONFIGURAZIONE B", "CONFIGURACI\323N B" },
+		{ "OWN_LC", "SETUP C", "CONFIG. C", "KONFIG. C", "CONFIGURAZIONE C", "CONFIGURACI\323N C" },
+		{ "OWN_KLE", " left", " \340 gauche", " links", " a sinistra", " a la izquierda" }, { "OWN_KRI", " right", " \340 droite", " rechts", " a destra", " a la derecha" },	// behind the name of a stick
+		{ "OWN_KLO", "Look (with stick)", "Regarder (avec stick)", "Schauen (mit Stick)", "Visuale (con levetta)", "Mirar (con stick)" },
+		{ "OWN_KFB", "Free Aim/Look behind", "Vis\351e libre/Derri\350re", "Man. Zielen/Nach hinten", "Mira libera/Indietro", "Punter\355a libre/Atr\341s" },
+		{ "OWN_KSH", "Shoots to where you look", "Tire l\340 o\371 vous regardez", "Schuss in Blickrichtung", "Spara dove guardi", "Dispara hacia donde miras" },
+		{ "OWN_KA0", "Helicopter, plane:", "H\351licopt\350re, avion:", "Hubschrauber, Flugzeug:", "Elicottero, aereo:", "Helic\363ptero, avi\363n:" },
+		{ "OWN_KA1", "~X~ +    ~S~ -" }, { "OWN_KA2", "L / R: turn", "L / R: tourner", "L / R: drehen", "L / R: virare", "L / R: girar" },
 		{ "OWN_544", "960 X 544" }, { "OWN_43", "4:3" }, { "OWN_448", "640 X 448" }, { "OWN_R0", "" }, { "OWN_R1", "" }, { "OWN_R2", "" },	// R0 to R2: worked out for this window
 		{ "OWN_30", "30" }, { "OWN_40", "40" }, { "OWN_60", "60" }, { "OWN_90", "90" }, { "OWN_120", "120" },
 	};

@@ -18,6 +18,9 @@
 #include "waterlevel.h"
 #include "ZoneCull.h"
 #include "preferences.h"
+#ifdef LCS_LIBRW
+#include "../extras/padlayouts.h"
+#endif
 #ifdef REVCS_TRACE
 #include "../skel/window.h"
 #endif
@@ -703,12 +706,12 @@ void CCam::Process()
 				if(DirectionWasLooking != LOOKING_FORWARD)
 					TheCamera.m_bJust_Switched = true;
 				DirectionWasLooking = LOOKING_FORWARD;
-			}else if(pad->GetLookLeft()){
+			}else if(REPLAY((Mode == MODE_1STPERSON || PadLayout() != LAYOUT_C) &&) pad->GetLookLeft()){
 				LookRight(false);
 				if(DirectionWasLooking != LOOKING_LEFT)
 					TheCamera.m_bJust_Switched = true;
 				DirectionWasLooking = LOOKING_LEFT;
-			}else if(pad->GetLookRight()){
+			}else if(REPLAY((Mode == MODE_1STPERSON || PadLayout() != LAYOUT_C) &&) pad->GetLookRight()){
 				LookRight(true);
 				if(DirectionWasLooking != LOOKING_RIGHT){
 					TheCamera.m_bJust_Switched = true;
@@ -2142,7 +2145,7 @@ void CCam::Process_FollowPed_SA(const CVector &cameraTarget, float, float, float
 
 	bool Blocked;
 	bool StickMoved = false;
-	if(pad->NewState.LeftShoulder1 || (int16)Abs(pad->NewState.RightStickX) + (int16)Abs(pad->NewState.RightStickY) > 0)
+	if(pad->GetTurnsBehind() || (int16)Abs(pad->NewState.RightStickX) + (int16)Abs(pad->NewState.RightStickY) > 0)
 		StickMoved = true;
 	bool Moving = player->m_vecMoveSpeed.Magnitude() > 0.0f ? true : false;
 
@@ -2634,6 +2637,12 @@ void CCam::Process_FollowCar_SA(const CVector &cameraTarget, float, float, float
 	else if(TargetBeta < Beta - PI)
 		TargetBeta += TWOPI;
 	float BetaInput = (TargetBeta - Beta) / MaxA(CTimer::StepFloor(1.0f), CTimer::GetTimeStep());
+#ifdef LCS_LIBRW	// setup C: while he shoots to the side the camera does not swing back behind the car
+	static float SideAngle;	// of the camera to the car, in the last tick
+	const float Heading = Atan2(-car->fx, car->fy);
+	if(DriveByHoldsCamera())
+		BetaInput = CGeneral::LimitRadianAngle(Heading + SideAngle - Beta) / MaxA(CTimer::StepFloor(1.0f), CTimer::GetTimeStep());
+#endif
 
 	float TargetAlpha = Asin(MaxA(MinA(Front.z, 1.0f), -1.0f));
 	if(Length < Dist && DistMin < Dist)
@@ -2752,6 +2761,7 @@ void CCam::Process_FollowCar_SA(const CVector &cameraTarget, float, float, float
 	Beta = CGeneral::LimitRadianAngle(Beta);
 	if(Beta < 0.0f)
 		Beta += TWOPI;
+	REPLAY(SideAngle = CGeneral::LimitRadianAngle(Beta - Heading);)
 
 	if(index < 3 && TargetAlpha < Alpha && Length >= Dist){
 		int wheels = 0;

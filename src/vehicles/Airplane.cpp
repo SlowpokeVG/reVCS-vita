@@ -142,7 +142,7 @@ void
 CAirplane::ProcessControl()
 {
 	if(GetStatus() == STATUS_PLAYER && (GetModelIndex() == MI_PLANE_981 || GetModelIndex() == MI_PLANE_982) &&
-	   CPad::GetPad(pDriver && pDriver->m_nPedType == PEDTYPE_PLAYER2)->GetLeftShockJustDown())
+	   CPad::GetPad(pDriver && pDriver->m_nPedType == PEDTYPE_PLAYER2)->GearJustDown())
 		m_bSmokeEjectorOn = !m_bSmokeEjectorOn;
 	if(m_bSmokeEjectorOn){
 		if(!bEngineOn)
@@ -198,7 +198,7 @@ CAirplane::ProcessControlInputs(uint8 pad)
 	m_fThrottleInput = (CPad::GetPad(pad)->GetAccelerate() - CPad::GetPad(pad)->GetBrake())/255.0f;
 
 	// Landing gear
-	if(CPad::GetPad(pad)->GetLeftShockJustDown() &&
+	if(CPad::GetPad(pad)->GearJustDown() &&
 	   m_aSuspensionSpringRatio[0] == 1.0f && m_aSuspensionSpringRatio[1] == 1.0f &&
 	   m_aSuspensionSpringRatio[2] == 1.0f && m_aSuspensionSpringRatio[3] == 1.0f &&
 	   pFlyingHandling->fGearUpR < 1.0f && GetModelIndex() != MI_RCBARON){

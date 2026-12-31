@@ -19,6 +19,7 @@ enum eSetting {
 	SETTING_SUBTITLES,	// these two are in the menu of the game. They belong to the machine and not to a save game
 	SETTING_INVERTLOOK,	// stick down: look up. The PS2 begins like that
 	SETTING_NEWRAIN,	// drops instead of the sheets of the PS2 (Rain.cpp)
+	SETTING_LAYOUT,		// the buttons: 0: the setups of the PS2, 1 to 3: A, B, C (padlayouts.h)
 	NUM_SETTINGS
 };
 enum { SCALE_HALF, SCALE_THREE_QUARTERS, SCALE_FULL, NUM_SCALES };	// full: as many pixels as are shown

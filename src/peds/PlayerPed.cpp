@@ -1582,7 +1582,7 @@ CPlayerPed::ProcessPlayerWeapon(CPad *padUsed)
 	if(!m_pFire){
 		if(GetWeapon()->m_eWeaponType == WEAPONTYPE_ROCKETLAUNCHER || GetWeapon()->m_eWeaponType == WEAPONTYPE_SNIPERRIFLE ||
 		   GetWeapon()->m_eWeaponType == WEAPONTYPE_LASERSCOPE || GetWeapon()->m_eWeaponType == WEAPONTYPE_UNK_38 || GetWeapon()->m_eWeaponType == WEAPONTYPE_CAMERA){
-			if(padUsed->TargetJustDown() && !padUsed->NewState.LeftShoulder1 || TheCamera.m_bJustJumpedOutOf1stPersonBecauseOfTarget){
+			if(padUsed->TargetJustDown() && !padUsed->GetBehindBeforeTarget() || TheCamera.m_bJustJumpedOutOf1stPersonBecauseOfTarget){
 				SetFirstPersonWeaponMode();
 				m_fMoveSpeed = 0.0f;
 				BlendAnimation(GetClump(), m_animGroup, ANIM_STD_IDLE, 1000.0f);
@@ -1663,7 +1663,7 @@ CPlayerPed::ProcessPlayerWeapon(CPad *padUsed)
 		}else if(!HasTarget() && !GetIsInWater()){
 			if(!CCamera::m_bUseMouse3rdPerson){
 				bool found = false;
-				if(targetJustDown && !padUsed->NewState.LeftShoulder1 || TheCamera.m_bJustJumpedOutOf1stPersonBecauseOfTarget){
+				if(targetJustDown && !padUsed->GetBehindBeforeTarget() || TheCamera.m_bJustJumpedOutOf1stPersonBecauseOfTarget){
 					if(CollectAimTargets(this)){
 						found = FindAimTarget(this);
 						if(GetWeaponBit() & 0xFFF)	// weapons of the fight system
