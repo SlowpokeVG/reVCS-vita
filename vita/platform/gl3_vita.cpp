@@ -25,6 +25,7 @@
 #include <algorithm>
 #include <string.h>
 #include <stdlib.h>
+#include <arm_neon.h>
 #include "gl3_vita.h"
 #include "paths.h"
 #include "fps_overlay.h"
@@ -158,6 +159,8 @@ void VitaMemoryPools(unsigned (&capacity)[3], unsigned (&free)[3])
 const char *vkCacheDir() { return REVCS_ROOT "/shaders"; }
 
 // ----- uniforms: values by name, every shader takes over what has changed since it was used last
+static uint32 gUniformChanges = 1;	// of all of them: a shader that has seen this one need not look through them
+
 int32
 findUniform(const char *name)
 {
@@ -199,6 +202,7 @@ VitaSetBones(int id, const float *bones, unsigned count, unsigned serial)
 	boneUniform = id;
 	boneRows = matrices * 4;
 	boneSerial = ++u.serialNum;
+	gUniformChanges++;
 }
 #endif
 
@@ -212,7 +216,10 @@ VitaSetRows(int32 id, const float *toScreen, uint32 serial, const float *others,
 	if(gRows.id == id && gRows.serial == serial && gRows.others == others && gRows.decal == decal) return;
 	gRows = { id, toScreen, others, serial, decal };
 	uniformRegistry.uniforms[id].serialNum++;
+	gUniformChanges++;
 }
+
+static inline void CopyRow(float *to, const float *from) { vst1q_f32(to, vld1q_f32(from)); }
 
 static void
 CopyRows(float *to, int32 rows)
@@ -232,6 +239,7 @@ setUniform(int32 id, void *data)
 	else if(memcmp(u.data, data, size) == 0) return;
 	memcpy(u.data, data, size);
 	u.serialNum++;
+	gUniformChanges++;
 }
 void flushUniforms() {}
 int32 registerBlock(const char *) { return -1; }
@@ -247,7 +255,11 @@ struct VkShaderData {
 	VkGeoBuffers *layout;
 	bool second, third;	// it has tex1, tex2
 	uint16 vertexSteps, pixelSteps, pixelRegisters;	// instructions, and registers for values in between
+	uint32 seen;		// of gUniformChanges
+	uint32 mostWrites, mostBytes;	// when all of them change
 };
+
+static GLuint gProgram;	// that is bound when the commands so far are done, 0: not known
 
 static const char *const gAttributes[] = { "in_pos", "in_uv", "in_colour", "in_normal", "in_weights", "in_bones" };
 enum { NUM_ATTRIBUTES = 6 };
@@ -320,6 +332,7 @@ CreateShader(const std::string &v, const std::string &f, bool cg = false, const 
 	});
 	if(!created) return nil;
 	currentShader = nil;
+	gProgram = 0;
 	Shader *s = new Shader;
 	memset((void*)s, 0, sizeof(*s));
 	s->program = newProgram;
@@ -348,6 +361,7 @@ void
 Shader::destroy()
 {
 	if(currentShader == this) currentShader = nil;
+	if(gProgram == program) gProgram = 0;
 	gpu::call([&]{ glDeleteProgram(program); });
 	delete vk;
 	delete this;
@@ -377,33 +391,46 @@ static bool HasPlace(GLint at) { return at != -1; }
 struct UniformBatch {
 	struct Header { GLint location; GLsizei rows; };
 	struct Write { Header uniform; const float *values; };
-	enum { Capacity = 8, MaxBytes = 24 * 1024, RowBytes = 4 * sizeof(float) };
+	enum { Capacity = 12, MaxBytes = 24 * 1024, RowBytes = 4 * sizeof(float) };
 	Write writes[Capacity];
 	unsigned count = 0, bytes = 0;
+
+	static void run(const void *data, unsigned n)	// GL owner
+	{
+		const auto *next = static_cast<const char *>(data);
+		for(unsigned i = 0; i < n; ++i){
+			const auto &h = *reinterpret_cast<const Header *>(next);
+			next += sizeof(Header);
+			glUniform4fv(h.location, h.rows, reinterpret_cast<const float *>(next));
+			next += h.rows * RowBytes;
+		}
+	}
+
+	void fill(char *next) const
+	{
+		for(unsigned i = 0; i < count; ++i){
+			const Write &w = writes[i];
+			new (next) Header(w.uniform);
+			next += sizeof(Header);
+			const unsigned size = w.uniform.rows * RowBytes;
+			if(!w.values) CopyRows(reinterpret_cast<float *>(next), w.uniform.rows);
+			else if(w.uniform.rows > 4) memcpy(next, w.values, size);
+			else for(int32 r = 0; r < w.uniform.rows; r++) CopyRow(reinterpret_cast<float *>(next) + r * 4, w.values + r * 4);
+			next += size;
+		}
+	}
 
 	void submit()
 	{
 		if(!count) return;
-		gpu::postWithData([n = count](const void *data){
-			const auto *next = static_cast<const char *>(data);
-			for(unsigned i = 0; i < n; ++i){
-				const auto &h = *reinterpret_cast<const Header *>(next);
-				next += sizeof(Header);
-				glUniform4fv(h.location, h.rows, reinterpret_cast<const float *>(next));
-				next += h.rows * RowBytes;
-			}
-		}, bytes, [&](char *next){
-			for(unsigned i = 0; i < count; ++i){
-				const Write &w = writes[i];
-				new (next) Header(w.uniform);
-				next += sizeof(Header);
-				const unsigned size = w.uniform.rows * RowBytes;
-				if(w.values) memcpy(next, w.values, size);
-				else CopyRows(reinterpret_cast<float *>(next), w.uniform.rows);
-				next += size;
-			}
-		});
+		gpu::postWithData([n = count](const void *data){ run(data, n); }, bytes, [&](char *next){ fill(next); });
 		count = bytes = 0;
+	}
+
+	void put(GLint location, GLsizei rows, const void *data)	// the caller knows that there is room
+	{
+		writes[count++] = {{location, rows}, static_cast<const float *>(data)};
+		bytes += sizeof(Header) + rows * RowBytes;
 	}
 
 	void add(GLint location, GLsizei rows, const void *data) // nullptr: gRows
@@ -423,8 +450,7 @@ struct UniformBatch {
 		}
 		const unsigned size = sizeof(Header) + rows * RowBytes;
 		if(count == Capacity || bytes + size > MaxBytes) submit();
-		writes[count++] = {{location, rows}, values};
-		bytes += size;
+		put(location, rows, data);
 	}
 };
 
@@ -450,14 +476,19 @@ FindUniformPlaces(Shader &shader)
 			if(p.rows || p.rowsVertex) d.active++;
 		}
 	});
+	d.seen = d.mostWrites = d.mostBytes = 0;
+	for(int32 i = 0; i < d.active; i++){
+		const auto &p = d.places[i];
+		d.mostWrites += (p.rows > 0) + (p.rowsVertex > 0);
+		d.mostBytes += (p.rows + p.rowsVertex) * UniformBatch::RowBytes + 2 * sizeof(UniformBatch::Header);
+	}
 }
 
-static void
-FlushTo(Shader *s, float flip)
+static inline void
+CollectUniforms(VkShaderData *d, UniformBatch &batch, bool fits)	// what the shader has not got yet. fits: all of them do
 {
-	VkShaderData *d = s->vk;
-	if(d->numPlaces < uniformRegistry.numUniforms) FindUniformPlaces(*s);
-	UniformBatch batch;
+	if(d->seen == gUniformChanges) return;
+	d->seen = gUniformChanges;
 	for(int32 i = 0; i < d->active; i++){
 		auto &p = d->places[i];
 		const Uniform &u = uniformRegistry.uniforms[p.id];
@@ -474,9 +505,23 @@ FlushTo(Shader *s, float flip)
 #endif
 		p.serial = u.serialNum;
 		const void *data = p.id == gRows.id ? nullptr : u.data;
-		if(p.rows) batch.add(p.at, std::min(p.rows, rows), data);
-		if(p.rowsVertex) batch.add(p.atVertex, std::min(p.rowsVertex, rows), data);
+		if(fits){
+			if(p.rows > 0) batch.put(p.at, std::min(p.rows, rows), data);
+			if(p.rowsVertex > 0) batch.put(p.atVertex, std::min(p.rowsVertex, rows), data);
+		}else{
+			if(p.rows) batch.add(p.at, std::min(p.rows, rows), data);
+			if(p.rowsVertex) batch.add(p.atVertex, std::min(p.rowsVertex, rows), data);
+		}
 	}
+}
+
+static void
+FlushTo(Shader *s, float flip)
+{
+	VkShaderData *d = s->vk;
+	if(d->numPlaces < uniformRegistry.numUniforms) FindUniformPlaces(*s);
+	UniformBatch batch;
+	CollectUniforms(d, batch, false);
 	batch.submit();
 	if(HasPlace(d->flip) && d->flipNow != flip){
 		d->flipNow = flip;
@@ -484,7 +529,8 @@ FlushTo(Shader *s, float flip)
 	}
 }
 
-void Shader::use() { if(currentShader != this){ currentShader = this; QueueGL<glUseProgram>(program); } }
+void Shader::use() { currentShader = this; }	// bound with the next draw
+static void BindProgram() { if(gProgram != currentShader->program) QueueGL<glUseProgram>(gProgram = currentShader->program); }
 
 // ----- rasters. Gl3Raster::texid and fbo; a depth buffer belongs to the FBO in vitaGL, a raster for it holds nothing
 static GLuint gDepth;	// says only that an FBO has a depth buffer with stencil
@@ -739,28 +785,53 @@ Factor(uint32 f)
 static GLenum StencilOperation(uint32 o) { return o == STENCILZERO ? GL_ZERO : o == STENCILREPLACE ? GL_REPLACE : o == STENCILINCSAT ? GL_INCR : o == STENCILDECSAT ? GL_DECR : GL_KEEP; }
 static GLenum StencilTest(uint32 f) { return f == STENCILEQUAL ? GL_EQUAL : f == STENCILNOTEQUAL ? GL_NOTEQUAL : f == STENCILNEVER ? GL_NEVER : GL_ALWAYS; }
 
+struct sCardStates {	// as the GL owner sets them
+	bool blending, depth;	// whether there is something new about it. The others mean nothing without
+	bool blend, test, write;
+	uint16 equation, source, dest, sourceAlpha, destAlpha;
+
+	void operator()() const
+	{
+		if(blending){
+			if(blend){
+				glEnable(GL_BLEND);
+				glBlendEquationSeparate(equation, GL_FUNC_ADD);
+				glBlendFuncSeparate(source, dest, sourceAlpha, destAlpha);
+			}else
+				glDisable(GL_BLEND);
+		}
+		if(depth){
+			if(test || write){	// GL writes no depth without a test
+				glEnable(GL_DEPTH_TEST);
+				glDepthFunc(test ? GL_LEQUAL : GL_ALWAYS);
+			}else
+				glDisable(GL_DEPTH_TEST);
+			glDepthMask(write ? GL_TRUE : GL_FALSE);
+		}
+	}
+};
+
+static void
+TakeStates(sCardStates *s)
+{
+	s->blending = (gDirty & BLENDING) != 0; s->depth = (gDirty & DEPTH) != 0;
+	if(s->blending && (s->blend = gBlend || gSubtract)){
+		s->equation = gSubtract ? GL_FUNC_REVERSE_SUBTRACT : GL_FUNC_ADD;
+		s->source = Factor(gState[SRCBLEND]); s->dest = Factor(gState[DESTBLEND]);
+		s->sourceAlpha = gAlphaReplace ? GL_ONE : s->source; s->destAlpha = gAlphaReplace ? GL_ZERO : s->dest;
+	}
+	if(s->depth){ s->test = gState[ZTESTENABLE] != 0; s->write = gState[ZWRITEENABLE] != 0; }
+	gDirty &= ~(BLENDING | DEPTH);
+}
+
 static void
 ApplyStates()
 {
 	if(!gDirty) return;
-	if(gDirty & BLENDING){
-		if(gBlend || gSubtract){
-			const GLenum s = Factor(gState[SRCBLEND]), d = Factor(gState[DESTBLEND]);
-			QueueGL<glEnable>(GL_BLEND);
-			QueueGL<glBlendEquationSeparate>(gSubtract ? GL_FUNC_REVERSE_SUBTRACT : GL_FUNC_ADD, GL_FUNC_ADD);
-			if(gAlphaReplace) QueueGL<glBlendFuncSeparate>(s, d, GL_ONE, GL_ZERO);
-			else QueueGL<glBlendFuncSeparate>(s, d, s, d);
-		}else
-			QueueGL<glDisable>(GL_BLEND);
-	}
-	if(gDirty & DEPTH){
-		const bool test = gState[ZTESTENABLE] != 0, write = gState[ZWRITEENABLE] != 0;
-		if(test || write){	// GL writes no depth without a test
-			QueueGL<glEnable>(GL_DEPTH_TEST);
-			QueueGL<glDepthFunc>(test ? GL_LEQUAL : GL_ALWAYS);
-		}else
-			QueueGL<glDisable>(GL_DEPTH_TEST);
-		QueueGL<glDepthMask>(write ? GL_TRUE : GL_FALSE);
+	if(gDirty & (BLENDING | DEPTH)){
+		sCardStates s;
+		TakeStates(&s);
+		gpu::post(s);
 	}
 	if(gDirty & STENCIL){
 		if(gState[STENCILENABLE]){
@@ -830,6 +901,7 @@ static bool
 Ready(bool countDraw = true)	// everything but the vertices
 {
 	if(currentShader == nil) return false;
+	BindProgram();
 	ApplyStates();
 	ApplyTexture(0);
 	if(currentShader->vk->second) ApplyTexture(1);
@@ -902,14 +974,80 @@ DirectLayout(VkGeoBuffers *layout)
 	return d->layout == layout;
 }
 
+// The draw of a mesh with all that it changes, in one command: handing one over costs as much as filling it, and a draw had four or five of them.
+// The calls are those of Ready and vglDirectDrawU16, in their order
+struct alignas(8) sMeshCommand {
+	GLuint program;		// 0: as before
+	GLuint texture, vertices, indices, first, count;
+	GLint flipAt;
+	float flip;
+	sCardStates states;
+	uint8 numUniforms;
+	bool bind, turn;	// there is a new texture, a new flip
+	// behind it: the uniforms, see UniformBatch
+};
+
+static void
+RunMesh(const void *memory)	// GL owner
+{
+	const sMeshCommand &c = *static_cast<const sMeshCommand *>(memory);
+	if(c.program) glUseProgram(c.program);
+	c.states();
+	if(c.bind) glBindTexture(GL_TEXTURE_2D, c.texture);
+	UniformBatch::run(&c + 1, c.numUniforms);
+	if(c.turn) glUniform1f(c.flipAt, c.flip);
+	vglDirectDrawU16(c.vertices, c.indices, c.first, c.count);
+}
+
+static bool
+DrawAtOnce(GLuint vertices, GLuint indices, uint32 first, uint32 count)	// false: nothing is done
+{
+	Shader *s = currentShader;
+	VkShaderData *d = s->vk;
+	if(d->numPlaces < uniformRegistry.numUniforms) FindUniformPlaces(*s);
+	if(d->mostWrites > UniformBatch::Capacity || d->mostBytes > UniformBatch::MaxBytes) return false;
+	if(gDirty & STENCIL) ApplyStates();
+	bool bind = false;
+	GLuint texture = 0;
+	if(const Raster *r = gCurrent[0]){
+		const Gl3Raster *n = GETGL3RASTEREXT(r);
+		const sTextureState &w = gWanted[0];
+		if(gActiveTexture != 0 || n->filterMode != w.filter || n->addressU != w.u || n->addressV != w.v) ApplyTexture(0);
+		else if(gBound[0] != n->texid){ bind = true; gBound[0] = texture = n->texid; }
+	}
+	UniformBatch batch;
+	CollectUniforms(d, batch, true);
+	sMeshCommand &c = *static_cast<sMeshCommand *>(gpu::reserve(RunMesh, sizeof(sMeshCommand) + batch.bytes));	// from here to the end nobody else hands anything over
+	c.program = gProgram != s->program ? s->program : 0;
+	gProgram = s->program;
+	c.texture = texture; c.bind = bind;
+	c.vertices = vertices; c.indices = indices; c.first = first; c.count = count;
+	TakeStates(&c.states);
+	c.numUniforms = batch.count;
+	const float flip = gVita.targetNow == 0 ? 1.0f : -1.0f;	// see Ready
+	c.turn = HasPlace(d->flip) && d->flipNow != flip;
+	if(c.turn){ c.flipAt = d->flip; c.flip = d->flipNow = flip; }
+	batch.fill(reinterpret_cast<char *>(&c + 1));
+	gVita.draws++;
+	gVita.screenDraws += gVita.targetNow == 0;
+	return true;
+}
+
 static void
 DrawMesh(InstanceDataHeader *header, GLuint ibo, GLenum mode, uint32 offset, uint32 count)
 {
 	REVCS_PHASE(Submit);
 	const bool measure = revcs::trace::enabled(revcs::trace::DrawTimers);
 	const auto from = measure ? sceKernelGetProcessTimeWide() : 0;
-	if(!count || !Ready()) return;
+	if(!count || currentShader == nil) return;
 	const bool direct = mode == GL_TRIANGLES && header->vbo && ibo && !(offset & 1) && DirectLayout(header->vk);
+	if(direct && gpu::active() && DrawAtOnce(header->vbo, ibo, offset / 2, count)){
+		if(measure) revcs::trace::drawCost(0, sceKernelGetProcessTimeWide() - from, true);
+		gVita.direct++;
+		gVita.indices += count;
+		return;
+	}
+	Ready();
 	if(!direct) BindMesh(header, ibo);
 	const auto submit = measure ? sceKernelGetProcessTimeWide() : 0;
 	if(direct){
@@ -1152,6 +1290,13 @@ Update(GLuint buffer, uint32 offset, uint32 size, const void *data)
 }
 void updateInstanceVertices(InstanceDataHeader *h, uint32 offset, uint32 size, const void *data) { Update(h->vbo, offset, size, data); }
 void updateInstanceIndices(InstanceDataHeader *h, uint32 offset, uint32 size, const uint16 *data) { Update(h->ibo, offset, size, data); }
+uint16 *VitaStageIndices(unsigned size) { return size > 24 * 1024 ? (uint16*)Stage(size) : nil; }
+void
+VitaGiveIndices(InstanceDataHeader *h, uint16 *staged, unsigned size)
+{
+	const GLuint buffer = h->ibo;
+	gpu::resource([=]{ glNamedBufferSubData(buffer, 0, size, staged); Release(staged, size); });
+}
 
 #ifdef REVCS_TRACE
 // Keep the dynamic direct-city draws separate from the renderer's persistent

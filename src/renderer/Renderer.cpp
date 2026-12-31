@@ -176,6 +176,7 @@ static void ProcessEffectsOfBuildings()
 		aboveGround = false;
 	for(int32 i = 0; i < gNumBuildingsWithEffects; i++){
 		CEntity *ent = gBuildingsWithEffects[i];
+		REPLAY(if(i + 4 < gNumBuildingsWithEffects){ const char *later = (const char*)gBuildingsWithEffects[i + 4]; __builtin_prefetch(later + 0x30); __builtin_prefetch(later + 0x50); })	// all over the memory: which way is up, where, the flags
 		if(ent->bIsVisible == false)
 			continue;
 		if(aboveGround){

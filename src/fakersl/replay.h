@@ -68,7 +68,11 @@ uint32 CityTick();
 bool IsSameCityState(bool keep);	// Display.cpp
 
 // Replay.cpp: a model of the city that does not move is worked out once, and is one entry of the list as long as its textures and the state stay. instance: only to find it again
-bool DrawKeptModel(const void *instance, uint32 resource, gfx::Mesh *mesh, const cVuMatrix &world);	// false: draw it
+bool DrawKeptModel(const void *instance, uint32 resource, gfx::Mesh *mesh, const cVuMatrix &world, bool mayMove);	// false: draw it. mayMove: its matrix may change where it is
+bool DrawKeptAgain(const void *instance);	// the short way for the next ones: true when it is the one of the tick before and nothing was set since the last one was drawn like this
+void EndKeptRun();	// something may be set now
+void CityChanged();	// a resource of the level, or the matrix of an instance, is another one now
+uint32 CityPagesVersion();	// CityPages.cpp: another one: some model has left its page
 struct sKeptPart { uint32 part; gfx::Texture *texture; uint32 resource; bool decal; };	// resource: of the texture. decal: lies on the parts before it, drawn with another range of depth
 void CityStateChanges();	// the next models of the city have another state than those before
 void CityDecal(bool on);	// the part that is drawn now is one, the rest of the state is that of its model

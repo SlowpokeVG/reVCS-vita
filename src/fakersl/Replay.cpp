@@ -30,7 +30,7 @@ extern uint32 gNumPictures;
 
 struct sMeshPlace { cVuMatrix world; float toScreen[16], pivot[3]; int32 view, from; uint32 worldSerial; sMeshPlace() {} };	// where a model stands, for all of its parts. from: of sTick::movers, -1. pivot: where the frame of the model lies in it, see SetDrawnThing
 struct sConstants : gfx::Constants { sConstants() {} sConstants(const gfx::Constants &c) : gfx::Constants(c) {} };	// not set to 0 first
-struct sMeshDraw { gfx::State state; gfx::Mesh *mesh; uint32 stages, part, key, place, constants; int32 bones; bool known; sMeshDraw() {} };	// known: see gfx::DrawKeptMesh
+struct sMeshDraw { gfx::State state; gfx::Mesh *mesh; uint32 stages, part, key, place, constants; int32 bones; gfx::MeshKnown known; sMeshDraw() {} };
 struct sCityDraw { gfx::Mesh *mesh; gfx::Range range; int32 look, place, constants; sCityPlace at; float centre[3], half[3]; };	// a part of the world that does not move
 struct sPlace { cVuMatrix world; float toScreen[16]; int32 view; float width, height; };	// width, height: of the target
 struct sCityConstants { float rows[gfx::CITY_ROWS][4]; };
@@ -42,12 +42,13 @@ enum { DRAW_MESH, DRAW_CITY, DRAW_SCREEN, DRAW_WORLD, CLEAR, DRAW_JOINED, DRAW_K
 struct sJoined { int32 look, place, constants, page; uint32 first, num; };	// many parts of the city that look the same; first, num: of the indices of the tick
 struct sKeptDraw { int32 look; uint32 serial; const uint16 *indices; uint32 num; bool free, decal; float centre[3], half[3]; };	// free: may be drawn in any order. decal: see sKeptPart. The box lies in the coordinates of the page
 struct sKeptModel {
+	int32 page; uint32 first;
+	std::vector<sKeptDraw> draws;		// empty: not kept. JoinCity needs no more than these three
+	uint32 *tick;
 	gfx::Mesh *mesh; uint32 resource; cVuMatrix world; CVuVector offset;	// what it was made from
 	int32 base, decalBase;		// decalBase: of its decals, -1: it has none
 	uint32 slot, slotVersion, looksVersion, texturesVersion, tried;	// tried: tick. Another version: look whether something of this model has gone
 	std::vector<sKeptPart> parts;
-	int32 page; uint32 first, *tick;
-	std::vector<sKeptDraw> draws;		// empty: not kept
 };
 struct sKeptUse { const sKeptModel *model; int32 place[2], constants[2]; };	// 1: of the decals
 struct sCommand { uint32 kind, index; };
@@ -485,6 +486,72 @@ IsDrawnAlready(const sKeptModel *m)	// in this tick
 	return false;
 }
 
+// ----- the same ones again
+// Most of the city is what it was in the tick before, hundreds of models one after the other with nothing between them. In such a run (DrawKeptModel has found one to be right and nobody has set
+// any state since) the next one needs no look at its resource, its matrix and its parts, each in another corner of the memory, when its entry was made under the same number
+struct sKeptEntry { const void *instance; uint32 number, head[3]; sKeptModel *model; uint32 *tick; int16 base, decalBase; };	// head: of the instance: what it is, where, hidden or not
+enum { NUM_ENTRIES = 4096 };
+static sKeptEntry gEntries[NUM_ENTRIES + 2] __attribute__((aligned(32)));	// the last two: nobody's, for the look ahead
+static uint32 gRunNumber, gCityChanges;		// 0: no run
+
+void EndKeptRun() { gRunNumber = 0; }
+void CityChanged() { gCityChanges++; }
+
+static sKeptEntry &
+GetEntry(const void *instance)	// instances lie side by side, 0x50 bytes each, and so do their entries: the factor is the inverse of 5
+{
+	return gEntries[(uint32)((uintptr)instance >> 4) * 0xCCCCCCCDu % NUM_ENTRIES];
+}
+
+static void
+ForgetEntry(const void *instance)
+{
+	sKeptEntry &e = GetEntry(instance);
+	if(e.instance == instance)
+		e.number = 0;
+}
+
+static uint32
+FindNumber(const CVuVector &offset)	// for all that an entry does not look at. Several, as two sectors take turns while one of them fades
+{
+	struct sKnown { float offset[3]; uint32 changes, textures, looks, pages, number; };
+	static sKnown known[4];
+	static uint32 next, newest;
+	const sKnown now = { { offset.x, offset.y, offset.z }, gCityChanges, gTexturesVersion, gfx::LooksVersion(), CityPagesVersion(), 0 };
+	for(uint32 i = 0; i < ARRAY_SIZE(known); i++)
+		if(known[i].number && memcmp(&known[i], &now, offsetof(sKnown, number)) == 0)
+			return known[i].number;
+	if(++newest == 0) newest = 1;
+	sKnown &k = known[next++ % ARRAY_SIZE(known)];
+	k = now;
+	return k.number = newest;
+}
+
+static void
+UseKept(const sKeptModel *m)
+{
+	const sKeptUse use = { m, { gRun.start.place, gRun.decal.place }, { gRun.start.constants, gRun.decal.constants } };
+	gNew->kept.push_back(use);
+	AddCommand(DRAW_KEPT, gNew->kept.size() - 1);
+}
+
+bool
+DrawKeptAgain(const void *instance)
+{
+	if(gRunNumber == 0)
+		return false;
+	const sKeptEntry *e = &GetEntry(instance);
+	const uint32 *head = (const uint32*)instance;
+	__builtin_prefetch(e + 2);
+	if(e->instance != instance || e->number != gRunNumber || e->base != gRun.start.base || (e->decalBase >= 0 && !(gRun.decals && e->decalBase == gRun.decal.base)) ||
+	   e->head[0] != head[0] || e->head[1] != head[1] || e->head[2] != head[2])
+		return false;
+	__builtin_prefetch(e[1].tick);
+	*e->tick = CityTick();
+	UseKept(e->model);
+	return true;
+}
+
 // The next sector has most of the houses of the one before, as instances of its own: what was worked out for the same house at the same place is right for this one, too.
 // Without that all of them would be worked out again in the tick of the change
 static sKeptModel *
@@ -509,10 +576,11 @@ TakeOver(sKeptModel *m, const void *instance, uint32 resource, gfx::Mesh *mesh, 
 }
 
 bool
-DrawKeptModel(const void *instance, uint32 resource, gfx::Mesh *mesh, const cVuMatrix &world)
+DrawKeptModel(const void *instance, uint32 resource, gfx::Mesh *mesh, const cVuMatrix &world, bool mayMove)
 {
 	if(!gRecording || gThing || !gRun.any)
 		return false;
+	ForgetEntry(instance);
 	std::unordered_map<const void*, sKeptModel>::iterator it = gKept.find(instance);
 	sKeptModel *m = it == gKept.end() ? nil : &it->second;
 	const CVuVector &offset = gNew->views[gNew->places[gRun.start.place].view].offset;
@@ -522,9 +590,13 @@ DrawKeptModel(const void *instance, uint32 resource, gfx::Mesh *mesh, const cVuM
 	}else if((m = TakeOver(m, instance, resource, mesh, world, offset)) == nil || !IsSameCityState(false))
 		return false;
 	*m->tick = CityTick();
-	const sKeptUse use = { m, { gRun.start.place, gRun.decal.place }, { gRun.start.constants, gRun.decal.constants } };
-	gNew->kept.push_back(use);
-	AddCommand(DRAW_KEPT, gNew->kept.size() - 1);
+	UseKept(m);
+	gRunNumber = FindNumber(offset);
+	if(!mayMove && m->base < 0x8000 && m->decalBase < 0x8000){
+		sKeptEntry e = { instance, gRunNumber, {}, m, m->tick, (int16)m->base, (int16)m->decalBase };
+		memcpy(e.head, instance, sizeof(e.head));
+		GetEntry(instance) = e;
+	}
 	return true;
 }
 
@@ -546,6 +618,7 @@ KeepModel(const void *instance, uint32 resource, gfx::Mesh *mesh, const cVuMatri
 	sKeptModel &m = gKept[instance];
 	if(IsDrawnAlready(&m))	// with another state
 		return;
+	ForgetEntry(instance);
 	m.draws.clear();
 	m.tried = CityTick();
 	m.mesh = mesh; m.resource = resource; m.world = world;
@@ -681,7 +754,7 @@ SubmitMesh(const gfx::State &state, uint32 stages, const gfx::Constants &constan
 	d.place = gNew->meshPlaces.size() - 1; d.constants = gNew->constants.size() - 1;
 	d.key = gThing && gFrom < 0 ? (gThing * 31 + (uintptr)mesh) * 31 + (part << 8 | stages) | 1 : 0;
 	d.bones = -1;
-	d.known = false;
+	d.known.opaque = d.known.pass = 0;
 	if(constants.bones && constants.numBones && (stages & gfx::STAGE_SKIN)){
 		const uint32 num = constants.numBones * 16;	// the parts of a model come one after the other: kept with the first of them
 		if(gNew->bones.size() - gNew->lastBones != num || ((!constants.boneSerial || constants.boneSerial != gNew->lastBoneSerial) && memcmp(&gNew->bones[gNew->lastBones], constants.bones, num * sizeof(float)) != 0)){
@@ -1154,9 +1227,33 @@ GetModelMatrix(const sTick &t, const sPictureViews &views, uint32 place, int32 o
 	return last.matrix = matrix;
 }
 
+#if defined(__vita__) && defined(REVCS_TRACE)
+// The records lie one after the other, what they point to does not, and most of it is not in the cache any more: asked for one or two draws before it is needed
+static inline void
+ReadAhead(const sTick &t, uint32 n, bool linked)
+{
+	if(n + 4 >= t.meshes.size()) return;
+	const sMeshDraw *d = &t.meshes[n];
+	for(uint32 k = 0; k < sizeof(*d); k += 32) __builtin_prefetch((const char*)(d + 4) + k);
+	gfx::ReadAhead(d[2].state, d[2].mesh);
+	__builtin_prefetch(&d[1].mesh->inst[d[1].part]);
+	if(!linked) return;
+	const int32 *links = &t.meshLinks[n];
+	const sTick &before = *t.before;
+	if(links[2] >= 0) __builtin_prefetch(&before.meshes[links[2]].place);
+	if(links[1] >= 0){
+		const sMeshPlace &p = before.meshPlaces[before.meshes[links[1]].place];
+		__builtin_prefetch(&p.world); __builtin_prefetch(&p.world.at); __builtin_prefetch(&p.view);
+	}
+}
+#endif
+
 static void
 ReplayMesh(sTick &t, const sPictureViews &views, uint32 n, float a)
 {
+#if defined(__vita__) && defined(REVCS_TRACE)
+	ReadAhead(t, n, !t.cut && a < 1.0f);
+#endif
 	sMeshDraw &d = t.meshes[n];
 	const sMeshPlace &p = t.meshPlaces[d.place];
 	const sTick &before = *t.before;
@@ -1509,6 +1606,11 @@ JoinCity()
 		if(c.kind == DRAW_KEPT){
 			const sKeptUse &use = t.kept[c.index];
 			const sKeptModel &m = *use.model;
+			if(c.index + 4 < t.kept.size()){	// each of them lies somewhere else
+				__builtin_prefetch(&t.kept[c.index + 4].model->page);
+				const sKeptDraw *later = t.kept[c.index + 2].model->draws.data();
+				__builtin_prefetch(later); __builtin_prefetch((const char*)later + 32);
+			}
 			for(uint32 k = 0; k < m.draws.size(); k++){
 				const sKeptDraw &d = m.draws[k];
 				const int32 view = t.sameView[t.places[use.place[d.decal]].view];
@@ -1547,18 +1649,19 @@ JoinCity()
 	if(num == 0)
 		return;
 	REVCS_PHASE_SET(CityIndices);
-	static std::vector<uint16> indices;
-	indices.resize(num);
+	uint16 *indices = gfx::RoomForWorldIndices(num);
 	for(uint32 i = 0; i < gItems.size(); i++){
 #ifdef __vita__
-		// The next source range often lives on a different model.
-		if(i + 2 < gItems.size()) __builtin_prefetch(gItems[i + 2].indices, 0, 0);
+		if(i + 2 < gItems.size()){	// the next source range often lives on a different model
+			__builtin_prefetch(gItems[i + 2].indices);
+			__builtin_prefetch((const char*)gItems[i + 2].indices + 32);
+		}
 #endif
 		sJoined &j = t.joined[gItems[i].joined];
 		RebaseCityIndices(&indices[j.first + j.num], gItems[i].indices, gItems[i].num, gItems[i].base);
 		j.num += gItems[i].num;
 	}
-	t.joinedIndices = gfx::MakeWorldIndices(&indices[0], num);
+	t.joinedIndices = gfx::MakeWorldIndices(indices, num);
 }
 
 uint16*
@@ -1568,6 +1671,11 @@ RebaseCityIndices(uint16 *to, const uint16 *from, uint32 num, uint32 base)
 #if defined(__vita__) && defined(REVCS_TRACE)
 	// Both Replay and direct draws append to fresh, halfword-aligned storage.
 	const uint16x8_t offset = vdupq_n_u16(base);
+	for(; i + 16 <= num; i += 16){	// a line of the cache
+		__builtin_prefetch(from + i + 48);
+		vst1q_u16(to + i, vaddq_u16(vld1q_u16(from + i), offset));
+		vst1q_u16(to + i + 8, vaddq_u16(vld1q_u16(from + i + 8), offset));
+	}
 	for(; i + 8 <= num; i += 8)
 		vst1q_u16(to + i, vaddq_u16(vld1q_u16(from + i), offset));
 	if(i + 4 <= num){
@@ -1652,6 +1760,9 @@ Replay(sTick &t, float a)
 		switch(commands[i].kind){
 		case DRAW_JOINED: {
 			const sJoined &j = t.joined[n];
+#if defined(__vita__) && defined(REVCS_TRACE)
+			if(n + 2 < t.joined.size()) gfx::ReadAhead((&j)[2].look);
+#endif
 			gfx::DrawLookOfPage(j.look, &views.pages[(t.sameView[t.places[j.place].view] * numPages + j.page) * 16], t.cityConstants[j.constants].rows, t.pages[j.page].mesh, j.first, j.num);
 			break;
 		}
@@ -1727,8 +1838,11 @@ BeginRecording()
 #endif
 	CityStartTick();
 	gRun.any = gRun.decals = gCutTold = false;
-	if(gKept.size() > 4096)	// those of sectors that are gone
+	EndKeptRun();
+	if(gKept.size() > 4096){	// those of sectors that are gone
 		gKept.clear();
+		CityChanged();	// the entries point to them
+	}
 	gKey = gThing = 0;
 	gFrom = -1;
 	gMoves = false;

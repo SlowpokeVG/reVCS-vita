@@ -822,15 +822,6 @@ void VuCopyWorldPlanes(cVuMatrix *planes)
 	for(int i = 0; i < 3; ++i)
 		planes[i] = gVu0Planes[1][i];
 }
-
-void VuTestWorldBox(const cVuMatrix *planes, const cVuMatrix &matrix, const CVuVector *box,
-                    int32 *outside, int32 *inside)
-{
-	cVuMatrix local[3];
-	for(int i = 0; i < 3; ++i)
-		Multiply(&local[i], planes[i], matrix);
-	TestBoxPlanes(local, box, outside, inside);
-}
 #endif
 
 void

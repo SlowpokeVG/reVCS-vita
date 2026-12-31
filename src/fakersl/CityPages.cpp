@@ -453,6 +453,7 @@ void CityPrepare() { gPrepared++; }
 gfx::Mesh *CityPage(int32 page, float *origin) { memcpy(origin, gPages[page].origin, 12); return gPages[page].mesh; }
 int32 CityNumPages() { return gPages.size(); }
 bool CityIsThere(uint32 slot, uint32 version) { return gSlots[slot] == version; }
+uint32 CityPagesVersion() { return gVersion; }
 
 bool
 CityFindSlot(uint32 *slot, gfx::Mesh *mesh, const cVuMatrix &world, const CVuVector &offset)	// false: not in a page

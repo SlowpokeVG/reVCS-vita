@@ -870,18 +870,6 @@ static inline int32 BoxVisibility(int32 outside, int32 inside)
 	return (inside & 0xFC0) == 0xFC0 ? 1 : 2;
 }
 
-#ifdef REVCS_TRACE
-void VuTestWorldBox(const cVuMatrix *planes, const cVuMatrix &matrix, const CVuVector *box,
-                    int32 *outside, int32 *inside);
-
-int32 ClassifyWorldBox(const cVuMatrix *planes, const cVuMatrix &matrix, const CVuVector *box)
-{
-	int32 outside, inside;
-	VuTestWorldBox(planes, matrix, box, &outside, &inside);
-	return BoxVisibility(outside, inside);
-}
-#endif
-
 int32
 TestBound(const RslV4 *bound, int32 isBox)
 {

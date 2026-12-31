@@ -97,6 +97,7 @@ sResource *cWorldStream::CheckResource(sResource *resource)
 
 void cWorldStream::DeleteLater(void *model)
 {
+	REPLAY(CityChanged();)
 	m_deleted[m_deletedIndex] = model;
 	m_deletedIndex = m_deletedIndex + 1 & m_deletedSize - 1;
 }
@@ -809,6 +810,7 @@ void cWorldStream::SwapToStreamedSector()
 		}
 	}
 	m_current->active = true;
+	REPLAY(CityChanged();)
 	if(newArea){
 		UseArea(m_currentArea->GetData(), areaY << 16 | areaX);
 		m_currentArea->active = true;
@@ -949,6 +951,7 @@ inline void cWorldStream::SetDecal(bool on) { m_decal = on; PS2SetDecal(on); }
 
 inline void cWorldStream::SetupPass(int32 pass)
 {
+	REPLAY(EndKeptRun();)
 	PS2AlphaFunc(GU_GEQUAL, 16, 255, false);
 	switch(pass){
 	case 0:
@@ -981,6 +984,7 @@ inline void cWorldStream::SetupPass(int32 pass)
 
 inline void cWorldStream::FinishPass(int32 pass)
 {
+	REPLAY(EndKeptRun();)
 	switch(pass){
 	case 0:
 		SetDecal(false);
@@ -1178,6 +1182,7 @@ inline void cWorldStream::RenderDynamics(int32 pass)
 
 inline void SetCurrentViewOffset(const CVector &offset)	// name ours
 {
+	REPLAY(EndKeptRun();)
 	SetViewOffset(offset);
 	gCurrentViewOffs = offset;
 }
@@ -1204,6 +1209,7 @@ void cWorldStream::Render(int32 pass)
 		sInstance *end = m_current->sectors[0]->passes[WORLDSTREAM_NUM_PASSES];
 		for(sInstance *inst = m_current->sectors[0]->passes[0]; inst != end; inst++)
 			inst->ownMatrix[14] += diff;
+		REPLAY(CityChanged();)
 		m_current->height = -gCurrentViewOffs.z;
 	}
 
@@ -1405,6 +1411,7 @@ void cWorldStream::Render(int32 pass)
 				const bool merge = i < 5 && DirectCityPassEnabled();
 				if(visibility || merge){
 					for(; inst != end; inst++){
+						REPLAY(__builtin_prefetch(inst + 3);)
 						if(inst->hidden) continue;
 						if(merge) SetDirectCityModel(StaticSphere(*inst));
 						const uint8 result = visibility ?
@@ -1414,9 +1421,11 @@ void cWorldStream::Render(int32 pass)
 					if(merge) SetDirectCityModel(false);
 				}else
 #endif
-				for(; inst != end; inst++)
+				for(; inst != end; inst++){
+					REPLAY(__builtin_prefetch(inst + 3);)
 					if(!inst->hidden)
 						RenderIfVisible(inst);
+				}
 			}else{
 				for(; inst != end; inst++)
 					if(!inst->hidden)
@@ -1444,6 +1453,7 @@ void cWorldStream::Render(int32 pass)
 					SetCurrentViewOffset(currentOffset);
 			}
 			if(sorted->alpha != alpha){
+				REPLAY(EndKeptRun();)
 				alpha = sorted->alpha;
 				GetDisplayState()->material->SetAlpha(alpha);
 				alphaRef = ClampInt(alpha - 16, 0, 240);
@@ -1695,6 +1705,8 @@ void cWorldStream::RenderInstance(sInstance *instance)
 		return;
 	if(instance->resource == 0)
 		return;
+	REPLAY(if(DrawKeptAgain(instance)) return;)
+	REPLAY(EndKeptRun();)
 	sResource *resource = m_level->GetResource(instance->resource);
 	sModelData *model = (sModelData*)resource->data;
 	if(model == nil)

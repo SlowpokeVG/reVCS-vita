@@ -20,6 +20,9 @@ void VitaFragmentVariants(bool on);
 struct InstanceDataHeader;
 unsigned short *VitaReserveCityIndices(unsigned count, InstanceDataHeader *&buffer, unsigned &first);
 #endif
+struct InstanceDataHeader;
+unsigned short *VitaStageIndices(unsigned size);	// memory for the indices of a buffer that VitaGiveIndices hands over without a copy. nil: too few to be worth it, or nobody to hand it to
+void VitaGiveIndices(InstanceDataHeader *header, unsigned short *staged, unsigned size);
 struct Shader;
 void VitaDrawFPS(Shader *copyShader);
 void VitaScissor(int x, int y, int w, int h);	// in pixels of the target from its upper left corner; w 0: none

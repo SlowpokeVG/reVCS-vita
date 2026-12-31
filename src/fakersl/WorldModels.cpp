@@ -447,7 +447,7 @@ CarryOut(revcs::background::Task &task)		// on the other thread
 {
 	sOrder &o = static_cast<sOrder&>(task);
 	o.result = sOrder::SKIPPED;
-	if(o.list != gWantedList.load(std::memory_order_relaxed))
+	if(gRealTime && o.list != gWantedList.load(std::memory_order_relaxed))	// with the virtual clock all are made: how many there would be is a matter of real time
 		return;
 	const uint8 *data = o.job.model >= 0 ? o.data + offsetof(sModelData, strips) : o.data;
 	o.hash = Hash(o.seed, data, o.size);
@@ -955,7 +955,7 @@ sWorldInstance::sWorldInstance(sInstance *i, sResource *resource) : instance(nil
 		mover = true;
 		ReplayMover(i, i->ownMatrix, nil, nil);
 	}
-	kept = DrawKeptModel(i, i->resource, mesh, world);
+	kept = DrawKeptModel(i, i->resource, mesh, world, mover);
 }
 
 sWorldInstance::~sWorldInstance()

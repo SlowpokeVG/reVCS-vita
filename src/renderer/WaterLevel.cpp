@@ -430,7 +430,6 @@ static void MakeWaterMatrix(cVuMatrix &matrix, float x, float y, float z, const 
 
 #ifdef REVCS_TRACE
 void CaptureWorldCullPlanes(cVuMatrix *planes);
-int32 ClassifyWorldBox(const cVuMatrix *planes, const cVuMatrix &matrix, const CVuVector *box);
 
 namespace {
 struct FarWaterView {
@@ -465,12 +464,58 @@ void CaptureFarWater(FarWaterView &view, float x, float y, float range)
 	view.fp = FloatMode() & 0x07ff0000;
 }
 
+// What TestBound says, for hundreds of tiles that differ in their place alone: what stays the same is worked out once, and most tiles lie outside
+// the first or second plane. The sums have the order of the matrix product and of TestBoxPlanes (VuMath.cpp), so the last bit is the same too
 struct CullFarWater {
+	struct Plane { float right, up, at, pos, corner, less[3], more[3]; } planes[12];
+
+	CullFarWater()
+	{
+		cVuMatrix matrix;
+		MakeWaterMatrix(matrix, 0.0f, 0.0f, 0.0f, farView.offset);
+		const CVuVector *box = farView.bounds;
+		const float size[3] = { box[1].x - box[0].x, box[1].y - box[0].y, box[1].z - box[0].z };
+		for(int32 i = 0; i < 12; i++){
+			const cVuMatrix &from = farView.planes[i / 4], local = from * matrix;
+			const int32 row = i % 4;
+			Plane &p = planes[i];
+			p.right = (&from.right.x)[row]; p.up = (&from.up.x)[row]; p.at = (&from.at.x)[row]; p.pos = (&from.pos.x)[row];
+			const float normal[3] = { (&local.right.x)[row], (&local.up.x)[row], (&local.at.x)[row] };
+			p.corner = normal[0] * box[0].x + normal[1] * box[0].y + normal[2] * box[0].z;
+			for(int32 axis = 0; axis < 3; axis++){
+				const float d = normal[axis] * size[axis];
+				p.less[axis] = d < 0.0f ? d : 0.0f;
+				p.more[axis] = d < 0.0f ? 0.0f : d;
+			}
+		}
+	}
+
+	int32 Side(const Plane &p, const CVuVector &pos) const	// 0: outside, 1: inside, 2: both
+	{
+		const float at = p.corner + (p.right * pos.x + p.up * pos.y + p.at * pos.z + p.pos * pos.w);
+		if(!(at + p.less[0] + p.less[1] + p.less[2] < 0.0f)) return 0;
+		return at + p.more[0] + p.more[1] + p.more[2] < 0.0f ? 1 : 2;
+	}
+
+	int32 Classify(const CVuVector &pos) const
+	{
+		bool inside = true;
+		for(int32 i = 6; i < 12; i++){	// the frustum
+			const int32 side = Side(planes[i], pos);
+			if(side == 0) return 0;
+			if(side == 2) inside = false;
+		}
+		if(inside) return 1;
+		for(int32 i = 0; i < 6; i++)	// does it have to be clipped?
+			if(Side(planes[i], pos) != 1) return 2;
+		return 1;
+	}
+
 	void operator()(float x, float y)
 	{
 		cVuMatrix matrix;
 		MakeWaterMatrix(matrix, x, y, 0.0f, farView.offset);
-		const FarWaterTile tile = {x, y, ClassifyWorldBox(farView.planes, matrix, farView.bounds)};
+		const FarWaterTile tile = { x, y, Classify(matrix.pos) };
 		farTiles[farCount++] = tile;
 	}
 };

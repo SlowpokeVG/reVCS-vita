@@ -424,17 +424,28 @@ SetScissor(const State &st)
 }
 #endif
 
+static int gListedPicture = -2;	// -2: not asked yet, -1: none
+
 static void
-ListDraw(const char *what, const State &st, const void *mesh, Word stages, int how, Word numIndices, int pass)
+ListDrawNow(const char *what, const State &st, const void *mesh, Word stages, int how, Word numIndices, int pass)
 {
-	static const char *wanted = getenv(GAME_ENV "DRAWLIST");
 	static State last;
 	static const void *lastMesh;
-	if(wanted == nil || gPicture != (Word)atoi(wanted)) return;
+	if(gListedPicture == -2){
+		const char *wanted = getenv(GAME_ENV "DRAWLIST");
+		gListedPicture = wanted ? atoi(wanted) : -1;
+	}
+	if(gPicture != (Word)gListedPicture) return;
 	printf("DRAW %s stages %x how %d indices %u pass %d mesh %p texture %p%s%s%s%s%s%s%s%s\n", what, stages, how, numIndices, pass, mesh, (void*)st.texture, mesh != lastMesh ? " MESH" : "", st.texture != last.texture ? " TEXTURE" : "",
 		st.alpha != last.alpha ? " ALPHA" : "", st.test != last.test ? " TEST" : "", st.tex1 != last.tex1 ? " TEX1" : "", st.clamp != last.clamp ? " CLAMP" : "", st.target != last.target ? " TARGET" : "", st.prim & 0x40 ? " mixed" : " opaque");
 	if(st.prim & 0x40 || what[0] == 'm') printf("MIXED test %llx alpha %llx zbuf %llx\n", st.test, st.alpha, st.zbuf);
 	last = st; lastMesh = mesh;
+}
+
+static inline void
+ListDraw(const char *what, const State &st, const void *mesh, Word stages, int how, Word numIndices, int pass)
+{
+	if(gListedPicture != -1) ListDrawNow(what, st, mesh, stages, how, numIndices, pass);
 }
 
 static Raster *
@@ -1234,7 +1245,7 @@ IsWithoutColour(const State &st, Primitive primitive, const ScreenVertex *v, Wor
 
 // With the short shaders a part waits: the next one is mostly the next piece of the same model with the same state, and both are one draw.
 // The game sets the level of the texture (K, L of TEX1) for each piece; there the card finds the level by itself, so it does not count
-struct MeshDraw { const State *state; const Constants *constants; const float *toScreen; Word serial, stages; Mesh *mesh; };	// serial 0: the matrix has none
+struct MeshDraw { const State *state; const Constants *constants; const float *toScreen; Word serial, stages; Mesh *mesh; MeshKnown *known; };	// serial 0: the matrix has none. known: nil for a draw that does not stay
 static struct : MeshDraw { bool any, shines; const State *shine; gl3::InstanceData inst; State own[2]; Constants ownConstants; } gWaiting;	// shine: the reflection on it. own: of a draw that does not stay
 #if defined(__vita__) && defined(REVCS_TRACE)
 static Word gWaitingPart;
@@ -1867,10 +1878,33 @@ SetStaticUniform(int32 id, void *values, Word &serial)
 	serial = u.serialNum;
 }
 
+static MeshPassCacheEntry gMeshPasses[64];
+
+// Only the RGB part of u_simple[3] depends on the current fog
+// colour. Use exactly the divisions and FP mode of SimplePass.
 static MeshPassCacheEntry *
-FindMeshPass(const State &st, const Constants &c, bool reuse)
+UsePass(MeshPassCacheEntry &entry, Word fog)
 {
-	if(!revcs::trace::enabled(revcs::trace::MeshPassCache) || !st.target) return nil;
+	if(entry.fog != fog){
+		entry.fog = fog;
+		for(int k = 0; k < 3; ++k){
+			const float component = BITS(fog, k * 8, 8);
+			entry.prepared.pixel[6][k] = component;
+			entry.simple[0][3][k] = component / 255.0f;
+		}
+		if(entry.prepared.numPasses == 2)
+			memcpy(entry.simple[1][3], entry.simple[0][3], 3 * sizeof(float));
+		entry.simpleSerial[0] = entry.simpleSerial[1] = 0;
+	}
+	revcs::trace::hit(revcs::trace::MeshPassCache);
+	return &entry;
+}
+
+static bool FitsRegisters(const Texture *texture, Long tex0) { return texture->width == 1 << BITS(tex0, 26, 4) && texture->height == 1 << BITS(tex0, 30, 4); }
+
+static MeshPassCacheEntry *
+FindMeshPassByKey(const State &st, const Constants &c, bool reuse)
+{
 	const Surface &t = *st.target;
 	const Surface *from = nil;
 	Word test = BITS(st.test, 0, 19), modes = BITS(st.prim, 5, 2) << 7 | BITS(st.zbuf, 32, 1) << 9;
@@ -1885,7 +1919,7 @@ FindMeshPass(const State &st, const Constants &c, bool reuse)
 		if(!BITS(st.tex1, 5, 1) || (minFilter != 1 && minFilter < 4)) return nil;
 		from = st.textureSurface;
 		if(from == &t || (from && (from->half || from->scaleX != 1.0f || from->scaleY != 1.0f))) return nil;
-		if(!from && (st.texture->width != 1 << BITS(st.tex0, 26, 4) || st.texture->height != 1 << BITS(st.tex0, 30, 4))) return nil;
+		if(!from && !FitsRegisters(st.texture, st.tex0)) return nil;
 		modes |= BITS(st.clamp, 0, 4) | BITS(st.tex0, 34, 3) << 4 | 1 << 10;
 	}
 	const Word fog = BITS(st.fogColour, 0, 24);
@@ -1896,26 +1930,10 @@ FindMeshPass(const State &st, const Constants &c, bool reuse)
 		t.width, t.height, t.rasterWidth, t.rasterHeight,
 		{ from ? BITS(st.tex0, 26, 8) | 0x100u : 0u, from ? (Word)from->raster->width : 0u, from ? (Word)from->raster->height : 0u }
 	};
-	static MeshPassCacheEntry cache[64];
 	const Word hash = key.test * 31 + key.blend * 17 + key.modes + (key.writeMask >> 24) + key.from[0];
-	MeshPassCacheEntry &entry = cache[(hash * 2654435761u) >> 26];
-	if(entry.prepared.numPasses && (reuse || entry.fog == fog) && entry.key == key){
-		// Only the RGB part of u_simple[3] depends on the current fog
-		// colour. Use exactly the divisions and FP mode of SimplePass.
-		if(entry.fog != fog){
-			entry.fog = fog;
-			for(int k = 0; k < 3; ++k){
-				const float component = BITS(fog, k * 8, 8);
-				entry.prepared.pixel[6][k] = component;
-				entry.simple[0][3][k] = component / 255.0f;
-			}
-			if(entry.prepared.numPasses == 2)
-				memcpy(entry.simple[1][3], entry.simple[0][3], 3 * sizeof(float));
-			entry.simpleSerial[0] = entry.simpleSerial[1] = 0;
-		}
-		revcs::trace::hit(revcs::trace::MeshPassCache);
-		return &entry;
-	}
+	MeshPassCacheEntry &entry = gMeshPasses[(hash * 2654435761u) >> 26];
+	if(entry.prepared.numPasses && (reuse || entry.fog == fog) && entry.key == key)
+		return UsePass(entry, fog);
 
 	Prepared p;
 	State own = st;
@@ -1943,6 +1961,59 @@ FindMeshPass(const State &st, const Constants &c, bool reuse)
 	memcpy(entry.simple, simple, p.numPasses * sizeof(entry.simple[0]));
 	return &entry;
 }
+
+// known: of a draw that comes again in the next picture of the tick, with the same state. And most draws have the state of one shortly before, but for the texture.
+// Both only where nothing else decides: neither the alpha of the picture nor another picture as the texture
+static MeshPassCacheEntry *
+FindMeshPass(const State &st, const Constants &c, bool reuse, MeshKnown *known)
+{
+	if(!revcs::trace::enabled(revcs::trace::MeshPassCache) || !st.target) return nil;
+	if(known && known->pass && reuse && gMeshPasses[known->pass - 1].version == known->version)
+		return UsePass(gMeshPasses[known->pass - 1], BITS(st.fogColour, 0, 24));
+	const bool alone = !BITS(st.test, 14, 1) && st.textureSurface == nil;
+	static struct sBefore { Word parts[4], picture, floats; const Surface *target; MeshPassCacheEntry *entry; Word version; } last[8];
+	const Word parts[4] = { (Word)st.test & 0x7FFFF, ((Word)st.alpha & 0xFF) | (Word)(st.alpha >> 32) << 8, (Word)(st.frame >> 32),
+		(st.prim & 0x70) | ((Word)st.clamp & 0xF) | ((Word)st.tex1 & 0x1E0) << 4 | ((Word)(st.zbuf >> 32) & 1) << 13 | ((Word)(st.tex0 >> 34) & 7) << 14 | (Word)(st.texture != nil) << 17 };
+	const Word floats = FloatMode() & (FLOATS_NORMAL ^ FLOATS_PS2);
+	sBefore &before = last[((parts[0] ^ parts[1] * 31 ^ parts[3] * 17) * 2654435761u) >> 29];
+	if(alone && reuse && before.entry && before.picture == gPicture && before.floats == floats && before.target == st.target && before.version == before.entry->version && before.parts[0] == parts[0] &&
+	   before.parts[1] == parts[1] && before.parts[2] == parts[2] && before.parts[3] == parts[3] && (!(st.prim & 0x10) || !st.texture || FitsRegisters(st.texture, st.tex0))){
+		if(known){ known->pass = before.entry - gMeshPasses + 1; known->version = before.version; }
+		return UsePass(*before.entry, BITS(st.fogColour, 0, 24));
+	}
+	MeshPassCacheEntry *found = FindMeshPassByKey(st, c, reuse);
+	if(alone && found){
+		memcpy(before.parts, parts, sizeof(parts));
+		before.picture = gPicture; before.floats = floats; before.target = st.target; before.entry = found; before.version = found->version;
+		if(known){ known->pass = found - gMeshPasses + 1; known->version = found->version; }
+	}
+	return found;
+}
+
+// What BindPrepared and SetPass do, when the card still has all that the first of the two has set: only what differs. Both draw in one pass and mix by the card
+static void
+ChangePrepared(const Prepared &from, Prepared &to, Raster *raster)
+{
+	const Pass &before = from.passes[0], &pass = to.passes[0];
+	gLastLook = -1;
+	SetRenderStatePtr(TEXTURERASTER, raster);
+	if(from.wrapU != to.wrapU) SetRenderState(rw::TEXTUREADDRESSU, to.wrapU);
+	if(from.wrapV != to.wrapV) SetRenderState(rw::TEXTUREADDRESSV, to.wrapV);
+	if(from.zTest != to.zTest) SetRenderState(ZTESTENABLE, to.zTest);
+	if(from.place[0] != to.place[0] || from.place[1] != to.place[1] || from.place[2] != to.place[2] || from.place[3] != to.place[3]) gl3::setUniform(u_target, to.place);
+	to.pixel[5][2] = pass.test; to.pixel[5][3] = pass.split;
+	if(before.depth != pass.depth) SetRenderState(ZWRITEENABLE, pass.depth);
+	if(from.replaceAlpha != to.replaceAlpha) gl3::setAlphaReplace(to.replaceAlpha);
+	if(from.blend != to.blend || (to.blend && (from.source != to.source || from.dest != to.dest))) SetBlend(to.blend, to.source, to.dest);
+	if(from.subtract != to.subtract) gl3::VitaSubtract(to.subtract);
+	gCounters.draws++;
+}
+
+static bool
+CanChange(const Prepared &from, const Prepared &to)
+{
+	return from.numPasses == 1 && to.numPasses == 1 && from.linear && to.linear && !from.destAlpha && !to.destAlpha && from.passes[0].colour && to.passes[0].colour;
+}
 #endif
 
 static bool
@@ -1963,21 +2034,28 @@ DrawMeshNow(const MeshDraw &draw, gl3::InstanceData *inst, const State *shine = 
 #if defined(__vita__) && defined(REVCS_TRACE)
 	const bool reuse = revcs::trace::enabled(revcs::trace::StaticUniforms);
 	Restore(state.target); Restore(state.textureSurface);
-	MeshPassCacheEntry *cached = gSimple ? FindMeshPass(state, c, reuse) : nil;
+	MeshPassCacheEntry *cached = gSimple ? FindMeshPass(state, c, reuse, draw.known) : nil;
 	static struct { const MeshPassCacheEntry *entry; Word version; Long scissor; } last;	// what the mesh before has set, while gLastLook is LAST_MESH
-	bool same = false;
+	bool same = false, passSet = false;
 	if(cached){
 		const bool textured = cached->prepared.pixel[0][2] != 0.0f;
 		Raster *raster = !textured ? nil : state.textureSurface ? state.textureSurface->raster : state.texture;
 		if(state.frame >> 56 != 0xff) state.target->alphaVersion++;
-		same = reuse && gLastLook == LAST_MESH && last.entry == cached && last.version == cached->version && last.scissor == state.scissor && gTarget == state.target;
-		if(same){
+		bool after = reuse && gLastLook == LAST_MESH && last.version == last.entry->version && last.scissor == state.scissor && gTarget == state.target;
+		if(after){
 			DrawWaiting();	// as SetTarget
-			same = gLastLook == LAST_MESH && gTarget == state.target;
+			after = gLastLook == LAST_MESH && gTarget == state.target;
 		}
-		if(same) SetRenderStatePtr(TEXTURERASTER, raster);
-		else{
-			BindPrepared(state, raster, cached->prepared);
+		same = passSet = after && last.entry == cached;
+		if(same){
+			SetRenderStatePtr(TEXTURERASTER, raster);
+			gCounters.draws++;
+		}else{
+			if(after && CanChange(last.entry->prepared, cached->prepared)){
+				ChangePrepared(last.entry->prepared, cached->prepared, raster);
+				passSet = true;
+			}else
+				BindPrepared(state, raster, cached->prepared);
 			if(!textured);	// nobody reads it
 			else if(reuse) SetStaticUniform(u_place, cached->place, cached->placeSerial);
 			else gl3::setUniform(u_place, cached->place);
@@ -2022,8 +2100,7 @@ DrawMeshNow(const MeshDraw &draw, gl3::InstanceData *inst, const State *shine = 
 	if(shader) shader->use();
 	for(int i = 0; i < p.numPasses; i++){
 #if defined(__vita__) && defined(REVCS_TRACE)
-		if(same) gCounters.draws++;
-		else
+		if(!passSet)
 #endif
 		SetPass(&p, i);
 		if(gSimple){
@@ -2553,8 +2630,22 @@ CreateWorldPage(Word numVertices)
 }
 void SetWorldVertices(Mesh *page, Word first, const WorldVertex *vertices, Word num) { gl3::updateInstanceVertices(page, first * sizeof(WorldVertex), num * sizeof(WorldVertex), vertices); }
 
+static Half *gStagedIndices;	// memory that goes to the thread of the card as it is
+
+Half *
+RoomForWorldIndices(Word num)
+{
+#ifdef __vita__
+	if((gStagedIndices = gl3::VitaStageIndices(num * sizeof(Half))) != nil)
+		return gStagedIndices;
+#endif
+	static std::vector<Half> room;
+	room.resize(num);
+	return room.data();
+}
+
 Mesh *
-MakeWorldIndices(const Half *indices, Word num)
+MakeWorldIndices(Half *indices, Word num)
 {
 	gIndexBuffer = (gIndexBuffer + 1) % 5;
 	Mesh *&m = gIndexBuffers[gIndexBuffer];
@@ -2563,6 +2654,13 @@ MakeWorldIndices(const Half *indices, Word num)
 		gl3::AttribDesc a = { 0, gl3::ATTRIBTYPE_FLOAT, 0, 3, 12, 0 };
 		m = gl3::createInstanceData(PRIMTYPETRILIST, &a, 1, nil, 1, nil, (num + num / 4 + 0x7FFF) & ~0x7FFFu);
 	}
+#ifdef __vita__
+	if(indices == gStagedIndices){
+		gStagedIndices = nil;
+		gl3::VitaGiveIndices(m, indices, num * sizeof(Half));
+		return m;
+	}
+#endif
 	gl3::updateInstanceIndices(m, 0, num * sizeof(Half), indices);
 	return m;
 }
@@ -2642,20 +2740,40 @@ DrawMesh(const State &given, Word stages, const Constants &c, Mesh *mesh, Word p
 	if(inst->numIndex == 0) return;
 	State state = given;
 	if(gSimple) FindOpaque(&state, stages, c, mesh, inst);
-	const MeshDraw draw = { &state, &c, c.toScreen, 0, stages, mesh };
+	const MeshDraw draw = { &state, &c, c.toScreen, 0, stages, mesh, nil };
 	AddMesh(draw, inst, part, false);
 }
 
+#if defined(__vita__) && defined(REVCS_TRACE)
 void
-DrawKeptMesh(State *state, bool *known, Word stages, const Constants &c, const float *toScreen, Word serial, Mesh *mesh, Word part)
+ReadAhead(const State &st, const Mesh *mesh)
+{
+	__builtin_prefetch(mesh);
+	__builtin_prefetch((const char*)mesh + 32);
+	if(st.texture == nil) return;
+	__builtin_prefetch(st.texture);
+	__builtin_prefetch((const char*)st.texture + gl3::nativeRasterOffset);
+	__builtin_prefetch(GetTextureInfo(st.texture));
+}
+
+void
+ReadAhead(int look)
+{
+	const char *l = (const char*)&GetLook(look);
+	for(int i = 64; i < 224; i += 32) __builtin_prefetch(l + i);	// from State::target to the constants of the first pass
+}
+#endif
+
+void
+DrawKeptMesh(State *state, MeshKnown *known, Word stages, const Constants &c, const float *toScreen, Word serial, Mesh *mesh, Word part)
 {
 	gl3::InstanceData *inst = &mesh->inst[part];
 	if(inst->numIndex == 0) return;
-	if(!*known){
+	if(!known->opaque){
 		if(gSimple) FindOpaque(state, stages, c, mesh, inst);
-		*known = true;
+		known->opaque = 1;
 	}
-	const MeshDraw draw = { state, &c, toScreen, serial, stages, mesh };
+	const MeshDraw draw = { state, &c, toScreen, serial, stages, mesh, known };
 	AddMesh(draw, inst, part, true);
 }
 

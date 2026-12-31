@@ -263,12 +263,18 @@ def packets(path):
     m.put(data, '5iI', 55, 56, 1, 2, 0, 0)
     m.put(data + 64 * 24, '2I', 1, 1)
 
+    changes = m.symbols[gl + 'L15gUniformChangesE']
+
+    def set_uniform(value):  # as setUniform
+        m.put(registry + 12, 'I', m.read(registry + 12) + 1)
+        m.put(changes, 'I', m.read(changes) + 1)
+        m.put(values, '8f', *value)
+
     first, second = tuple(range(8)), tuple(range(8, 16))
     calls.clear()
-    m.put(values, '8f', *first)
+    set_uniform(first)
     m.call(simple, mesh, part)
-    m.put(registry + 12, 'I', 2)
-    m.put(values, '8f', *second)
+    set_uniform(second)
     m.put(data + 64 * 24 + 28, 'B', 1)  # use the fallback array route next
     m.call(page, mesh, index, 13, 60)
     assert not calls, calls
@@ -277,10 +283,49 @@ def packets(path):
     m.put(values, '8f', *([-1.0] * 8))
     for addr in (mesh + 40, mesh + 44, index + 40, part, part + 24):
         m.put(addr, 'I', 0)
-    assert play() == 5  # one uniform entry per draw, two draws and one index binding
+    assert play() == 4  # one for the direct draw; uniforms, index binding and draw for the other
     assert calls == [('uniform', 55, first[:4]), ('uniform', 56, first), ('direct', 42, 41, 9, 12),
                      ('uniform', 55, second[:4]), ('uniform', 56, second), ('GL', 4, 60, 0x1403, 26)], calls
     print('queued mesh submission: batched uniform bytes, handles and draw order survive producer reuse')
+
+    # A draw for which everything is new, and one after it for which nothing is: a command each, with the calls of the ordinary way
+    states = calls
+    for name, argc in (('glUseProgram', 1), ('glBindTexture', 2), ('glBlendEquationSeparate', 2), ('glBlendFuncSeparate', 4)):
+        hook(name, argc, lambda *args, key=name: calls.append((key, *args)))
+    other, other_data, raster = [0x10036000 + i * 4096 for i in range(3)]
+    m.put(data + 64 * 24 + 28, 'B', 0)
+    cpu.mem_write(other_data, bytes(cpu.mem_read(data, 2048)))
+    m.put(other, 'I12xI', 8, other_data)
+    m.put(mesh + 40, 'II', 41, 42)
+    m.put(part, 'I20xI', 12, 18)
+    m.put(m.symbols[gl + '18nativeRasterOffsetE'], 'I', 64)
+    m.put(raster + 64 + 16, 'I', 77)  # Gl3Raster::texid
+    m.put(m.symbols[gl + 'L8gCurrentE'], 'I', raster)
+    m.put(m.symbols[gl + 'L14gActiveTextureE'], 'I', 0)
+    m.put(m.symbols[gl + 'L6gBlendE'], 'B', 1)
+    m.put(m.symbols[gl + 'L6gStateE'] + 6 * 4, '4I', 5, 6, 1, 0)  # source, inverse source alpha; depth is tested, not written
+
+    def twice(value):
+        calls.clear()
+        m.put(m.symbols[gl + '13currentShaderE'], 'I', other)
+        m.put(m.symbols[gl + 'L8gProgramE'], 'I', 7)
+        m.put(m.symbols[gl + 'L6gBoundE'], 'I', 0)
+        m.put(m.symbols[gl + 'L6gDirtyE'], 'I', 3)
+        set_uniform(value)
+        m.call(simple, mesh, part)
+        m.call(simple, mesh, part)
+
+    twice(first)
+    assert not calls and play() == 2
+    queued = calls[:]
+    assert queued == [('glUseProgram', 8), ('glEnable', 0x0be2), ('glBlendEquationSeparate', 0x8006, 0x8006),
+                      ('glBlendFuncSeparate', 0x0302, 0x0303, 0x0302, 0x0303), ('glEnable', 0x0b71), ('glDepthFunc', 0x0203),
+                      ('glDepthMask', 0), ('glBindTexture', 0x0de1, 77), ('uniform', 55, first[:4]), ('uniform', 56, first)] + \
+        [('direct', 42, 41, 9, 12)] * 2, queued
+    m.put(m.symbols['_ZN5revcs3gpu7runningE'], 'B', 0)
+    twice(first)
+    assert calls == queued, calls
+    print('one command for each mesh: program, blending, depth, texture and uniforms in the order of the ordinary way')
 
 
 def bone_uploads(path):
@@ -313,7 +358,7 @@ def bone_uploads(path):
         data = bytes([value]) * (64 * matrices)
         cpu.mem_write(pose, data)
         reference[:min(4096, len(data))] = data[:4096]
-        m.call(set_bones, 0, pose, matrices)
+        m.call(set_bones, 0, pose, matrices, 0)  # no number
         assert cpu.mem_read(values, 4096) == reference
         m.put(sym[gl + '13currentShaderE'], 'I', shader)
         m.call(gl + '15drawInst_simpleEPNS0_18InstanceDataHeaderEPNS0_12InstanceDataE', mesh, part)

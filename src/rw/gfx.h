@@ -119,7 +119,13 @@ struct Constants {	// matrices: four columns with x, y, z, w
 void DrawMesh(const State &state, Word stages, const Constants &constants, Mesh *mesh, Word part);
 // The same for a part that is kept and drawn in several pictures (Replay.cpp). Nothing is copied: state, constants and matrix have to stay as they are until FlushMesh.
 // known: false at the first time, then what is not needed is switched off in the state. toScreen: in place of that of the constants; the same serial means the same matrix
-void DrawKeptMesh(State *state, bool *known, Word stages, const Constants &constants, const float *toScreen, Word serial, Mesh *mesh, Word part);
+#if defined(__vita__) && defined(REVCS_TRACE)
+// Asks the memory for what a draw will read, while others before it are worked on
+void ReadAhead(const State &state, const Mesh *mesh);
+void ReadAhead(int look);
+#endif
+struct MeshKnown { Word opaque, pass, version; };	// what was found out when a draw that stays was drawn the first time; 0 at the start
+void DrawKeptMesh(State *state, MeshKnown *known, Word stages, const Constants &constants, const float *toScreen, Word serial, Mesh *mesh, Word part);
 void FlushMesh();
 // For lists that are drawn several times (Replay.cpp), with the short shaders: several parts of a mesh as one draw
 struct Range { Word firstIndex, numIndices, group; bool solid, full, layer; short low[3], high[3]; };	// low, high: box around the vertices, as they are stored
@@ -149,7 +155,8 @@ void DrawLook(int look, const float *toScreen, const float (*rows)[4], Mesh *mes
 // Vertices of many meshes in one buffer, and their indices written new for each picture: DrawLook for all parts with one look
 Mesh *CreateWorldPage(Word numVertices);
 void SetWorldVertices(Mesh *page, Word first, const WorldVertex *vertices, Word num);
-Mesh *MakeWorldIndices(const Half *indices, Word num);	// those of the four calls before stay whole
+Half *RoomForWorldIndices(Word num);	// where to write those of the next call
+Mesh *MakeWorldIndices(Half *indices, Word num);	// from there. Those of the four calls before stay whole
 void SetWorldIndices(Mesh *indices);	// for the draws after it, until the next call
 #ifdef REVCS_TRACE
 // Append-only until present. Fill the returned range before drawing the page.

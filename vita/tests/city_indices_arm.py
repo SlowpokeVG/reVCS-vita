@@ -112,7 +112,7 @@ def check(path):
          7, lambda *args: mesh)
     hook('_ZN2rw3gl321updateInstanceIndicesEPNS0_18InstanceDataHeaderEjjPKt',
          4, lambda *args: None)
-    assert m.call('_ZN3gfx16MakeWorldIndicesEPKtj', source, 3) == mesh
+    assert m.call('_ZN3gfx16MakeWorldIndicesEPtj', source, 3) == mesh
     m.call('_ZN3gfx15SetWorldIndicesEPN2rw3gl318InstanceDataHeaderE', mesh)
     assert m.read(bound_mesh) == mesh and m.read(first_index) == 0
     # Four presents of vitaGL, and the game may be one ahead of the GL owner.

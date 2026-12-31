@@ -93,7 +93,7 @@ def renderer(elf, cache, reuse=False, city=None):
         m.put(c, 'f', len(draws) * 0.25)
         m.put(c + 38*4, 'f', 0.4 + texture)
         if city is None:
-            m.put(waiting, '6I', state, c, c, 0, 1, mesh)  # gfx.cpp: struct MeshDraw, no number for the matrix
+            m.put(waiting, '7I', state, c, c, 0, 1, mesh, 0)  # gfx.cpp: struct MeshDraw, no number for the matrix, does not stay
             assert m.call(submit, waiting, part, 0) == 1
         else:
             m.call(draw_mesh, state, 1, c, mesh, 0)
@@ -132,8 +132,10 @@ def renderer(elf, cache, reuse=False, city=None):
 
     # Include two-pass alpha, changing clip, streamed texture addresses, wrap,
     # depth, fixed alpha, scaled surfaces, complete shader and cache evictions.
+    picture = sym[gfx + '8gPictureE']
     for scale in (1.0, 0.75, 1.0):
         m.put(target, '4I2f', 640, 448, int(640*scale), int(448*scale), scale, scale)
+        m.put(picture, 'I', m.read(picture) + 1)  # a surface keeps its size for a picture, at least
         for test in (0x50000, 0x50c0b, 0x5180d, 0x50000):
             for mask in (0, 0xff000000):
                 for clamp in (0, 1, 4, 5):
