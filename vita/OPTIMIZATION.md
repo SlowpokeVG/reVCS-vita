@@ -569,6 +569,13 @@ everything else together. Now the nodes are found by their number and the best o
 also where two are equally good and where the pool runs empty. A way of more than 300 nodes (there are some
 with 548) was written behind the end of its array; that is gone.
 
+**Cars that ram cars.** In a crash most of the simulation is one question: which spheres and wheels of the
+one model touch which triangles of the other. For every pair the plane, three corners and the products for
+all three axes were worked out again. Now each triangle that the sphere around the whole car touches is made
+ready once, and only those products are worked out that the direction of its plane asks for. Corners and edges
+are whole numbers of 1/128, so the vector unit can work on them without rounding. The answers are the same
+to the bit. In 35 ticks of a crash that costs 0.68 instead of 1.01 million instructions a tick.
+
 ### The glow in two passes
 
 The glow is a small copy of the picture and four rounds of a blur with seven reads: to the sides,
@@ -608,6 +615,9 @@ the changes to the picture:
 
 The quick search for a way gives what the original search gives: 23,995 pairs of nodes in the real city
 (9,395 ways, 13,560 times none, 1,040 times too many nodes) and all 77 searches of a chase, no difference.
+
+Models against models, both ways beside each other: 188,416 calls in a ride, a chase and jumps between places,
+with 12,096 contacts of spheres and 266,292 of lines, no difference.
 
 The Linux build draws the same pixels in 84 pictures of two scenes. The race detector looked at 365
 million accesses of a ride in real time; apart from the counters that are made for it, no two

@@ -453,6 +453,9 @@ int32 CCollision::ProcessColModels(const CMatrix &matrixA, CColModel &modelA, co
 	verts = modelB.vertices;
 	tris = modelB.triangles;
 	int32 numTrianglesB = 0;
+#ifdef __vita__
+	ForgetReadyTriangles();
+#endif
 	if(modelB.numTriangles){
 		int32 numDisks = modelB.numDisks;
 		if(numDisks > 1){
@@ -460,10 +463,18 @@ int32 CCollision::ProcessColModels(const CMatrix &matrixA, CColModel &modelA, co
 				CColDisk &disk = modelB.disks[n];
 				CBox box = disk;
 				if(TestSphereBox(bsphereAB, box))
+#ifdef __vita__
+					numTrianglesB = FindReadyTriangles(bsphereAB, verts, tris, modelB.GetTrianglePlanes(), disk.firstTriangle, disk.lastTriangle + 1);
+#else
 					FindSphereTriangles(tris, verts, modelB, bsphereAB, disk.firstTriangle, disk.lastTriangle + 1, (int32*)SPR(0x1680), numTrianglesB, vutri);
+#endif
 			}
 		}else
+#ifdef __vita__
+			numTrianglesB = FindReadyTriangles(bsphereAB, verts, tris, modelB.GetTrianglePlanes(), 0, modelB.numTriangles);
+#else
 			FindSphereTriangles(tris, verts, modelB, bsphereAB, 0, modelB.numTriangles, (int32*)SPR(0x1680), numTrianglesB, vutri);
+#endif
 	}
 	if(numSpheresB == 0 && numBoxesB == 0 && numTrianglesB == 0)
 		return 0;
@@ -490,12 +501,8 @@ int32 CCollision::ProcessColModels(const CMatrix &matrixA, CColModel &modelA, co
 			}
 		if(numTrianglesB){
 #ifdef __vita__
-			for(j = 0; j < numTrianglesB; j++){
-				k = aTriangleIndicesB[j];
-				if(Vu0SphereToModelTriangle(vusphA, verts, tris[k], modelB.GetTrianglePlanes()[k], true) &&
-				   ProcessSphereTriangleResult(spherepoints[numCollisions], pnt, normal, sphA, &tris[k]))
-					hasCollided = true;
-			}
+			if(SphereToReadyTriangles(vusphA, sphA, spherepoints[numCollisions]))
+				hasCollided = true;
 #else
 			k = aTriangleIndicesB[0];
 			tri = &tris[k];
@@ -544,12 +551,8 @@ int32 CCollision::ProcessColModels(const CMatrix &matrixA, CColModel &modelA, co
 				aCollided[i] = true;
 		if(numTrianglesB){
 #ifdef __vita__
-			for(j = 0; j < numTrianglesB; j++){
-				k = aTriangleIndicesB[j];
-				if(LineHitsTriangle(modelB, k, lineA, true) &&
-				   ProcessLineTriangleResult(linepoints[i], pnt, normal, &tris[k], linedists[i]))
-					aCollided[i] = true;
-			}
+			if(LineToReadyTriangles(lineA.p0, lineA.p1, linepoints[i], linedists[i]))
+				aCollided[i] = true;
 #else
 			k = aTriangleIndicesB[0];
 			tri = &tris[k];
