@@ -100,10 +100,10 @@ int main()
 
 	options.test.place = Haiti;
 	check(options);
-	assert(!strcmp(seriesNames(), "base,-drawThread,-renderWorker,-asyncSwap,-asyncUploads,-precompiledMaterials,-nativeCity,"
+	assert(!strcmp(seriesNames(), "base,-drawThread,-pacing,-steadyThirty,-renderWorker,-asyncSwap,-asyncUploads,-precompiledMaterials,-nativeCity,"
 	               "-prebuiltCommands,-gxmVariants,-meshPassCache,-staticUniforms,-uniformMatrixCache,-boneUploads,"
 	               "-parallelWater,-parallelCity,-lazyBones,-animCache,-scriptArgs,-fastBoxCull,-waveNoiseCache,"
-	               "-waterMeshes,-skipReplaySetup,-leanEffects,-glowInFilter,-leanDepth,-leanWorld,-leanSprites,-smallRain,+softenPicture,+cityMerge,+unlock,-all"));
+	               "-waterMeshes,-skipReplaySetup,-leanEffects,-glowInFilter,-leanDepth,-ownMirror,-leanWorld,-leanSprites,-smallRain,+cityMerge,+unlock,-all"));
 	assert(strlen(seriesNames()) < sizeof(names) - 32);
 
 	// What the menu switched off has no thread and no storage: it stays off.
@@ -113,10 +113,14 @@ int main()
 	check(options);
 	assert(!strstr(seriesNames(), "renderWorker") && !strstr(seriesNames(), "async") && !strstr(seriesNames(), "drawThread") &&
 	       !strstr(seriesNames(), "parallelWater") && !strstr(seriesNames(), "gxmVariants"));
-	assert(strstr(seriesNames(), ",-leanDepth,-tickMirror,-ownMirror,-leanWorld,-leanSprites,-smallRain,+softenPicture,-cityMerge,-unlock,-all") && !strstr(seriesNames(), "pacing"));
+	assert(strstr(seriesNames(), ",-leanDepth,-tickMirror,-ownMirror,-leanWorld,-leanSprites,-smallRain,-cityMerge,-unlock,-all") && !strstr(seriesNames(), "pacing"));
 	options.renderWorker = true;
 	check(options);
 	assert(strstr(seriesNames(), "base,-drawThread,-pacing,-renderWorker,"));
+	options.unlock = options.drawThread = false; // 30 in the old way: nothing is recorded
+	check(options);
+	assert(!strstr(seriesNames(), "pacing") && !strstr(seriesNames(), "steadyThirty") && !strstr(seriesNames(), "Mirror"));
+	options.unlock = options.drawThread = true;
 	options.renderWorker = false;
 	options.city = options.cityMerge = false;
 	begin(options);

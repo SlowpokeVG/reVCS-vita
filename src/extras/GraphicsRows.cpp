@@ -64,7 +64,7 @@ bool
 IsRowDark(const sGraphicsRow &row)
 {
 	return row.needsPs2 && !GetSetting(SETTING_PS2GRAPHICS) || row.option == OWN_RESOLUTION && SettingPs2(SETTING_PS2RESOLUTION) ||
-		row.option == OWN_CAMERA && !SettingHighRate();	// a picture for every tick: nothing in between
+		row.option == OWN_CAMERA && !SettingHighRate() && !ReplaySingle();	// a picture for every tick, drawn with it
 }
 
 int32

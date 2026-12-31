@@ -253,12 +253,14 @@ struct sShowClock {	// of the drawing thread. The game thread looks at it only w
 	double usual[KINDS], spread[KINDS];	// from the beginning of a picture to the card being done; how far off that is
 	double longest;		// lately
 	double busy;		// this thread, for a picture
-	double interval;	// between two pictures
+	double interval;	// between two pictures. single: as long as it would be if the game were always in time
+	double apart;		// single: as long as it is
 	double lead;		// the last picture began so long before its refresh
 	double stood;		// so long did the game stand still, all in all
 	float fraction;
+	bool single;		// one picture for each tick, of its end (30 a second)
 
-	sShowClock() : running(false), refresh(0), longest(1.25 * sScreenClock::Period()), busy(0.5 * sScreenClock::Period()), interval(sScreenClock::Period()), stood(0.0)
+	sShowClock() : running(false), refresh(0), longest(1.25 * sScreenClock::Period()), busy(0.5 * sScreenClock::Period()), interval(sScreenClock::Period()), apart(sScreenClock::Period()), stood(0.0), single(false)
 	{
 		usual[FIRST] = usual[OTHER] = sScreenClock::Period();
 		spread[FIRST] = spread[OTHER] = 0.0;
@@ -267,20 +269,21 @@ struct sShowClock {	// of the drawing thread. The game thread looks at it only w
 	void Stop() { running = false; }
 	static double Margin() { return 1.0 * CYCLES_PER_MS; }
 	static double Reserve() { return 10.0 * CYCLES_PER_MS; }
-	double Ahead() const { return Min(longest + Reserve(), 3.0 * sScreenClock::Period()); }
+	double Ahead() const { return Min(longest + Reserve(), (single ? 4.0 : 3.0) * sScreenClock::Period()); }
 	// With time to spare a picture begins late. Without, the thread goes on at once: all of its time is needed
-	bool HasTime() const { return busy < 0.93 * sScreenClock::Period(); }
+	bool HasTime() const { return busy < (single ? 1.86 : 0.93) * sScreenClock::Period(); }
 	uint32 Reach(double now, uint32 kind) const	// the first refresh for which a picture can be ready
 	{
 		const uint32 next = refresh + 1, ready = screen.After(now + usual[kind] + Max(Margin(), 1.5 * spread[kind]));
 		return (int32)(ready - next) > 0 ? ready : next;
 	}
 	// The last picture can stay on the screen for longer than its tick is long: so much later the next tick starts, and the game moves on from where
-	// it is. That is made up for slowly. When it happens all the time and the game is that far behind, one refresh does not count
+	// it is. That is made up for slowly. When it happens all the time and the game is that far behind, one refresh does not count. With one picture for
+	// each tick it never does: ticks of 40 ms are seen for two and three refreshes in turn, not always for three
 	double Late(double lost) const
 	{
 		const double period = sScreenClock::Period();
-		return Max(screen.At(refresh) - end - (lost > 2.0 * period ? period : 0.0), 0.0);
+		return Max(screen.At(refresh) - end - (single || lost > 2.0 * period ? period : 0.0), 0.0);
 	}
 	static double Most() { return 12.0 * sScreenClock::Period(); }	// that is made up for
 	void Tick(double now, double length, double lost)	// here is one. The game is behind by so much
@@ -301,15 +304,23 @@ struct sShowClock {	// of the drawing thread. The game thread looks at it only w
 	{
 		const uint32 last = refresh;
 		refresh = Reach(now, kind);
+		double shown = (refresh - last) * sScreenClock::Period();
+		apart += (Min(shown, 6.0 * sScreenClock::Period()) - apart) / 16.0;
+		if(single){	// how long would a tick have to be for this thread and the card? A picture that is late because the game was does not count
+			const uint32 due = screen.After(end - 0.125 * sScreenClock::Period());
+			const bool there = now < screen.At(due) - Ahead() + 2.0 * CYCLES_PER_MS;
+			if((int32)(due - refresh) >= 0) refresh = due;
+			shown = refresh == due || there ? (2 + refresh - due) * sScreenClock::Period() : interval;
+		}
 		const double at = screen.At(refresh);
-		fraction = (float)Clamp((at - start) / (end - start), 0.0, 1.0);
-		interval += (Min((refresh - last) * sScreenClock::Period(), 6.0 * sScreenClock::Period()) - interval) / 16.0;
-		const double begin = refresh == last + 1 && HasTime() ? Max(now, at - Ahead()) : now;
+		fraction = single ? 1.0f : (float)Clamp((at - start) / (end - start), 0.0, 1.0);
+		interval += (Min(shown, 6.0 * sScreenClock::Period()) - interval) / 16.0;
+		const double begin = (single || refresh == last + 1) && HasTime() ? Max(now, at - Ahead()) : now;
 		lead = at - begin;
 		return begin;
 	}
 	// It is drawn. Will the next one show the next tick?
-	bool IsLast(double now) const { return screen.At(Reach(now, OTHER)) > end + 0.125 * sScreenClock::Period(); }
+	bool IsLast(double now) const { return single || screen.At(Reach(now, OTHER)) > end + 0.125 * sScreenClock::Period(); }
 	// One is ready, so long after its beginning, and will be seen from that refresh on. waited: perhaps it is since long, it was not its turn on the
 	// screen. more: so many were drawn after it, they come after it, too
 	void Took(double time, uint32 kind, bool waited, uint32 seen, uint32 more)
@@ -338,13 +349,14 @@ sTickClock::Give(double now, const sShowClock &shown)
 		end = Max(shown.end + shown.Late(lost) + length, shown.screen.At(shown.Reach(now, sShowClock::FIRST)));
 	else
 		end = shown.screen.At(shown.screen.After(now + shown.usual[sShowClock::FIRST] + sShowClock::Margin()) - 1) + length;
-	needed = shown.screen.At(shown.screen.After(end + 0.125 * sScreenClock::Period())) - (shown.HasTime() ? shown.Ahead() : shown.lead);
+	const double next = shown.single ? Max(length, 2.0 * sScreenClock::Period()) - 0.125 * sScreenClock::Period() : 0.125 * sScreenClock::Period();	// after the end of this tick the first picture of the next one is seen
+	needed = shown.screen.At(shown.screen.After(end + next)) - (shown.HasTime() ? shown.Ahead() : shown.lead);
 }
 
 inline void
 sTickClock::Next(double now, const sShowClock &shown)
 {
-	const double least = 2.0 * sScreenClock::Period(), want = Max(work + 0.5 * spread, shown.interval);
+	const double least = 2.0 * sScreenClock::Period(), want = Max(work + 0.5 * spread, shown.single ? Max(Max(shown.interval * 0.97, lost > sScreenClock::Period() ? shown.apart : 0.0), shown.busy) : shown.interval);
 	begun = now;
 	if(want <= least)	// it ends with a refresh: its last picture shows all of it
 		length = shown.screen.At(shown.screen.After(end + least - 0.125 * sScreenClock::Period())) - end;
@@ -352,7 +364,7 @@ sTickClock::Next(double now, const sShowClock &shown)
 		// As long as the game needs. A whole number of pictures is better, then the other thread does not wait with nothing to draw, but not at any price: up to 0.27 a tick of 36 ms
 		// was shown for 48 where a picture takes 24, and what the pad does was seen that much later
 		length = want;
-		if(!shown.HasTime()){
+		if(!shown.HasTime() && !shown.single){
 			const double whole = ceilf(want / shown.interval - 0.3) * shown.interval;
 			if(whole > want && whole < 1.2 * want)
 				length = whole;

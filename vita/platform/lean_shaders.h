@@ -198,7 +198,7 @@ constexpr const char *pictureVertex =
 "varying out float4 v_colour : TEXCOORD1;\n"
 "void main() {\n"
 "	float2 p = in_pos.xy + u_target.zw;\n"
-"	float z = clamp(1.0204082 - in_pos.z * 1.9462742e-6, -1.0, 1.0);\n" // FARCUT of the long one, in the same steps
+"	float z = min(max(1.0204082 - in_pos.z * 1.9462742e-6, min(16777215.0 - in_pos.z, 64.0) / 1048576.0 - 1.0), 1.0);\n" // FARCUT of the long one, in the same steps
 "	float y = 1.0 - p.y * u_target.y;\n"
 "	gl_Position = float4(p.x * u_target.x - 1.0, y * u_flip, z, 1.0);\n"
 "#ifdef SPACE\n"
@@ -262,7 +262,7 @@ constexpr const char *shortVertex =
 "varying out float4 v_colour : TEXCOORD1;\n"
 "void main() {\n"
 "	float2 p = in_pos.xy + u_target.zw;\n"
-"	float z = clamp(1.0204082 - in_pos.z * 1.9462742e-6, -1.0, 1.0);\n" // as in pictureVertex
+"	float z = min(max(1.0204082 - in_pos.z * 1.9462742e-6, min(16777215.0 - in_pos.z, 64.0) / 1048576.0 - 1.0), 1.0);\n" // as in pictureVertex
 "	float y = 1.0 - p.y * u_target.y;\n"
 "	gl_Position = float4(p.x * u_target.x - 1.0, y * u_flip, z, 1.0);\n"
 "#ifdef PLAIN\n"
@@ -342,7 +342,7 @@ constexpr const char *sheetsVertex =
 "varying out float4 v_colour : TEXCOORD2;\n"
 "void main() {\n"
 "	float2 p = in_pos.xy + u_target.zw;\n"
-"	float z = clamp(1.0204082 - in_pos.z * 1.9462742e-6, -1.0, 1.0);\n" // as in pictureVertex
+"	float z = min(max(1.0204082 - in_pos.z * 1.9462742e-6, min(16777215.0 - in_pos.z, 64.0) / 1048576.0 - 1.0), 1.0);\n" // as in pictureVertex
 "	float2 at = p * u_target.xy;\n"
 "	gl_Position = float4(at.x - 1.0, (1.0 - at.y) * u_flip, z, 1.0);\n"
 "	v_stq = float3(in_uv.xy * u_place.xy + u_place.zw * in_uv.z, in_uv.z);\n"

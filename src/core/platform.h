@@ -82,6 +82,7 @@ extern "C" float fabsf(float);
 #define REPLAY(...) __VA_ARGS__	// calls of the functions of src/fakersl/Replay.cpp and DrawImmediate.cpp
 void ReplayScene();	// from here to the end of the picture the world is drawn
 void ReplayCut();	// the camera jumps in this tick: there is nothing between it and the last one
+bool ReplaySingle();	// at 30 pictures a second a tick is recorded, too, and has one picture
 bool ReplayIsCut();	// it does. Known when the world is drawn
 void CutsceneMovesStart();	// a cutscene begins: which of its things does the animation put to another place at a cut?
 void CutsceneMovesStep(uint32 ms);	// they go there in one step, with the camera

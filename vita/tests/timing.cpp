@@ -201,11 +201,12 @@ static void CheckTwoThreads()
 // Since 0.25 (ShowInTime): each picture is drawn for a refresh of the screen. The card needs some ms for one as well, and has three buffers:
 // one is on the screen, one waits for its refresh, one is drawn to
 enum { EVEN, LOADS, LONG_PICTURE, LONG_TICK };	// a tick in 25 takes 45 ms more; half a second more for one picture, as when a shader is new; or for one tick
-static sTwoThreads RunInTime(double work, double draw, double card, int what)
+static sTwoThreads RunInTime(double work, double draw, double card, int what, bool single = false)
 {
 	const double period = sScreenClock::Period(), second = 1000.0 * CYCLES_PER_MS, zero = 0.3 * period;
 	sTickClock game;
 	sShowClock screen, shown, given;	// the drawing thread's; that one when a tick was drawn; what the game has seen of it
+	screen.single = shown.single = given.single = single;
 	static double at[30000], moment[30000], from[30000], gone[30000];
 	static uint32 refresh[30000], kind[30000];
 	unsigned pictures = 0, taken = 0;
@@ -291,6 +292,20 @@ static void CheckInTime()
 					// and the game is not held back by it: a tick is shown about as long as the game needs for one
 					if(!loads)
 						assert(r.ticks > 0.8 * Min(1000.0 / 33.367, 1000.0 / work));
+				}
+	// One picture for each tick, of its end (30 a second)
+	for(int work = 6; work <= 54; work += 4)
+		for(int draw = 3; draw <= 27; draw += 4)
+			for(int card = 7; card <= 27; card += 4)
+				for(int loads = 0; loads < 2; loads++){
+					const sTwoThreads r = RunInTime(work, draw, card, loads, true);
+					assert(r.speed > 0.997 && r.speed < 1.003);
+					assert(r.pictures > r.ticks * 0.98 && r.pictures < r.ticks * 1.02);
+					if(work <= 28){		// all of it at the same time: 33 ms for each of the three
+						assert(r.ticks > (loads ? 27.5 : 29.9) && r.uneven < (loads ? 5.0 : 0.05));
+						assert(r.wait < work + draw + card + (loads ? 48 : 20));
+					}
+					assert(r.ticks > 0.8 * Min(1000.0 / 33.367, 1000.0 / work) - (loads ? 1.5 : 0.0));
 				}
 	for(int work = 6; work <= 30; work += 8)
 		for(int draw = 3; draw <= 19; draw += 8){

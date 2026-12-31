@@ -63,7 +63,7 @@ constexpr Row threads[] = {
 	{&Options::syncDisc, "syncDisc", nullptr, "SYNCHRONOUS DISC", "READ ON THE GAME THREAD. MAY STALL DURING STREAMING"},
 	{&Options::audioOne, "audioOne", nullptr, "LOCK AUDIO TO CORE 1", "MOVE AUDIO FROM CORE 2 TO 1. DISABLES FLEXIBLE AUDIO"},
 	{&Options::renderWorker, "renderWorker", nullptr, "RENDER ON CORE 2", "SEND ORDERED GRAPHICS COMMANDS TO A SEPARATE THREAD"},
-	{&Options::drawThread, "drawThread", nullptr, "DRAW ON CORE 1", "UNLOCKED ONLY: SHOW A TICK WHILE THE NEXT IS WORKED OUT", &Options::renderWorker},
+	{&Options::drawThread, "drawThread", nullptr, "DRAW ON CORE 1", "SHOW A TICK OF THE GAME WHILE THE NEXT ONE IS WORKED OUT", &Options::renderWorker},
 };
 
 constexpr Row render[] = {
@@ -93,12 +93,15 @@ constexpr Row card[] = {
 	{&Options::ownMirror, "ownMirror", nullptr, "MIRROR ASIDE", "DRAW WHAT CARS REFLECT STRAIGHT INTO ITS SMALL PICTURE"},
 };
 constexpr Row screen[] = {
-	{&Options::pacing, "pacing", nullptr, "PICTURES ON TIME", "UNLOCKED ONLY: EACH PICTURE IS MADE FOR ITS REFRESH", &Options::drawThread},
 	{&Options::leanWorld, "leanWorld", nullptr, "SHORT WORLD SHADERS", "CITY, CARS AND PEOPLE WITH LESS WORK FOR EACH PIXEL"},
 	{&Options::leanSprites, "leanSprites", nullptr, "LEAN SPRITES", "SHORTER PROGRAMS FOR RAIN AND LIGHTS, NO BLACK ONES"},
 	{&Options::smallRain, "smallRain", nullptr, "RAIN IN A SMALL PICTURE", "THE SHEETS OF THE OLD RAIN COST THE CARD AN EIGHTH", &Options::softGlow},
 	{&Options::softenPicture, "softenPicture", nullptr, "SOFTEN THE SKYLINE", "PS2 EFFECT: EDGES AGAINST THE SKY MOVE BY A PIXEL"},
 	{&Options::gpuTimers, "gpuTimers", nullptr, "GPU TIMERS", "WRITE TO TRACE.BIN HOW LONG THE CARD NEEDS FOR EACH PASS"},
+};
+constexpr Row pace[] = {
+	{&Options::pacing, "pacing", nullptr, "PICTURES ON TIME", "EACH PICTURE IS MADE FOR ITS OWN REFRESH OF THE SCREEN", &Options::drawThread},
+	{&Options::steadyThirty, "steadyThirty", nullptr, "30 FPS ON TWO CORES", "AT 30, TOO, A TICK IS RECORDED AND DRAWN ON CORE 1", &Options::drawThread},
 };
 
 struct Section {
@@ -116,7 +119,7 @@ struct Section {
 constexpr Section sections[] = {
 	{"CORE", core}, {"GAME", gameplay}, {"GRAPHICS", graphics},
 	{"CACHES", caches}, {"THREADS", threads}, {"RENDER", render}, {"PIPELINE", pipeline}, {"GPU", card},
-	{"SCREEN", screen}
+	{"SCREEN", screen}, {"PACE", pace}
 };
 // The launcher opens on RUN: all that a normal run needs is on it.
 constexpr unsigned switchPages = sizeof(sections) / sizeof(sections[0]);

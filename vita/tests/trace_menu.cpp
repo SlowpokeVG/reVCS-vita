@@ -107,7 +107,7 @@ int main()
 		"parallelWater:1 parallelCity:1 backgroundPrep:1 audioFlex:0 traceFlex:0 syncDisc:0 audioOne:0 renderWorker:1 drawThread:1 "
 		"meshPassCache:1 fastBoxCull:1 deepQueue:1 boneUploads:1 asyncSwap:1 asyncUploads:1 "
 		"precompiledMaterials:1 nativeCity:1 staticUniforms:1 gxmVariants:1 prebuiltCommands:1 sectorPrewarm:1 "
-		"leanEffects:1 glowInFilter:1 softGlow:1 leanDepth:1 tickMirror:1 ownMirror:1 pacing:1 leanWorld:1 leanSprites:1 smallRain:1 softenPicture:0 gpuTimers:1 unlock:0";
+		"leanEffects:1 glowInFilter:1 softGlow:1 leanDepth:1 tickMirror:1 ownMirror:1 leanWorld:1 leanSprites:1 smallRain:1 softenPicture:0 gpuTimers:1 pacing:1 steadyThirty:1 unlock:0";
 	char text[1024], shortText[8];
 	const int size = describeOptions(text, sizeof(text), defaults);
 	assert(size == (int)strlen(expected) && !strcmp(text, expected));
@@ -156,10 +156,10 @@ int main()
 	assert(!current.aiTicks && !current.randomRate && !current.particleRate && !current.pedPush);
 
 	// Switching audio affinity in either direction clears the other choice.
-	input = {0, L, 0, L, 0, L, 0, L, 0, L, 0, L, X, up, 0, up, 0, up, X, SCE_CTRL_START};
+	input = {0, L, 0, L, 0, L, 0, L, 0, L, 0, L, 0, L, X, up, 0, up, 0, up, X, SCE_CTRL_START};
 	launchMenu(current);
 	assert(!current.audioFlex && current.audioOne && current.trimSprites);
-	input = {0, L, 0, L, 0, L, 0, L, 0, L, 0, L, X, SCE_CTRL_START};
+	input = {0, L, 0, L, 0, L, 0, L, 0, L, 0, L, 0, L, X, SCE_CTRL_START};
 	launchMenu(current);
 	assert(current.audioFlex && !current.audioOne);
 	input = {0, L, SCE_CTRL_TRIANGLE, SCE_CTRL_START};
@@ -186,7 +186,7 @@ int main()
 
 	// The new switches can be combined and their saved profile survives a launch.
 	// Both rows of the glow need the short shaders: without them they do nothing.
-	input = {0, L, 0, L, X, down, X, down, X, down, X, down, X, down, X, 0, L, down, X, down, X, up, 0, up, X, down, X, down, X, down, X, down, X, down, X,
+	input = {0, L, 0, L, X, down, X, 0, L, X, down, X, down, X, down, X, down, X, 0, L, down, X, down, X, up, 0, up, X, down, X, down, X, down, X, down, X, down, X,
 	         L, X, down, X, down, X, down, X, down, X, down, X,
 	         L, X, down, X, down, X, down, X, down, X, down, X, L, up, X, up, X, L, up, X, up, X, up, X, SCE_CTRL_START};
 	launchMenu(current);
@@ -199,6 +199,7 @@ int main()
 	for(auto &row : pipeline) assert(saved.*row.field != defaults.*row.field);
 	for(auto &row : card) assert(saved.*row.field != defaults.*row.field);
 	for(auto &row : screen) assert(saved.*row.field != defaults.*row.field);
+	for(auto &row : pace) assert(saved.*row.field != defaults.*row.field);
 	input = {0, SCE_CTRL_TRIANGLE, SCE_CTRL_START};
 	launchMenu(current);
 	assert(current.parallelWater && current.parallelCity && current.backgroundPrep && current.renderWorker && current.drawThread);
@@ -207,6 +208,7 @@ int main()
 	for(auto &row : pipeline) assert(current.*row.field == defaults.*row.field);
 	for(auto &row : card) assert(current.*row.field == defaults.*row.field);
 	for(auto &row : screen) assert(current.*row.field == defaults.*row.field);
+	for(auto &row : pace) assert(current.*row.field == defaults.*row.field);
 
 	// RUN is the page the launcher opens on. The street test and the series
 	// are two presses away and survive a relaunch, as does the frame rate.
@@ -221,7 +223,7 @@ int main()
 	assert(modeOf(saved.test) == 2 && saved.test.series && triggers[saved.test.trigger].delayMs == 30000);
 	assert(saved.unlock && !strcmp(getenv(rateVariable), "0"));
 	describeOptions(text, sizeof(text), saved);
-	assert(strstr(text, " softenPicture:0 gpuTimers:1 unlock:1 place:haiti heading:135 preset:noon trigger:30s series:1"));
+	assert(strstr(text, " softenPicture:0 gpuTimers:1 pacing:1 steadyThirty:1 unlock:1 place:haiti heading:135 preset:noon trigger:30s series:1"));
 	// Changing the length on the tests page makes it a test of one's own.
 	// SETTINGS returns only the switches to the defaults.
 	input = {0, L, up, X, SCE_CTRL_START};

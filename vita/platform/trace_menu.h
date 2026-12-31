@@ -5,7 +5,7 @@ namespace revcs::trace {
 
 // The defaults are the fastest known set. TRIANGLE in the launcher returns to them.
 struct Options {
-	bool unlock = false; // pictures between the ticks, otherwise 30 FPS drawn directly
+	bool unlock = false; // pictures between the ticks, otherwise one for each: 30 a second
 	bool direct = true, timing = true, city = true, overlay = true, sample = true;
 	bool lazyBones = true, animCache = true;
 	bool randomRate = true, particleRate = true, pedPush = true, aiTicks = true;
@@ -22,6 +22,7 @@ struct Options {
 	bool leanSprites = true;
 	bool smallRain = true;
 	bool softenPicture = false, gpuTimers = true, pacing = true;
+	bool steadyThirty = true;
 	TestSetup test;
 };
 

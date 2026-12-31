@@ -104,6 +104,7 @@ struct sTick {
 	double start, length;			// cycles; when it is to be seen
 	double begun, from, step, lost;	// when the work on it began; the time in the game before it, how much passes in it, and how far the game is behind
 	bool timed;				// each of its pictures has its refresh of the screen
+	bool single;				// it has only one, of its end
 	uint32 numPictures;			// what became of it
 	double drawing, showing;
 #endif
@@ -111,6 +112,7 @@ struct sTick {
 };
 static sTick gTicks[3], *gNew = &gTicks[0], *gOld = &gTicks[1], *gSpare = &gTicks[2];	// gSpare: while another thread draws the last tick it needs the one before that as well
 static bool gRecording;
+static bool gSingle;		// 30 pictures a second: one for each tick, of its end. The other thread draws it while the game goes on
 static bool gCutTold;		// ReplayCut: the game knows that its camera jumps, also if it does not go far
 bool gReplaying;
 
@@ -970,7 +972,9 @@ ReplayScene()
 	float turn = 0.0f;
 	if(gOld->camera >= 0){
 		const sView &from = gOld->views[gOld->camera], &to = gNew->views[gNew->camera];
-		if(!gCutTold && !IsCut(from, to)){
+		if(gSingle){	// as the game saw it
+			if(!gCutTold && !IsCut(from, to) && gNew->look.epoch) turn = gNew->look.room - LOOK_ROOM_AT_REST * 0.01f + 0.03f;
+		}else if(!gCutTold && !IsCut(from, to)){
 			sPose a, b;
 			GetPose(&a, from);
 			GetPose(&b, to);
@@ -2052,6 +2056,16 @@ TestParts()	// LCS_REPLAY=n with the virtual clock: n pictures for each tick, at
 	return parts;
 }
 
+bool
+ReplaySingle()	// at 30 pictures a second, too, a tick is recorded, and drawn on the other core. Without that one it is drawn as it is worked out
+{
+#ifdef REVCS_TRACE
+	return !SettingHighRate() && revcs::trace::enabled(revcs::trace::SteadyThirty) && (gRealTime ? revcs::draw::active() : TestParts() > 0);
+#else
+	return false;
+#endif
+}
+
 void
 BeginRecording()
 {
@@ -2067,6 +2081,11 @@ BeginRecording()
 	gNew->look.asked = gNew->look.moves = false;
 	gNew->before = gOld;
 	gRecording = SettingHighRate() && (gRealTime || TestParts() > 0);
+	gSingle = !gRecording && ReplaySingle();
+	gRecording |= gSingle;
+#ifdef REVCS_TRACE
+	gNew->single = gSingle;
+#endif
 	gfx::StartTick(gRecording);
 	if(!gRecording)		// the draws of this tick are done at once
 		gfx::StartPictures();
@@ -2227,6 +2246,7 @@ ShowInTime(sTick &t)
 	static struct { uint32 picture, time, kind; } begun[NUM_LAST];	// microseconds
 	static double showing;	// how long the end of a picture takes
 	FollowScreen(&clock.screen);
+	clock.single = t.single;
 	double now = (double)WindowClock();
 	clock.Tick(now, t.length, t.lost);
 	bool last;
@@ -2277,7 +2297,7 @@ DrawTick(void *data)	// on that thread
 	t.numPictures = 0;
 	t.drawing = t.showing = 0.0;
 	if(!gRealTime){
-		const int32 parts = TestParts();
+		const int32 parts = t.single ? 1 : TestParts();
 		for(int32 i = 1; i <= parts; i++){
 			gfx::StartPicture(i == 1, &t.needs);
 			Replay(t, (float)i / parts);
@@ -2301,11 +2321,11 @@ DrawTick(void *data)	// on that thread
 	bool more;
 	do{
 		const double from = now;
-		const float fraction = clock.Fraction();
+		const float fraction = t.single ? 1.0f : clock.Fraction();
 		revcs::trace::shows(Microseconds(t.from + fraction * t.step), Microseconds(t.begun));
 		gfx::StartPicture(t.numPictures == 0, &t.needs);
 		Replay(t, fraction);
-		const bool last = clock.IsLast();
+		const bool last = t.single || clock.IsLast();
 		if(last){
 			TellLook();
 			revcs::draw::release();		// the game may begin the tick after the next one
@@ -2330,12 +2350,12 @@ DrawTick(void *data)	// on that thread
 }
 
 static bool
-IsTimed()	// does each picture have its refresh? Not when the player wants fewer than there are
+IsTimed(bool single)	// does each picture have its refresh? Not when the player wants fewer than there are, other than one for each tick
 {
 	const int rate = GetSetting(SETTING_FRAMERATE);
 	unsigned refresh;
 	unsigned long long began;
-	return revcs::trace::enabled(revcs::trace::Pacing) && (rate <= 0 || rate >= 59) && revcs::draw::refresh(&refresh, &began);
+	return revcs::trace::enabled(revcs::trace::Pacing) && (single || rate <= 0 || rate >= 59) && revcs::draw::refresh(&refresh, &began);
 }
 
 static void
@@ -2358,7 +2378,7 @@ HandOver()
 	static sShowClock shown;
 	static bool timed;	// the last one was
 	const double ready = (double)WindowClock();
-	t.timed = IsTimed();
+	t.timed = IsTimed(t.single);
 	if(t.timed != timed)
 		gTickClock.Stop();
 	timed = t.timed;
@@ -2443,7 +2463,7 @@ ReplayTick()
 		do
 			WaitForVBlank();
 		while((uint32)gDisplayList.m_vblanks < 2);
-		const int32 parts = TestParts();
+		const int32 parts = gSingle ? 1 : TestParts();
 		for(int32 i = 1; i <= parts; i++){
 			gfx::StartPicture(i == 1, &gNew->needs);
 			Replay(*gNew, (float)i / parts);

@@ -28,7 +28,7 @@ const char *gScreenVertexSource =
 "void main() {\n"
 "	vec2 p = in_pos.xy + u_target.zw;\n"
 "#ifdef FARCUT\n"
-"	float z = clamp(1.0204082 - in_pos.z * 1.9462742e-6, -1.0, 1.0);\n"
+"	float z = min(max(1.0204082 - in_pos.z * 1.9462742e-6, min(16777215.0 - in_pos.z, 64.0) / 1048576.0 - 1.0), 1.0);\n"
 "#else\n"
 "	float z = 1.0 - in_pos.z / 8388608.0;\n"
 "#endif\n"

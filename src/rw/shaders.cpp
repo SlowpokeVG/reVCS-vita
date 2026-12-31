@@ -156,7 +156,7 @@ const char *gScreenVertexSource =
 "	vec2 p = u_target.zw == vec2(0.5) ? floor(in_pos.xy * 16.0 + 1.0 / 64.0) / 16.0 + 0.5 : in_pos.xy + u_target.zw;\n"
 "	gl_Position = vec4(p.x * u_target.x - 1.0, 1.0 - p.y * u_target.y, 1.0 - in_pos.z / 8388608.0, 1.0);\n"
 "#ifdef FARCUT\n"
-"	gl_Position.z = clamp(1.0204082 - in_pos.z * 1.9462742e-6, -1.0, 1.0);\n"	// what lies on the screen (0xFFFFFE) is nearer than the near plane
+"	gl_Position.z = min(max(1.0204082 - in_pos.z * 1.9462742e-6, min(16777215.0 - in_pos.z, 64.0) / 1048576.0 - 1.0), 1.0);\n"	// what lies on the screen is nearer than the near plane, and in there the last bits still count: the mask of the radar has 0xFFFFFE, its map 0xFFFFFD
 "#endif\n"
 "#ifdef FLAT\n"
 "	v_uv = in_stq.xy * u_place.xy + u_place.zw; v_colour = vec4(in_colour) / 128.0;\n"

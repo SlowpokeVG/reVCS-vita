@@ -10,7 +10,7 @@ namespace revcs::trace {
 namespace {
 // Only switches that are safe to turn between two ticks, the costly ones first.
 #define REVCS_SERIES(X) \
- X(DrawThread, drawThread) X(Pacing, pacing) X(RenderWorker, renderWorker) X(AsyncSwap, asyncSwap) X(AsyncUploads, asyncUploads) \
+ X(DrawThread, drawThread) X(Pacing, pacing) X(SteadyThirty, steadyThirty) X(RenderWorker, renderWorker) X(AsyncSwap, asyncSwap) X(AsyncUploads, asyncUploads) \
  X(PrecompiledMaterials, precompiledMaterials) X(NativeCity, nativeCity) \
  X(PrebuiltCommands, prebuiltCommands) X(GxmVariants, gxmVariants) \
  X(MeshPassCache, meshPassCache) X(StaticUniforms, staticUniforms) \
@@ -71,12 +71,16 @@ void prepareSeries(const Options &options)
 	for(unsigned i = 0; i < switchCount; ++i){
 		const Switch &s = switches[i];
 		chosen[i] = options.*s.field;
-		if((s.id == TickMirror || s.id == OwnMirror || s.id == Pacing) && !options.unlock) continue; // one picture a tick
-		if(s.id == Pacing && !(options.drawThread && options.renderWorker)) continue;
+		const bool thread = options.drawThread && options.renderWorker, recorded = options.unlock || (options.steadyThirty && thread);
+		if(s.id == TickMirror && !options.unlock) continue; // one picture a tick
+		if((s.id == OwnMirror || s.id == Pacing) && !recorded) continue;
+		if(s.id == SteadyThirty && (options.unlock || !thread)) continue;
+		if(s.id == Pacing && !thread) continue;
 		// Off in the menu stays off: its thread or storage was never made.
-		// Only these two can be tried without preparation.
+		// The merged city can be tried without preparation. The softened picture is not tried any more: its cost
+		// is known, and a window that is softer than the others looks like a fault of the far trees.
 		if(chosen[i] ? options.renderWorker || (s.id != AsyncSwap && s.id != AsyncUploads && s.id != DrawThread) :
-		   s.id == SoftenPicture || (s.id == CityMerge && options.city))
+		   (s.id == CityMerge && options.city))
 			add(i, chosen[i] ? '-' : '+', s.key);
 	}
 	unlocked = options.unlock;
