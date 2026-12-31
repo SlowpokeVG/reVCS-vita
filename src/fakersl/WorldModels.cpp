@@ -37,7 +37,7 @@ struct sKeptObject {
 #endif
 };
 static std::unordered_map<uint64, sKeptObject> gKeptObjects;	// the places of the elements do not change
-static const uint32 MAX_UNUSED = 24 * 1024 * 1024;
+static const uint32 MAX_UNUSED = 16 * 1024 * 1024;	// with 24 the memory of the Vita's card was full after some minutes of driving
 static uint32 gUnused, gTick;	// gUnused: bytes of those without refs
 
 static uint64

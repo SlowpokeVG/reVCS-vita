@@ -278,7 +278,7 @@ leaves its object in the cache.
   quarter of the instructions, the same answer for all 2,091 models of the city and for
   random ones in both rounding modes (`tests/world_layers_arm.py`).
 * In direct mode nothing was prepared and nothing dropped: the counter of ticks did not
-  run. It does now, so unused models and textures stay below 24 MiB.
+  run. It does now, so unused models and textures stay below 24 MiB (16 since 0.25).
 * A kept model checks its own looks and textures when something was destroyed. Before,
   all of them were worked out again.
 
@@ -331,8 +331,9 @@ because a picture lies between two ticks.
   the pad. A tick that comes late makes the time stand still, and the ticks after it run
   up to a tenth faster until the sound and the clock agree again.
 * vitaGL calls back when the card is done with a picture and the one before it is on
-  the screen (`vglSetDisplayCallback`). The next picture begins when that is so for all but
-  one. Before, up to three finished ones could wait, and they only get older there.
+  the screen (`vglSetDisplayCallback`; since 0.25 a patch tells the refresh as well). The
+  next picture begins when that is so for all but one. Before, up to three finished ones
+  could wait, and they only get older there.
 
 With one core the game had to do both, so a tick of 19 ms with two pictures of 10 ms took
 39 ms. Now the longer half counts. The price is the age of the input: the tick
@@ -477,3 +478,134 @@ else moved. A series over all switches in both modes changes the draws only in t
 where it should. The race detector saw 359 million accesses of a drive in real time with the
 timers running and found nothing. The texts of the short programs were run on a PC, all three
 ways: the same pixels. What a console makes of them, and how long it needs, is not known yet.
+
+## 0.25
+
+Two runs of 0.24 on a console: a drive with cutscenes held 59.9 pictures a second while
+driving, the fullest street (Little Haiti at noon) 43.6. There the game thread needed 33 ms
+for a tick and the drawing thread 41, with 33.4 at hand. The card needed 25 ms for a tick,
+12.5 for a picture.
+
+### A picture for the refresh that shows it
+
+Until now a picture was drawn as soon as the queue of the display had room. It was ready
+after 12 to 20 ms and seen 50 ms after its beginning. When pictures took longer than a
+refresh nobody knew which refresh would show them, and the motion jumped back and forth by
+some milliseconds.
+
+* `toolchain/vitagl-refresh.patch`: vitaGL tells which picture went to the screen when. The
+  refresh comes every 16.683 ms, so the next ones are known.
+* `platform/draw_thread.cpp`: the drawing thread picks the first refresh for which a picture
+  can be ready, draws the moment of the game that belongs to it, and begins only so long
+  before it as pictures take at the moment, with 10 ms in reserve. What is ready too early
+  waits for its refresh.
+* The game begins its ticks as late as that allows. Their work starts with a look at the pad.
+* A tick ends with a refresh. When the drawing is too slow for the screen, a tick lasts a whole
+  number of pictures, so each of them stays for a whole number of refreshes and the game moves
+  on by exactly that time.
+
+A model of the threads, the card and the screen, fed with the times of the 0.24 runs:
+
+| | Pictures a second | Step of the game off by | Pad to screen |
+| --- | --- | --- | --- |
+| Cutscenes, 0.24 / 0.25 | the same | | 74 / 49 ms |
+| Driving | the same | | 82 / 64 ms |
+| Fullest street | 45.6 / 45.1 | 6.8 / 0.5 ms | 96 / 100 ms |
+
+It has a price: about three more pictures a minute stay for one refresh too long, because
+nothing waits in reserve. The program itself in real time under qemu, with a simulated card and
+screen: 59.9 pictures a second, each seen for one refresh, 0 on another one than planned.
+
+### Less work
+
+Instructions, counted on the host for the fullest street, thousands for one picture:
+
+| | 0.24 | 0.25 |
+| --- | ---: | ---: |
+| Game thread | 3,242 | 2,861 |
+| Models of the record, drawing thread | 1,915 | 958 |
+| World of a storm, drawing thread | 461 | 222 |
+| 700 sparks and puffs of a crash, drawing thread | 700 | 323 |
+
+* **Houses.** One that is what it was in the tick before is found by a single entry. Checked
+  against the long way at each of 60,000 hits: 0 wrong.
+* **Models of the record** are drawn from pointers into it. The state is worked out once, parts
+  of a model share a matrix, the constants go straight into the packet, and a mesh is one
+  command to the thread of vitaGL instead of four or five.
+* **Particles.** A flush of the sprite buffer is one record and one draw.
+* **Rain and smoke** are clipped and cut into triangles without working out each triangle on
+  its own. The numbers are the same.
+* **The far water.** The box tests of hundreds of tiles share what is the same for all of them.
+  600,000 tiles compared, 0 different.
+* **Memory** of the next houses, models and draws is asked for ahead. What that saves can only be
+  seen on a console.
+
+### No long ticks
+
+* The table of the states that parts of a model share had 64 places. Houses that fade in while
+  driving filled it, and then all kept models were forgotten and worked out again in the next
+  tick. In the run of 0.24 such ticks took 14 to 38 ms in the city alone.
+* A new sector takes over what is known about the same models at the same places.
+* What is known about the models of sectors that are gone was thrown away all at once, when there were
+  4,096 of them. That took 20 ms, and everything in sight had to be worked out again in the same tick:
+  53 ms in the run of 0.24, once in five minutes. Now a few old ones go in each tick.
+* A house that comes into a page of the city made vitaGL take new storage for the whole page and copy
+  its 1.5 MB, because other parts of it are in use. Its own place is one that nobody has drawn for at
+  least eight ticks, so the vertices go there directly: 114 MB of copies in a ride of 28 seconds, 53 now.
+  The pages also stay in the memory of the card. New storage that did not fit there any more, after
+  some minutes of driving, lay in the main memory. On the host no part was written less than 31 pictures
+  after its last draw; vitaGL itself takes five for safe.
+* Lines of the log went to the memory card on the game thread, 5 to 20 ms each. The thread of the
+  trace writes them now. Music files are read ahead in a thread of their own: 256 KB every seven
+  seconds used to be read under the lock of the sound.
+
+### The glow in two passes
+
+The glow is a small copy of the picture and four rounds of a blur with seven reads: to the sides,
+to the corners, and both once more. In any other order that comes to the same. So one pass does both
+rounds to the sides and one both to the corners (`platform/lean_shaders.h`), with nine reads each that
+lie between two pixels, where the card mixes them for nothing: 18 reads for a pixel instead of 28 and
+two passes instead of four. The limit is taken off when the small copy is made.
+
+The finished picture differs from that of 0.24 by 0.02 to 0.25 steps of 255 on average, over 14
+pictures of three scenes, and by up to 25 at single pixels beside bright edges. Both are equally near
+to the exact sums of the PS2.
+
+### The picture
+
+* **Cuts of the cutscenes.** At some cuts the animators put a person somewhere else, and between the
+  two ticks he flew through the picture. In all 49 scenes there are eight such moves; they are not
+  mixed any more. The first picture of a new shot had a trail of the old one and was culled with the
+  angle of the tick before, so half a room could be missing.
+* **Between two ticks** raindrops, drops on the glass of the screen, sirens, flying glass, money,
+  paper and the water masks of boats move now, too.
+* Everything else is drawn as before.
+
+### Checks
+
+The hash of everything the GPU gets, 0.25 with the short programs switched off against the state after
+the changes to the picture:
+
+| Run | Pictures | Draws | Result |
+| --- | ---: | ---: | --- |
+| Drive through three districts, all threads | 1,699 | 611,338 | equal |
+| Cars ramming the player on a bridge, all threads | 1,299 | 257,084 | equal |
+| Storm at night, all threads | 1,000 | 207,507 | equal, but for the tests of the new programs in the first one |
+| Opening cutscenes, not skipped | 2,999 | 1,238,967 | equal |
+| Jumps between ten places | 1,499 | 523,666 | equal |
+| Drive, the pause menu opened again and again | 1,699 | 461,240 | equal |
+| Drive, direct mode | 1,399 | 785,566 | equal |
+
+The Linux build draws the same pixels in 84 pictures of two scenes. The race detector looked at 365
+million accesses of a ride in real time; apart from the counters that are made for it, no two
+threads touch the same memory without an order.
+
+Eight random sessions of 12,000 to 32,000 pictures (districts, weather, chases, explosions, missions,
+deaths, the menu), with all threads and with vitaGL's pools as large as on the console. One of them
+crashed: a mission that is begun on its own has no title, and its script asked for a text without a
+name. A PS2 can read there. Now it gets an empty one. After that all of them ran to their end. The heap
+of the game levels off at 15 to 27 MB of 128. The card's 92 MB fill up while driving, and what does not
+fit lies in the main memory, which the card reads more slowly. Models and textures that nobody uses at
+the moment keep 16 MB now instead of 24: in the session that needs the most memory 141 pieces did not fit
+instead of 674, in the next one none instead of 138, for 3% more models made again. `log.txt` says every
+1,024 pictures how much is used.

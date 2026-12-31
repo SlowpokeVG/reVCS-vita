@@ -318,6 +318,8 @@ inline char *CRunningScript::GetTextParam()
 {
 	int32 offset;
 	CollectParameters(&m_nIp, 1, &offset);
+	REPLAY(static char none[64];)	// address 0 can be read on a PS2: a mission without a title (54, begun on its own) shows an empty one there
+	REPLAY(if(offset == 0) return none;)
 	if(offset == 0)
 		return nil;
 	return (char*)&CTheScripts::ScriptSpace[offset];

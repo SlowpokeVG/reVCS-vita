@@ -1,4 +1,4 @@
-# reVCS on the PS Vita (0.24-trace)
+# reVCS on the PS Vita (0.25-trace)
 
 Vita port of [Polarrrris/reVCS](https://github.com/Polarrrris/reVCS), based on the
 American PS2 release SLUS-21590. The Vita changes are applied directly to this
@@ -19,7 +19,7 @@ Original author credits and licensing notices remain in the [root README](../REA
 | `VERSION`, `APP_VERSION` | Release version and Vita package upgrade version |
 | `trace_report.py` | Offline analysis and comparisons of trace runs |
 
-## Diagnostic build 0.24-trace
+## Diagnostic build 0.25-trace
 
 The launcher opens on RUN. Playing and measuring need nothing but this page:
 
@@ -32,6 +32,23 @@ The launcher opens on RUN. Playing and measuring need nothing but this page:
 For a log worth reading choose Run → Street Series, press START, leave the
 sticks alone until DONE and send the run's folder. The report then prints what
 each switch is worth in ms per tick (see [TRACE.md](TRACE.md)).
+
+New in 0.25, on by default:
+
+* Pictures on Time (page Screen), for Frame Rate → Unlocked: the drawing thread knows
+  when the screen refreshes, draws the moment of the game that belongs to a refresh and
+  begins only just early enough for it. Steps between pictures are even, also when 60 is
+  out of reach. By a model fed with the runs of 0.24 the pad is 18 to 25 ms younger when a
+  picture comes up at 60, and as old as before when the console cannot keep up.
+* Less work for all three cores on full streets, no long ticks when a district changes,
+  sparks and smoke of a crash as one draw, rain at half the instructions.
+* Glow in Two Passes (page GPU): 18 reads for a pixel instead of 28. Tested on the
+  console at every start like the other short programs.
+* Cutscenes: people who are moved at a cut of the camera are not seen on their way, and
+  the first picture of a shot has no trail of the one before.
+* Rain, drops on the glass, sirens, flying glass, money and paper move between ticks.
+* The log goes to the card in the thread of the trace, music files are read ahead: both
+  stopped the game for 5 to 20 ms every few seconds.
 
 New in 0.24, for the GPU (page GPU, everything but the last is on):
 
@@ -79,7 +96,7 @@ New in 0.21:
 [Optimization notes](OPTIMIZATION.md) have the details, counts and proofs.
 
 The other pages hold the single switches. From RUN press L for Tests, twice for
-GPU, three times for Pipeline.
+Screen, three times for GPU.
 
 Pipeline: Precompiled Materials and Sector Prewarm move static texture setup
 into model loading. Prebuilt Commands reuse opaque city pass settings after the

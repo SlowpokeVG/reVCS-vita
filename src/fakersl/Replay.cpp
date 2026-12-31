@@ -511,6 +511,31 @@ ForgetEntry(const void *instance)
 		e.number = 0;
 }
 
+// Those of sectors that are gone, a few in each tick. All of them at once took 20 ms, and everything in sight had to be worked out again in the same tick
+static void
+DropOldKept()
+{
+	enum { ENOUGH = 3072, BUCKETS = 32, UNUSED = 300 };	// UNUSED: ticks
+	static uint32 bucket;
+	if(gKept.size() <= ENOUGH)
+		return;
+	const void *old[BUCKETS];
+	uint32 num = 0;
+	for(uint32 i = 0; i < BUCKETS; i++, bucket++){
+		if(bucket >= gKept.bucket_count())
+			bucket = 0;
+		for(std::unordered_map<const void*, sKeptModel>::local_iterator it = gKept.begin(bucket); it != gKept.end(bucket) && num < BUCKETS; ++it){
+			const sKeptModel &m = it->second;
+			if(m.draws.empty() ? CityTick() - m.tried > UNUSED : !CityIsThere(m.slot, m.slotVersion) || CityTick() - *m.tick > UNUSED)
+				old[num++] = it->first;
+		}
+	}
+	for(uint32 i = 0; i < num; i++){
+		ForgetEntry(old[i]);	// it points to the model
+		gKept.erase(old[i]);
+	}
+}
+
 static uint32
 FindNumber(const CVuVector &offset)	// for all that an entry does not look at. Several, as two sectors take turns while one of them fades
 {
@@ -1839,10 +1864,7 @@ BeginRecording()
 	CityStartTick();
 	gRun.any = gRun.decals = gCutTold = false;
 	EndKeptRun();
-	if(gKept.size() > 4096){	// those of sectors that are gone
-		gKept.clear();
-		CityChanged();	// the entries point to them
-	}
+	DropOldKept();
 	gKey = gThing = 0;
 	gFrom = -1;
 	gMoves = false;

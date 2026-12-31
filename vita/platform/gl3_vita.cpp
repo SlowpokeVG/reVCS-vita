@@ -18,6 +18,7 @@
 #include <vitaGL.h>
 #include <psp2/kernel/sysmem.h>
 #include <psp2/kernel/processmgr.h>
+#include <psp2/kernel/clib.h>
 #include <psp2/io/stat.h>
 #include <string>
 #include <vector>
@@ -1273,13 +1274,21 @@ destroyInstanceData(InstanceDataHeader *h)
 // A city page contains many models. Mapping GL_WRITE_ONLY in this vitaGL
 // build can replace recently used storage without copying the other models.
 // SubData preserves the prefix/suffix and retains old storage for queued draws.
+// That is new storage for the whole page and a copy of its 1.5 MB for each house
+// that comes. idle: the card is done with this part, so it goes where it belongs.
 static void
-Update(GLuint buffer, uint32 offset, uint32 size, const void *data)
+Update(GLuint buffer, uint32 offset, uint32 size, const void *data, bool idle = false)
 {
 	if(buffer == 0 || size == 0) return;
 	// Water and streamed models reuse their source arrays immediately.
 	// The worker owns an exact copy until vitaGL has consumed this update.
-	const auto upload = [=](const void *bytes){ glNamedBufferSubData(buffer, offset, size, bytes); };
+	const auto upload = [=](const void *bytes){
+		if(void *to = idle ? glMapNamedBufferRange(buffer, offset, size, GL_MAP_WRITE_BIT) : nil){
+			sceClibMemcpy(to, bytes, size);
+			glUnmapNamedBuffer(buffer);
+		}else
+			glNamedBufferSubData(buffer, offset, size, bytes);
+	};
 	if(size <= 24 * 1024)
 		gpu::resourceCopy(upload, data, size);
 	else if(uint8 *block = Stage(size)){
@@ -1289,6 +1298,7 @@ Update(GLuint buffer, uint32 offset, uint32 size, const void *data)
 		gpu::call([&]{ upload(data); });
 }
 void updateInstanceVertices(InstanceDataHeader *h, uint32 offset, uint32 size, const void *data) { Update(h->vbo, offset, size, data); }
+void VitaFillVertices(InstanceDataHeader *h, uint32 offset, uint32 size, const void *data) { Update(h->vbo, offset, size, data, revcs::trace::enabled(revcs::trace::AsyncUploads)); }
 void updateInstanceIndices(InstanceDataHeader *h, uint32 offset, uint32 size, const uint16 *data) { Update(h->ibo, offset, size, data); }
 uint16 *VitaStageIndices(unsigned size) { return size > 24 * 1024 ? (uint16*)Stage(size) : nil; }
 void
@@ -1480,6 +1490,14 @@ ShowRaster(Raster *, uint32 flags)
 #endif
 		out->hasPools = refreshPools;
 		if(refreshPools) ReadMemoryPools(out->pools);
+#ifdef REVCS_TRACE
+		if(number % 1024 == 0){	// what does not fit into the card's own memory goes to the main memory, which it reads more slowly
+			sMemoryPools p;
+			ReadMemoryPools(p);
+			printf("vita: picture %u uses %u of %u KB of the card's memory, %u of %u and %u of %u of the main memory\n", number, (p.capacity[1] - p.free[1]) / 1024, p.capacity[1] / 1024,
+			       (p.capacity[0] - p.free[0]) / 1024, p.capacity[0] / 1024, (p.capacity[2] - p.free[2]) / 1024, p.capacity[2] / 1024);
+		}
+#endif
 		if(threaded){
 			gBufferNames.fill();
 			gTextureNames.fill();

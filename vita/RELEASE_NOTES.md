@@ -1,22 +1,20 @@
-Diagnostic build 0.24-trace of the reVCS port for PlayStation Vita, based on
+Diagnostic build 0.25-trace of the reVCS port for PlayStation Vita, based on
 the American PS2 release (SLUS-21590). Requires your own extracted game files
 in `ux0:data/reVCS/disc/` and an installed `libshacccg.suprx`. It installs
 beside the ordinary build as `REVCS0002`.
 
-This one is for the GPU, which limited the base and other simple places to about
-40 pictures a second. The glow, the colour filter and the trails have shorter
-shaders, a picture needs 8 to 10 passes instead of 13, and depth buffers are only
-read and written where something needs them. Every part has a switch on the new
-page GPU, and the trace now says how long the GPU works on each pass.
+This one is about even motion with the frame rate unlocked. A picture is now
+drawn for the refresh of the screen that will show it, and as late as it can be:
+the game moves on by the same time from one refresh to the next, and the pad is
+younger when a picture comes up. Screen → Pictures on Time turns that off.
 
-The glow is a little less bright than in 0.23 and closer to the PS2. Palms and
-lamp posts before the sky are no longer one pixel wider (GPU → Soften the
-Skyline brings that back).
-
-Since 0.23 the game and the drawing work on two cores at the same time when the
-frame rate is unlocked, at the price of a little more input delay. Threads →
-Draw on Core 1 turns it off for a comparison. Since 0.22 the next part of the
-city is unpacked by a thread on a free core.
+Full streets, districts that change, crashes with many sparks, and rain cost the
+processor less, and new houses no longer make the driver copy a whole page of the
+city. The glow takes two passes of the GPU instead of four (GPU → Glow
+in Two Passes). In cutscenes people no longer fly through the picture at a cut,
+and nothing of the old shot stays in the first picture of the new one. Raindrops,
+drops on the glass, sirens, flying glass and money move in every picture now, not
+in every second one.
 
 The first start compiles new shaders and takes a few seconds longer.
 
@@ -27,5 +25,7 @@ settings are the fastest known set.
 Keep the matching ELF when reporting a crash. Include the whole folder of the
 run from `ux0:data/reVCS/logs/` and screenshots for rendering issues.
 
-Host and ARM tests use synthetic data. Console performance and visual
-verification of 0.22, 0.23 and 0.24 are pending. No original game assets are included.
+0.24 held 60 pictures a second on a console almost everywhere, 44 on the fullest
+street. 0.25 has only run on a PC so far: host and ARM tests with synthetic data,
+and the whole program under an emulator of the processor. No original game assets
+are included.

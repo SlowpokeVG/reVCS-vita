@@ -21,6 +21,7 @@ struct InstanceDataHeader;
 unsigned short *VitaReserveCityIndices(unsigned count, InstanceDataHeader *&buffer, unsigned &first);
 #endif
 struct InstanceDataHeader;
+void VitaFillVertices(InstanceDataHeader *header, unsigned offset, unsigned size, const void *data);	// into a part of the buffer that no draw of the last eight ticks has read
 unsigned short *VitaStageIndices(unsigned size);	// memory for the indices of a buffer that VitaGiveIndices hands over without a copy. nil: too few to be worth it, or nobody to hand it to
 void VitaGiveIndices(InstanceDataHeader *header, unsigned short *staged, unsigned size);
 struct Shader;

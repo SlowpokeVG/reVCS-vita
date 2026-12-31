@@ -2715,7 +2715,15 @@ CreateWorldPage(Word numVertices)
 		{ 2, gl3::ATTRIBTYPE_UBYTE, 0, 4, stride, offsetof(WorldVertex, colour) } };
 	return gl3::createInstanceData(PRIMTYPETRILIST, a, 3, nil, numVertices, nil, 0);
 }
-void SetWorldVertices(Mesh *page, Word first, const WorldVertex *vertices, Word num) { gl3::updateInstanceVertices(page, first * sizeof(WorldVertex), num * sizeof(WorldVertex), vertices); }
+void
+SetWorldVertices(Mesh *page, Word first, const WorldVertex *vertices, Word num)	// where nothing was, or nothing that is still drawn (CityPages.cpp)
+{
+#ifdef __vita__
+	gl3::VitaFillVertices(page, first * sizeof(WorldVertex), num * sizeof(WorldVertex), vertices);
+#else
+	gl3::updateInstanceVertices(page, first * sizeof(WorldVertex), num * sizeof(WorldVertex), vertices);
+#endif
+}
 
 static Half *gStagedIndices;	// memory that goes to the thread of the card as it is
 
