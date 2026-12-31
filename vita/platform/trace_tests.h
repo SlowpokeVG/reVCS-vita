@@ -77,13 +77,97 @@ inline constexpr Direction directions[] = {
 	{"225", "225 DEG", 225}, {"270", "270 DEG", 270}, {"315", "315 DEG", 315}
 };
 
+// The cutscenes, in the order of the game's own list of them in MAIN.SCM
+// (entry: the number in that list, INTRO is played by the first mission
+// itself). Place, room and near clip come from that list while it runs.
+// Hour and weather as the mission sets them before it plays the scene. Most
+// set nothing: there it is whatever the player had, and noon and sunny here.
+// Outfit 0 is the uniform, 1 what he wears since the end of the first three.
+struct Cutscene {
+	const char *name, *mission;
+	unsigned char entry;
+	unsigned char hour = 12, minute = 0, weather = 0, outfit = 1;
+};
+inline constexpr Cutscene cutscenes[] = {
+	{"INTRO", "NEW GAME", 0},
+	{"JERA1", "SOLDIER", 1, 6, 30, 4, 0},
+	{"JERA2", "CLEANING HOUSE", 2, 12, 0, 0, 0},
+	{"JERA3", "CONDUCT UNBECOMING", 3, 5, 30},
+	{"PHILA1", "CHOLO VICTORY", 4},
+	{"PHILA2", "BOOMSHINE BLOWOUT", 5},
+	{"PHILA3", "TRUCK STOP", 6},
+	{"PHILA4", "MARKED MEN", 7},
+	{"MARA1", "SHAKEDOWN", 8},
+	{"MARA2", "FEAR THE REPO", 9},
+	{"MARA5", "GOT PROTECTION", 12},
+	{"LOUA1", "WHEN FUNDAY COMES", 13},
+	{"LOUA2", "TAKIN' OUT THE WHITE-TRASH", 14},
+	{"LOUA3", "D.I.V.O.R.C.E.", 15},
+	{"LANB1", "JIVE DRIVE", 16},
+	{"LANB2", "THE AUDITION", 17, 0},
+	{"LANB4", "CAUGHT AS AN ACT", 18},
+	{"LANB5", "SNITCH HITCH", 19},
+	{"LANB6", "FROM ZERO TO HERO", 20},
+	{"UMBB1", "NICE PACKAGE", 21},
+	{"UMBB2", "BALLS", 22},
+	{"UMBB3", "PAPI DON'T SCREECH", 23},
+	{"UMBB4", "HAVANA GOOD TIME", 24},
+	{"BRYB1", "MONEY FOR NOTHING", 25},
+	{"LANC1", "BRAWN OF THE DEAD", 28, 21},
+	{"LANC3", "BLITZKRIEG", 30},
+	{"LANC4", "TURN ON, TUNE IN, BUG OUT", 31},
+	{"LANC5", "TAKING THE FALL", 32},
+	{"LANC6", "WHITE LIES", 33},
+	{"LANC8", "BLITZKRIEG STRIKES AGAIN", 35},
+	{"LANC11B", "LIGHT MY PYRE", 37},
+	{"LANC11A", "LIGHT MY PYRE / 2", 36},
+	{"RENIC1", "ACCIDENTS WILL HAPPEN", 38},
+	{"RENIC2", "THE COLONEL'S COKE", 39},
+	{"RENIC3", "KILL PHIL", 40},
+	{"RENIC4", "SAY CHEESE", 41},
+	{"RENIC5", "KILL PHIL / PART 2", 42},
+	{"RENIC6", "SO LONG SCHLONG", 43},
+	{"RENIC7", "IN THE AIR TONIGHT", 44, 2},
+	{"MENC1", "THE MUGSHOT LONGSHOT", 45},
+	{"MENC2", "HOSTILE TAKEOVER", 46},
+	{"MENC3", "UNFRIENDLY COMPETITION", 47},
+	{"MENC5", "HIGH WIRE", 48},
+	{"MENC6", "BURNING BRIDGES", 49},
+	{"DIAC1", "STEAL THE DEAL", 50},
+	{"DIAC2", "THE EXCHANGE", 51},
+	{"DIAC3", "DOMO ARIGATO DOMESTOBOTO", 52},
+	{"DIAC4", "OVER THE TOP", 53},
+	{"DIAC5B", "LAST STAND", 55},
+};
+constexpr unsigned cutsceneCount = sizeof(cutscenes) / sizeof(cutscenes[0]);
+
+// Where the stress test stands: Haiti has the most people, the other two are
+// the views with the most to draw of all the streets of the city.
+inline constexpr Place stressPlaces[] = {
+	places[Haiti],
+	{"oceandrive", "", 222.2f, -1312.5f, 10.6f, 10},
+	{"vicebeach", "", 454.6f, -345.2f, 10.0f, 45},
+};
+constexpr unsigned stressCount = sizeof(stressPlaces) / sizeof(stressPlaces[0]);
+// The marks SceneBegin and SceneEnd count the cutscenes and after them these
+constexpr const char *sceneName(unsigned i)
+{
+	return i < cutsceneCount ? cutscenes[i].name : i < cutsceneCount + stressCount ? stressPlaces[i - cutsceneCount].key : "?";
+}
+
 struct TestSetup {
+	enum Kind : unsigned char { Street, Scene, AllScenes, Stress };
 	unsigned char preset = 0, place = 0, heading = 0, trigger = 0;
 	bool series = false; // three minutes with every switch in turn instead of 20 seconds
-	bool active() const { return place || preset; }
+	Kind kind = Street;
+	unsigned char scene = 1; // Scene: index in cutscenes
+	bool street() const { return kind == Street && (place || preset); }
+	bool scenes() const { return kind == Scene || kind == AllScenes; }
+	bool active() const { return kind != Street || place || preset; }
 	bool operator==(const TestSetup &t) const
 	{
-		return preset == t.preset && place == t.place && heading == t.heading && trigger == t.trigger && series == t.series;
+		return kind == t.kind && (kind != Street || (preset == t.preset && place == t.place && heading == t.heading &&
+		                                             trigger == t.trigger && series == t.series));
 	}
 	bool marked() const { return place == LastMark && !presets[preset].fixedPlace; }
 	const Place &destination() const
@@ -101,7 +185,10 @@ struct TestSetup {
 
 // High-bit Mark records are independent of the user's M1, M2, ... sequence.
 enum TestEvent : unsigned {
-	Arrived = 0x80000001u, BeginTest, Blast1, Blast2, Blast3, EndTest, CancelTest
+	Arrived = 0x80000001u, BeginTest, Blast1, Blast2, Blast3, EndTest, CancelTest,
+	// Plus the index in cutscenes, of all scenes that the game plays
+	SceneBegin = 0x80000100u, SceneEnd = 0x80000200u,
+	Blast = 0x80000300u // plus how many before it, of the stress test
 };
 void testEvent(TestEvent event, unsigned frame, unsigned gameMs);
 void configureTest(const TestSetup &setup);

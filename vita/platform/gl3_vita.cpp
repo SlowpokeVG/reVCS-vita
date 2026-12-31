@@ -255,7 +255,7 @@ struct VkShaderData {
 	uint32 attributes;	// mask of the locations that the vertex program reads
 	bool layoutTried;
 	VkGeoBuffers *layout;
-	bool second, third;	// it has tex1, tex2
+	bool second, third, fourth;	// it has tex1, tex2, tex3
 	uint16 vertexSteps, pixelSteps, pixelRegisters;	// instructions, and registers for values in between
 	uint32 seen;		// of gUniformChanges
 	uint32 mostWrites, mostBytes;	// when all of them change
@@ -345,6 +345,8 @@ CreateShader(const std::string &v, const std::string &f, bool cg = false, const 
 		if(at != -1){ glUniform1i(at, 1); data.second = true; }
 		at = glGetUniformLocation(program, "tex2");
 		if(at != -1){ glUniform1i(at, 2); data.third = true; }
+		at = glGetUniformLocation(program, "tex3");
+		if(at != -1){ glUniform1i(at, 3); data.fourth = true; }
 		data.flip = glGetUniformLocation(program, "u_flip");
 		data.flipNow = 0.0f;
 		return true;
@@ -561,7 +563,7 @@ static void BindProgram() { if(gProgram != currentShader->program) QueueGL<glUse
 
 // ----- rasters. Gl3Raster::texid and fbo; a depth buffer belongs to the FBO in vitaGL, a raster for it holds nothing
 static GLuint gDepth;	// says only that an FBO has a depth buffer with stencil
-enum { NUM_UNITS = 3 };		// the last one: only for the glow in the filter
+enum { NUM_UNITS = 4 };		// the last two: only for the glow and the rain in the filter
 static Raster *gCurrent[NUM_UNITS];	// on the texture units
 struct sTextureState { uint8 filter, u, v; };
 static sTextureState gWanted[NUM_UNITS];
@@ -933,6 +935,7 @@ Ready(bool countDraw = true)	// everything but the vertices
 	ApplyTexture(0);
 	if(currentShader->vk->second) ApplyTexture(1);
 	if(currentShader->vk->third) ApplyTexture(2);
+	if(currentShader->vk->fourth) ApplyTexture(3);
 	FlushTo(currentShader, gVita.targetNow == 0 ? 1.0f : -1.0f);	// the first line of a texture is at v = 0, that of the screen at the top
 	if(countDraw){
 		gVita.draws++;
@@ -1757,6 +1760,8 @@ static int32 u_leanFinal, u_leanMoves, u_leanBlur, u_softMoves, u_softParts, u_l
 static Shader *gSoft;		// the glow in two passes. nil: four
 static float32 gLeanLift;	// for a card that cuts off what it writes to 8 bits
 static struct { Raster *raster; float32 factor, x, y; } gGlow;	// for the next drawPS2Final
+static Raster *gRain;		// the same
+static Shader *gSheets;		// the sheets of the rain in a small picture. nil: in the large one
 
 static Shader *
 Lean(lean::Program which)
@@ -1770,6 +1775,12 @@ Shader *VitaShortPicture(int kind) { return revcs::trace::enabled(revcs::trace::
 Shader *VitaPictureShader(bool inSpace) { return revcs::trace::enabled(revcs::trace::LeanEffects) ? gPictures[inSpace] : nil; }
 bool VitaTakesGlow() { return gLean[lean::FinalGlow] && revcs::trace::enabled(revcs::trace::LeanEffects) && revcs::trace::enabled(revcs::trace::GlowInFilter); }
 void VitaAddGlow(Raster *glow, float factor, float x, float y) { gGlow = { glow, factor, x, y }; }
+bool
+VitaTakesRain()
+{
+	return gSheets && gLean[lean::FinalRain] && gPictures[lean::PictureRainLess] && gLean[lean::Copy] && revcs::trace::enabled(revcs::trace::SmallRain) && VitaTakesGlow() && VitaTakesSoftGlow();
+}
+void VitaAddRain(Raster *rain) { gRain = rain; }
 static void OpenLean();
 
 bool32
@@ -1791,11 +1802,11 @@ void closePS2Effects()
 	gBloomShader = gFinalShader = gAddedShader = nil;
 	for(Shader *&s : gLean) s = nil;
 	for(Shader *&s : gPictures) s = nil;
-	gSoft = nil;
+	gSoft = gSheets = nil;
 }
 
 template<class F> static void
-DrawParts(Raster *source, uint8 filter, Shader *shader, int32 num, F next)	// next(i, vertices): sets the constants of a part and gives where its left and right edge are
+DrawParts(Raster *source, uint8 filter, Shader *shader, int32 num, F next, bool add = false)	// next(i, vertices): sets the constants of a part and gives where its left and right edge are
 {
 	static float32 vertices[4][4] = { { -1, 1, 0, 0 }, { 1, 1, 1, 0 }, { -1, -1, 0, 1 }, { 1, -1, 1, 1 } };
 	static uint16 indices[6] = { 0, 1, 2, 2, 1, 3 };
@@ -1808,7 +1819,7 @@ DrawParts(Raster *source, uint8 filter, Shader *shader, int32 num, F next)	// ne
 	for(int i = 0; i < 3; i++){ before[i] = GetState(states[i]); SetState(states[i], nil); }
 	gCurrent[0] = source;
 	gWanted[0].filter = filter; gWanted[0].u = gWanted[0].v = Texture::CLAMP;
-	setAlphaBlend(0);
+	setAlphaBlend(add);
 	im2dOverrideShader = shader;
 	for(int32 i = 0; i < num; i++){
 		float32 edges[2] = { 0.0f, 1.0f };
@@ -1820,7 +1831,13 @@ DrawParts(Raster *source, uint8 filter, Shader *shader, int32 num, F next)	// ne
 	gCurrent[0] = raster; gWanted[0] = wanted;
 	for(int i = 0; i < 3; i++) SetState(states[i], before[i]);
 }
-static void DrawWhole(Raster *source, uint8 filter, Shader *shader) { DrawParts(source, filter, shader, 1, [](int32, float32*){}); }
+static void DrawWhole(Raster *source, uint8 filter, Shader *shader, bool add = false) { DrawParts(source, filter, shader, 1, [](int32, float32*){}, add); }
+
+void
+VitaAddPicture(Raster *picture)
+{
+	DrawWhole(picture, Texture::LINEAR, gLean[lean::Copy], true);
+}
 
 void
 drawPS2Bloom(Raster *source, const PS2Bloom *b)
@@ -1858,11 +1875,41 @@ VitaTakesSoftGlow()
 }
 
 Shader *
-VitaPictureLess(float32 limit)
+VitaPictureLess(float32 limit, Raster *rain)
 {
 	const float32 less[4] = { limit, limit, limit, 0.0f };
 	setUniform(u_leanLess, less);
-	return gPictures[lean::PictureLess];
+	if(rain == nil) return gPictures[lean::PictureLess];
+	gCurrent[1] = rain;
+	gWanted[1].filter = Texture::LINEAR; gWanted[1].u = gWanted[1].v = Texture::CLAMP;
+	return gPictures[lean::PictureRainLess];
+}
+
+// The depth buffer of the scene as the second texture. It belongs to the FBO, so the texture is only a name for it: vitaGL lets it point there each time anew,
+// for the buffer may have been made again
+Shader *
+VitaSheets(Raster *scene)
+{
+	static Raster *depth;
+	if(depth == nil) depth = Raster::create(8, 8, 32, Raster::TEXTURE | Raster::C8888);
+	Gl3Raster *n = GETGL3RASTEREXT(depth);
+	gpu::post([id = GLuint(n->texid), from = GLuint(GETGL3RASTEREXT(scene)->fbo), now = GLuint(gVita.targetNow)]{
+		glActiveTexture(GL_TEXTURE1);
+		glBindTexture(GL_TEXTURE_2D, id);
+		glBindFramebuffer(GL_READ_FRAMEBUFFER, from);
+		vglTexImageDepthBuffer(GL_TEXTURE_2D);
+		glBindFramebuffer(GL_READ_FRAMEBUFFER, now);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+	});
+	gActiveTexture = 1;
+	gBound[1] = n->texid;
+	n->filterMode = Texture::NEAREST; n->addressU = n->addressV = Texture::CLAMP;
+	gCurrent[1] = depth;
+	gWanted[1].filter = Texture::NEAREST; gWanted[1].u = gWanted[1].v = Texture::CLAMP;
+	return gSheets;
 }
 
 void
@@ -1903,18 +1950,19 @@ DrawLeanFinal(Raster *picture, Raster *before, const PS2Final *f, Shader *shader
 	setUniform(u_leanMoves, moves);
 	gCurrent[1] = before ? before : picture;
 	gCurrent[2] = gGlow.raster;
-	gWanted[1].filter = gWanted[2].filter = Texture::LINEAR;
-	gWanted[1].u = gWanted[1].v = gWanted[2].u = gWanted[2].v = Texture::CLAMP;
+	gCurrent[3] = gRain;
+	gWanted[1].filter = Texture::LINEAR; gWanted[1].u = gWanted[1].v = Texture::CLAMP;
+	gWanted[2] = gWanted[3] = gWanted[1];
 	DrawWhole(picture, Texture::LINEAR, shader);
-	gCurrent[1] = gCurrent[2] = nil;
-	gGlow.raster = nil;
+	gCurrent[1] = gCurrent[2] = gCurrent[3] = nil;
+	gGlow.raster = gRain = nil;
 }
 
 void
 drawPS2Final(Raster *picture, Raster *before, const PS2Final *f)
 {
 	if(gFinalShader == nil) return;
-	if(Shader *shader = Lean(gGlow.raster ? lean::FinalGlow : lean::Final)){
+	if(Shader *shader = Lean(!gGlow.raster ? lean::Final : gRain ? lean::FinalRain : lean::FinalGlow)){
 		DrawLeanFinal(picture, before, f, shader);
 		return;
 	}
@@ -1930,7 +1978,7 @@ drawPS2Final(Raster *picture, Raster *before, const PS2Final *f)
 	gWanted[1].filter = Texture::LINEAR; gWanted[1].u = gWanted[1].v = Texture::CLAMP;
 	DrawWhole(picture, Texture::LINEAR, added ? gAddedShader : gFinalShader);
 	gCurrent[1] = nil;
-	gGlow.raster = nil;
+	gGlow.raster = gRain = nil;
 }
 
 // Draws with each of the short programs over small patterns and does the same sums here. What the compiler of the
@@ -1940,10 +1988,10 @@ static int
 TestLean()
 {
 	enum { N = 64 };
-	static uint8 pattern[2][N][N][4];
-	Raster *target = Raster::create(N, N, 32, Raster::CAMERATEXTURE | Raster::C8888), *pictures[2];
+	static uint8 pattern[3][N][N][4];
+	Raster *target = Raster::create(N, N, 32, Raster::CAMERATEXTURE | Raster::C8888), *pictures[3];
 	uint32 seed = 1;
-	for(int i = 0; i < 2; i++){
+	for(int i = 0; i < 3; i++){
 		for(int j = 0; j < N * N * 4; j++){
 			seed = seed * 1664525 + 1013904223;
 			pattern[i][0][0][j] = seed >> 24;
@@ -2004,7 +2052,8 @@ TestLean()
 			return sum;
 		})) result = 0;
 	}
-	for(int glow = 0; glow < 2 && result > 0; glow++){
+	bool rainRight = true;
+	for(int glow = 0; glow < 3 && result > 0; glow++){	// 2: and the rain
 		PS2Final f;
 		memset(&f, 0, sizeof(f));
 		static const int moves[3][2] = { { 1, 0 }, { 0, -1 }, { -2, 1 } };
@@ -2013,16 +2062,23 @@ TestLean()
 		f.colour[0] = 0.9f; f.colour[1] = 1.0f; f.colour[2] = 0.8f;
 		f.trailColour[0] = f.trailColour[1] = f.trailColour[2] = 1.0f; f.trailFactor = 0.125f;
 		if(glow) VitaAddGlow(pictures[1], 0.75f, 1.0f / N, -1.0f / N);
+		if(glow == 2) VitaAddRain(pictures[2]);
+		const float32 summedBefore = lifted;
+		const int comparedBefore = compared;
 		drawPS2Final(pictures[0], pictures[1], &f);
-		if(!right(lean::programs[glow ? lean::FinalGlow : lean::Final].name, [&](int x, int y, int k){
+		if(!right(lean::programs[glow == 2 ? lean::FinalRain : glow ? lean::FinalGlow : lean::Final].name, [&](int x, int y, int k){
 			if(k == 3) return 0.0f;
-			const float32 light = glow ? read(1, x + 1, y - 1, k) * 0.75f : 0.0f;
+			const float32 light = (glow ? read(1, x + 1, y - 1, k) * 0.75f : 0.0f) + (glow == 2 ? read(2, x, y, k) : 0.0f);
 			const auto lit = [&](int x, int y){ return std::min(read(0, x, y, k) + light, 1.0f); };
 			float32 c = lit(x, y);
 			for(int i = 0; i < 3; i++) c += (lit(x - moves[i][0], y - moves[i][1]) * f.colour[k] - c) * 0.25f;
 			return c + (read(1, x, y, k) - c) * f.trailFactor - 2.0f / 255.0f;
-		})) result = 0;
+		})){
+			if(glow < 2) result = 0;
+			else{ rainRight = false; lifted = summedBefore; compared = comparedBefore; }	// the others are right without it
+		}
 	}
+	if(!rainRight){ gLean[lean::FinalRain]->destroy(); gLean[lean::FinalRain] = nil; }
 	const int summed = compared;
 	const float32 average = summed ? lifted / summed : 0.0f;
 	for(int solid = 0; solid < 2 && result > 0; solid++){
@@ -2065,18 +2121,21 @@ OpenLean()
 // The same picture, a smooth one with four different corners, with the program that is known to be right and with the short one. -1: the card's pictures cannot be
 // read back, 0: they differ, 1: right
 static int
-TestPicture(Shader *const (&shaders)[2], bool inSpace, uint8 less, const char *name, float32 alpha = 0.25f)	// less: what the short one takes off; alpha: what is added to three quarters of the texture's
+TestPicture(Shader *const (&shaders)[2], bool inSpace, uint8 less, const char *name, float32 alpha = 0.25f, bool rain = false)	// less: what the short one takes off; alpha: what is added to three quarters of the texture's; rain: the short one adds a second picture first
 {
 	enum { N = 64 };
 	struct sVertex { float32 pos[4], stq[3]; uint8 colour[4]; };
-	static uint8 seen[2][N * N * 4];
-	Raster *target = Raster::create(N, N, 32, Raster::CAMERATEXTURE | Raster::C8888), *picture = Raster::create(N, N, 32, Raster::TEXTURE | Raster::C8888);
-	if(uint8 *pixels = picture->lock(0, Raster::LOCKWRITE | Raster::LOCKNOFETCH)){
-		for(int y = 0; y < N; y++) for(int x = 0; x < N; x++) for(int k = 0; k < 4; k++){
-			const int v = (x * (k + 3) + y * (6 - k)) & 511;
-			pixels[(y * N + x) * 4 + k] = v < 256 ? v : 511 - v;
+	static uint8 seen[3][N * N * 4];	// by the known one, by the short one, by the known one of the second picture
+	Raster *target = Raster::create(N, N, 32, Raster::CAMERATEXTURE | Raster::C8888), *pictures[2];
+	for(int i = 0; i < 2; i++){
+		pictures[i] = Raster::create(N, N, 32, Raster::TEXTURE | Raster::C8888);
+		if(uint8 *pixels = pictures[i]->lock(0, Raster::LOCKWRITE | Raster::LOCKNOFETCH)){
+			for(int y = 0; y < N; y++) for(int x = 0; x < N; x++) for(int k = 0; k < 4; k++){
+				const int v = (x * (k + 3 + 2 * i) + y * (6 - k)) & 511;
+				pixels[(y * N + x) * 4 + k] = v < 256 ? v : 511 - v;
+			}
+			pictures[i]->unlock(0);
 		}
-		picture->unlock(0);
 	}
 	static const float32 corners[4][5] = { { 0, 0, 0.1f, 0.2f, 1.0f }, { N, 0, 1.4f, 0.1f, 0.5f }, { 0, N, 0.2f, 1.3f, 0.3f }, { N, N, 1.2f, 1.1f, 0.7f } };	// x, y, u, v, q
 	static const uint8 colours[4][4] = { { 255, 128, 20, 128 }, { 40, 200, 90, 64 }, { 128, 128, 128, 0 }, { 70, 10, 250, 100 } };
@@ -2086,6 +2145,9 @@ TestPicture(Shader *const (&shaders)[2], bool inSpace, uint8 less, const char *n
 	for(int i = 0; i < 4; i++){
 		const float32 *c = corners[i], q = inSpace ? c[4] : 1.0f;
 		vertices[i] = { { c[0], c[1], 4194304.0f, 255.0f }, { c[2] * q, c[3] * q, q }, { colours[i][0], colours[i][1], colours[i][2], colours[i][3] } };
+		// Not brighter than the picture, as in the game: the known one is cut off at 1 before the limit comes off here, the short one after that
+		if(less) for(int k = 0; k < 3; k++) vertices[i].colour[k] /= 2;
+		if(rain) vertices[i].stq[0] = c[0] / N, vertices[i].stq[1] = c[1] / N;	// it is not repeated
 	}
 	AttribDesc a[3] = {
 		{ 0, ATTRIBTYPE_FLOAT, 0, 4, sizeof(sVertex), offsetof(sVertex, pos) },
@@ -2096,16 +2158,16 @@ TestPicture(Shader *const (&shaders)[2], bool inSpace, uint8 less, const char *n
 	for(int i = 0; i < 3; i++){ before[i] = GetState(states[i]); SetState(states[i], nil); }
 	setAlphaBlend(0);
 	int result = 1, far = 0, most = 0;
-	for(int i = 0; i < 2 && result > 0; i++){
+	for(int i = 0; i < (rain ? 3 : 2) && result > 0; i++){
 		SetTarget(target);
 		VitaScissor(0, 0, 0, 0);
 		setUniform(findUniform("u_place"), place);
 		setUniform(findUniform("u_target"), onto);
 		setUniform(findUniform("u_simple"), simple);
-		if(less) VitaPictureLess(less / 255.0f);
-		gCurrent[0] = picture;
-		gWanted[0].filter = Texture::LINEAR; gWanted[0].u = gWanted[0].v = Texture::WRAP;
-		im2dOverrideShader = shaders[i];
+		if(less) VitaPictureLess(less / 255.0f, rain ? pictures[1] : nil);
+		gCurrent[0] = pictures[i / 2];
+		gWanted[0].filter = Texture::LINEAR; gWanted[0].u = gWanted[0].v = rain ? Texture::CLAMP : Texture::WRAP;
+		im2dOverrideShader = shaders[i % 2];
 		im2DRenderIndexedPrimitiveCustom(PRIMTYPETRILIST, a, 3, vertices, 4, indices, 6);
 		im2dOverrideShader = nil;
 		const uint8 *got = target->lock(0, Raster::LOCKREAD);
@@ -2115,7 +2177,7 @@ TestPicture(Shader *const (&shaders)[2], bool inSpace, uint8 less, const char *n
 	}
 	for(int i = 0; i < N * N * 4 && result > 0; i++){
 		if(less && i % 4 == 3) continue;
-		const int off = abs(std::max(seen[0][i] - less, 0) - seen[1][i]);
+		const int off = abs(std::clamp(seen[0][i] + (rain ? seen[2][i] : 0) - less, 0, 255) - seen[1][i]);
 		far += off > 2;
 		most = std::max(most, off);
 	}
@@ -2123,10 +2185,91 @@ TestPicture(Shader *const (&shaders)[2], bool inSpace, uint8 less, const char *n
 		printf("shader test: %s: off by %d at most, by more than 2 at %d of %d\n", name, most, far, N * N * 4);
 		if(far > N * N * 4 / 64) result = 0;
 	}
-	gCurrent[0] = nil;
+	gCurrent[0] = gCurrent[1] = nil;
 	SetTarget(nil);
 	for(int i = 0; i < 3; i++) SetState(states[i], before[i]);
-	target->destroy(); picture->destroy();
+	target->destroy();
+	for(Raster *r : pictures) r->destroy();
+	return result;
+}
+
+// The sheets of the rain: a sheet in space that goes through a surface. With the program that is known to be right it is drawn in front of the surface and is covered
+// by it, with the one for the small picture it goes to a picture of its own, and the depth comes out of the buffer of the first one
+static int
+TestSheets(Shader *known)
+{
+	enum { N = 64 };
+	if(!gCanRead) return -1;
+	struct sVertex { float32 pos[4], stq[3]; uint8 colour[4]; };
+	static uint8 seen[2][N * N * 4];
+	Raster *targets[2], *picture = Raster::create(N, N, 32, Raster::TEXTURE | Raster::C8888);
+	for(Raster *&r : targets) r = Raster::create(N, N, 32, Raster::CAMERATEXTURE | Raster::C8888);
+	VitaNoDepth(targets[1]);
+	if(uint8 *pixels = picture->lock(0, Raster::LOCKWRITE | Raster::LOCKNOFETCH)){
+		for(int y = 0; y < N; y++) for(int x = 0; x < N; x++) for(int k = 0; k < 4; k++){
+			const int v = (x * (k + 3) + y * (6 - k)) & 511;
+			pixels[(y * N + x) * 4 + k] = 40 + (v < 256 ? v : 511 - v) / 2;	// nowhere black: that is what the surface makes
+		}
+		picture->unlock(0);
+	}
+	// x, y, z of the surface, z of the sheet, u, v, q. Behind the first two corners there is nothing at all
+	static const float32 corners[4][7] = { { 0, 0, 0, 3000000, 0.1f, 0.2f, 1.0f }, { N, 0, 0, 2500000, 1.4f, 0.1f, 0.5f }, { 0, N, 6500000, 3500000, 0.2f, 1.3f, 0.3f }, { N, N, 5000000, 4100000, 1.2f, 1.1f, 0.7f } };
+	static uint16 indices[6] = { 0, 1, 2, 2, 1, 3 };
+	static const int32 states[] = { STENCILENABLE, ZTESTENABLE, ZWRITEENABLE };
+	sVertex vertices[2][4];
+	for(int i = 0; i < 4; i++){
+		const float32 *c = corners[i];
+		const uint8 grey = 128 - 20 * i;
+		vertices[0][i] = { { c[0], c[1], c[2], 255.0f }, { c[4], c[5], 1.0f }, { 0, 0, 0, 0 } };
+		vertices[1][i] = { { c[0], c[1], c[3], 255.0f }, { c[4] * c[6], c[5] * c[6], c[6] }, { grey, 128, grey, 128 } };
+	}
+	AttribDesc a[3] = {
+		{ 0, ATTRIBTYPE_FLOAT, 0, 4, sizeof(sVertex), offsetof(sVertex, pos) },
+		{ 1, ATTRIBTYPE_FLOAT, 0, 3, sizeof(sVertex), offsetof(sVertex, stq) },
+		{ 2, ATTRIBTYPE_UBYTE, 0, 4, sizeof(sVertex), offsetof(sVertex, colour) } };
+	float32 place[4] = { 1, 1, 0, 0 }, onto[4] = { 2.0f / N, 2.0f / N, 0, 0 }, simple[4][4] = { { 1, 0, 0, 1 }, { 0, 1, 1, 0 } };	// no fog
+	void *before[3];
+	for(int i = 0; i < 3; i++) before[i] = GetState(states[i]);
+	SetState(STENCILENABLE, nil);
+	setAlphaBlend(0);
+	int result = 1, far = 0, most = 0, covered = 0;
+	for(int i = 0; i < 2 && result > 0; i++){
+		VitaKeepDepth(true, true);
+		SetTarget(targets[i]);
+		VitaScissor(0, 0, 0, 0);
+		gpu::call([]{ glDepthMask(GL_TRUE); glClearDepthf(1.0f); glClearColor(0.0f, 0.0f, 0.0f, 0.0f); glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT); });
+		gDirty |= DEPTH;
+		setUniform(findUniform("u_place"), place);
+		setUniform(findUniform("u_target"), onto);
+		setUniform(findUniform("u_simple"), simple);
+		for(int sheet = i; sheet < 2; sheet++){
+			SetState(ZTESTENABLE, (void*)(uintptr)(i == 0)); SetState(ZWRITEENABLE, (void*)(uintptr)(sheet == 0));
+			gCurrent[0] = picture;
+			gWanted[0].filter = Texture::LINEAR; gWanted[0].u = gWanted[0].v = Texture::WRAP;
+			im2dOverrideShader = i ? VitaSheets(targets[0]) : known;
+			im2DRenderIndexedPrimitiveCustom(PRIMTYPETRILIST, a, 3, vertices[sheet], 4, indices, 6);
+			im2dOverrideShader = nil;
+		}
+		const uint8 *got = targets[i]->lock(0, Raster::LOCKREAD);
+		if(got) memcpy(seen[i], got, sizeof(seen[i]));
+		if(got) targets[i]->unlock(0);
+		if(!got || (i == 0 && std::all_of(seen[0], seen[0] + sizeof(seen[0]), [](uint8 v){ return v == seen[0][0]; }))) result = -1;
+	}
+	for(int i = 0; i < N * N * 4 && result > 0; i++){
+		if(i % 4 == 3) continue;	// nobody asks for the alpha
+		const int off = abs(seen[0][i] - seen[1][i]);
+		far += off > 2; covered += seen[0][i] == 0;
+		most = std::max(most, off);
+	}
+	if(result > 0){
+		printf("shader test: rain: off by %d at most, by more than 2 at %d of %d, %d covered\n", most, far, N * N * 3, covered);
+		if(far > N * N * 3 / 64 || covered < N * N / 4 || covered > N * N * 11 / 4) result = 0;	// single ones: the edge may go through the middle of a pixel
+	}
+	gCurrent[0] = gCurrent[1] = nil;
+	SetTarget(nil);
+	for(int i = 0; i < 3; i++) SetState(states[i], before[i]);
+	for(Raster *r : targets) r->destroy();
+	picture->destroy();
 	return result;
 }
 
@@ -2299,7 +2442,7 @@ TestSoft()
 void
 VitaOpenPictures(Shader *flat, Shader *inSpace, Shader *plain)	// the long ones, which know their uniforms already
 {
-	Shader *const known[lean::NumPictures] = { flat, inSpace, flat };
+	Shader *const known[lean::NumPictures] = { flat, inSpace, flat, flat };
 	if(!revcs::trace::enabled(revcs::trace::LeanEffects)) return;
 	u_leanLess = registerUniform("u_leanLess", UNIFORM_VEC4, 1);
 	u_softMoves = registerUniform("u_softMoves", UNIFORM_VEC4, lean::SoftMoves);
@@ -2307,9 +2450,8 @@ VitaOpenPictures(Shader *flat, Shader *inSpace, Shader *plain)	// the long ones,
 	for(int i = 0; i < lean::NumPictures; i++)
 		for(unsigned way = 0; way < std::size(lean::pictureWays) && !gPictures[i] && known[i]; way++){
 			const std::string head = std::string(lean::ways[way].defines) + lean::pictureWays[way] + lean::pictureDefines[i];
-			Shader *const both[2] = { known[i], CreateShader(head + lean::pictureVertex, head + (i == lean::PictureLess ? lean::lessFragment : lean::pictureFragment), true, lean::pictureNames[i]) };
-			if(i == lean::PictureLess) gPictures[i] = both[1];	// VitaPictureLess gives it
-			const int result = both[1] ? TestPicture(both, i == lean::PictureInSpace, i == lean::PictureLess ? 60 : 0, lean::pictureNames[i]) : 0;
+			Shader *const both[2] = { known[i], CreateShader(head + lean::pictureVertex, head + (i >= lean::PictureLess ? lean::lessFragment : lean::pictureFragment), true, lean::pictureNames[i]) };
+			const int result = both[1] ? TestPicture(both, i == lean::PictureInSpace, i >= lean::PictureLess ? 60 : 0, lean::pictureNames[i], 0.25f, i == lean::PictureRainLess) : 0;
 			printf("short shader (%s): %s: %s\n", lean::ways[way].name, lean::pictureNames[i], !both[1] ? "does not compile" : result > 0 ? "right" : result < 0 ? "not tested" : "WRONG");
 			gPictures[i] = result ? both[1] : nil;
 			if(!result && both[1]) both[1]->destroy();
@@ -2332,6 +2474,13 @@ VitaOpenPictures(Shader *flat, Shader *inSpace, Shader *plain)	// the long ones,
 		const int result = gSoft ? TestSoft() : 0;
 		printf("short shader (%s): glow in two: %s\n", lean::ways[way].name, !gSoft ? "does not compile" : result > 0 ? "right" : result < 0 ? "not tested" : "WRONG");
 		if(result == 0 && gSoft){ gSoft->destroy(); gSoft = nil; }
+	}
+	for(unsigned way = 0; way < std::size(lean::sheetsWays) && !gSheets && inSpace; way++){
+		const std::string head = lean::sheetsWays[way];
+		gSheets = CreateShader(lean::sheetsVertex, head + lean::sheetsFragment, true, "rain");
+		const int result = gSheets ? TestSheets(inSpace) : 0;
+		printf("short shader (%s): rain: %s\n", lean::ways[way].name, !gSheets ? "does not compile" : result > 0 ? "right" : result < 0 ? "not tested" : "WRONG");
+		if(result == 0 && gSheets){ gSheets->destroy(); gSheets = nil; }
 	}
 }
 

@@ -239,7 +239,7 @@ def check(elf):
     names = run.header['series'].split(',')
     assert names[0] == 'base' and names[1:3] == ['-drawThread', '-renderWorker'] and names[-3:] == ['-cityMerge', '+unlock', '-all'], names
     assert {name[1:] for name in names[1:-2]} < set(options) and 'animCache' not in run.header['series']
-    assert run.header['passes'].split(',') == ['World', 'Copy', 'Mirror', 'Shrink', 'Blur', 'Effects', 'Screen']
+    assert run.header['passes'].split(',') == ['World', 'Copy', 'Mirror', 'Shrink', 'Blur', 'Effects', 'Screen', 'Rain']
     assert [tuple(p) for p in run.passes] == [
         (1083600, 0, 4, 640 << 16 | 448, 400, 1, 1002600, 1002400, 1000000, 0, 1000000),
         (1083600, 5, 4, 640 << 16 | 448, 410, 2, 1001400, 1001200, 0, 1000000, 1000000),

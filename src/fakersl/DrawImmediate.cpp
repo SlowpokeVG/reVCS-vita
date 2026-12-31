@@ -21,6 +21,7 @@ static cShader *gShader3D = nil;	// 0x3D71DC
 static void *gFunctions3D[2] = { &Stage3D, (void*)-1 };	// 0x3D71E0
 int32 gClipping2D = false;		// set by CParticle::Render for the smoke types: the GS cannot draw far outside of the picture. No limit here
 int32 gFans2D = false;			// 0x3D71F0, set by CParticle::Render: draw two triangles as a fan
+bool gRain3D = false;			// set by CWeather::RenderRainStreaks: what Draw3DIndexedPrimitive gets now is the rain
 static sLinePoint gLine[2];		// 0x43DEC0
 
 static void Init3D();
@@ -365,7 +366,7 @@ DrawVertices3D(uint32 primitive, const uint16 *indices, uint32 num)
 		vertices[i].u = (int32)(vertices[i].u * 255.0f) * (1.0f / 255.0f);
 		vertices[i].v = (int32)(vertices[i].v * 255.0f) * (1.0f / 255.0f);
 	}
-	DrawWorldVertices((GetGsState().prim & ~7) | primitive, vertices, num, nil, 0);
+	DrawWorldVertices((GetGsState().prim & ~7) | primitive | (gRain3D ? gfx::PRIM_SHEETS : 0), vertices, num, nil, 0);
 }
 
 bool

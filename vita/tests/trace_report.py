@@ -17,8 +17,8 @@ def frame(us, picture, tick, duration, vblank=None):
                        vblank or picture + 19, 5000, 4500, 700, 350)
 
 
-def capture(interval, test_result=None):
-    marks = [(10000, 1, 1), (130000, 2, 5)]
+def capture(interval, test_result=None, extra=()):
+    marks = [(10000, 1, 1), (130000, 2, 5), *extra]
     if test_result:
         for i, us in [(1, 9000), (2, 10000), (3, 70000), (test_result, 130000)]:
             marks.append((us, 0x80000000 + i, 1))
@@ -269,6 +269,20 @@ with tempfile.TemporaryDirectory() as tmp:
         b.write_bytes(capture(25000) + tail)
         result = subprocess.run([sys.executable, report, b], capture_output=True, text=True, check=True)
         assert 'truncated final record' in result.stderr and '6 presents' in result.stdout
+    # Two cutscenes and a place of the stress test. One without an end is left out.
+    begin, end, blast = 0x80000100, 0x80000200, 0x80000300
+    marks = [(1000, begin, 1), (30000, end, 1), (31000, begin + 2, 2), (80000, blast, 3), (90000, blast + 1, 3),
+             (130000, end + 2, 5), (150000, begin + 1, 6)]
+    b.write_bytes(capture(25000, extra=marks).replace(b'run=A\n', b'scenes=INTRO,JERA1,haiti\n'))
+    text = invoke(b)
+    rows = [line.split() for line in text.splitlines()]
+    intro = next(r for r in rows if r[:1] == ['INTRO'])
+    haiti = next(r for r in rows if r[:1] == ['haiti'])
+    assert intro[:4] == ['INTRO', '0.0', '0.0', '40.0'] and intro[7] == '25.0', text
+    assert haiti[3] == '40.0' and haiti[-2:] == ['99', '99'], text
+    assert 'JERA1' not in text and 'Cutscenes and places (2)' in text
+    assert 'JERA1' in invoke(b, '--scene', 'JERA1', ok=False)
+    assert 'presents 3,' in invoke(b, '--scene', 'haiti')
     b.write_bytes(header + struct.pack('<IQ', 17, 1))
     assert 'unknown trace record' in invoke(b, ok=False)
     b.write_bytes(b'REVCS_TRACE 2\n')

@@ -1,4 +1,4 @@
-# reVCS on the PS Vita (0.27-trace)
+# reVCS on the PS Vita (0.28-trace)
 
 Vita port of [Polarrrris/reVCS](https://github.com/Polarrrris/reVCS), based on the
 American PS2 release SLUS-21590. The Vita changes are applied directly to this
@@ -19,19 +19,32 @@ Original author credits and licensing notices remain in the [root README](../REA
 | `VERSION`, `APP_VERSION` | Release version and Vita package upgrade version |
 | `trace_report.py` | Offline analysis and comparisons of trace runs |
 
-## Diagnostic build 0.27-trace
+## Diagnostic build 0.28-trace
 
 The launcher opens on RUN. Playing and measuring need nothing but this page:
 
 | Row | Choices |
 |---|---|
-| Run | **Play**: a normal start. **Street Test**: Little Haiti at noon, 20 game seconds with one set of switches, about a minute in all. **Street Series**: the same place, every switch measured in one run, about four minutes |
+| Run | **Play**: a normal start. **Street Test**: Little Haiti at noon, 20 game seconds with one set of switches, about a minute in all. **Street Series**: the same place, every switch measured in one run, about four minutes. **Cutscene**: one of the 49, chosen in the row below. **All Cutscenes**: one after the other, about an hour. **Stress Test**: three places at night in the rain with crowds and explosions, four minutes |
 | Frame Rate | **30** draws every tick directly. **Unlocked** records the ticks and shows pictures between them, since 0.23 on a core of their own |
 | Settings | **Fastest**: the defaults. **N changed**: something differs on another page, X puts the defaults back |
 
 For a log worth reading choose Run → Street Series, press START, leave the
 sticks alone until DONE and send the run's folder. The report then prints what
 each switch is worth in ms per tick (see [TRACE.md](TRACE.md)).
+
+New in 0.28, on by default:
+
+* Rain in a Small Picture (page Screen): the sheets of rain are drawn with an eighth of the pixels, behind what
+  stands in front of them, and the filter adds them to the picture. The rain looks the same.
+* The glow really takes two passes of the GPU now. Since 0.25 a mistake in the test at the start had left it at four.
+* Where the GPU is behind, the game runs more ticks a second and the pad is seen sooner.
+
+New in 0.28, for measuring:
+
+* Run → Cutscene, All Cutscenes. The game's own script shows them, with the place, the hour and the weather of
+  the mission. The report has a line for each.
+* Run → Stress Test. The heaviest views of the city, found by a walk through all its streets on the PC.
 
 New in 0.27, on by default:
 

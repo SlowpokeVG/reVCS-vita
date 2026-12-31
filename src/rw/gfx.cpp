@@ -53,6 +53,7 @@ static const TickNeeds *gNeeds;
 static int gWay;
 static bool gReadsOldReflection;	// something shows it before it is made
 static void DrawWaiting();	// see DrawMesh
+static bool gHold;	// nothing that waits is drawn now
 #ifdef REVCS_TRACE
 static inline void Own() { revcs::draw::own(); }	// before everything that draws: another thread may do that at the moment, with a tick that Replay.cpp gave it
 #else
@@ -226,6 +227,23 @@ static void ForgetAlpha(Surface *s);
 static const Surface *gComeTo;	// where the card was sent last
 static bool gReflected;		// the reflection was made in this picture
 
+#ifdef __vita__
+// The sheets of the rain (PRIM_SHEETS) lie over the whole picture several times. They wait until the scene is done and go to a small picture then, which the programs for the
+// glow and for the effects add: see sheetsVertex in lean_shaders.h. Where that is not possible they are drawn as the game has it
+enum { NO_SHEETS, SHEETS_WAIT, SHEETS_DRAWN };	// DRAWN: into the small picture, which nobody has added yet
+static struct {
+	int now;
+	State state; std::vector<ScreenVertex> vertices;
+	Surface *scene, *small;
+	bool stored;	// the depth of what is drawn to now will be in the memory
+	bool over;	// in this picture nothing asks for the depth of the scene any more
+	Word effects;	// number of the last picture whose effects could add it
+} gSheets;
+static bool TakesSheets() { return gPicture - gSheets.effects <= 1 && gl3::VitaTakesRain(); }	// the picture before had these effects: this one will
+static void DrawSheetsHere();
+static void AddSheets();
+#endif
+
 static void
 ComeTo(Surface *s)	// before that
 {
@@ -233,7 +251,9 @@ ComeTo(Surface *s)	// before that
 	bool again = true;
 	const bool keep = gNeeds == nil || gNeeds->HasDepth(s, gWay, &again);
 	if(!keep && s != gComeTo && revcs::trace::enabled(revcs::trace::LeanDepth)) s->stencilVersion = 0;	// a part of the depth
-	gl3::VitaKeepDepth(keep, keep && (again || !gReflected));
+	const bool sheets = gNeeds && gNeeds->sheets && !gSheets.over && s->width >= 512 && TakesSheets(), store = sheets || (keep && (again || !gReflected));
+	gl3::VitaKeepDepth(keep, store);
+	if(s->width >= 512) gSheets.stored = store;
 	gReflected |= s->width == 128;
 #endif
 	gComeTo = s;
@@ -242,6 +262,9 @@ ComeTo(Surface *s)	// before that
 static void
 Clear(Surface *s, RGBA *colour, uint32 mode)
 {
+#ifdef __vita__
+	if(gSheets.now == SHEETS_WAIT && s == gSheets.scene && mode & Camera::CLEARZ) DrawSheetsHere();
+#endif
 	ComeTo(s);
 	s->camera->clear(colour, mode);
 }
@@ -252,6 +275,9 @@ SetTarget(Surface *s)
 	DrawWaiting();
 	if(s && gStale && (s == gStale || s == gStaleFrom)) Restore(gStale);
 	if(s == gTarget) return;
+#ifdef __vita__
+	if(gSheets.now == SHEETS_WAIT) DrawSheetsHere();
+#endif
 	if(gTarget) gTarget->camera->endUpdate();
 	gTarget = s;
 	gCounters.targets++;
@@ -326,6 +352,9 @@ DestroySurface(Surface *s)
 	if(gStaleFrom == s) Restore(gStale);
 	if(gStale == s) gStale = nil;
 	if(gFresh == s) gFresh = nil;
+#ifdef __vita__
+	if(gSheets.scene == s){ gSheets.now = NO_SHEETS; gSheets.scene = nil; }
+#endif
 	ForgetAlpha(s);
 	if(gTarget == s) SetTarget(nil);
 	DestroySurface(s->copy);
@@ -384,6 +413,9 @@ ShowSurface(Surface *drawn, Surface *shown)
 	Own();
 	if(!gSimple || drawn->rasterWidth != shown->rasterWidth || drawn->rasterHeight != shown->rasterHeight || drawn->half != shown->half) return false;
 	DrawWaiting();
+#ifdef __vita__
+	AddSheets();
+#endif
 	Restore(drawn);
 	SetTarget(nil);
 	Raster *r = drawn->raster;
@@ -399,6 +431,9 @@ ReadSurface(Surface *s, Word *pixels)
 {
 	Own();
 	DrawWaiting();
+#ifdef __vita__
+	AddSheets();
+#endif
 	Restore(s);
 	SetTarget(nil);
 	uint8 *from = s->raster->lock(0, Raster::LOCKREAD);
@@ -927,7 +962,7 @@ GetPictureShader(int how, const ScreenVertex *vertices, Word numVertices)
 			if(gl3::Shader *s = gl3::VitaShortPicture(least != 1.0f || most != 1.0f ? 1 : 0)) return s;
 	}
 	if(flat && gTakeOff > 0.0f){
-		gl3::Shader *s = gl3::VitaPictureLess(gTakeOff);
+		gl3::Shader *s = gl3::VitaPictureLess(gTakeOff, gSheets.now == SHEETS_DRAWN ? gSheets.small->raster : nil);
 		gTakeOff = 0.0f;
 		return s;
 	}
@@ -1048,6 +1083,13 @@ DrawScreenNow(const State &given, Primitive primitive, const ScreenVertex *verti
 			if(how < 0) SetCompletePlace(p);
 #endif
 			gl3::im2dOverrideShader = how < 0 ? (p.before ? gExactShader : gScreenShader) : GetPictureShader(how, vertices, numVertices);
+#ifdef __vita__
+			if(gSheets.now == SHEETS_DRAWN && state.target == gSheets.small){
+				const float place[4] = { p.place[0], p.place[1], 0.5f / gSheets.scene->scaleX, 0.5f / gSheets.scene->scaleY };	// where they are in the scene, and not half of a large pixel beside
+				gl3::setUniform(u_target, place);
+				gl3::im2dOverrideShader = gl3::VitaSheets(gSheets.scene->raster);
+			}
+#endif
 			ListDraw("screen", state, nil, 0, how, numIndices, i);
 			static const char *drawlist = getenv(GAME_ENV "DRAWLIST");
 			if(drawlist && gPicture == (Word)atoi(drawlist) && primitive >= TRIANGLES){
@@ -1235,6 +1277,12 @@ static void
 DrawEffect()	// what AddToEffect has taken
 {
 	gEffect.shrunk = false;		// first: drawing comes back here
+#ifdef __vita__
+	const bool rain = gSheets.now == SHEETS_DRAWN && gEffect.shrink.textureSurface == gSheets.scene && gEffect.hasGlow && gEffect.numLayers;
+	if(!rain) AddSheets();
+	else gSheets.now = NO_SHEETS;	// here
+	if(gEffect.hasGlow && gEffect.numLayers) gSheets.effects = gPicture;
+#endif
 	if(gEffect.hasGlow && gEffect.numLayers == 0) DrawGlow();
 	auto e = gEffect;
 	gEffect.hasGlow = false;
@@ -1268,6 +1316,7 @@ DrawEffect()	// what AddToEffect has taken
 	if(e.trail) f.trailFactor = BITS(e.trailState.alpha, 32, 8) / 128.0f;
 #ifdef __vita__
 	if(e.hasGlow) gl3::VitaAddGlow(e.glow.state.textureSurface->raster, e.glow.a[0], e.glowX, e.glowY);
+	if(rain) gl3::VitaAddRain(gSheets.small->raster);
 #endif
 	gl3::drawPS2Final(from, e.trail ? e.trailState.textureSurface->raster : nil, &f);
 	ListDraw("effects", e.shrink, nil, e.numLayers, e.trail | e.clearDepth << 1 | e.hasGlow << 2, 6, 0);
@@ -1311,7 +1360,11 @@ IsNextStep(const State &st, Primitive primitive, const ScreenVertex *v)
 	static const signed char moves[2][4][2] = { { { -1, 0 }, { 1, 0 }, { 0, -1 }, { 0, 1 } }, { { -1, -1 }, { 1, -1 }, { -1, 1 }, { 1, 1 } } };	// those that VitaSoftGlow knows
 	const Surface *t = st.target, *from = st.textureSurface;
 	if(t == nil || from == nil || t == from || t->rasterWidth != 256 || t->rasterHeight != 256) return false;
-	if(gSteps.num == 0) return primitive == TRIANGLE_STRIP && from->width >= 512 && IsWholeTarget(st, v, 4, nil);
+	if(gSteps.num == 0){
+		for(int i = 0; i < 4; i++)	// not brighter than the picture: that would be cut off before the limit is taken off
+			if(v[i].colour[0] > 0x80 || v[i].colour[1] > 0x80 || v[i].colour[2] > 0x80) return false;
+		return primitive == TRIANGLE_STRIP && from->width >= 512 && IsWholeTarget(st, v, 4, nil);
+	}
 	const State &before = gSteps.states[gSteps.num - 1], &first = gSteps.states[1];
 	if(primitive != BLUR || from != before.target || (gSteps.num > 1 && t != before.textureSurface)) return false;
 	if(v[0].colour[0] != (gSteps.num > 1 ? gSteps.vertices[1][0].colour[0] : 0x13) || (gSteps.num > 1 && (v[0].z != 0.0f || st.scissor != first.scissor))) return false;
@@ -1347,6 +1400,68 @@ DrawSoftGlow()	// all five
 }
 
 static bool
+HoldSheets(const State &st, Primitive primitive, const ScreenVertex *vertices, Word numVertices, const Half *indices)
+{
+	Surface *t = st.target;
+	if(!gSimple || primitive != TRIANGLES || indices || numVertices == 0 || t == nil || t->width < 512 || t->rasterWidth < 512 || gSheets.now != NO_SHEETS || gSheets.over || gEffect.shrunk || gSteps.num || !TakesSheets()) return false;
+	Prepared p;
+	float simple[4][4], place[4];
+	if(!Prepare(st, false, 0, 0, &p, false, true) || p.numPasses != 1 || p.passes[0].depth || !p.zTest || !p.blend || p.source != BLENDONE || p.dest != BLENDONE || p.subtract || p.destAlpha) return false;
+	if(SimplePass(st, p, 0, simple, place) != (SIMPLE_TEXTURED | SIMPLE_DIRECT)) return false;
+	for(Word i = 0; i < numVertices; i++) if(vertices[i].q <= 0.0f) return false;
+	SetTarget(t);	// what waits lies under them
+	if(!gSheets.stored) return false;	// the switch was turned in this picture
+	gFresh = nil;
+	gSheets.now = SHEETS_WAIT; gSheets.state = st; gSheets.scene = t;
+	gSheets.vertices.assign(vertices, vertices + numVertices);
+	return true;
+}
+
+static void
+DrawSheetsHere()	// into the scene
+{
+	gSheets.now = NO_SHEETS;	// first: drawing comes back here
+	gSheets.over = true;
+	const bool before = gHold;
+	gHold = true;
+	DrawScreenNow(gSheets.state, TRIANGLES, gSheets.vertices.data(), gSheets.vertices.size(), nil, 0);
+	gHold = before;
+}
+
+static void
+DrawSheets()	// into the small picture: the scene is done
+{
+	Surface *s = gSheets.scene;
+	const Word width = s->rasterWidth / 2, height = s->rasterHeight / 4;
+	gSheets.now = SHEETS_DRAWN; gSheets.over = true;
+	if(gSheets.small && (gSheets.small->rasterWidth != width || gSheets.small->rasterHeight != height)){ DestroySurface(gSheets.small); gSheets.small = nil; }
+	if(gSheets.small == nil){
+		gSheets.small = CreateSurface(s->width, s->height, false, width, height);
+		gl3::VitaNoDepth(gSheets.small->raster);
+	}
+	SetTarget(nil);
+	NAME_PASS(Rain);
+	ClearSurface(gSheets.small, 0, true);	// nothing of the old one is read
+	gFresh = nil;
+	State st = gSheets.state;
+	st.target = gSheets.small;
+	st.test = (st.test & ~(7ull << 16)) | 1 << 16 | 1 << 17;	// their program looks at the depth
+	DrawScreenNow(st, TRIANGLES, gSheets.vertices.data(), gSheets.vertices.size(), nil, 0);
+	revcs::trace::hit(revcs::trace::SmallRain);
+}
+
+static void
+AddSheets()	// the small picture onto the scene: the effects do not come
+{
+	if(gSheets.now != SHEETS_DRAWN) return;
+	gSheets.now = NO_SHEETS;
+	SetTarget(gSheets.scene);
+	ResetState();
+	SetBlend(true, BLENDONE, BLENDONE);
+	gl3::VitaAddPicture(gSheets.small->raster);
+}
+
+static bool
 IsGlowStep(const State &st, Primitive primitive, const ScreenVertex *v, Word numVertices, const Half *indices)
 {
 	if(gSteps.num == 0 && primitive != TRIANGLE_STRIP) return false;
@@ -1357,6 +1472,7 @@ IsGlowStep(const State &st, Primitive primitive, const ScreenVertex *v, Word num
 	if(gSteps.num == 0){
 		gFresh = nil;
 		DrawWaiting();	// is in the copy
+		if(gSheets.now == SHEETS_WAIT && st.textureSurface == gSheets.scene) DrawSheets();
 	}
 	gSteps.states[gSteps.num] = st;
 	memcpy(gSteps.vertices[gSteps.num], v, sizeof(gSteps.vertices[0]));
@@ -1418,7 +1534,6 @@ static bool IsDepthSolid(const State &st);
 static bool IsSolid(const State &st) { return gSky.size() && st.target == gSky[0].state.target && IsDepthSolid(st); }
 
 static void DrawWaitingMesh();
-static bool gHold;	// nothing that waits is drawn now
 static void DrawSky();
 
 // Rain, shadows, letters, the map: many small draws one after the other with the same state. As the buffers of Vice City they wait here and become one
@@ -1647,6 +1762,7 @@ DrawScreen(const State &state, Primitive primitive, const ScreenVertex *vertices
 	Own();
 #ifdef __vita__
 	if(IsGlowStep(state, primitive, vertices, numVertices, indices)) return;
+	if(state.prim & PRIM_SHEETS && HoldSheets(state, primitive, vertices, numVertices, indices)) return;
 #endif
 	if(primitive == FANS){
 		DrawFans(state, vertices, numVertices / 4);
@@ -1658,6 +1774,12 @@ DrawScreen(const State &state, Primitive primitive, const ScreenVertex *vertices
 		return;
 	}
 	if(AddToEffect(state, primitive, vertices, numVertices, indices)) return;
+#ifdef __vita__
+	if(gSheets.now == SHEETS_DRAWN && state.textureSurface == gSheets.scene){	// somebody else looks at it
+		DrawWaiting();
+		AddSheets();
+	}
+#endif
 	if(const Reflection how = IsReflection(state, vertices, numVertices, indices)){
 		if(how == REFLECTION_NOW && gEffect.shrunk){
 			gHold = true;
@@ -2530,7 +2652,7 @@ bool IsSingleOpaqueCityLook(int number)
 void InvalidateCityUniforms() { gLastLook = -1; }
 #endif
 
-TickNeeds::TickNeeds() : reflection(nil), numSurfaces(0), reflects(false), squeezed(false), world(nil), num(0), returns(0), reflections(0), elsewhere(false), mesh(nil), how(0)
+TickNeeds::TickNeeds() : reflection(nil), numSurfaces(0), reflects(false), sheets(false), squeezed(false), world(nil), num(0), returns(0), reflections(0), elsewhere(false), mesh(nil), how(0)
 {
 	at[0] = at[1] = -1;
 	for(int way = 0; way < WAYS; way++){ now[way] = nil; intact[way] = sameAlpha[way] = false; }
@@ -2562,6 +2684,7 @@ TickNeeds::Draw(const State &st, const ScreenVertex *vertices, Word numVertices,
 {
 	const Surface *s = st.target;
 	const int number = num++;
+	sheets |= (st.prim & PRIM_SHEETS) != 0;
 	const Word kind = (Word)st.test >> 14 & 0x1F | (Word)(st.frame >> 56) << 8;	// its lowest bit: the alpha of the picture is looked at
 	if(!vertices && mesh == s && how == kind && s && !st.textureSurface) return;
 	mesh = vertices || st.textureSurface || kind & 1 ? nil : s;
@@ -3255,7 +3378,13 @@ EndFrame(Surface *picture, bool vsync)
 	Own();
 	sWorkTime time(gWork.show);
 	DrawWaiting();
+#ifdef __vita__
+	AddSheets();
+#endif
 	SetTarget(nil);
+#ifdef __vita__
+	gSheets.over = false;
+#endif
 	float x = 1.0f, y = 1.0f;
 	if(picture && gOutput.shownWidth && gOutput.shownHeight && !gOutputByLibrw){
 		Word w, h;

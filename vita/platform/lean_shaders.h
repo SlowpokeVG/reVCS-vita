@@ -29,12 +29,13 @@ constexpr Way ways[] = {
 };
 constexpr unsigned numWays = sizeof(ways) / sizeof(ways[0]);
 
-enum Program { Final, FinalGlow, Blur, BlurLimit, Copy, CopySolid, NumPrograms };
+enum Program { Final, FinalGlow, Blur, BlurLimit, Copy, CopySolid, FinalRain, NumPrograms };
 struct Source { const char *name, *defines; int kind; }; // kind: 0 final, 1 blur, 2 copy
 constexpr Source programs[NumPrograms] = {
 	{"final", "", 0}, {"final + glow", "#define GLOW\n", 0},
 	{"blur", "", 1}, {"blur - limit", "#define LIMIT\n", 1},
 	{"copy", "", 2}, {"copy, solid", "#define SOLID\n", 2},
+	{"final + glow + rain", "#define GLOW\n#define RAIN\n", 0}, // the rain in a small picture, see sheetsVertex
 };
 
 constexpr const char *cgVertex[] = {
@@ -104,9 +105,15 @@ constexpr const char *cgFragment[] = {
 "varying in float2 v_uvGlow : TEXCOORD4;\n"
 "uniform sampler2D tex2;\n"
 "#endif\n"
+"#ifdef RAIN\n"
+"uniform sampler2D tex3;\n"
+"#endif\n"
 "void main() {\n"
 "#ifdef GLOW\n"
 "	half4 glow = READ(tex2, v_uvGlow) * u_leanFinal[5];\n"
+"#ifdef RAIN\n"
+"	glow += READ(tex3, v_uv);\n"
+"#endif\n"
 "	half4 room = half4(1.0, 1.0, 1.0, 1.0) - glow;\n"
 "	half4 c = glow * u_leanFinal[6] + u_leanFinal[7];\n"
 "	c += min(READ(tex0, v_uv), room) * u_leanFinal[0];\n"
@@ -165,10 +172,11 @@ constexpr const char *cgFragment[] = {
 // shaders_vita.cpp) divides for every pixel, and only then can the card read the
 // texture. Here the card divides while it reads ahead. gl3_vita.cpp draws the same
 // with both and compares.
-// The third one takes a colour off, for the small copy of the glow.
-enum Picture { PictureFlat, PictureInSpace, PictureLess, NumPictures };
-constexpr const char *pictureNames[NumPictures] = {"picture", "picture in space", "picture - limit"};
-constexpr const char *pictureDefines[NumPictures] = {"", "#define SPACE\n", ""};
+// The third one takes a colour off, for the small copy of the glow; the fourth one adds
+// the small picture of the rain before that.
+enum Picture { PictureFlat, PictureInSpace, PictureLess, PictureRainLess, NumPictures };
+constexpr const char *pictureNames[NumPictures] = {"picture", "picture in space", "picture - limit", "picture + rain - limit"};
+constexpr const char *pictureDefines[NumPictures] = {"", "#define SPACE\n", "", "#define RAIN\n"};
 constexpr const char *pictureWays[] = { // for the first two of the ways above
 	"#define READ_AT(texture_, at_) tex2Dproj<half4>(texture_, at_)\n",
 	"#define READ_AT(texture_, at_) half4(tex2Dproj(texture_, at_))\n",
@@ -303,10 +311,61 @@ constexpr const char *lessFragment = // nobody asks for the alpha of the small c
 "varying in float2 v_uv : TEXCOORD0;\n"
 "varying in half4 v_colour : TEXCOORD1;\n"
 "uniform sampler2D tex0;\n"
+"#ifdef RAIN\n"
+"uniform sampler2D tex1;\n"
+"#endif\n"
 "uniform half4 u_leanLess;\n"
 "varying out half4 gl_FragColor : COLOR;\n"
 "void main() {\n"
+"#ifdef RAIN\n"
+"	gl_FragColor = (READ(tex0, v_uv) + READ(tex1, v_uv)) * v_colour - u_leanLess;\n"
+"#else\n"
 "	gl_FragColor = READ(tex0, v_uv) * v_colour - u_leanLess;\n"
+"#endif\n"
+"}\n";
+
+// The rain of the original is up to 35 sheets of 18 x 22 metres in front of the camera,
+// ten of them over each other: that many times the card reads and writes the whole
+// picture for them. They are soft and nothing but vertical streaks, so a picture of half
+// the width and a quarter of the height holds them (off by 0.2 to 0.6 of 255 on average).
+// They are added up in that one, and it is added by programs that run anyway: one read
+// more. What stands in front of a sheet comes from the depth buffer of the scene; the card
+// stores the depth with a mask in the sign. The factors are those of sprites in space.
+constexpr const char *sheetsVertex =
+"varying in float4 in_pos;\n"
+"varying in float3 in_uv;\n"
+"varying in float4 in_colour;\n"
+"uniform float4 u_place;\n"
+"uniform float4 u_target;\n"
+"uniform float u_flip;\n"
+"varying out float4 gl_Position : POSITION;\n"
+"varying out float3 v_stq : TEXCOORD0;\n"
+"varying out float3 v_at : TEXCOORD1;\n"
+"varying out float4 v_colour : TEXCOORD2;\n"
+"void main() {\n"
+"	float2 p = in_pos.xy + u_target.zw;\n"
+"	float z = 1.0 - in_pos.z / 8388608.0;\n"
+"	z = min((z + 1.0) * 1.0006254 - 1.0, 1.0);\n" // as in pictureVertex
+"	float2 at = p * u_target.xy;\n"
+"	gl_Position = float4(at.x - 1.0, (1.0 - at.y) * u_flip, z, 1.0);\n"
+"	v_stq = float3(in_uv.xy * u_place.xy + u_place.zw * in_uv.z, in_uv.z);\n"
+"	v_at = float3(at * 0.5, z * 0.5 + 0.5);\n" // where it is in the picture, and how far
+"	v_colour = in_colour / 128.0;\n"
+"}\n";
+constexpr const char *sheetsWays[] = { // for the first two of the ways above
+	"#define READ_AT(texture_, at_) tex2Dproj<half4>(texture_, at_)\n#define READ_DEPTH(texture_, at_) tex2D<float>(texture_, at_)\n",
+	"#define READ_AT(texture_, at_) half4(tex2Dproj(texture_, at_))\n#define READ_DEPTH(texture_, at_) tex2D(texture_, at_).x\n",
+};
+constexpr const char *sheetsFragment =
+"varying in float3 v_stq : TEXCOORD0;\n"
+"varying in float3 v_at : TEXCOORD1;\n"
+"varying in half4 v_colour : TEXCOORD2;\n"
+"uniform sampler2D tex0;\n"
+"uniform sampler2D tex1;\n"
+"varying out half4 gl_FragColor : COLOR;\n"
+"void main() {\n"
+"	float seen = v_at.z <= abs(READ_DEPTH(tex1, v_at.xy)) ? 1.0 : 0.0;\n"
+"	gl_FragColor = READ_AT(tex0, v_stq) * v_colour * half(seen);\n"
 "}\n";
 
 // The glow in two passes. The game blurs its small copy in four rounds of seven
@@ -448,9 +507,15 @@ constexpr const char *glslFragment[] = {
 "varying vec2 v_uvGlow;\n"
 "uniform sampler2D tex2;\n"
 "#endif\n"
+"#ifdef RAIN\n"
+"uniform sampler2D tex3;\n"
+"#endif\n"
 "void main() {\n"
 "#ifdef GLOW\n"
 "	vec4 glow = texture2D(tex2, v_uvGlow) * u_leanFinal[5];\n"
+"#ifdef RAIN\n"
+"	glow += texture2D(tex3, v_uv);\n"
+"#endif\n"
 "	vec4 room = vec4(1.0, 1.0, 1.0, 1.0) - glow;\n"
 "	vec4 c = glow * u_leanFinal[6] + u_leanFinal[7];\n"
 "	c += min(texture2D(tex0, v_uv), room) * u_leanFinal[0];\n"

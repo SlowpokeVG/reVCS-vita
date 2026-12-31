@@ -96,6 +96,7 @@ constexpr Row screen[] = {
 	{&Options::pacing, "pacing", nullptr, "PICTURES ON TIME", "UNLOCKED ONLY: EACH PICTURE IS MADE FOR ITS REFRESH", &Options::drawThread},
 	{&Options::leanWorld, "leanWorld", nullptr, "SHORT WORLD SHADERS", "CITY, CARS AND PEOPLE WITH LESS WORK FOR EACH PIXEL"},
 	{&Options::leanSprites, "leanSprites", nullptr, "LEAN SPRITES", "SHORTER PROGRAMS FOR RAIN AND LIGHTS, NO BLACK ONES"},
+	{&Options::smallRain, "smallRain", nullptr, "RAIN IN A SMALL PICTURE", "THE SHEETS OF THE OLD RAIN COST THE CARD AN EIGHTH", &Options::softGlow},
 	{&Options::softenPicture, "softenPicture", nullptr, "SOFTEN THE SKYLINE", "PS2 EFFECT: EDGES AGAINST THE SKY MOVE BY A PIXEL"},
 	{&Options::gpuTimers, "gpuTimers", nullptr, "GPU TIMERS", "WRITE TO TRACE.BIN HOW LONG THE CARD NEEDS FOR EACH PASS"},
 };
@@ -169,7 +170,8 @@ void readChoice(unsigned char &index, const T (&items)[N], const char *value)
 		if(!strcmp(value, items[i].key)) index = i;
 }
 
-enum RunRow { ModeRow, RateRow, SettingsRow, RunRows };
+enum RunRow { ModeRow, SceneRow, RateRow, SettingsRow, RunRows };
+constexpr const char *kinds[] = {"street", "scene", "scenes", "stress"}; // launch.txt, in the order of TestSetup::Kind
 enum TestRow { PresetRow, PlaceRow, HeadingRow, TriggerRow, LengthRow, TestRows };
 
 template<class T, unsigned N>
@@ -187,11 +189,20 @@ constexpr TestSetup street(const char *delay, bool series)
 {
 	return {find(presets, "noon"), find(places, "haiti"), find(directions, "135"), find(triggers, delay), series};
 }
+constexpr TestSetup kind(TestSetup::Kind kind)
+{
+	TestSetup test;
+	test.kind = kind;
+	return test;
+}
 struct Mode { const char *label, *hint; TestSetup test; };
 constexpr Mode modes[] = {
 	{"PLAY", "NORMAL START / LOAD MOST RECENT SAVE IF AVAILABLE", {}},
 	{"STREET TEST", "LITTLE HAITI AT NOON. STAND STILL UNTIL DONE / 1 MINUTE", street("10s", false)},
 	{"STREET SERIES", "SAME PLACE, EACH SWITCH OFF IN TURN. STAND STILL / 4 MINUTES", street("30s", true)},
+	{"CUTSCENE", "PLAY THE ONE CHOSEN BELOW, AT ITS PLACE AND HOUR", kind(TestSetup::Scene)},
+	{"ALL CUTSCENES", "FROM THE START OF A NEW GAME TO THE END / ABOUT AN HOUR", kind(TestSetup::AllScenes)},
+	{"STRESS TEST", "NIGHT, RAIN, CROWDS AND EXPLOSIONS / 4 MINUTES", kind(TestSetup::Stress)},
 };
 constexpr unsigned modeCount = sizeof(modes) / sizeof(modes[0]);
 static_assert(modes[1].test.preset != 0xff && modes[1].test.place == Haiti && modes[1].test.heading != 0xff &&
@@ -217,7 +228,16 @@ void changeRun(Options &options, unsigned row, bool left)
 	switch(row){
 	case ModeRow: {
 		const unsigned now = modeOf(options.test);
+		const unsigned char scene = options.test.scene;
 		options.test = modes[now == modeCount ? 0 : (now + (left ? modeCount - 1 : 1)) % modeCount].test;
+		options.test.scene = scene;
+		break;
+	}
+	case SceneRow: {
+		// The first press only turns to them
+		const unsigned scene = options.test.kind == TestSetup::Scene ? options.test.scene + (left ? cutsceneCount - 1 : 1) : options.test.scene;
+		options.test = kind(TestSetup::Scene);
+		options.test.scene = scene % cutsceneCount;
 		break;
 	}
 	case RateRow: options.unlock = !options.unlock; break;
@@ -233,6 +253,11 @@ void changeRun(Options &options, unsigned row, bool left)
 
 void changeTest(TestSetup &t, unsigned row, bool left)
 {
+	if(t.kind != TestSetup::Street){
+		const unsigned char scene = t.scene;
+		t = {};
+		t.scene = scene;
+	}
 	auto cycle = [left](unsigned char &i, const auto &items, unsigned first = 0){
 		const unsigned size = sizeof(items) / sizeof(items[0]);
 		i = left ? (i <= first ? size - 1 : i - 1) : (i + 1 == size ? first : i + 1);
@@ -297,6 +322,12 @@ void load(Options &options)
 		if(!strcmp(line, "place")) readChoice(options.test.place, places, value);
 		if(!strcmp(line, "heading")) readChoice(options.test.heading, directions, value);
 		if(!strcmp(line, "trigger")) readChoice(options.test.trigger, triggers, value);
+		if(!strcmp(line, "run"))
+			for(unsigned i = 0; i < sizeof(kinds) / sizeof(kinds[0]); ++i)
+				if(!strcmp(value, kinds[i])) options.test.kind = TestSetup::Kind(i);
+		if(!strcmp(line, "scene"))
+			for(unsigned i = 0; i < cutsceneCount; ++i)
+				if(!strcmp(value, cutscenes[i].name)) options.test.scene = i;
 		if(strcmp(value, "0") && strcmp(value, "1")) continue;
 		if(!strcmp(line, "series")) options.test.series = *value == '1';
 		if(!strcmp(line, "unlock")) options.unlock = *value == '1';
@@ -304,7 +335,16 @@ void load(Options &options)
 			if(!strcmp(line, row.key)) options.*row.field = (*value == '1');
 	}
 	fclose(f);
-	if(!options.test.active() || (options.test.place == LastMark && lastMark.heading < 0)) options.test = {};
+	auto &t = options.test;
+	if(t.kind != TestSetup::Street){
+		const TestSetup read = t;
+		t = kind(read.kind);
+		t.scene = read.scene;
+	}else if(!t.active() || (t.place == LastMark && lastMark.heading < 0)){
+		const unsigned char scene = t.scene;
+		t = {};
+		t.scene = scene;
+	}
 	normalize(options);
 }
 
@@ -318,6 +358,7 @@ bool save(const Options &options)
 	const auto &t = options.test;
 	fprintf(f, "preset=%s\nplace=%s\nheading=%s\ntrigger=%s\nseries=%d\n", presets[t.preset].key,
 	        places[t.place].key, directions[t.heading].key, triggers[t.trigger].key, t.series);
+	fprintf(f, "run=%s\nscene=%s\n", kinds[t.kind], cutscenes[t.scene].name);
 	const bool ok = !ferror(f);
 	return fclose(f) == 0 && ok;
 }
@@ -373,9 +414,14 @@ struct Canvas {
 		const unsigned mode = modeOf(options.test);
 		char count[16];
 		snprintf(count, sizeof(count), "%u CHANGED", changed);
+		const Cutscene &scene = cutscenes[options.test.scene];
+		char about[64];
+		snprintf(about, sizeof(about), "%s / %02d:%02d / %u OF %u", scene.name, scene.hour, scene.minute, options.test.scene + 1, cutsceneCount);
 		const Value rows[RunRows] = {
 			{"RUN", mode < modeCount ? modes[mode].label : "OWN TEST",
 			 mode < modeCount ? modes[mode].hint : "AS SET ON THE TESTS PAGE", true},
+			{"CUTSCENE", options.test.kind == TestSetup::Scene ? scene.mission : "-", options.test.kind == TestSetup::Scene ? about :
+			 "LEFT/RIGHT CHOOSES ONE OF THEM", true},
 			{"FRAME RATE", options.unlock ? "UNLOCKED" : "30", options.unlock ?
 			 "UP TO 60 PICTURES A SECOND: MORE THAN ONE FOR EACH TICK" : "ONE PICTURE FOR EACH TICK OF THE GAME, AS ON THE PS2", true},
 			{"SETTINGS", changed ? count : "FASTEST", changed ?
@@ -388,7 +434,7 @@ struct Canvas {
 	{
 		const auto &preset = presets[t.preset];
 		const auto &place = t.destination();
-		const bool active = t.active();
+		const bool active = t.street();
 		char direction[24] = "PSP / KEEP";
 		if(t.degrees() >= 0)
 			snprintf(direction, sizeof(direction), "%s / %d DEG", t.marked() ? "MARK" : "PSP", t.degrees());
@@ -446,7 +492,7 @@ struct Canvas {
 				rect(x, 95, tabWidth, 3, mint);
 			}
 			text(x + pad/2, 72, title(i), active ? mint : dim);
-			bool changed = i == testsPage && options.test.active();
+			bool changed = i == testsPage && options.test.street();
 			if(i != runPage && i != testsPage)
 				for(auto &row : sections[i-1]) changed |= options.*row.field != defaults.*row.field;
 			if(changed) rect(x + tabWidth - 10, 63, 7, 7, amber);
@@ -461,10 +507,10 @@ struct Canvas {
 		char status[80];
 		snprintf(status, sizeof(status), "A/B  %u CHANGED", changed);
 		text(44, 420, status, changed ? amber : mint);
-		text(262, 420, !t.active() ? "TEST ONE CHANGE AT A TIME" : t.series ? "SERIES / 180 GAME SECONDS" :
+		text(262, 420, !t.active() ? "TEST ONE CHANGE AT A TIME" : !t.street() ? "AUTO TEST / DO NOT TOUCH" : t.series ? "SERIES / 180 GAME SECONDS" :
 		     "AUTO TEST / 20 GAME SECONDS", white);
 		text(676, 420, "UX0:DATA/REVCS/LOGS/", dim);
-		if(t.active()){
+		if(t.street()){
 			char angle[12] = "KEEP";
 			if(t.degrees() >= 0) snprintf(angle, sizeof(angle), "%d DEG", t.degrees());
 			snprintf(status, sizeof(status), "%s / %s / %s / %s", t.destination().label, angle,
@@ -628,7 +674,9 @@ int describeOptions(char *out, unsigned capacity, const Options &options)
 	const auto &t = options.test;
 	char last[160];
 	int n = snprintf(last, sizeof(last), " unlock:%d", options.unlock);
-	if(t.active())
+	if(t.kind == TestSetup::Scene) n += snprintf(last + n, sizeof(last) - n, " run:scene scene:%s", cutscenes[t.scene].name);
+	else if(t.kind != TestSetup::Street) n += snprintf(last + n, sizeof(last) - n, " run:%s", kinds[t.kind]);
+	if(t.street())
 		n += snprintf(last + n, sizeof(last) - n, " place:%s heading:%d preset:%s trigger:%s series:%d",
 		              t.destination().key, t.degrees(), presets[t.preset].key, triggers[t.trigger].key, t.series);
 	const unsigned room = unsigned(length) < capacity ? capacity - length : 0;

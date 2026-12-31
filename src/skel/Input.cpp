@@ -7,6 +7,9 @@ static sEvent gEvents[8192];
 static int32 gNumEvents;
 static bool gScripted;	// LCS_PAD is given, also without a line (then only the commands of LCS_TEST press something)
 extern "C" { struct _IO_FILE *fopen(const char *, const char *); char *fgets(char *, int, struct _IO_FILE *); int fclose(struct _IO_FILE *); int sscanf(const char *, const char *, ...); }
+#ifdef REVCS_TRACE
+#include "trace_game.h"
+#endif
 
 void
 PadScriptInit(const char *name)
@@ -89,6 +92,9 @@ PadState(int32 port)
 	if(port == 0) PilotPad(&state);
 	if(!gScripted)	// a run with a script must not depend on who touches the keyboard
 		WindowPad(port, &state);
+#ifdef REVCS_TRACE
+	if(port == 0 && revcs::trace::testStick != 128) state.rightX = revcs::trace::testStick;
+#endif
 	return state;
 }
 
@@ -99,6 +105,9 @@ FreshStick(float *stick)
 	uint8 raw[2];
 	if(gScripted || !WindowStick(&raw[0], &raw[1]))
 		return false;
+#ifdef REVCS_TRACE
+	if(revcs::trace::testStick != 128) raw[0] = revcs::trace::testStick;
+#endif
 	for(int32 i = 0; i < 2; i++){
 		const int32 v = raw[i] - 128;
 		stick[i] = v < 43 && v >= -42 ? 0 : v > 0 ? (v - 42) * 127 / 85 : (v + 42) * 127 / 85;

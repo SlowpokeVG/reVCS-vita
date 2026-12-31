@@ -59,11 +59,13 @@ bool ShowSurface(Surface *drawn, Surface *shown);	// shown gets what is in drawn
 struct State {		// registers of one context of the GS, and the two that exist once
 	Long test, alpha, zbuf, frame, clamp, tex0, tex1, scissor;
 	Long fogColour;
-	Word prim;			// bits TME 0x10, FGE 0x20, ABE 0x40 count
+	Word prim;			// bits TME 0x10, FGE 0x20, ABE 0x40 count, and PRIM_SHEETS
 	Texture *texture;		// what tex0 means; both nil: white
 	Surface *textureSurface;
 	Surface *target;
 };
+
+enum { PRIM_SHEETS = 0x1000000 };	// not of the GS: the sheets of the rain, colours that are added to all that lies behind them. The order does not matter to them
 
 // ----- drawing
 enum Primitive { LINES, LINE_STRIP, TRIANGLES, TRIANGLE_STRIP, TRIANGLE_FAN,
@@ -154,6 +156,7 @@ struct TickNeeds {
 	bool depth[MAX_SURFACES][WAYS];	// is it looked at after the card was somewhere else?
 	bool again[MAX_SURFACES];	// FIRST: also when the card has come back from the reflection and goes away once more?
 	bool reflects;			// something is drawn with the reflection
+	bool sheets;			// it rains, see PRIM_SHEETS
 	// The reflection is nothing but the whole of one picture as far as it is drawn then, made small: so what is drawn until then may as well be drawn a second time,
 	// into the small one, and the card need not go away from the large one. squeezed: that is so; at: of the draws, where it is made, and the first one after it
 	bool squeezed;

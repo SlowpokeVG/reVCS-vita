@@ -402,11 +402,15 @@ void start(const Options &options)
 #define REVCS_LABEL(name) #name ","
 		constexpr char cardPasses[] = REVCS_PASSES(REVCS_LABEL);
 #undef REVCS_LABEL
-		char header[8192];
+		char scenes[(cutsceneCount + stressCount) * 12];
+		p = scenes;
+		for(unsigned i = 0; i < cutsceneCount + stressCount; ++i) p += snprintf(p, 12, "%s,", sceneName(i));
+		p[-1] = 0;
+		static char header[12288];
 		const int n = snprintf(header, sizeof(header),
 			"REVCS_TRACE 1\nversion=" REVCS_VITA_VERSION "\ncommit=" REVCS_REVISION "\nclocks=%s\n"
-			"options=%s\nphases=%.*s\npasses=%.*s\nmetrics=%s\nfunctions=%s\nseries=%s\n\n",
-			clocks, settings, int(sizeof(phases) - 2), phases, int(sizeof(cardPasses) - 2), cardPasses, metrics, names, seriesNames());
+			"options=%s\nphases=%.*s\npasses=%.*s\nmetrics=%s\nfunctions=%s\nseries=%s\nscenes=%s\n\n",
+			clocks, settings, int(sizeof(phases) - 2), phases, int(sizeof(cardPasses) - 2), cardPasses, metrics, names, seriesNames(), scenes);
 		if(n > 0 && n < int(sizeof(header)) && writeAll(header, n)){
 			const unsigned cores = SCE_KERNEL_CPU_MASK_USER_1 | (options.traceFlex ? SCE_KERNEL_CPU_MASK_USER_2 : 0);
 			// The drawing thread (150) can keep CPU1 for ten milliseconds and
@@ -566,8 +570,12 @@ void testEvent(TestEvent event, unsigned frame, unsigned gameMs)
 	const unsigned mark[] = {unsigned(event), rw::gl3::gVita.pictures};
 	if(worker >= 0 && !failed.load(std::memory_order_relaxed)) points.publish(Mark, now, mark);
 	constexpr const char *names[] = {"arrive", "begin", "blast1", "blast2", "blast3", "end", "cancel"};
+	char name[24];
+	if(event >= Blast) snprintf(name, sizeof(name), "blast %u", event - Blast + 1);
+	else if(event >= SceneBegin) snprintf(name, sizeof(name), "%s %s", sceneName(event & 0xFF), event >= SceneEnd ? "ends" : "begins");
+	else snprintf(name, sizeof(name), "%s", names[event - Arrived]);
 	printf("test: %s at %llu ms picture %u game frame %u game time %u ms\n",
-	       names[event - Arrived], (now - epoch) / 1000, mark[1], frame, gameMs);
+	       name, (now - epoch) / 1000, mark[1], frame, gameMs);
 	if(event == Arrived || event == EndTest || event == CancelTest) fflush(stdout);
 	if(event == BeginTest || event == EndTest || event == CancelTest) runSeries(event == BeginTest);
 }

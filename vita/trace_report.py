@@ -41,6 +41,7 @@ Pass = namedtuple('Pass', 'us kind picture size draws number began submitted ver
 ARRIVAL, BEGIN, BLAST1, BLAST2, BLAST3, END, CANCEL = range(0x80000001, 0x80000008)
 TEST_EVENTS = {ARRIVAL: 'arrival', BEGIN: 'begin', BLAST1: 'blast 1', BLAST2: 'blast 2',
                BLAST3: 'blast 3', END: 'end', CANCEL: 'cancelled'}
+SCENE_BEGIN, SCENE_END, BLASTS = 0x80000100, 0x80000200, 0x80000300  # since 0.28, plus a number
 
 
 def read_header(f):
@@ -114,7 +115,7 @@ class Capture:
     def describe(self, label):
         print(f'{label}  {self.path}')
         for key, value in self.header.items():
-            if key not in ('phases', 'passes', 'metrics', 'functions', 'series'):
+            if key not in ('phases', 'passes', 'metrics', 'functions', 'series', 'scenes'):
                 print(f'  {key}  {value}')
         drops = self.system[-1].drops if self.system else 'n/a'
         gaps = sum((b.picture - a.picture - 1) & NA for a, b in zip(self.frames, self.frames[1:]))
@@ -122,6 +123,8 @@ class Capture:
               f'{len(self.system)} system periods, missing pictures between records {gaps}, '
               f'dropped frames at last system record {drops}')
         for mark in self.marks:
+            if mark.number >= SCENE_BEGIN:
+                continue
             label = 'test ' + TEST_EVENTS[mark.number] if mark.number in TEST_EVENTS else f'mark {mark.number}'
             print(f'  {label} at {mark.us/SECOND:.3f} s, last picture {mark.picture}')
 
@@ -140,6 +143,11 @@ class Capture:
                 if n not in marks:
                     raise ValueError(f'{self.path}: missing manual mark {n}')
             start, stop = (marks[n] for n in args.between)
+        elif args.scene:
+            found = [(a, b) for name, a, b in scenes(self, 0, math.inf) if name.upper() == args.scene.upper()]
+            if not found:
+                raise ValueError(f'{self.path}: no cutscene or place {args.scene} in this run')
+            start, stop = found[0]
         end = max((t[-1] + 1 for t in self.times.values() if t), default=0)
         if start >= end or (stop is not None and stop <= start):
             raise ValueError(f'{self.path}: empty or reversed time range')
@@ -350,6 +358,42 @@ def card_report(run, start, stop, stats):
               f'{sum(r.vertices for r in rows)/count:10.2f}{sum(r.pixels for r in rows)/count:8.2f}')
 
 
+def scenes(run, start, stop):
+    """The cutscenes in this range: name, begin, end"""
+    names, begun, found = run.header.get('scenes', '').split(','), None, []
+    for mark in run.marks:
+        if SCENE_BEGIN <= mark.number < SCENE_END:
+            begun = mark
+        elif SCENE_END <= mark.number < BLASTS and begun and mark.number - SCENE_END == begun.number - SCENE_BEGIN:
+            if start <= begun.us and mark.us <= stop:
+                number = begun.number - SCENE_BEGIN
+                found.append((names[number] if number < len(names) else f'#{number}', begun.us, mark.us))
+            begun = None
+    return found
+
+
+def scene_report(run, start, stop):
+    rows = scenes(run, start, stop)
+    if not rows:
+        return
+    card = card_pictures(run)
+    print(f'  Cutscenes and places ({len(rows)})   ms: length of a picture, card: its work for a picture, game and drawing: CPU per picture')
+    print(f'    {"scene":<10}{"at s":>8}{"seconds":>9}{"FPS":>7}{"p50":>7}{"p95":>7}{"p99":>7}{"longest":>9}{">50 ms":>8}{"card":>7}{"game":>7}{"drawing":>9}{"draws":>7}{"most":>6}')
+    clocks = [run.metrics.index(key) if key in run.metrics else None for key in ('gameCpuUs', 'drawCpuUs')]
+    for name, begin, end in rows:
+        frames = run.frames[slice(*run.bounds(FRAME, begin, end))]
+        times = sorted(f.frame / 1000 for f in frames if f.frame)
+        if not times:
+            continue
+        work = [sum(r.pixels for r in card[f.picture][1] if r.name != 'Screen') for f in frames if f.picture in card]
+        counters = run.counters[slice(*run.bounds(COUNTERS, begin, end))]
+        cpu = [sum(row[c] for row in counters) / len(frames) / 1000 if c is not None else None for c in clocks]
+        rank = lambda p: times[(len(times) * p - 1) // 100]
+        print(f'    {name:<10}{begin/SECOND:8.1f}{(end-begin)/SECOND:9.1f}{1000*len(times)/sum(times):7.1f}{rank(50):7.1f}{rank(95):7.1f}{rank(99):7.1f}'
+              f'{times[-1]:9.1f}{sum(t > 50 for t in times):8}{value(sum(work)/len(work) if work else None):>7}{value(cpu[0]):>7}{value(cpu[1]):>9}'
+              f'{sum(f.draws for f in frames)/len(frames):7.0f}{max(f.draws for f in frames):6}')
+
+
 SETTLE = 2      # ticks at the start of a window that still carry the one before
 STALL = 2.5     # a tick that took this many medians was a disc read or the like
 
@@ -478,6 +522,7 @@ def report(run, label, start, stop, verbose):
     smooth_report(run, first, last, stats)
     card_report(run, start, stop, stats)
     series_report(run, start, stop)
+    scene_report(run, start, stop)
     system_report(run.system[slice(*run.bounds(SYSTEM, start, stop))])
     if run.metrics[0]:
         a, b = run.bounds(COUNTERS, start, stop)
@@ -581,9 +626,12 @@ def main():
     parser.add_argument('--between', nargs=2, type=int, metavar=('M', 'N'),
                         help='use manual marks [M,N) in each capture instead of --from/--to')
     parser.add_argument('--test', action='store_true', help='select the automatic test interval in each run')
+    parser.add_argument('--scene', metavar='NAME', help='only this cutscene or place of the stress test, by the name in the table of them')
     parser.add_argument('--window', type=seconds, metavar='S', help='report every S seconds')
     parser.add_argument('--frames', action='store_true', help='print every present instead of the slowest five')
     args = parser.parse_args()
+    if args.scene and (args.test or args.between or args.start is not None or args.stop is not None):
+        parser.error('--scene cannot be used with --test, --between, --from or --to')
     if args.test and (args.between or args.start is not None or args.stop is not None):
         parser.error('--test cannot be used with --between, --from or --to')
     if args.between and (args.start is not None or args.stop is not None):

@@ -1,6 +1,6 @@
 # Vita optimization notes
 
-[0.21](#021), [0.22](#022), [0.23](#023), [0.24](#024), [0.25](#025), [0.26](#026) and [0.27](#027) are described last. Everything before them records the 0.10
+[0.21](#021), [0.22](#022), [0.23](#023), [0.24](#024), [0.25](#025), [0.26](#026), [0.27](#027) and [0.28](#028) are described last. Everything before them records the 0.10
 development build and its measurements. See [0.13 timing and jump
 tests](FPS_FIXES.md) for the current clock, PSP reference and additional
 fixes. In particular the game clock now carries 33 game ms per PSP tick.
@@ -853,3 +853,96 @@ rounded to the nearest pixel now at the top and the left, and outwards at the ot
 * Direct mode, everything new switched off, against 0.25: 1,399 pictures, 785,566 draws, equal. Unlocked, in the cutscenes, ten
   places and the pause menu, some pictures differ. With the one line of the bridge put back all 5,198 of them are equal.
 * **Threads.** 13.7 million accesses of a street in new rain, all threads: no pair.
+
+## 0.28
+
+The street series at night in the rain, 960×544, unlocked, from the console. Card: ms of all passes of a picture:
+
+| | 0.26 | 0.27, sheets | 0.27, new rain |
+| --- | ---: | ---: | ---: |
+| Card, all passes | 23.8 | 23.3 | 17.5 |
+| of it the pixels of the world | 15.8 | 15.4 | 10.0 |
+| Pictures a second | 33.7 | 34.6 | 42.1 |
+| Ticks a second | 23.7 | 22.4 | 19.8 |
+
+Three things follow from it.
+
+### Rain in a small picture
+
+The short programs of 0.27 took 0.5 ms off, not more. The console's own listing has four or five instructions a pixel for a
+sheet: the program is not what costs, a blended layer of the whole picture is, about 4.4 ns a pixel. The
+sheets are 2.4 such layers, 5.4 ms with everything that hangs on them.
+
+They are a haze: soft, wide, 21 of 255 bright at most. So they need not be drawn as fine as the picture. **Rain
+in a Small Picture** (`HoldSheets`, `DrawSheets` in `src/rw/gfx.cpp`) keeps them back until the scene is done, draws
+them to a picture of half the width and a quarter of the height, an eighth of the pixels, and the programs that
+read the scene afterwards add it: `final + glow + rain` for the picture and `picture + rain - limit` for the
+glow. No pass and no layer of the full size is left. What stands in front of a sheet hides it as before: the scene
+stores its depth, and the program of the sheets reads it at each of its pixels (`sheetsVertex`, `sheetsFragment` in
+`platform/lean_shaders.h`).
+
+The sheets are only added, so it makes no difference whether they come before or after lights and particles. Smoke that is
+blended over them would hide a part of them, and no longer does.
+
+Against the rain as it was, on Mesa's card with the sheets of a street, a road, a figure, a car and a post in front of them
+(`stand/effects/rain.cpp` in LanceVanceDance):
+
+| | Mean | RMS | At most | Off by more than 5 of 255 |
+| --- | ---: | ---: | ---: | ---: |
+| Picture | 0.04 | 0.50 | 12 | 0.004 % |
+| Small copy for the glow | 0.05 | 0.56 | 18 | 0.08 % |
+
+The larger differences are single pixels at the edges of what stands in front. 480×272 is no better than 480×136, 240×136
+is worse. On the console the program is tested with a scene and its depth at the start, and if it is wrong the
+rain is drawn as in 0.27. By the times above about 2 ms are left of the 5.4: that is an estimate, the
+pass `Rain` in the report will tell.
+
+It needs the filter, the glow and the short programs of 0.24 and 0.25. When the picture before had no filter, or something
+else reads the scene first, the sheets go into the scene as before.
+
+### The glow has been taking four passes
+
+`picture - limit`, half of the two passes of 0.25, was thrown out on every console: `WRONG` in `log.txt`. Its test was
+mistaken, not the program. The test took corners brighter than white, where the long way cuts the picture off at white and then
+takes the limit, and the short way takes the limit first. The game never does that. The test now asks for what the
+game does, and the glow with brighter corners would go the long way. On the console: 2.9 ms in four passes. Two of
+them are expected to take 1 to 1.3 ms less.
+
+### A tick is not longer than it has to be
+
+The new rain saved 6 ms of the card and gave 22 % more pictures, but the game went from 22 to 20 ticks a second. When the
+drawing thread is behind, the length of a tick was rounded up to a whole number of pictures. With pictures of
+24 ms a game that needs 36 got 48. And the reserve for uneven ticks was 1.5 times their usual spread. Now a tick is rounded up
+only if that makes it less than a fifth longer, and the reserve is half the spread (`sTickClock::Next` in
+`src/fakersl/replayclock.h`).
+
+A model of the threads, the card and the screen, fed with the times of the runs of 0.27:
+
+| | Ticks a second | Pictures a second | Pad to screen, ms |
+| --- | ---: | ---: | ---: |
+| Sheets | 25.1 → 27.0 | 39.1 → 38.8 | 106 → 102 |
+| New rain | 24.0 → 26.8 | 50.5 → 49.6 | 101 → 94 |
+| New rain, all of the run | 18.8 → 25.3 | 37.6 → 35.4 | 137 → 119 |
+| Dry street | 30.0 → 30.0 | 59.9 → 59.9 | 50 → 50 |
+
+The steps from picture to picture are up to 1.3 ms less even than before in the rain. Where 60 holds nothing changes.
+
+### Runs for measuring
+
+* **Cutscene, All Cutscenes.** `src/skel/TraceTests.cpp` calls the function of the game's own script that shows a
+  cutscene, with the entry of its table: place, area, interior, clothes. Hour and weather are those of the mission.
+* **Stress Test.** 220 points in the streets, 150 m apart, then a fine grid around the best, twelve directions each,
+  counted on the PC: the heaviest views have 2 to 2.8 times the draws of Little Haiti. The test shows two of them and Little Haiti,
+  at night in the rain, with 25 times the usual number of people allowed and a car blown up every four seconds.
+
+### Checks
+
+* 40 tests of `vita/check.sh`. The model of the two threads now also asks for the ticks: at least 80 % of what the game could do alone.
+* The whole program under the emulator of the processor, night and rain: with the switch off the draws of a picture are those of
+  0.27 but for the text of two programs. With it on there is one more pass, 480×136, and the sheets are gone from the scene. Both frame modes, both
+  resolutions, the pause menu in the rain.
+* **Threads.** 7.1 million accesses of eight pictures in the rain, all threads: no pair.
+* All 49 cutscenes in one run to the end, 123,754 pictures. The stress test to the end, unlocked and with all threads: 20 cars blown up, up to
+  34 people and 23 cars; at 30 pictures a second as far as its third place. Two random sessions of 6,000 ticks.
+* The old test of `picture - limit`, worked out on the PC with its bright corners, is wrong at 1,651 values, by 60 at most. The console
+  had reported 1,647, by 60 at most. With the new corners none is wrong.

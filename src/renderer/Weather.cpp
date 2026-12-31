@@ -480,6 +480,10 @@ void RenderOneRainStreak(CVector pos, CVector unused, int32 intensity, bool scal
 	TempBufferVerticesStored += 5;
 }
 
+#ifdef LCS_LIBRW
+extern bool gRain3D;	// src/fakersl/DrawImmediate.cpp
+#endif
+
 void CWeather::RenderRainStreaks()
 {
 	if(CCullZones::CamNoRain() || CCullZones::PlayerNoRain())
@@ -569,7 +573,13 @@ void CWeather::RenderRainStreaks()
 		RslRenderStateSet(rslRENDERSTATEVERTEXALPHAENABLE, (void *)true);
 		RslRenderStateSet(rslRENDERSTATETEXTURERASTER, RslTextureGetRaster(gpRainDropTex));
 		if(Draw3DBegin(TempVertexBuffer, TempBufferVerticesStored, 0, 1)){
+#ifdef LCS_LIBRW
+			gRain3D = true;	// src/fakersl/DrawImmediate.cpp
+#endif
 			Draw3DIndexedPrimitive(rslPRIMTYPETRILIST, TempBufferRenderIndexList, TempBufferIndicesStored);
+#ifdef LCS_LIBRW
+			gRain3D = false;
+#endif
 			Draw3DEnd();
 		}
 		REPLAY(ReplayPart(0, 0);)

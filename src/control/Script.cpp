@@ -46,6 +46,10 @@
 #include "memorycard.h"
 #include "render.h"
 
+#ifdef REVCS_TRACE
+#include "trace_game.h"
+#endif
+
 #define ANGLED_AREA_MARGIN 0.2f	// name ours
 #define DEFAULT_SCREEN_WIDTH 640.0f
 #define DEFAULT_SCREEN_HEIGHT 448.0f
@@ -736,7 +740,11 @@ int32 CTheScripts::Init(bool loading)
 	MissionScriptSize = 0;
 	CFileMgr::Read(file, (char*)&MissionScriptSize, sizeof(MissionScriptSize));
 	cSmallHeap::msInstance.InitialiseOnce();
+#ifdef REVCS_TRACE
+	ScriptSpace = (uint8*)AllocateNamed(MainScriptSize + MissionScriptSize + revcs::trace::traceScriptSize, "ScriptSpace");
+#else
 	ScriptSpace = (uint8*)AllocateNamed(MainScriptSize + MissionScriptSize, "ScriptSpace");
+#endif
 	memset(ScriptSpace, 0, MainScriptSize + MissionScriptSize);
 	CFileMgr::Read(file, (char*)ScriptSpace, MainScriptSize);
 	gScriptsFile = file;

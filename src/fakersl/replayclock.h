@@ -116,7 +116,7 @@ struct sScreenClock {	// when does the screen begin with a refresh?
 // before the work on it begins, and it is shown from the end of the last one on,
 // or as soon as it is ready.
 struct sTickClock {	// of the game thread
-	bool running, haveLength, anew, hurry;
+	bool running, haveLength, anew;
 	double end;		// of the last tick that was given away
 	double length, step;	// of the one that is worked on: how long it is shown, and how much time passes in the game
 	double lost;		// how far the game is behind: ticks that were not ready in time
@@ -124,7 +124,7 @@ struct sTickClock {	// of the game thread
 	double ready, longest, needed, stood;	// with sShowClock: when the tick was ready, the longest work lately, when the other thread wants the tick, how
 						// long the game had stood still
 
-	sTickClock() : running(false), haveLength(false), anew(false), hurry(false), ready(0.0) {}
+	sTickClock() : running(false), haveLength(false), anew(false), ready(0.0) {}
 	void Stop() { running = haveLength = false; }
 	// A tick is ready. When and how long is it shown?
 	void Ready(double now, double *start, double *time)
@@ -338,24 +338,27 @@ sTickClock::Give(double now, const sShowClock &shown)
 		end = Max(shown.end + shown.Late(lost) + length, shown.screen.At(shown.Reach(now, sShowClock::FIRST)));
 	else
 		end = shown.screen.At(shown.screen.After(now + shown.usual[sShowClock::FIRST] + sShowClock::Margin()) - 1) + length;
-	hurry = !shown.HasTime();
 	needed = shown.screen.At(shown.screen.After(end + 0.125 * sScreenClock::Period())) - (shown.HasTime() ? shown.Ahead() : shown.lead);
 }
 
 inline void
 sTickClock::Next(double now, const sShowClock &shown)
 {
-	const double least = 2.0 * sScreenClock::Period(), want = Max(work + 1.5 * spread, shown.interval);
+	const double least = 2.0 * sScreenClock::Period(), want = Max(work + 0.5 * spread, shown.interval);
 	begun = now;
 	if(want <= least)	// it ends with a refresh: its last picture shows all of it
 		length = shown.screen.At(shown.screen.After(end + least - 0.125 * sScreenClock::Period())) - end;
-	else if(hurry){	// about a whole number of pictures: that thread must not wait for the next tick with nothing to draw
-		uint32 pictures = 1;
-		while((pictures + 0.3) * shown.interval < want)
-			pictures++;
-		length = Min(Max(want, pictures * shown.interval), (double)MAX_TICK_CYCLES);
-	}else
-		length = Min(want, (double)MAX_TICK_CYCLES);
+	else{
+		// As long as the game needs. A whole number of pictures is better, then the other thread does not wait with nothing to draw, but not at any price: up to 0.27 a tick of 36 ms
+		// was shown for 48 where a picture takes 24, and what the pad does was seen that much later
+		length = want;
+		if(!shown.HasTime()){
+			const double whole = ceilf(want / shown.interval - 0.3) * shown.interval;
+			if(whole > want && whole < 1.2 * want)
+				length = whole;
+		}
+		length = Min(length, (double)MAX_TICK_CYCLES);
+	}
 	const double more = Min(Min(lost, length * 0.1), MAX_TICK_CYCLES - length);
 	lost -= more;
 	step = length + more;

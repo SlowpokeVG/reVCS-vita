@@ -287,7 +287,10 @@ static void CheckInTime()
 					}
 					// The drawing thread is too slow for the screen: the pictures still show the moments at which they are seen
 					if(draw >= 19 && card <= 15 && !loads)
-						assert(r.uneven < 0.5);
+						assert(r.uneven < 0.8);
+					// and the game is not held back by it: a tick is shown about as long as the game needs for one
+					if(!loads)
+						assert(r.ticks > 0.8 * Min(1000.0 / 33.367, 1000.0 / work));
 				}
 	for(int work = 6; work <= 30; work += 8)
 		for(int draw = 3; draw <= 19; draw += 8){

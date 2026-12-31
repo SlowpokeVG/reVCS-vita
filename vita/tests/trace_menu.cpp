@@ -91,6 +91,14 @@ int main()
 		assert(strlen(row.label) <= 38 && strlen(row.hint) <= 57);
 	}
 	for(auto &mode : modes) assert(strlen(mode.label) <= 22 && strlen(mode.hint) <= 69);
+	for(unsigned i = 0; i < cutsceneCount; ++i){
+		const Cutscene &scene = cutscenes[i];
+		assert(strlen(scene.mission) <= 28 && strlen(scene.name) < 9 && scene.hour < 24 && scene.minute < 60 && scene.weather < 7);
+		assert(!i || scene.entry); // INTRO alone is not in the game's list
+		for(const char *c = scene.mission; *c; ++c) assert(*c == ' ' || vcs::vita::font5x7::glyph_for(*c));
+	}
+	assert(cutsceneCount == 49 && cutsceneCount + stressCount < 256);
+	for(auto &place : stressPlaces) assert(strlen(place.key) < 11 && place.heading >= 0 && place.heading < 360);
 
 	const Options defaults{};
 	const char *expected = "direct:1 timing:1 city:1 overlay:1 scriptArgs:1 sample:1 lazyBones:1 animCache:1 "
@@ -99,7 +107,7 @@ int main()
 		"parallelWater:1 parallelCity:1 backgroundPrep:1 audioFlex:0 traceFlex:0 syncDisc:0 audioOne:0 renderWorker:1 drawThread:1 "
 		"meshPassCache:1 fastBoxCull:1 deepQueue:1 boneUploads:1 asyncSwap:1 asyncUploads:1 "
 		"precompiledMaterials:1 nativeCity:1 staticUniforms:1 gxmVariants:1 prebuiltCommands:1 sectorPrewarm:1 "
-		"leanEffects:1 glowInFilter:1 softGlow:1 leanDepth:1 tickMirror:1 ownMirror:1 pacing:1 leanWorld:1 leanSprites:1 softenPicture:0 gpuTimers:1 unlock:0";
+		"leanEffects:1 glowInFilter:1 softGlow:1 leanDepth:1 tickMirror:1 ownMirror:1 pacing:1 leanWorld:1 leanSprites:1 smallRain:1 softenPicture:0 gpuTimers:1 unlock:0";
 	char text[1024], shortText[8];
 	const int size = describeOptions(text, sizeof(text), defaults);
 	assert(size == (int)strlen(expected) && !strcmp(text, expected));
@@ -136,7 +144,7 @@ int main()
 	// Switch pages, wrap through gameplay's sixth option and try to turn
 	// on a disabled experiment. Each page retains its own cursor.
 	const unsigned L = SCE_CTRL_LTRIGGER, R = SCE_CTRL_RTRIGGER, X = SCE_CTRL_CROSS;
-	const unsigned up = SCE_CTRL_UP, down = SCE_CTRL_DOWN;
+	const unsigned up = SCE_CTRL_UP, down = SCE_CTRL_DOWN, left = SCE_CTRL_LEFT, right = SCE_CTRL_RIGHT;
 	input = {0, R, 0, R, up, X, R, down, X, L, X, SCE_CTRL_START};
 	launchMenu(current);
 	assert(!current.timing && !current.aiTicks && current.trimSprites);
@@ -178,7 +186,7 @@ int main()
 
 	// The new switches can be combined and their saved profile survives a launch.
 	// Both rows of the glow need the short shaders: without them they do nothing.
-	input = {0, L, 0, L, X, down, X, down, X, down, X, down, X, 0, L, down, X, down, X, up, 0, up, X, down, X, down, X, down, X, down, X, down, X,
+	input = {0, L, 0, L, X, down, X, down, X, down, X, down, X, down, X, 0, L, down, X, down, X, up, 0, up, X, down, X, down, X, down, X, down, X, down, X,
 	         L, X, down, X, down, X, down, X, down, X, down, X,
 	         L, X, down, X, down, X, down, X, down, X, down, X, L, up, X, up, X, L, up, X, up, X, up, X, SCE_CTRL_START};
 	launchMenu(current);
@@ -208,7 +216,7 @@ int main()
 	assert(modeOf(current.test) == 1 && current.test.active() && !current.test.series);
 	assert(current.test.degrees() == 135 && &current.test.destination() == &places[Haiti]);
 	assert(presets[current.test.preset].hour == 12 && triggers[current.test.trigger].delayMs == 10000);
-	input = {0, X, 0, down, X, SCE_CTRL_START};
+	input = {0, X, 0, down, 0, down, X, SCE_CTRL_START};
 	launchMenu(saved);
 	assert(modeOf(saved.test) == 2 && saved.test.series && triggers[saved.test.trigger].delayMs == 30000);
 	assert(saved.unlock && !strcmp(getenv(rateVariable), "0"));
@@ -225,7 +233,36 @@ int main()
 	input = {0, up, X, SCE_CTRL_START};
 	launchMenu(saved);
 	assert(saved.direct && !changes(saved) && saved.unlock && saved.test.place == Haiti);
-	input = {0, X, 0, down, X, SCE_CTRL_START};
+	input = {0, X, 0, down, 0, down, X, SCE_CTRL_START};
+	launchMenu(saved);
+	assert(modeOf(saved.test) == 0 && !saved.test.active() && !saved.unlock);
+	input = {0, right, 0, right, 0, right, SCE_CTRL_START};
+	launchMenu(saved);
+	assert(saved.test.kind == TestSetup::Scene && saved.test.scene == 1 && !saved.test.street() && !saved.unlock);
+	// The row below chooses. In another mode its first press only turns to
+	// the cutscenes. The choice survives a relaunch and the other modes.
+	input = {0, down, right, 0, right, SCE_CTRL_START};
+	launchMenu(saved);
+	assert(saved.test.kind == TestSetup::Scene && saved.test.scene == 3);
+	describeOptions(text, sizeof(text), saved);
+	assert(strstr(text, " unlock:0 run:scene scene:JERA3") && !strstr(text, "place:"));
+	input = {0, right, SCE_CTRL_START};
+	launchMenu(saved);
+	assert(saved.test.kind == TestSetup::AllScenes && saved.test.scenes() && modeOf(saved.test) == 4);
+	describeOptions(text, sizeof(text), saved);
+	assert(strstr(text, " run:scenes") && !strstr(text, "place:"));
+	input = {0, right, SCE_CTRL_START};
+	launchMenu(saved);
+	assert(saved.test.kind == TestSetup::Stress && saved.test.active() && !saved.test.scenes());
+	Options reread;
+	input = {0, down, right, 0, left, 0, left, 0, left, 0, left, SCE_CTRL_START};
+	launchMenu(reread);
+	assert(reread.test.kind == TestSetup::Scene && reread.test.scene == cutsceneCount - 1);
+	// A choice on the tests page is a street test again
+	input = {0, L, down, X, SCE_CTRL_START};
+	launchMenu(reread);
+	assert(reread.test.street() && reread.test.place == 1 && reread.test.scene == cutsceneCount - 1);
+	input = {0, L, SCE_CTRL_SQUARE, SCE_CTRL_START};
 	launchMenu(saved);
 	assert(!saved.test.active() && modeOf(saved.test) == 0 && !saved.unlock);
 	input = {0, SCE_CTRL_LEFT, SCE_CTRL_TRIANGLE, SCE_CTRL_START};
@@ -234,7 +271,6 @@ int main()
 
 	// Tests is one L press from there. Choose Rain, then select an independent
 	// place, heading and trigger. Explosions pin the correct location.
-	const unsigned left = SCE_CTRL_LEFT, right = SCE_CTRL_RIGHT;
 	input = {0, L, X, down, right, down, left, down, left, SCE_CTRL_START};
 	launchMenu(current);
 	assert(current.test.place == 3 && current.test.preset == 1);

@@ -34,10 +34,14 @@ Shader *VitaPictureShader(bool inSpace);	// colour * texture, no fog, no test. i
 void VitaOpenPictures(Shader *flat, Shader *inSpace, Shader *plain);
 void VitaShortWorld(Shader *known, const char *defines, const char *vertex, bool starting);	// a program with less work, used in the place of this one from now on
 bool VitaTakesSoftGlow();	// the glow in two passes: a small copy with VitaPictureLess, then VitaSoftGlow to the sides and to the corners. false: four with drawPS2Bloom
-Shader *VitaPictureLess(float limit);	// as VitaPictureShader(false), less a colour (0 to 1)
+Shader *VitaPictureLess(float limit, Raster *rain = 0);	// as VitaPictureShader(false), less a colour (0 to 1). rain: this picture is added first
 void VitaSoftGlow(Raster *source, bool corners, float brightness);	// two rounds of the blur at once, over the whole target; both are 256 x 256
 bool VitaTakesGlow();		// can drawPS2Final add the blurred copy too?
 void VitaAddGlow(Raster *glow, float factor, float x, float y);	// for the next drawPS2Final; x, y: so far it reads beside its place
+bool VitaTakesRain();		// can VitaSheets, VitaPictureLess and drawPS2Final do the rain in a small picture?
+Shader *VitaSheets(Raster *scene);	// for its sheets, into a small picture without depth: what covers them is in the depth buffer of the scene
+void VitaAddRain(Raster *rain);	// for the next drawPS2Final, only together with VitaAddGlow
+void VitaAddPicture(Raster *picture);	// over the whole target, with the blending that is set
 void VitaNoDepth(Raster *picture);	// what lies in its depth buffer is not used once another picture was drawn to
 void VitaKeepDepth(bool needed, bool again);	// for the next target alone: is what lies in its depth buffer used, and will it be when another picture was drawn to?
 void VitaPass(unsigned pass);	// what the next change of the target is for, see pass_timers.h. Without it: what the size tells
