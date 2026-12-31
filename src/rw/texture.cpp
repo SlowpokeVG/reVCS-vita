@@ -79,8 +79,14 @@ DecodeTexture(const TextureData &d, Word level, Word *out)
 			for(Word n = 0; n < num; n++) out[n] = colours[places[n] == NOWHERE ? 0 : pixels[places[n] >> 1] >> (places[n] & 1) * 4 & 0xF];
 	}else if(eight)
 		for(Word n = 0; n < num; n++) out[n] = colours[pixels[n]];
-	else
-		for(Word n = 0; n < num; n++) out[n] = colours[pixels[n >> 1] >> (n & 1) * 4 & 0xF];
+	else{
+		for(Word n = 0; n + 1 < num; n += 2){
+			const Word two = pixels[n >> 1];
+			out[n] = colours[two & 0xF];
+			out[n + 1] = colours[two >> 4];
+		}
+		if(num == 1) out[0] = colours[pixels[0] & 0xF];
+	}
 }
 
 Texture *

@@ -13,6 +13,7 @@
 #include "shaders.h"
 #include "pipelines.inc"	// pipeShaders, pipeDefaults
 #ifdef __vita__
+#include <arm_neon.h>
 #include "../skel/window.h"
 #include "gl3_vita.h"
 #include "sprite_skip.h"
@@ -77,6 +78,35 @@ NotSupported(const char *what, Word value)
 }
 
 // ----- textures
+static Word
+LeastAlpha(const Word *pixels, Word num, Word least, Word *soft)	// least: so far. soft: how many are neither solid nor empty, nil
+{
+	Word k = 0, count = 0;
+#ifdef __vita__
+	uint8x16_t low = vdupq_n_u8(255);
+	while(num - k >= 16){
+		uint8x16_t some = vdupq_n_u8(0);	// counts to 255
+		for(Word rounds = 0; rounds < 255 && num - k >= 16; rounds++, k += 16){
+			const uint8x16_t alpha = vld4q_u8((const Byte*)(pixels + k)).val[3];
+			low = vminq_u8(low, alpha);
+			some = vsubq_u8(some, vcltq_u8(vsubq_u8(alpha, vdupq_n_u8(8)), vdupq_n_u8(0x70)));
+		}
+		const uint64x2_t sum = vpaddlq_u32(vpaddlq_u16(vpaddlq_u8(some)));
+		count += (Word)vgetq_lane_u64(sum, 0) + (Word)vgetq_lane_u64(sum, 1);
+	}
+	uint8x8_t half = vpmin_u8(vget_low_u8(low), vget_high_u8(low));
+	half = vpmin_u8(half, half); half = vpmin_u8(half, half); half = vpmin_u8(half, half);
+	if(vget_lane_u8(half, 0) < least) least = vget_lane_u8(half, 0);
+#endif
+	for(; k < num; k++){
+		const Word alpha = pixels[k] >> 24;
+		if(alpha < least) least = alpha;
+		count += alpha >= 8 && alpha < 0x78;
+	}
+	if(soft) *soft = count;
+	return least;
+}
+
 static void
 MeasureTexture(TextureInfo *info, Word width, Word height, Word numLevels, Word full, const Word *const *levels)	// full: number of levels down to 1 x 1
 {
@@ -84,21 +114,15 @@ MeasureTexture(TextureInfo *info, Word width, Word height, Word numLevels, Word 
 	while(1u << info->logWidth < width) info->logWidth++;
 	while(1u << info->logHeight < height) info->logHeight++;
 	info->numLevels = numLevels;
-	info->minAlpha = 255;
 	// Opacity depends on all supplied levels. Sprite bounds and softness only
 	// depend on the base image.
 	const Word *base = levels[0];
-	Word soft = 0;
-	for(Word k = 0; k < width * height; k++){
-		const Word alpha = base[k] >> 24;
-		if(alpha < info->minAlpha) info->minAlpha = alpha;
-		soft += alpha >= 8 && alpha < 0x78;
-	}
+	Word soft;
+	info->minAlpha = LeastAlpha(base, width * height, 255, &soft);
 	info->soft = soft * 100 / (width * height);
 	for(Word i = 1; i < full && i < numLevels && info->minAlpha; i++){
 		const Word w = width >> i ? width >> i : 1, h = height >> i ? height >> i : 1;
-		for(Word k = 0; k < w * h && info->minAlpha; k++)
-			if(levels[i][k] >> 24 < info->minAlpha) info->minAlpha = levels[i][k] >> 24;
+		info->minAlpha = LeastAlpha(levels[i], w * h, info->minAlpha, nil);
 	}
 #ifdef REVCS_TRACE
 	if(revcs::trace::enabled(revcs::trace::TrimSprites))
@@ -1670,11 +1694,26 @@ FindBounds(PartBounds *out, const void *vertices, Word stride, const Half *indic
 {
 	for(Word i = 0; i < numParts; i++){
 		PartBounds b = { 255, { 32767, 32767, 32767 }, { -32768, -32768, -32768 } };
-		for(Word k = 0; k < parts[i].numIndices; k++){
-			const MeshVertex *v = (const MeshVertex*)((const Byte*)vertices + indices[parts[i].firstIndex + k] * stride);
+		const Half *index = indices + parts[i].firstIndex, *const end = index + parts[i].numIndices;
+#ifdef __vita__
+		int16x4_t low = vdup_n_s16(32767), high = vdup_n_s16(-32768);	// the fourth is not used
+		Word alpha = 255;
+		for(; index < end; index++){
+			const MeshVertex *v = (const MeshVertex*)((const Byte*)vertices + *index * stride);
+			const int16x4_t position = vld1_s16(v->position);
+			low = vmin_s16(low, position); high = vmax_s16(high, position);
+			if(v->colour[3] < alpha) alpha = v->colour[3];
+		}
+		short sides[2][4];
+		vst1_s16(sides[0], low); vst1_s16(sides[1], high);
+		b.alpha = alpha; memcpy(b.low, sides[0], sizeof(b.low)); memcpy(b.high, sides[1], sizeof(b.high));
+#else
+		for(; index < end; index++){
+			const MeshVertex *v = (const MeshVertex*)((const Byte*)vertices + *index * stride);
 			if(v->colour[3] < b.alpha) b.alpha = v->colour[3];
 			for(int j = 0; j < 3; j++){ if(v->position[j] < b.low[j]) b.low[j] = v->position[j]; if(v->position[j] > b.high[j]) b.high[j] = v->position[j]; }
 		}
+#endif
 		out[i] = b;
 	}
 }

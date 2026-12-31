@@ -230,9 +230,12 @@ cNativeReader::Geometry(const uint8 *from)
 		}
 		all.vertices.insert(all.vertices.end(), one.vertices.begin(), one.vertices.end());
 		all.skinVertices.insert(all.skinVertices.end(), one.skinVertices.begin(), one.skinVertices.end());
-		for(uint32 j = 0; j < one.indices.size(); j++)
-			all.indices.push_back(one.indices[j] + first);
-		parts[i].numIndices = one.indices.size();
+		const uint32 numOne = one.indices.size();
+		all.indices.resize(parts[i].firstIndex + numOne);
+		const uint16 *index = one.indices.data(), *const end = index + numOne;
+		for(uint16 *to = all.indices.data() + parts[i].firstIndex; index < end; )
+			*to++ = *index++ + first;
+		parts[i].numIndices = numOne;
 		if(i > 0 && plugin->vertexFormat != 0x47 && parts[i - 1].material == parts[i].material && parts[i - 1].firstIndex + parts[i - 1].numIndices == parts[i].firstIndex &&
 		   memcmp(&plugin->meshes[i - 1], &plugin->meshes[i], sizeof(sGeometryMeshInfo)) == 0)
 			parts[i - 1].numIndices += parts[i].numIndices;

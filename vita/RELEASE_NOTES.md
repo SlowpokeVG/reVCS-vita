@@ -8,13 +8,13 @@ drawn for the refresh of the screen that will show it, and as late as it can be:
 the game moves on by the same time from one refresh to the next, and the pad is
 younger when a picture comes up. Screen → Pictures on Time turns that off.
 
-Full streets, districts that change, crashes, chases by the police and rain cost
-the processor less, and new houses no longer make the driver copy a whole page of
-the city. The glow takes two passes of the GPU instead of four (GPU → Glow
-in Two Passes). In cutscenes people no longer fly through the picture at a cut,
-and nothing of the old shot stays in the first picture of the new one. Raindrops,
-drops on the glass, sirens, flying glass and money move in every picture now, not
-in every second one.
+Full streets, districts that change, cars and people seen for the first time,
+crashes, chases by the police and rain cost the processor less, and new houses no
+longer make the driver copy a whole page of the city. The glow takes two passes of
+the GPU instead of four (GPU → Glow in Two Passes). In cutscenes people no longer
+fly through the picture at a cut, and nothing of the old shot stays in the first
+picture of the new one. Raindrops, drops on the glass, sirens, flying glass and
+money move in every picture now, not in every second one.
 
 The first start compiles new shaders and takes a few seconds longer.
 

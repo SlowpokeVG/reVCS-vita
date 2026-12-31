@@ -576,6 +576,13 @@ ready once, and only those products are worked out that the direction of its pla
 are whole numbers of 1/128, so the vector unit can work on them without rounding. The answers are the same
 to the bit. In 35 ticks of a crash that costs 0.68 instead of 1.01 million instructions a tick.
 
+**A car, a person or a thing that is seen for the first time.** Its strips, bounds and textures are worked
+out in the tick that needs them. The bounds of its parts took 52 instructions for every corner of a triangle,
+a vertex 122, a pixel of a texture 24. Bounds and the least alpha of a texture go through the vector unit now,
+vertices are written to their place at once and not one byte after the other, a byte of a 16 colour texture
+gives two pixels. In two ticks of a ride with a new model 1.2 and 1.3 instead of 2.1 and 2.4 million
+instructions, the same vertices, bounds and pixels (`vita/tests/model_data_arm.py`).
+
 ### The glow in two passes
 
 The glow is a small copy of the picture and four rounds of a blur with seven reads: to the sides,
