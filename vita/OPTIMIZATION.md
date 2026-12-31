@@ -993,7 +993,7 @@ The model is about 12 % too fast, so its differences count, not its numbers.
 On the PS2 the vector unit throws away what is closer than the near plane of the game. Ours left that to the card, with a depth that
 cut at 0.06 of that distance. Cameras of cutscenes stand inside walls: in RENIC6 5 cm behind one, with the near plane at
 30 cm, and the wall filled the picture. Now the near plane has the depth at which the card cuts, in all programs of the world.
-All 48 cutscenes of the launcher ran on the PC with the old and with the new plane, one picture every two seconds, 2200 pairs. In 41
+All 49 cutscenes of the launcher ran on the PC with the old and with the new plane, one picture every two seconds, 2300 pairs. In 42
 cutscenes no picture differs in more than 0.2 % of its pixels. In the other seven the old plane showed something in front of the camera:
 
 | Cutscene | What stood in the way | Pictures |
