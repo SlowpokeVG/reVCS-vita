@@ -117,6 +117,10 @@ struct Constants {	// matrices: four columns with x, y, z, w
 	Word boneSerial;		// not 0: the same number again means the same bones, nobody has to look at them
 };
 void DrawMesh(const State &state, Word stages, const Constants &constants, Mesh *mesh, Word part);
+// The same for a part that is kept and drawn in several pictures (Replay.cpp). Nothing is copied: state, constants and matrix have to stay as they are until FlushMesh.
+// known: false at the first time, then what is not needed is switched off in the state. toScreen: in place of that of the constants; the same serial means the same matrix
+void DrawKeptMesh(State *state, bool *known, Word stages, const Constants &constants, const float *toScreen, Word serial, Mesh *mesh, Word part);
+void FlushMesh();
 // For lists that are drawn several times (Replay.cpp), with the short shaders: several parts of a mesh as one draw
 struct Range { Word firstIndex, numIndices, group; bool solid, full, layer; short low[3], high[3]; };	// low, high: box around the vertices, as they are stored
 // layer: lies on another part of its mesh, at the same depth, so it has to come after that one

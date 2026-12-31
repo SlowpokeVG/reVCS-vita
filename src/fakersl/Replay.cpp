@@ -28,14 +28,16 @@ void PlatformSpend(uint64 cycles);
 extern bool gRealTime;
 extern uint32 gNumPictures;
 
-struct sMeshDraw { gfx::State state; gfx::Constants constants; cVuMatrix world; float toScreen[16]; gfx::Mesh *mesh; uint32 stages, part, key; int32 view, bones, from; float pivot[3]; };	// from: of sTick::movers, -1. pivot: where the frame of the model lies in it, see SetDrawnThing
+struct sMeshPlace { cVuMatrix world; float toScreen[16], pivot[3]; int32 view, from; uint32 worldSerial; sMeshPlace() {} };	// where a model stands, for all of its parts. from: of sTick::movers, -1. pivot: where the frame of the model lies in it, see SetDrawnThing
+struct sConstants : gfx::Constants { sConstants() {} sConstants(const gfx::Constants &c) : gfx::Constants(c) {} };	// not set to 0 first
+struct sMeshDraw { gfx::State state; gfx::Mesh *mesh; uint32 stages, part, key, place, constants; int32 bones; bool known; sMeshDraw() {} };	// known: see gfx::DrawKeptMesh
 struct sCityDraw { gfx::Mesh *mesh; gfx::Range range; int32 look, place, constants; sCityPlace at; float centre[3], half[3]; };	// a part of the world that does not move
 struct sPlace { cVuMatrix world; float toScreen[16]; int32 view; float width, height; };	// width, height: of the target
 struct sCityConstants { float rows[gfx::CITY_ROWS][4]; };
 struct sScreenDraw { gfx::State state; gfx::Primitive primitive; uint32 first, num, firstIndex, numIndices, key; int32 sprites; uint32 perSprite; bool indexed; };
 struct sWorldDraw { gfx::State state; gfx::Constants constants; cVuMatrix world; uint32 primitive, first, num, key; int32 view, before; bool moves; float position[3]; };	// before: the same vertices in the last tick, from this one of sTick::points on; -1: see the links
 struct sClearing { gfx::Surface *surface; bool colour, depth; };
-struct sSprite { float world[3], x, y, w, flare, visible; uintptr key; };	// a point of the world and where it lies on the screen; w 0: none. flare 1: the sprite goes with it. visible: see FadeCloud
+struct sSprite { float world[3], x, y, w, flare, visible; uintptr key; };	// a point of the world and where it lies on the screen; w 0: none, -1: none, it moves on the screen (drops on the glass). flare 1: the sprite goes with it. visible: see FadeCloud
 enum { DRAW_MESH, DRAW_CITY, DRAW_SCREEN, DRAW_WORLD, CLEAR, DRAW_JOINED, DRAW_KEPT };
 struct sJoined { int32 look, place, constants, page; uint32 first, num; };	// many parts of the city that look the same; first, num: of the indices of the tick
 struct sKeptDraw { int32 look; uint32 serial; const uint16 *indices; uint32 num; bool free, decal; float centre[3], half[3]; };	// free: may be drawn in any order. decal: see sKeptPart. The box lies in the coordinates of the page
@@ -59,6 +61,8 @@ struct sPictureViews {	// the camera of one picture
 struct sTick {
 	std::vector<sCommand> commands;
 	std::vector<sMeshDraw> meshes;
+	std::vector<sMeshPlace> meshPlaces;
+	std::vector<sConstants> constants;	// of the meshes, without the matrix. One after the other often has the same
 	std::vector<sCityDraw> city;
 	std::vector<sKeptUse> kept;
 	std::vector<cVuMatrix> movers;	// where models of the city that move were in the last tick, in the coordinates of this one
@@ -98,7 +102,7 @@ struct sTick {
 	uint32 numPictures;			// what became of it
 	double drawing, showing;
 #endif
-	void Clear() { commands.clear(); meshes.clear(); city.clear(); kept.clear(); movers.clear(); places.clear(); cityConstants.clear(); screens.clear(); worlds.clear(); clears.clear(); views.clear(); bones.clear(); vertices.clear(); indices.clear(); points.clear(); sprites.clear(); meshKeys.clear(); screenKeys.clear(); worldKeys.clear(); spriteKeys.clear(); lastBones = lastBoneSerial = 0; camera = -1; }
+	void Clear() { commands.clear(); meshes.clear(); meshPlaces.clear(); constants.clear(); city.clear(); kept.clear(); movers.clear(); places.clear(); cityConstants.clear(); screens.clear(); worlds.clear(); clears.clear(); views.clear(); bones.clear(); vertices.clear(); indices.clear(); points.clear(); sprites.clear(); meshKeys.clear(); screenKeys.clear(); worldKeys.clear(); spriteKeys.clear(); lastBones = lastBoneSerial = 0; camera = -1; }
 };
 static sTick gTicks[3], *gNew = &gTicks[0], *gOld = &gTicks[1], *gSpare = &gTicks[2];	// gSpare: while another thread draws the last tick it needs the one before that as well
 static bool gRecording;
@@ -106,6 +110,7 @@ static bool gCutTold;		// ReplayCut: the game knows that its camera jumps, also 
 bool gReplaying;
 
 static const float JUMP = 5.0f;		// units in a tick (150 a second): not a movement
+static const float GLASS_JUMP = 100.0f;	// the same on the screen: a drop of rain falls up to 67 of its 448 lines
 static const float CAMERA_JUMP = 20.0f, CAMERA_TURN = 0.9f;	// the same for the camera; cosine
 
 static float DistanceSqr(const float *a, const float *b) { float x = a[0] - b[0], y = a[1] - b[1], z = a[2] - b[2]; return x * x + y * y + z * z; }
@@ -159,7 +164,7 @@ static float gMovePosition[3];
 static sSprite gProjected[2], gBuffered[256];	// the last two points (a trail projects its end as well); the sprites in the buffer of CSprite
 static uint32 gNumWaiting, gFirstWaiting;	// of gBuffered: belong to the next draws
 static float gFlare;
-static bool gFixed;
+static bool gFixed, gOnGlass;
 
 static float gPivot[3];
 static int32 gFrom = -1;	// the model that is drawn now, of gNew->movers
@@ -175,6 +180,7 @@ void ReplayKey(uintptr key) { gKey = key; gMoves = false; }
 void ReplayMoves(uintptr key, const float *position) { gKey = key; gMoves = true; memcpy(gMovePosition, position, sizeof(gMovePosition)); }
 void ReplayFlare(float factor) { gFlare = factor; }
 void ReplayFixed() { gFixed = true; }
+void ReplayOnGlass() { gOnGlass = true; }
 
 void
 ReplayProjected(const float *world, const float *screen)	// CSprite::CalcScreenCoors
@@ -192,6 +198,15 @@ void
 ReplaySprite(float x, float y, int32 index)	// CSprite: a sprite with this centre is the next one of the buffer; index -1: is drawn at once
 {
 	sSprite &s = gBuffered[index < 0 ? 0 : index];
+	if(gOnGlass){
+		gOnGlass = false;
+		memset(&s, 0, sizeof(s));
+		s.x = x; s.y = y; s.w = -1.0f;
+		s.key = gKey;
+		if(index < 0)
+			ReplayFlush(1);
+		return;
+	}
 	if(gFixed){
 		gFixed = false;
 		gFlare = 0.0f;
@@ -222,6 +237,11 @@ AddCommand(uint32 kind, uint32 index)
 static int32
 CurrentView()
 {
+	static uint32 last;	// of the last one in the list
+	const uint32 serial = GetCameraSerial();
+	if(serial == last && !gNew->views.empty())
+		return gNew->views.size() - 1;
+	last = serial;
 	sView v;
 	memset((void*)&v, 0, sizeof(v));
 	GetView(&v);
@@ -625,6 +645,15 @@ SubmitKept(const sCityStart &start, gfx::Mesh *mesh, uint32 part, gfx::Texture *
 	return true;
 }
 
+gfx::Constants *
+PlaceForConstants(gfx::Constants *own)
+{
+	if(!gRecording || gThing == 0)
+		return own;
+	gNew->constants.emplace_back();
+	return &gNew->constants.back();
+}
+
 void
 SubmitMesh(const gfx::State &state, uint32 stages, const gfx::Constants &constants, gfx::Mesh *mesh, uint32 part)
 {
@@ -634,17 +663,25 @@ SubmitMesh(const gfx::State &state, uint32 stages, const gfx::Constants &constan
 	}
 	if(gThing == 0 && SubmitCity(state, stages, constants, mesh, part))
 		return;
+	const int32 view = CurrentView();
+	const uint32 worldSerial = GetWorldSerial();
+	const sMeshPlace *place = gNew->meshPlaces.empty() ? nil : &gNew->meshPlaces.back();
+	if(place == nil || place->view != view || place->from != gFrom || place->worldSerial != worldSerial || place->pivot[0] != gPivot[0] || place->pivot[1] != gPivot[1] || place->pivot[2] != gPivot[2]){
+		gNew->meshPlaces.emplace_back();
+		sMeshPlace &p = gNew->meshPlaces.back();
+		p.world = GetWorldMatrix(); p.view = view; p.from = gFrom; p.worldSerial = worldSerial;
+		memcpy(p.toScreen, constants.toScreen, sizeof(p.toScreen));
+		memcpy(p.pivot, gPivot, sizeof(p.pivot));
+	}
+	if(gNew->constants.empty() || &constants != &gNew->constants.back())
+		gNew->constants.push_back(constants);
 	gNew->meshes.emplace_back();
 	sMeshDraw &d = gNew->meshes.back();
-	d.state = state; d.constants = constants; d.mesh = mesh;
-	memcpy(d.toScreen, constants.toScreen, sizeof(d.toScreen));
-	 d.stages = stages; d.part = part;
-	d.world = GetWorldMatrix();
-	memcpy(d.pivot, gPivot, sizeof(d.pivot));
-	d.view = CurrentView();
+	d.state = state; d.mesh = mesh; d.stages = stages; d.part = part;
+	d.place = gNew->meshPlaces.size() - 1; d.constants = gNew->constants.size() - 1;
 	d.key = gThing && gFrom < 0 ? (gThing * 31 + (uintptr)mesh) * 31 + (part << 8 | stages) | 1 : 0;
 	d.bones = -1;
-	d.from = gFrom;
+	d.known = false;
 	if(constants.bones && constants.numBones && (stages & gfx::STAGE_SKIN)){
 		const uint32 num = constants.numBones * 16;	// the parts of a model come one after the other: kept with the first of them
 		if(gNew->bones.size() - gNew->lastBones != num || ((!constants.boneSerial || constants.boneSerial != gNew->lastBoneSerial) && memcmp(&gNew->bones[gNew->lastBones], constants.bones, num * sizeof(float)) != 0)){
@@ -654,25 +691,41 @@ SubmitMesh(const gfx::State &state, uint32 stages, const gfx::Constants &constan
 		gNew->lastBoneSerial = constants.boneSerial;
 		d.bones = gNew->lastBones;
 	}
+	if(d.constants > 0){	// most parts have those of the part before, and what has one address is sent once
+		const gfx::Constants &before = gNew->constants[d.constants - 1];
+		if(before.numBones == constants.numBones && memcmp(before.positionScale, constants.positionScale, offsetof(gfx::Constants, bones) - offsetof(gfx::Constants, positionScale)) == 0){
+			gNew->constants.pop_back();
+			d.constants--;
+		}
+	}
 	AddCommand(DRAW_MESH, gNew->meshes.size() - 1);
 }
 
 // Many small things that move by themselves in one draw (paper in the wind). first: the corner in the list of the draw, not the vertex:
 // DrawVertices3D has already written out the indices when the draw comes here (a sheet: 4 vertices, 6 corners)
+enum { MAX_PART = 12 };	// corners: a streak of rain, a light
 struct sPart { uintptr key; uint32 first; };
-struct sPartBefore { uint32 tick, num; cVertex3D now[6]; };
-static std::vector<sPart> gParts;
+struct sPartBefore { uint32 tick, num; cVertex3D now[MAX_PART]; };
+static std::vector<sPart> gPartLists[3], *gParts = gPartLists;	// the panes of glass fill two lists at the same time
 static std::unordered_map<uintptr, sPartBefore> gPartsBefore;
 
 void
-ReplayPart(uintptr key, int32 first)
+ReplayPart(uintptr key, int32 first, int32 list)
 {
+	std::vector<sPart> &parts = gPartLists[list];
 	if(first == 0)
-		gParts.clear();
-	if(key && gRecording){
+		parts.clear();
+	if(gRecording && (key || !parts.empty())){
 		const sPart p = { key, (uint32)first };
-		gParts.push_back(p);
+		parts.push_back(p);
 	}
+}
+
+void
+ReplayParts(int32 list)
+{
+	gParts->clear();
+	gParts = &gPartLists[list];
 }
 
 // Where the vertices of the draw were in the last tick
@@ -683,11 +736,12 @@ GetPartsBefore(std::vector<cVertex3D> *out, const cVertex3D *vertices, uint32 nu
 	out->assign(vertices, vertices + numVertices);
 	if(gPartsBefore.size() > 1024)
 		gPartsBefore.clear();
-	for(uint32 i = 0; i < gParts.size(); i++){
-		const uint32 first = gParts[i].first, num = (i + 1 < gParts.size() ? gParts[i + 1].first : numVertices) - first;
-		if(first >= numVertices || num > 6)
+	const std::vector<sPart> &parts = *gParts;
+	for(uint32 i = 0; i < parts.size(); i++){
+		const uint32 first = parts[i].first, num = (i + 1 < parts.size() ? parts[i + 1].first : numVertices) - first;
+		if(parts[i].key == 0 || first >= numVertices || num > MAX_PART)
 			continue;
-		sPartBefore &b = gPartsBefore[gParts[i].key];
+		sPartBefore &b = gPartsBefore[parts[i].key];
 		const bool known = b.tick + 1 == tick && b.num == num && DistanceSqr(&b.now[0].x, &vertices[first].x) < JUMP * JUMP;
 		if(known)
 			for(uint32 k = 0; k < num; k++) (*out)[first + k] = b.now[k];
@@ -714,7 +768,7 @@ SubmitWorld(const gfx::State &state, const gfx::Constants &constants, uint32 pri
 	for(uint32 i = 0; i < d.num; i++)
 		gNew->points.push_back(vertices[indices ? indices[i] : i]);
 	d.before = -1;
-	if(!gParts.empty() && indices == nil){
+	if(!gParts->empty() && indices == nil){
 		static std::vector<cVertex3D> before;
 		GetPartsBefore(&before, vertices, numVertices);
 		d.before = gNew->points.size();
@@ -875,7 +929,7 @@ static const CVuVector &
 MeshPosition(const sTick &t, int32 i)
 {
 	const sMeshDraw &d = t.meshes[i];
-	return d.bones >= 0 ? *(const CVuVector*)&t.bones[d.bones + 12] : d.world.pos;
+	return d.bones >= 0 ? *(const CVuVector*)&t.bones[d.bones + 12] : t.meshPlaces[d.place].world.pos;
 }
 
 static void
@@ -884,7 +938,7 @@ Link()
 	SortKeys(&gNew->meshKeys, gNew->meshes, [](const sMeshDraw &d){ return d.key; });
 	SortKeys(&gNew->screenKeys, gNew->screens, [](const sScreenDraw &d){ return d.key; });
 	SortKeys(&gNew->worldKeys, gNew->worlds, [](const sWorldDraw &d){ return d.key; });
-	SortKeys(&gNew->spriteKeys, gNew->sprites, [](const sSprite &s){ return s.w > 0.0f ? s.key : (uintptr)0; });
+	SortKeys(&gNew->spriteKeys, gNew->sprites, [](const sSprite &s){ return s.w != 0.0f ? s.key : (uintptr)0; });
 	gNew->cut = gCutTold || gNew->camera < 0 || gOld->camera < 0 || IsCut(gOld->views[gOld->camera], gNew->views[gNew->camera]);
 	if(gNew->cut)
 		return;
@@ -1061,52 +1115,74 @@ SetBones(gfx::Constants *c, const sTick &t, int32 to, int32 from, const float *s
 	c->boneSerial = serial;
 }
 
+// The matrices of the models of a picture. The parts of one come one after the other: worked out for the first of them
+enum { AS_IT_IS = -1, AS_A_MOVER = -2, AS_IN_THE_TICK = -3 };
+static std::vector<float> gModelMatrices;	// they stay until the end of the picture: a draw may wait
+static uint32 gNumModelMatrices, gModelMatrixSerial;
+
+static const float *
+GetModelMatrix(const sTick &t, const sPictureViews &views, uint32 place, int32 old, const float *shift, float a)	// old: place in the tick before, or one of those above
+{
+	static struct { uint32 picture, place; int32 old; const float *matrix; } last;
+	if(last.picture == gPicture && last.place == place && last.old == old)
+		return last.matrix;
+	const sMeshPlace &p = t.meshPlaces[place];
+	last.picture = gPicture; last.place = place; last.old = old;
+	if(++gModelMatrixSerial == 0) gModelMatrixSerial = 1;
+	if(old == AS_IN_THE_TICK)
+		return last.matrix = p.toScreen;
+	cVuMatrix world = p.world;
+	if(old != AS_IT_IS){
+		const cVuMatrix &oldWorld = old == AS_A_MOVER ? t.movers[p.from] : t.before->meshPlaces[old].world;
+		// the frame goes straight, the model turns around it: its own middle may lie beside (wheels of bikes)
+		float from[3], to[3], turned[3];
+		GetPivot(from, oldWorld, p.pivot);
+		GetPivot(to, p.world, p.pivot);
+		for(int32 i = 0; i < 3; i++) from[i] += shift[i];
+		if(DistanceSqr(from, to) < JUMP * JUMP){
+			if(memcmp((void*)&oldWorld, (void*)&p.world, 48) != 0)
+				MixRotation(&world, oldWorld, p.world, a);
+			world.pos.x = world.pos.y = world.pos.z = 0.0f;
+			GetPivot(turned, world, p.pivot);
+			world.pos.x = Mix(from[0], to[0], a) - turned[0];
+			world.pos.y = Mix(from[1], to[1], a) - turned[1];
+			world.pos.z = Mix(from[2], to[2], a) - turned[2];
+		}
+	}
+	float *matrix = &gModelMatrices[gNumModelMatrices++ * 16];
+	MultiplyScreen(matrix, views.matrices[p.view], world);
+	return last.matrix = matrix;
+}
+
 static void
 ReplayMesh(sTick &t, const sPictureViews &views, uint32 n, float a)
 {
 	sMeshDraw &d = t.meshes[n];
+	const sMeshPlace &p = t.meshPlaces[d.place];
 	const sTick &before = *t.before;
-	gfx::Constants &c = d.constants;	// not copied, there are thousands: toScreen and bones are set each time
-	int32 oldBones = -1;
+	gfx::Constants &c = t.constants[d.constants];
+	int32 old = AS_IN_THE_TICK, oldBones = -1;
 	float shift[3];
-	if(t.cut || a >= 1.0f)
-		memcpy(c.toScreen, d.toScreen, sizeof(c.toScreen));
-	else{
+	if(!t.cut && a < 1.0f){
 		const int32 link = t.meshLinks[n];
-		const sView &view = t.views[d.view];
-		cVuMatrix world = d.world;
-		if(link >= 0 || d.from >= 0){
-			const sMeshDraw &old = d.from >= 0 ? d : before.meshes[link];
-			const cVuMatrix &oldWorld = d.from >= 0 ? t.movers[d.from] : old.world;
-			const CVuVector &offset = d.from >= 0 ? view.offset : before.views[old.view].offset;
-			shift[0] = view.offset.x - offset.x; shift[1] = view.offset.y - offset.y; shift[2] = view.offset.z - offset.z;	// the origin of the coordinates may have changed
+		old = AS_IT_IS;
+		if(link >= 0 || p.from >= 0){
+			const sMeshDraw &o = p.from >= 0 ? d : before.meshes[link];
+			const CVuVector &now = t.views[p.view].offset, &then = p.from >= 0 ? now : before.views[before.meshPlaces[o.place].view].offset;
+			shift[0] = now.x - then.x; shift[1] = now.y - then.y; shift[2] = now.z - then.z;	// the origin of the coordinates may have changed
 			if(d.bones >= 0){
-				const float *to = &t.bones[d.bones], *from = &before.bones[old.bones];
+				const float *to = &t.bones[d.bones], *from = &before.bones[o.bones];
 				const float first[3] = { from[12] + shift[0], from[13] + shift[1], from[14] + shift[2] };
-				if(old.constants.numBones == c.numBones && DistanceSqr(first, to + 12) < JUMP * JUMP)
-					oldBones = old.bones;
-			}else{
-				// the frame goes straight, the model turns around it: its own middle may lie beside (wheels of bikes)
-				float from[3], to[3], turned[3];
-				GetPivot(from, oldWorld, d.pivot);
-				GetPivot(to, d.world, d.pivot);
-				for(int32 i = 0; i < 3; i++) from[i] += shift[i];
-				if(DistanceSqr(from, to) < JUMP * JUMP){
-					if(memcmp((void*)&oldWorld, (void*)&d.world, 48) != 0)
-						MixRotation(&world, oldWorld, d.world, a);
-					world.pos.x = world.pos.y = world.pos.z = 0.0f;
-					GetPivot(turned, world, d.pivot);
-					world.pos.x = Mix(from[0], to[0], a) - turned[0];
-					world.pos.y = Mix(from[1], to[1], a) - turned[1];
-					world.pos.z = Mix(from[2], to[2], a) - turned[2];
-				}
-			}
+				if((p.from >= 0 || before.constants[o.constants].numBones == c.numBones) && DistanceSqr(first, to + 12) < JUMP * JUMP)
+					oldBones = o.bones;
+			}else
+				old = p.from >= 0 ? (int32)AS_A_MOVER : (int32)o.place;
 		}
-		MultiplyScreen(c.toScreen, views.matrices[d.view], world);
 	}
+	const float *toScreen = GetModelMatrix(t, views, d.place, old, shift, a);
 	if(d.bones >= 0)
 		SetBones(&c, t, d.bones, oldBones, shift, a);
-	gfx::DrawMesh(d.state, d.stages, c, d.mesh, d.part);
+	gfx::DrawKeptMesh(&d.state, &d.known, d.stages, c, toScreen, gModelMatrixSerial, d.mesh, d.part);
 }
 
 static void
@@ -1209,7 +1285,15 @@ ReplayScreen(const sTick &t, uint32 n, float a, const cVuMatrix &toScreen, float
 				const sSprite &s = t.sprites[d.sprites + i];
 				const int32 old = t.spriteLinks[d.sprites + i];
 				if(s.w > 0.0f)
-					MoveSprite(&moved[i * d.perSprite], d.perSprite, s, old >= 0 ? &before.sprites[old] : nil, toScreen, limit, factor, a);
+					MoveSprite(&moved[i * d.perSprite], d.perSprite, s, old >= 0 && before.sprites[old].w > 0.0f ? &before.sprites[old] : nil, toScreen, limit, factor, a);
+				else if(s.w < 0.0f && old >= 0 && before.sprites[old].w < 0.0f){
+					const float x = before.sprites[old].x - s.x, y = before.sprites[old].y - s.y;
+					if(x * x + y * y < GLASS_JUMP * GLASS_JUMP)
+						for(uint32 k = 0; k < d.perSprite; k++){
+							moved[i * d.perSprite + k].x += x * (1.0f - a);
+							moved[i * d.perSprite + k].y += y * (1.0f - a);
+						}
+				}
 			}
 		}else if(before.screens[link].num == d.num){
 			const gfx::ScreenVertex *from = &before.vertices[before.screens[link].first];
@@ -1541,6 +1625,8 @@ Replay(sTick &t, float a)
 	// each place because DrawLook uses pointer identity to cache uniforms.
 	static std::vector<float> gPlaces;
 	gPlaces.resize(t.places.size() * 16);
+	gModelMatrices.resize(t.meshes.size() * 16);
+	gNumModelMatrices = 0;
 	int32 lastPlace = -1;
 	sEdges edges;
 	if(!t.joined.empty())
@@ -1589,6 +1675,7 @@ Replay(sTick &t, float a)
 		case CLEAR: Clear(t.clears[n]); break;
 		}
 	}
+	gfx::FlushMesh();
 }
 
 static void

@@ -1480,6 +1480,7 @@ void CParticle::Render()
 
 				if ( canDraw )
 				{
+					REPLAY(ReplayKey((uintptr)particle); ReplayOnGlass();)
 					if ( particle->m_nRotation != 0 )
 					{
 						CSprite::RenderBufferedOneXLUSprite2D_Rotate_Dimension(

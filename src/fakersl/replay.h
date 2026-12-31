@@ -5,6 +5,7 @@
 // Instead of the functions of gfx with the same names: done at once, or kept for the end of the tick
 void SubmitScreen(const gfx::State &state, gfx::Primitive primitive, const gfx::ScreenVertex *vertices, uint32 numVertices, const uint16 *indices, uint32 numIndices);
 void SubmitMesh(const gfx::State &state, uint32 stages, const gfx::Constants &constants, gfx::Mesh *mesh, uint32 part);
+gfx::Constants *PlaceForConstants(gfx::Constants *own);	// for SubmitMesh: where they stay, if the draw is recorded. They are long, so they are not copied
 struct sCityStart { int32 base, place, constants; };	// what the parts of a model have in common
 bool StartCity(sCityStart *start, const gfx::State &state, uint32 stages, const gfx::Constants &constants);	// false: SubmitMesh for each part
 bool SubmitKept(const sCityStart &start, gfx::Mesh *mesh, uint32 part, gfx::Texture *texture);

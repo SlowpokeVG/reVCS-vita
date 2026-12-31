@@ -355,7 +355,8 @@ ReadSurface(Surface *s, Word *pixels)
 }
 
 // ----- state
-static int gLastLook = -1;		// what DrawLook has set and nobody changed since
+enum { LAST_MESH = -2 };
+static int gLastLook = -1;		// what DrawLook has set and nobody changed since. LAST_MESH: DrawMeshNow, with one pass that it knows
 
 static void
 ResetState()	// for draws that do not come from the game
@@ -522,6 +523,7 @@ static void
 BindPrepared(const State &st, Raster *raster, const Prepared &p)
 {
 	SetTarget(st.target);
+	gLastLook = -1;
 	SetRenderStatePtr(TEXTURERASTER, raster);
 #ifdef __vita__
 	SetScissor(st);
@@ -550,7 +552,7 @@ Prepare(const State &st, bool cut, float nearZ, float farZ, Prepared *p, bool ex
 	memset(p, 0, sizeof(*p));
 	Surface *target = st.target;
 	if(target == nil) return false;
-	if(dry && (st.textureSurface || BITS(st.test, 14, 1))) return false;
+	if(dry && (st.textureSurface == target || BITS(st.test, 14, 1))) return false;
 	if(!dry){ Restore(target); Restore(st.textureSurface); }
 	Word mask = (Word)(st.frame >> 32);
 	bool writeColour = (mask & 0xFFFFFF) != 0xFFFFFF, writeAlpha = mask >> 24 != 0xFF;
@@ -837,6 +839,17 @@ IsFlat(int how, const ScreenVertex *vertices, Word numVertices)
 	return true;
 }
 
+static gl3::Shader *
+GetPictureShader(int how, const ScreenVertex *vertices, Word numVertices)
+{
+	const bool flat = IsFlat(how, vertices, numVertices);
+#ifdef __vita__
+	if(flat || (how == (SIMPLE_TEXTURED | SIMPLE_DIRECT) && gSimpleNow[1][2] != 0.0f))
+		if(gl3::Shader *s = gl3::VitaPictureShader(!flat)) return s;
+#endif
+	return flat ? GetFlatShader() : GetSimpleScreenShader(how);
+}
+
 static bool IsTestOff(Long test) { return !BITS(test, 14, 1) && (!BITS(test, 0, 1) || BITS(test, 1, 3) == 1) && (!BITS(test, 16, 1) || BITS(test, 17, 2) == 1); }
 
 // A picture over the whole target that nothing of the old one shows through: without this the card reads the old one first
@@ -947,7 +960,7 @@ DrawScreenNow(const State &given, Primitive primitive, const ScreenVertex *verti
 #ifdef __vita__
 			if(how < 0) SetCompletePlace(p);
 #endif
-			gl3::im2dOverrideShader = how < 0 ? (p.before ? gExactShader : gScreenShader) : IsFlat(how, vertices, numVertices) ? GetFlatShader() : GetSimpleScreenShader(how);
+			gl3::im2dOverrideShader = how < 0 ? (p.before ? gExactShader : gScreenShader) : GetPictureShader(how, vertices, numVertices);
 			ListDraw("screen", state, nil, 0, how, numIndices, i);
 			static const char *drawlist = getenv(GAME_ENV "DRAWLIST");
 			if(drawlist && gPicture == (Word)atoi(drawlist) && primitive >= TRIANGLES){
@@ -1221,7 +1234,8 @@ IsWithoutColour(const State &st, Primitive primitive, const ScreenVertex *v, Wor
 
 // With the short shaders a part waits: the next one is mostly the next piece of the same model with the same state, and both are one draw.
 // The game sets the level of the texture (K, L of TEX1) for each piece; there the card finds the level by itself, so it does not count
-static struct { bool any; State state; Word stages; Constants constants; Mesh *mesh; gl3::InstanceData inst; bool shines; State shine; } gWaiting;	// shine: the reflection on it
+struct MeshDraw { const State *state; const Constants *constants; const float *toScreen; Word serial, stages; Mesh *mesh; };	// serial 0: the matrix has none
+static struct : MeshDraw { bool any, shines; const State *shine; gl3::InstanceData inst; State own[2]; Constants ownConstants; } gWaiting;	// shine: the reflection on it. own: of a draw that does not stay
 #if defined(__vita__) && defined(REVCS_TRACE)
 static Word gWaitingPart;
 static bool DrawPrebuiltCity();
@@ -1774,21 +1788,41 @@ MakeUsedShaders()	// a slow computer needs a second for a new one: those of the 
 static bool IsPlain(const Mesh *mesh) { return mesh->numAttribs == 4 && mesh->attribDesc[1].type == gl3::ATTRIBTYPE_FLOAT; }
 
 // The reflection for a part that is drawn anyway, on the second texture. False: it is not one of the usual cases
+struct Shine { State state; float nearZ, farZ, rows[3][4], scaleX, scaleY; Raster *raster; int32 width, height; bool half, linear, repeatU, repeatV; };
+static Shine gShines[16];	// by the strength of the reflection, which is what differs from car to car. state.target nil: none
+
 static bool
 SetShine(const State &state, const Constants &c)
 {
-	Prepared p;
-	float s[4][4], place[4];
-	if(!Prepare(state, true, c.nearZ, c.farZ, &p) || p.numPasses != 1 || p.destAlpha) return false;
-	const int how = SimplePass(state, p, 0, s, place);
-	if(how < 0 || (how & (SIMPLE_TEXTURED | SIMPLE_TEST)) != SIMPLE_TEXTURED) return false;
-	const float shine[3][4] = { { place[0], place[1], place[2], place[3] }, { s[0][0], s[1][2], (float)(p.pixel[0][0] == 1.0f), 0.0f }, { s[1][0], s[1][1], 0.0f, 0.0f } };
-	gl3::setUniform(u_shine, shine);
+	Shine &known = gShines[BITS(state.alpha, 32, 8) * 0x9E3779B1u >> 28];
+	// nothing in it may depend on what is drawn: no test of the alpha of the picture, no copy of the target
+	const bool keeps = state.target && state.textureSurface != state.target && !BITS(state.test, 14, 1);
+	const Surface *from = state.textureSurface;
+	Raster *raster = from ? from->raster : state.texture;
+	if(keeps && raster && known.state.target && known.nearZ == c.nearZ && known.farZ == c.farZ && IsSameState(known.state, state) && known.raster == raster && known.width == raster->width && known.height == raster->height &&
+	   (from == nil || (known.scaleX == from->scaleX && known.scaleY == from->scaleY && known.half == from->half))){
+		Restore(state.target); Restore(state.textureSurface);
+		if(state.frame >> 56 != 0xFF) state.target->alphaVersion++;
+	}else{
+		Prepared p;
+		float s[4][4], place[4];
+		known.state.target = nil;
+		if(!Prepare(state, true, c.nearZ, c.farZ, &p) || p.numPasses != 1 || p.destAlpha) return false;
+		const int how = SimplePass(state, p, 0, s, place);
+		if(how < 0 || (how & (SIMPLE_TEXTURED | SIMPLE_TEST)) != SIMPLE_TEXTURED) return false;
+		const float rows[3][4] = { { place[0], place[1], place[2], place[3] }, { s[0][0], s[1][2], (float)(p.pixel[0][0] == 1.0f), 0.0f }, { s[1][0], s[1][1], 0.0f, 0.0f } };
+		known.state = state; known.nearZ = c.nearZ; known.farZ = c.farZ; known.raster = p.raster; known.width = p.raster->width; known.height = p.raster->height;
+		if(from){ known.scaleX = from->scaleX; known.scaleY = from->scaleY; known.half = from->half; }
+		memcpy(known.rows, rows, sizeof(rows));
+		known.linear = p.linear; known.repeatU = p.pixel[1][2] == 0.0f; known.repeatV = p.pixel[1][3] == 0.0f;
+		if(!keeps) known.state.target = nil;
+	}
+	gl3::setUniform(u_shine, known.rows);
 	static rw::Texture *texture = rw::Texture::create(nil);
-	texture->raster = p.raster;
-	texture->setFilter(p.linear ? rw::Texture::LINEARMIPLINEAR : rw::Texture::NEAREST);
-	texture->setAddressU(p.pixel[1][2] == 0.0f ? rw::Texture::WRAP : rw::Texture::CLAMP);
-	texture->setAddressV(p.pixel[1][3] == 0.0f ? rw::Texture::WRAP : rw::Texture::CLAMP);
+	texture->raster = known.raster;
+	texture->setFilter(known.linear ? rw::Texture::LINEARMIPLINEAR : rw::Texture::NEAREST);
+	texture->setAddressU(known.repeatU ? rw::Texture::WRAP : rw::Texture::CLAMP);
+	texture->setAddressV(known.repeatV ? rw::Texture::WRAP : rw::Texture::CLAMP);
 	gl3::setTexture(1, texture);
 	texture->raster = nil;
 	return true;
@@ -1798,15 +1832,24 @@ SetShine(const State &state, const Constants &c)
 // The short model shaders sample ordinary textures in normalized coordinates.
 // Once dimensions agree, their passes depend on GS modes, not the texture
 // address or the mip bias. Target, clip rectangle and geometry are bound live.
+// from: of a picture that is the texture (what cars reflect), 0: none.
 struct MeshPassCacheEntry {
 	struct Key {
 		Word test, blend, writeMask, modes, floatMode;
 		Word width, height, rasterWidth, rasterHeight;
+		Word from[3];
+		bool operator==(const Key &b) const
+		{
+			const Word *x = &test, *y = &b.test;
+			Word other = 0;
+			for(unsigned i = 0; i < sizeof(Key) / sizeof(Word); i++) other |= x[i] ^ y[i];
+			return other == 0;
+		}
 	} key;
-	Word fog, simpleSerial[2];
+	Word fog, simpleSerial[2], placeSerial, version;
 	Prepared prepared;
 	int how[2];
-	float simple[2][4][4];
+	float simple[2][4][4], place[4];
 };
 
 // The game thread owns the registry. A screen pass or another material
@@ -1827,26 +1870,36 @@ SetStaticUniform(int32 id, void *values, Word &serial)
 static MeshPassCacheEntry *
 FindMeshPass(const State &st, const Constants &c, bool reuse)
 {
-	if(!revcs::trace::enabled(revcs::trace::MeshPassCache) || !st.target || !st.texture ||
-	   st.textureSurface || !(st.prim & 0x10) || BITS(st.test, 14, 1) || (st.clamp & 0xa) ||
-	   st.texture->width != 1 << BITS(st.tex0, 26, 4) || st.texture->height != 1 << BITS(st.tex0, 30, 4))
-		return nil;
-	const Word minFilter = BITS(st.tex1, 6, 3);
-	if(!BITS(st.tex1, 5, 1) || (minFilter != 1 && minFilter < 4)) return nil;
+	if(!revcs::trace::enabled(revcs::trace::MeshPassCache) || !st.target) return nil;
 	const Surface &t = *st.target;
-	const Word modes = BITS(st.clamp, 0, 4) | BITS(st.tex0, 34, 3) << 4 |
-	                   BITS(st.prim, 5, 2) << 7 | BITS(st.zbuf, 32, 1) << 9;
+	const Surface *from = nil;
+	Word test = BITS(st.test, 0, 19), modes = BITS(st.prim, 5, 2) << 7 | BITS(st.zbuf, 32, 1) << 9;
+	if(BITS(st.test, 14, 1)){	// the alpha of the picture is the same everywhere, and right: as without that test
+		if(st.frame >> 56 != 0xFF || t.sameVersion != t.alphaVersion || t.allOne != (BITS(st.test, 15, 1) != 0)) return nil;
+		test &= ~0xC000u;
+	}
+	const bool textured = (st.prim & 0x10) != 0 && (st.texture || st.textureSurface);
+	if(textured){
+		if(st.clamp & 0xa) return nil;
+		const Word minFilter = BITS(st.tex1, 6, 3);
+		if(!BITS(st.tex1, 5, 1) || (minFilter != 1 && minFilter < 4)) return nil;
+		from = st.textureSurface;
+		if(from == &t || (from && (from->half || from->scaleX != 1.0f || from->scaleY != 1.0f))) return nil;
+		if(!from && (st.texture->width != 1 << BITS(st.tex0, 26, 4) || st.texture->height != 1 << BITS(st.tex0, 30, 4))) return nil;
+		modes |= BITS(st.clamp, 0, 4) | BITS(st.tex0, 34, 3) << 4 | 1 << 10;
+	}
 	const Word fog = BITS(st.fogColour, 0, 24);
 	const MeshPassCacheEntry::Key key = {
-		BITS(st.test, 0, 19), BITS(st.alpha, 0, 8) | BITS(st.alpha, 32, 8) << 8,
+		test, BITS(st.alpha, 0, 8) | BITS(st.alpha, 32, 8) << 8,
 		Word(st.frame >> 32), modes,
 		FloatMode() & (FLOATS_NORMAL ^ FLOATS_PS2),
-		t.width, t.height, t.rasterWidth, t.rasterHeight
+		t.width, t.height, t.rasterWidth, t.rasterHeight,
+		{ from ? BITS(st.tex0, 26, 8) | 0x100u : 0u, from ? (Word)from->raster->width : 0u, from ? (Word)from->raster->height : 0u }
 	};
 	static MeshPassCacheEntry cache[64];
-	const Word hash = key.test * 31 + key.blend * 17 + key.modes + (key.writeMask >> 24);
+	const Word hash = key.test * 31 + key.blend * 17 + key.modes + (key.writeMask >> 24) + key.from[0];
 	MeshPassCacheEntry &entry = cache[(hash * 2654435761u) >> 26];
-	if(entry.prepared.numPasses && (reuse || entry.fog == fog) && memcmp(&entry.key, &key, sizeof(key)) == 0){
+	if(entry.prepared.numPasses && (reuse || entry.fog == fog) && entry.key == key){
 		// Only the RGB part of u_simple[3] depends on the current fog
 		// colour. Use exactly the divisions and FP mode of SimplePass.
 		if(entry.fog != fog){
@@ -1865,21 +1918,27 @@ FindMeshPass(const State &st, const Constants &c, bool reuse)
 	}
 
 	Prepared p;
-	if(!Prepare(st, true, c.nearZ, c.farZ, &p, false, true) || !p.linear || p.numPasses > 2) return nil;
+	State own = st;
+	own.test = test;
+	if(!textured){ own.texture = nil; own.textureSurface = nil; }
+	if(!Prepare(own, true, c.nearZ, c.farZ, &p, false, true) || (textured && !p.linear) || p.numPasses > 2) return nil;
 	// Finish validation in scratch storage. A rejected second pass must
 	// never overwrite a valid first pass belonging to another key.
 	int how[2];
-	float simple[2][4][4];
+	float simple[2][4][4], place[4] = { 1.0f, 1.0f, 0.0f, 0.0f };
 	for(int i = 0; i < p.numPasses; ++i){
 		if(!p.passes[i].colour) return nil;
-		how[i] = SimplePass(st, p, i, simple[i]);
+		how[i] = SimplePass(own, p, i, simple[i], place);
 		if(how[i] < 0) return nil;
 	}
 	p.raster = nil;
+	static Word versions;
+	entry.version = ++versions;
 	entry.key = key;
 	entry.fog = fog;
-	entry.simpleSerial[0] = entry.simpleSerial[1] = 0;
+	entry.simpleSerial[0] = entry.simpleSerial[1] = entry.placeSerial = 0;
 	entry.prepared = p;
+	memcpy(entry.place, place, sizeof(place));
 	memcpy(entry.how, how, p.numPasses * sizeof(int));
 	memcpy(entry.simple, simple, p.numPasses * sizeof(entry.simple[0]));
 	return &entry;
@@ -1887,8 +1946,12 @@ FindMeshPass(const State &st, const Constants &c, bool reuse)
 #endif
 
 static bool
-DrawMeshNow(const State &state, Word stages, const Constants &c, Mesh *mesh, gl3::InstanceData *inst, const State *shine = nil)	// false: nothing was drawn
+DrawMeshNow(const MeshDraw &draw, gl3::InstanceData *inst, const State *shine = nil)	// false: nothing was drawn
 {
+	const State &state = *draw.state;
+	const Constants &c = *draw.constants;
+	Mesh *mesh = draw.mesh;
+	Word stages = draw.stages;
 	WriteAlpha(state);
 	Prepared local;
 	if(shine && !SetShine(*shine, c)) return false;
@@ -1899,15 +1962,26 @@ DrawMeshNow(const State &state, Word stages, const Constants &c, Mesh *mesh, gl3
 	if(shader == nil && !gSimple) return false;
 #if defined(__vita__) && defined(REVCS_TRACE)
 	const bool reuse = revcs::trace::enabled(revcs::trace::StaticUniforms);
-	MeshPassCacheEntry *cached = gSimple && !shine ? FindMeshPass(state, c, reuse) : nil;
+	Restore(state.target); Restore(state.textureSurface);
+	MeshPassCacheEntry *cached = gSimple ? FindMeshPass(state, c, reuse) : nil;
+	static struct { const MeshPassCacheEntry *entry; Word version; Long scissor; } last;	// what the mesh before has set, while gLastLook is LAST_MESH
+	bool same = false;
 	if(cached){
-		Restore(state.target);
+		const bool textured = cached->prepared.pixel[0][2] != 0.0f;
+		Raster *raster = !textured ? nil : state.textureSurface ? state.textureSurface->raster : state.texture;
 		if(state.frame >> 56 != 0xff) state.target->alphaVersion++;
-		BindPrepared(state, state.texture, cached->prepared);
-		static float unitPlace[4] = {1, 1, 0, 0};
-		static Word unitSerial;
-		if(reuse) SetStaticUniform(u_place, unitPlace, unitSerial);
-		else gl3::setUniform(u_place, unitPlace);
+		same = reuse && gLastLook == LAST_MESH && last.entry == cached && last.version == cached->version && last.scissor == state.scissor && gTarget == state.target;
+		if(same){
+			DrawWaiting();	// as SetTarget
+			same = gLastLook == LAST_MESH && gTarget == state.target;
+		}
+		if(same) SetRenderStatePtr(TEXTURERASTER, raster);
+		else{
+			BindPrepared(state, raster, cached->prepared);
+			if(!textured);	// nobody reads it
+			else if(reuse) SetStaticUniform(u_place, cached->place, cached->placeSerial);
+			else gl3::setUniform(u_place, cached->place);
+		}
 	}
 	Prepared &p = cached ? cached->prepared : local;
 #else
@@ -1915,14 +1989,22 @@ DrawMeshNow(const State &state, Word stages, const Constants &c, Mesh *mesh, gl3
 #endif
 	if(&p == &local && !Prepare(state, true, c.nearZ, c.farZ, &local)) return false;
 	if(shine && (p.numPasses != 1 || p.destAlpha)) return false;
-	float v[28][4];
 	// Constants mirrors the shader rows except for the reflection flag.
-	static_assert(offsetof(Constants, bones) == sizeof(v) && offsetof(Constants, farZ) == 39 * sizeof(float));
-	memcpy(v, &c, sizeof(v));
-	v[9][3] = p.pixel[0][2] != 0.0f && p.pixel[0][0] == 1.0f;
+	static_assert(offsetof(Constants, bones) == 28 * 16 && offsetof(Constants, farZ) == 39 * sizeof(float) && offsetof(Constants, positionScale) == 64);
+	const bool decal = p.pixel[0][2] != 0.0f && p.pixel[0][0] == 1.0f;
 	float nearFog = c.nearZ * c.fogScale + c.fogOffset;
 	p.pixel[9][2] = nearFog < 0.0f ? 0.0f : nearFog > 255.0f ? 255.0f : nearFog;
-	gl3::setUniform(u_vertex, v);
+#if defined(__vita__) && defined(REVCS_TRACE)
+	if(draw.serial) gl3::VitaSetRows(u_vertex, draw.toScreen, draw.serial, c.positionScale, decal);
+	else
+#endif
+	{
+		float v[28][4];
+		memcpy(v, draw.toScreen, 64);
+		memcpy(v[4], c.positionScale, sizeof(v) - 64);
+		v[9][3] = decal;
+		gl3::setUniform(u_vertex, v);
+	}
 	if(stages & STAGE_SKIN){
 #if defined(__vita__) && defined(REVCS_TRACE)
 		if(revcs::trace::enabled(revcs::trace::BoneUploads))
@@ -1939,6 +2021,10 @@ DrawMeshNow(const State &state, Word stages, const Constants &c, Mesh *mesh, gl3
 	gl3::setupVertexInput(mesh);
 	if(shader) shader->use();
 	for(int i = 0; i < p.numPasses; i++){
+#if defined(__vita__) && defined(REVCS_TRACE)
+		if(same) gCounters.draws++;
+		else
+#endif
 		SetPass(&p, i);
 		if(gSimple){
 			int how;
@@ -1965,6 +2051,12 @@ DrawMeshNow(const State &state, Word stages, const Constants &c, Mesh *mesh, gl3
 		}
 		gl3::drawInst_simple(mesh, inst);
 	}
+#if defined(__vita__) && defined(REVCS_TRACE)
+	if(cached && p.numPasses == 1){
+		gLastLook = LAST_MESH;
+		last.entry = cached; last.version = cached->version; last.scissor = state.scissor;
+	}
+#endif
 	return true;
 }
 
@@ -1991,10 +2083,12 @@ DrawWaitingMesh()	// only this, the sky waits on
 		const bool submitted = revcs::trace::enabled(revcs::trace::PrebuiltCommands) && DrawPrebuiltCity();
 		if(!submitted)
 #endif
-			DrawMeshNow(gWaiting.state, gWaiting.stages, gWaiting.constants, gWaiting.mesh, &gWaiting.inst);
-	}else if(!DrawMeshNow(gWaiting.state, gWaiting.stages, gWaiting.constants, gWaiting.mesh, &gWaiting.inst, &gWaiting.shine)){	// one after the other, as the game says
-		DrawMeshNow(gWaiting.state, gWaiting.stages, gWaiting.constants, gWaiting.mesh, &gWaiting.inst);
-		DrawMeshNow(gWaiting.shine, gWaiting.stages | STAGE_REFLECTION, gWaiting.constants, gWaiting.mesh, &gWaiting.inst);
+			DrawMeshNow(gWaiting, &gWaiting.inst);
+	}else if(!DrawMeshNow(gWaiting, &gWaiting.inst, gWaiting.shine)){	// one after the other, as the game says
+		DrawMeshNow(gWaiting, &gWaiting.inst);
+		MeshDraw second = gWaiting;
+		second.state = gWaiting.shine; second.stages |= STAGE_REFLECTION;
+		DrawMeshNow(second, &gWaiting.inst);
 	}
 	gHold = before;
 }
@@ -2024,10 +2118,12 @@ FindOpaque(State *st, Word stages, const Constants &c, const Mesh *mesh, const g
 }
 
 static bool
-IsSameConstants(const Constants &a, const Constants &b, const Mesh *mesh)
+IsSameConstants(const MeshDraw &x, const MeshDraw &y)
 {
-	return memcmp(&a, &b, offsetof(Constants, uv)) == 0 && (IsPlain(mesh) || memcmp(a.uv, b.uv, sizeof(a.uv)) == 0) &&
-		memcmp(&a.fogScale, &b.fogScale, offsetof(Constants, bones) - offsetof(Constants, fogScale)) == 0;
+	if(!(x.serial && x.serial == y.serial) && memcmp(x.toScreen, y.toScreen, 64) != 0) return false;
+	const Constants &a = *x.constants, &b = *y.constants;
+	return &a == &b || (memcmp(a.positionScale, b.positionScale, offsetof(Constants, uv) - offsetof(Constants, positionScale)) == 0 && (IsPlain(x.mesh) || memcmp(a.uv, b.uv, sizeof(a.uv)) == 0) &&
+		memcmp(&a.fogScale, &b.fogScale, offsetof(Constants, bones) - offsetof(Constants, fogScale)) == 0);
 }
 
 static bool
@@ -2249,7 +2345,7 @@ MakeLook(const State &given, Word stages, const Constants &c, const Mesh *mesh, 
 {
 	State st = given;
 	st.fogColour = 0;	// comes with the constants
-	if(!gSimple || !IsPlain(mesh) || stages & ~(Word)STAGE_COLOUR) return -1;
+	if(!gSimple || !IsPlain(mesh) || stages & ~(Word)STAGE_COLOUR || st.textureSurface) return -1;
 	Long key = st.test;
 #if defined(__vita__) && defined(REVCS_TRACE)
 	// The target transform in the look is rounded in the caller's FP mode.
@@ -2417,7 +2513,7 @@ static bool
 DrawPrebuiltCity()
 {
 	if(gRecorded) return false;	// the looks belong to the tick that is recorded now. Those parts of the city have theirs already
-	const State &s = gWaiting.state;
+	const State &s = *gWaiting.state;
 	const Word group = gWaiting.inst.minVert;
 	// MakeModel's material groups reserve low bits 1 and 2 for ordinary
 	// textured strips. Decals, alpha edges, reflections and render targets
@@ -2429,7 +2525,7 @@ DrawPrebuiltCity()
 	// Reject unsupported samplers before doing a lookup and a dry Prepare.
 	const Word minFilter = BITS(s.tex1, 6, 3);
 	if((s.clamp & 0xa) || !BITS(s.tex1, 5, 1) || (minFilter != 1 && minFilter < 4)) return false;
-	const Constants &c = gWaiting.constants;
+	const Constants &c = *gWaiting.constants;
 	const int number = CityCommand(s, gWaiting.stages, c, gWaiting.mesh, gWaitingPart, true);
 	if(!IsSingleOpaqueCityLook(number)) return false;
 	Restore(s.target);
@@ -2493,14 +2589,49 @@ ReserveDirectWorldIndices(Word num)
 // The game draws a part that reflects twice, the second time with what the car reflects added. Is that the second one of the part that waits?
 // Not for glass: the alpha that stays in the picture is the one of the reflection. Where two faces lie at the same depth the reflection is added once, as in reVC
 static bool
-IsShineOfWaiting(const State &state, Word stages, const Constants &c, const Mesh *mesh, const gl3::InstanceData *inst)
+IsShineOfWaiting(const MeshDraw &draw, const gl3::InstanceData *inst)
 {
-	const State &base = gWaiting.state;
+	if(!gWaiting.any || gWaiting.shines || gWaiting.mesh != draw.mesh) return false;
+	const State &base = *gWaiting.state, &state = *draw.state;
 	const Long both = 1ull << 14 | 1;	// tests of alpha
-	return gWaiting.any && !gWaiting.shines && gWaiting.mesh == mesh && !(gWaiting.stages & (STAGE_REFLECTION | STAGE_FADE)) && stages == (gWaiting.stages | STAGE_REFLECTION) &&
+	return !(gWaiting.stages & (STAGE_REFLECTION | STAGE_FADE)) && draw.stages == (gWaiting.stages | STAGE_REFLECTION) &&
 		gWaiting.inst.offset == inst->offset && gWaiting.inst.numIndex == inst->numIndex &&
 		state.prim & 0x40 && (state.alpha & 0xFF) == 0x68 && (BITS(state.zbuf, 32, 1) || !BITS(base.zbuf, 32, 1)) && !((state.test | base.test) & both) && BITS(state.test, 16, 3) == BITS(base.test, 16, 3) &&
-		!(base.prim & 0x40) && state.frame == base.frame && state.target == base.target && state.scissor == base.scissor && state.fogColour == base.fogColour && IsSameConstants(gWaiting.constants, c, mesh);
+		!(base.prim & 0x40) && state.frame == base.frame && state.target == base.target && state.scissor == base.scissor && state.fogColour == base.fogColour && IsSameConstants(gWaiting, draw);
+}
+
+static void
+AddMesh(const MeshDraw &draw, gl3::InstanceData *inst, Word part, bool stays)	// stays: state and constants are where they are until FlushMesh
+{
+	gFresh = nil;
+	if(gSimple && IsShineOfWaiting(draw, inst)){
+		gWaiting.shines = true;
+		gWaiting.shine = draw.state;
+		if(!stays){ gWaiting.own[1] = *draw.state; gWaiting.shine = &gWaiting.own[1]; }
+		return;
+	}
+	if(gLayers.any || gEffect.shrunk || gJoined.any || (gSky.size() && !IsSolid(*draw.state))) DrawWaiting();
+	if(!gSimple || draw.stages & STAGE_SKIN){	// the bones belong to the caller
+		DrawWaiting();
+		DrawMeshNow(draw, inst);
+		return;
+	}
+	if(gWaiting.any && !gWaiting.shines && gWaiting.mesh == draw.mesh && gWaiting.stages == draw.stages && gWaiting.inst.offset + gWaiting.inst.numIndex * sizeof(Half) == inst->offset && IsSameState(*gWaiting.state, *draw.state) &&
+	   IsSameConstants(gWaiting, draw)){
+		gWaiting.inst.numIndex += inst->numIndex;
+		return;
+	}
+	DrawWaitingMesh();
+	gWaiting.any = true; gWaiting.shines = false;
+#if defined(__vita__) && defined(REVCS_TRACE)
+	gWaitingPart = part;
+#endif
+	(MeshDraw&)gWaiting = draw;
+	gWaiting.inst = *inst;
+	if(!stays){
+		gWaiting.own[0] = *draw.state; gWaiting.ownConstants = *draw.constants;
+		gWaiting.state = &gWaiting.own[0]; gWaiting.constants = &gWaiting.ownConstants; gWaiting.toScreen = gWaiting.ownConstants.toScreen;
+	}
 }
 
 void
@@ -2511,30 +2642,24 @@ DrawMesh(const State &given, Word stages, const Constants &c, Mesh *mesh, Word p
 	if(inst->numIndex == 0) return;
 	State state = given;
 	if(gSimple) FindOpaque(&state, stages, c, mesh, inst);
-	gFresh = nil;
-	if(gSimple && IsShineOfWaiting(state, stages, c, mesh, inst)){
-		gWaiting.shines = true;
-		gWaiting.shine = state;
-		return;
-	}
-	if(gLayers.any || gEffect.shrunk || gJoined.any || (gSky.size() && !IsSolid(state))) DrawWaiting();
-	if(!gSimple || stages & STAGE_SKIN){	// the bones belong to the caller
-		DrawWaiting();
-		DrawMeshNow(state, stages, c, mesh, inst);
-		return;
-	}
-	if(gWaiting.any && !gWaiting.shines && gWaiting.mesh == mesh && gWaiting.stages == stages && gWaiting.inst.offset + gWaiting.inst.numIndex * sizeof(Half) == inst->offset && IsSameState(gWaiting.state, state) &&
-	   IsSameConstants(gWaiting.constants, c, mesh)){
-		gWaiting.inst.numIndex += inst->numIndex;
-		return;
-	}
-	DrawWaitingMesh();
-	gWaiting.any = true; gWaiting.shines = false;
-#if defined(__vita__) && defined(REVCS_TRACE)
-	gWaitingPart = part;
-#endif
-	gWaiting.state = state; gWaiting.stages = stages; gWaiting.constants = c; gWaiting.mesh = mesh; gWaiting.inst = *inst;
+	const MeshDraw draw = { &state, &c, c.toScreen, 0, stages, mesh };
+	AddMesh(draw, inst, part, false);
 }
+
+void
+DrawKeptMesh(State *state, bool *known, Word stages, const Constants &c, const float *toScreen, Word serial, Mesh *mesh, Word part)
+{
+	gl3::InstanceData *inst = &mesh->inst[part];
+	if(inst->numIndex == 0) return;
+	if(!*known){
+		if(gSimple) FindOpaque(state, stages, c, mesh, inst);
+		*known = true;
+	}
+	const MeshDraw draw = { state, &c, toScreen, serial, stages, mesh };
+	AddMesh(draw, inst, part, true);
+}
+
+void FlushMesh() { DrawWaitingMesh(); }
 
 // ----- device
 bool IsSimple() { return gSimple; }
@@ -2586,6 +2711,9 @@ Init(const InitParams &given)
 	gl3::setPS2Effects(params.effects);
 	if(!gl3::openPS2Effects()) return false;
 	if(gSimple) MakeUsedShaders();
+#ifdef __vita__
+	if(gSimple) gl3::VitaOpenPictures(GetFlatShader(), GetSimpleScreenShader(SIMPLE_TEXTURED | SIMPLE_DIRECT));
+#endif
 	return gScreenShader && gExactShader && gCopyShader;
 }
 

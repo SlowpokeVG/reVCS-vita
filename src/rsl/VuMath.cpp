@@ -603,6 +603,38 @@ enum {
 static cVuMatrix gVu0Planes[3][3];	// 12 planes: [0] relative to the camera, [1] in the world, [2] in the space of the model. Four planes in each matrix:
 					// right, up, at: x, y, z of the normals, pos: distances
 static uint32 gVu0Data;	// the original keeps the planes at this address
+#if defined(REVCS_TRACE) && !defined(LCS_64)
+// The planes in the space of a model are worked out when a test asks for them: most of what is tested is outside already for the first or second one
+#define PLANES_ON_DEMAND
+static cVuMatrix gVu0World;
+static uint32 gVu0Missing;	// a bit for each plane
+
+static inline float
+MakeRow(const cVuMatrix &m, int32 row, const CVuVector &v)	// as TransformColumn
+{
+	return (&m.right.x)[row] * v.x + (&m.up.x)[row] * v.y + (&m.at.x)[row] * v.z + (&m.pos.x)[row] * v.w;
+}
+
+static void
+MakePlane(int32 n)
+{
+	const cVuMatrix &from = gVu0Planes[1][n / 4];
+	cVuMatrix &to = gVu0Planes[2][n / 4];
+	const int32 row = n % 4;
+	(&to.right.x)[row] = MakeRow(from, row, gVu0World.right);
+	(&to.up.x)[row] = MakeRow(from, row, gVu0World.up);
+	(&to.at.x)[row] = MakeRow(from, row, gVu0World.at);
+	(&to.pos.x)[row] = MakeRow(from, row, gVu0World.pos);
+	gVu0Missing &= ~(1u << n);
+}
+
+static void
+MakePlanes()
+{
+	for(int32 n = 0; gVu0Missing; n++)
+		if(gVu0Missing >> n & 1) MakePlane(n);
+}
+#endif
 
 void VuSetData(uint32 address) { gVu0Data = address; }
 
@@ -628,6 +660,9 @@ void
 VuTestSphere(uint32 program, const CVuVector *sphere, int32 *outside, int32 *inside)
 {
 	const cVuMatrix *planes = gVu0Planes[program == VU0_TEST_SPHERE ? 1 : 2];
+#ifdef PLANES_ON_DEMAND
+	if(program != VU0_TEST_SPHERE) MakePlanes();
+#endif
 	CVuVector centre = *sphere;
 	centre.w = 1.0f;
 	*outside = 0;
@@ -696,6 +731,9 @@ TestBoxPlanes(const cVuMatrix *planes, const CVuVector *box, int32 *outside, int
 void
 VuTestBox(uint32 program, const CVuVector *box, int32 *outside, int32 *inside)
 {
+#ifdef PLANES_ON_DEMAND
+	if(program != VU0_TEST_BOX) MakePlanes();
+#endif
 	TestBoxPlanes(gVu0Planes[program == VU0_TEST_BOX ? 1 : 2], box, outside, inside);
 }
 
@@ -736,14 +774,46 @@ VuClassifyBox(uint32 program, const CVuVector *box)
 	// only when the box intersects the frustum and might need clipping.
 	bool inside = true;
 	for(int i = 6; i < 12; ++i){
+#ifdef PLANES_ON_DEMAND
+		if(program != VU0_TEST_BOX && gVu0Missing >> i & 1) MakePlane(i);
+#endif
 		const int32 side = ClassifyPlane(planes[i / 4], i % 4, box[0], size);
 		if(side == 0) return 0;
 		if(side == 2) inside = false;
 	}
 	if(inside) return 1;
-	for(int i = 0; i < 6; ++i)
+	for(int i = 0; i < 6; ++i){
+#ifdef PLANES_ON_DEMAND
+		if(program != VU0_TEST_BOX && gVu0Missing >> i & 1) MakePlane(i);
+#endif
 		if(ClassifyPlane(planes[i / 4], i % 4, box[0], size) != 1)
 			return 2;
+	}
+	return 1;
+}
+
+// The same for a sphere, with a radius that is not negative: VuTestSphere and what IsSphereInFrustum makes of it
+int32
+VuClassifySphere(uint32 program, const CVuVector *sphere)
+{
+	const bool model = program != VU0_TEST_SPHERE;
+	const cVuMatrix *planes = gVu0Planes[model ? 2 : 1];
+	const float x = sphere->x, y = sphere->y, z = sphere->z, radius = sphere->w;
+	bool inside = true;
+	for(int32 n = 0; n < 12; n++){
+		const int32 i = n < 6 ? n + 6 : n - 6, row = i % 4;
+		if(n == 6 && inside) return 1;
+#ifdef PLANES_ON_DEMAND
+		if(model && gVu0Missing >> i & 1) MakePlane(i);
+#endif
+		const cVuMatrix &p = planes[i / 4];
+		const float distance = (&p.right.x)[row] * x + (&p.up.x)[row] * y + (&p.at.x)[row] * z + (&p.pos.x)[row];
+		if(n < 6){
+			if(radius - distance < 0.0f) return 0;
+			if(!(distance + radius < 0.0f)) inside = false;
+		}else if(!(distance + radius < 0.0f))
+			return 2;
+	}
 	return 1;
 }
 
@@ -774,6 +844,13 @@ VuSetPlanes(uint32 program, const cVuMatrix *planes)
 void
 VuSetMatrix(uint32 program, const cVuMatrix *matrix)
 {
+#ifdef PLANES_ON_DEMAND
+	if(program != VU0_SET_VIEW){
+		memcpy((void*)&gVu0World, (const void*)matrix, sizeof(gVu0World));
+		gVu0Missing = 0xFFF;
+		return;
+	}
+#endif
 	int32 from = program == VU0_SET_VIEW ? 0 : 1;
 	for(int32 i = 0; i < 3; i++)
 #if defined(LCS_64) || defined(REVCS_TRACE)

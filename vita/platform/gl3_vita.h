@@ -15,6 +15,7 @@ void VitaMemoryPools(unsigned (&capacity)[3], unsigned (&free)[3]);
 void VitaRunKept(revcs::gpu::Chunk *first);	// what the game thread has made while another one was drawing
 #ifdef REVCS_TRACE
 void VitaSetBones(int id, const float *bones, unsigned count, unsigned serial = 0); // serial not 0: the same number, the same bones
+void VitaSetRows(int id, const float *toScreen, unsigned serial, const float *others, bool decal); // u_vertex of the next draws: four rows, then the others. Not copied. The same serial and address mean the same numbers
 void VitaFragmentVariants(bool on);
 struct InstanceDataHeader;
 unsigned short *VitaReserveCityIndices(unsigned count, InstanceDataHeader *&buffer, unsigned &first);
@@ -24,6 +25,8 @@ void VitaDrawFPS(Shader *copyShader);
 void VitaScissor(int x, int y, int w, int h);	// in pixels of the target from its upper left corner; w 0: none
 void VitaSubtract(bool on);	// picture - source
 Shader *VitaCopyShader(bool solid);	// from one picture to another without tests, solid: with an alpha of 1. nil: there is none
+Shader *VitaPictureShader(bool inSpace);	// colour * texture, no fog, no test. inSpace: with a q that is not the same everywhere. nil: there is none
+void VitaOpenPictures(Shader *flat, Shader *inSpace);
 bool VitaTakesGlow();		// can drawPS2Final add the blurred copy too?
 void VitaAddGlow(Raster *glow, float factor, float x, float y);	// for the next drawPS2Final; x, y: so far it reads beside its place
 void VitaNoDepth(Raster *picture);	// what lies in its depth buffer is not used once another picture was drawn to

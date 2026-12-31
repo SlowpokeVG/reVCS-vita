@@ -158,6 +158,68 @@ constexpr const char *cgFragment[] = {
 "}\n",
 };
 
+// Pictures in the scene: rain, smoke, lights, clouds. Many of them lie over each other,
+// the rain alone up to five times the whole screen. Colour * texture without fog and
+// test, that is all; but the long program for it (SIMPLE SCREEN TEXTURED DIRECT of
+// shaders_vita.cpp) divides for every pixel, and only then can the card read the
+// texture. Here the card divides while it reads ahead. gl3_vita.cpp draws the same
+// with both and compares.
+enum Picture { PictureFlat, PictureInSpace, NumPictures };
+constexpr const char *pictureNames[NumPictures] = {"picture", "picture in space"};
+constexpr const char *pictureDefines[NumPictures] = {"", "#define SPACE\n"};
+constexpr const char *pictureWays[] = { // for the first two of the ways above
+	"#define READ_AT(texture_, at_) tex2Dproj<half4>(texture_, at_)\n",
+	"#define READ_AT(texture_, at_) half4(tex2Dproj(texture_, at_))\n",
+};
+
+constexpr const char *pictureVertex =
+"varying in float4 in_pos;\n"
+"varying in float3 in_uv;\n"
+"varying in float4 in_colour;\n"
+"uniform float4 u_place;\n"
+"uniform float4 u_target;\n"
+"uniform float u_flip;\n"
+"varying out float4 gl_Position : POSITION;\n"
+"#ifdef SPACE\n"
+"varying out float3 v_stq : TEXCOORD0;\n"
+"#else\n"
+"varying out float2 v_uv : TEXCOORD0;\n"
+"#endif\n"
+"varying out float4 v_colour : TEXCOORD1;\n"
+"void main() {\n"
+"	float2 p = in_pos.xy + u_target.zw;\n"
+"	float z = 1.0 - in_pos.z / 8388608.0;\n"
+"	z = min((z + 1.0) * 1.0006254 - 1.0, 1.0);\n" // FARCUT of the long one, in the same steps
+"	float y = 1.0 - p.y * u_target.y;\n"
+"	gl_Position = float4(p.x * u_target.x - 1.0, y * u_flip, z, 1.0);\n"
+"#ifdef SPACE\n"
+"	v_stq = float3(in_uv.xy * u_place.xy + u_place.zw * in_uv.z, in_uv.z);\n"
+"#else\n"
+"	v_uv = in_uv.xy * u_place.xy + u_place.zw;\n"
+"#endif\n"
+"	v_colour = in_colour / 128.0;\n"
+"}\n";
+
+constexpr const char *pictureFragment =
+"#ifdef SPACE\n"
+"varying in float3 v_stq : TEXCOORD0;\n"
+"#else\n"
+"varying in float2 v_uv : TEXCOORD0;\n"
+"#endif\n"
+"varying in half4 v_colour : TEXCOORD1;\n"
+"uniform sampler2D tex0;\n"
+"uniform half4 u_simple[4];\n"
+"varying out half4 gl_FragColor : COLOR;\n"
+"void main() {\n"
+"#ifdef SPACE\n"
+"	half4 texel = READ_AT(tex0, v_stq);\n"
+"#else\n"
+"	half4 texel = READ(tex0, v_uv);\n"
+"#endif\n"
+"	texel.a = u_simple[1].x + u_simple[1].y * texel.a;\n"
+"	gl_FragColor = texel * v_colour;\n"
+"}\n";
+
 // The same in the GLSL that vitaGL translates, for a compiler that refuses the above
 constexpr const char *glslVertex[] = {
 "attribute vec4 in_pos;\n"

@@ -19,6 +19,7 @@ cShader *GetCurrentShader();
 void TakeGSRegisters();
 uint32 GetPrimitiveBits(int32 context);		// PRIM_TME, PRIM_FGE, PRIM_ABE ... as SetPrimitive left them
 const cVuMatrix &GetWorldMatrix();
+uint32 GetWorldSerial(), GetCameraSerial();	// the same number: nobody has set the matrix of the model, or anything that GetView gives, since
 cVuMatrix GetPictureMatrix(int32 context);	// camera space -> x, y in pixels of the picture and z of the GS, all times w
 gfx::State MakeGfxState(int32 context, uint32 primitive);	// the registers and the pictures they name
 void FillConstants(gfx::Constants *constants, const sShaderStages &stages);	// all but what belongs to a second pass

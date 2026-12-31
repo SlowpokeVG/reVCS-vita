@@ -79,6 +79,7 @@ def renderer(elf, cache, reuse=False, city=None):
     hook(gl + '10setUniformEiPv', 2, uniform)
     hook(gl + '15drawInst_simpleEPNS0_18InstanceDataHeaderEPNS0_12InstanceDataE', 0, draw)
     submit = next(name for name in sym if name.startswith(gfx + '11DrawMeshNow'))
+    waiting = 0x10020000 + 4096*7
 
     def render(test=0x50000, alpha=0x44, z=0, mask=0, clamp=0, blend=False, fog=0x121415,
                size=6, texture=0, filter_mode=0x120, mode=1, crop=0):
@@ -92,7 +93,8 @@ def renderer(elf, cache, reuse=False, city=None):
         m.put(c, 'f', len(draws) * 0.25)
         m.put(c + 38*4, 'f', 0.4 + texture)
         if city is None:
-            assert m.call(submit, state, 1, c, mesh, part, 0) == 1
+            m.put(waiting, '6I', state, c, c, 0, 1, mesh)  # gfx.cpp: struct MeshDraw, no number for the matrix
+            assert m.call(submit, waiting, part, 0) == 1
         else:
             m.call(draw_mesh, state, 1, c, mesh, 0)
             m.call(flush)
@@ -157,6 +159,8 @@ def renderer(elf, cache, reuse=False, city=None):
             assert m.read(hits) - previous == (4 if reuse else 0)
     for name in ('place', 'simple'):
         change(name, bytes([0xcd]) * sizes[name])
+    if gfx + '9gLastLookE' in sym:
+        m.put(sym[gfx + '9gLastLookE'], 'i', -1)  # whoever writes them says so, too
     render()
     previous = m.read(skipped) if reuse else 0
     count = 0
@@ -170,8 +174,8 @@ def renderer(elf, cache, reuse=False, city=None):
     render(texture=1)
     if cache:
         assert m.read(hits) >= 180, m.read(hits)
-    if reuse:
-        assert m.read(skipped) == previous + 2
+    if reuse:  # the pass of the draw before: u_place is not even looked at
+        assert m.read(skipped) == previous + 1, m.read(skipped) - previous
     return draws, count
 
 
@@ -203,7 +207,7 @@ if __name__ == '__main__':
     if len(sys.argv) > 2:
         assert original == renderer(sys.argv[2], False)[0]
     print(f'Mesh pass cache: {len(cached)} ARM draws matched, warm draw {before} -> {after} instructions')
-    print('Static uniforms: changing fog, both passes, registry overwrite and two skipped uniform updates OK')
+    print('Static uniforms: changing fog, both passes, registry overwrite and a skipped uniform update OK')
     assert renderer(sys.argv[1], True, True, False) == renderer(sys.argv[1], True, True, True)
     print('Prebuilt commands: four ARM draws matched with moving camera, fog and texture switches')
     texture(sys.argv[1])

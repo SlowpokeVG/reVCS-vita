@@ -210,6 +210,7 @@ void CFallingGlassPane::Render()
 	TempVertexBuffer[TempBufferVerticesStoredHiLight + 1].SetPos(v1.x, v1.y, v1.z);
 	TempVertexBuffer[TempBufferVerticesStoredHiLight + 2].SetPos(v2.x, v2.y, v2.z);
 
+	REPLAY(ReplayPart((uintptr)this, TempBufferIndicesStoredHiLight - TEMPBUFFERINDEXHILIGHTOFFSET, 1);)
 	TempBufferRenderIndexList[TempBufferIndicesStoredHiLight + 0] = TempBufferVerticesStoredHiLight - TEMPBUFFERVERTHILIGHTOFFSET + 0;
 	TempBufferRenderIndexList[TempBufferIndicesStoredHiLight + 1] = TempBufferVerticesStoredHiLight - TEMPBUFFERVERTHILIGHTOFFSET + 1;
 	TempBufferRenderIndexList[TempBufferIndicesStoredHiLight + 2] = TempBufferVerticesStoredHiLight - TEMPBUFFERVERTHILIGHTOFFSET + 2;
@@ -243,6 +244,7 @@ void CFallingGlassPane::Render()
 		TempVertexBuffer[TempBufferVerticesStoredShattered + 1].SetPos(v1.x, v1.y, v1.z);
 		TempVertexBuffer[TempBufferVerticesStoredShattered + 2].SetPos(v2.x, v2.y, v2.z);
 
+		REPLAY(ReplayPart((uintptr)this + 1, TempBufferIndicesStoredShattered - TEMPBUFFERINDEXSHATTEREDOFFSET, 2);)
 		TempBufferRenderIndexList[TempBufferIndicesStoredShattered + 0] = TempBufferVerticesStoredShattered - TEMPBUFFERVERTSHATTEREDOFFSET + 0;
 		TempBufferRenderIndexList[TempBufferIndicesStoredShattered + 1] = TempBufferVerticesStoredShattered - TEMPBUFFERVERTSHATTEREDOFFSET + 1;
 		TempBufferRenderIndexList[TempBufferIndicesStoredShattered + 2] = TempBufferVerticesStoredShattered - TEMPBUFFERVERTSHATTEREDOFFSET + 2;
@@ -401,6 +403,7 @@ void CGlass::RenderEntityInGlass(CEntity *entity)
 				TempVertexBuffer[TempBufferVerticesStoredShattered + i].SetPos(v[i].x, v[i].y, v[i].z);
 			}
 
+			REPLAY(ReplayPart(0, TempBufferIndicesStoredShattered - TEMPBUFFERINDEXSHATTEREDOFFSET, 2);)	// a window with a crack stays where it is
 			TempBufferRenderIndexList[TempBufferIndicesStoredShattered + 0] = TempBufferVerticesStoredShattered - TEMPBUFFERVERTSHATTEREDOFFSET + 0;
 			TempBufferRenderIndexList[TempBufferIndicesStoredShattered + 1] = TempBufferVerticesStoredShattered - TEMPBUFFERVERTSHATTEREDOFFSET + 1;
 			TempBufferRenderIndexList[TempBufferIndicesStoredShattered + 2] = TempBufferVerticesStoredShattered - TEMPBUFFERVERTSHATTEREDOFFSET + 2;
@@ -483,10 +486,12 @@ void CGlass::RenderHiLightPolys()
 		RslRenderStateSet(rslRENDERSTATESRCBLEND, (void*)rslBLENDONE);
 		RslRenderStateSet(rslRENDERSTATEDESTBLEND, (void*)rslBLENDONE);
 		RslRenderStateSet(rslRENDERSTATETEXTURERASTER, RslTextureGetRaster(gpShadowExplosionTex));
+		REPLAY(ReplayParts(1);)
 		if(Draw3DBegin(TempVertexBuffer, TempBufferVerticesStoredHiLight, nil, 1)){
 			Draw3DIndexedPrimitive(rslPRIMTYPETRILIST, TempBufferRenderIndexList, TempBufferIndicesStoredHiLight);
 			Draw3DEnd();
 		}
+		REPLAY(ReplayParts(0);)
 		TempBufferIndicesStoredHiLight = TEMPBUFFERINDEXHILIGHTOFFSET;
 		TempBufferVerticesStoredHiLight = TEMPBUFFERVERTHILIGHTOFFSET;
 	}
@@ -498,10 +503,12 @@ void CGlass::RenderShatteredPolys()
 		RslRenderStateSet(rslRENDERSTATETEXTURERASTER, gpCarSplashRaster[2]);
 		RslRenderStateSet(rslRENDERSTATESRCBLEND, (void*)rslBLENDSRCALPHA);
 		RslRenderStateSet(rslRENDERSTATEDESTBLEND, (void*)rslBLENDINVSRCALPHA);
+		REPLAY(ReplayParts(2);)
 		if(Draw3DBegin(&TempVertexBuffer[TEMPBUFFERVERTSHATTEREDOFFSET], TempBufferVerticesStoredShattered - TEMPBUFFERVERTSHATTEREDOFFSET, nil, 1)){
 			Draw3DIndexedPrimitive(rslPRIMTYPETRILIST, &TempBufferRenderIndexList[TEMPBUFFERINDEXSHATTEREDOFFSET], TempBufferIndicesStoredShattered - TEMPBUFFERINDEXSHATTEREDOFFSET);
 			Draw3DEnd();
 		}
+		REPLAY(ReplayParts(0);)
 		TempBufferIndicesStoredShattered = TEMPBUFFERINDEXSHATTEREDOFFSET;
 		TempBufferVerticesStoredShattered = TEMPBUFFERVERTSHATTEREDOFFSET;
 	}

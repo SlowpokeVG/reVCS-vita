@@ -16,6 +16,12 @@ bool CityFindPlace(sCityPlace *, gfx::Mesh *, const cVuMatrix &, const CVuVector
 const cVuMatrix& GetWorldMatrix(){ static cVuMatrix m; return m; }
 static float cameraWidth;
 void GetView(sView *view){view->width = cameraWidth;}
+uint32 GetCameraSerial(){	// a number for each camera, as in Display.cpp
+	static float known[8]; static uint32 num;
+	for(uint32 i = 0; i < num; i++) if(known[i] == cameraWidth) return i + 1;
+	known[num++] = cameraWidth;
+	return num;
+}
 namespace gfx {
 bool IsSimple(){ return true; }
 int FindBase(const State &, Word, const Constants &){ return 1; }

@@ -101,21 +101,6 @@ Mix(sClipVertex *out, const sClipVertex &a, const sClipVertex &b, float t)
 		out->colour[i] = a.colour[i] * (1.0f - t) + b.colour[i] * t;
 }
 
-static int32
-Cut(const sClipVertex *in, int32 num, sClipVertex *out, float limit, float sign)	// what lies at w * sign >= limit * sign
-{
-	int32 n = 0;
-	for(int32 i = 0; i < num; i++){
-		const sClipVertex &a = in[i], &b = in[(i + 1) % num];
-		float da = (a.pos.w - limit) * sign, db = (b.pos.w - limit) * sign;
-		if(da >= 0.0f)
-			out[n++] = a;
-		if((da >= 0.0f) != (db >= 0.0f))
-			Mix(&out[n++], a, b, da / (da - db));
-	}
-	return n;
-}
-
 static void
 Project(gfx::ScreenVertex *out, const sClipVertex &v, const gfx::Constants &c)
 {
@@ -131,6 +116,170 @@ Project(gfx::ScreenVertex *out, const sClipVertex &v, const gfx::Constants &c)
 		out->colour[i] = (uint8)v.colour[i];
 }
 
+// ----- triangles. A corner that several of them share is worked out once, and of one that lies behind the camera only w: the rain are 35 squares of four triangles
+// each, larger than the picture and all around the camera
+struct sCorner {
+	const cVertex3D *vertex;	// nil: made by Cut, with the colour in mixed
+	float x, y, z, w, s, t, mixed[4];	// x to t: as in sClipVertex
+	bool moved, placed;		// x to t are there (w always is); screen is there
+	gfx::ScreenVertex screen;
+};
+struct sTriangles { cVuMatrix matrix; const gfx::Constants *constants; gfx::ScreenVertex *out; };
+
+static inline void
+Start(sCorner *c, const sTriangles &t, const cVertex3D *v)
+{
+	const cVuMatrix &m = t.matrix;
+	c->vertex = v;
+	c->w = m.right.w * v->x + m.up.w * v->y + m.at.w * v->z + m.pos.w;
+	c->moved = c->placed = false;
+}
+
+static inline void
+Move(sCorner *c, const sTriangles &t)
+{
+	const cVuMatrix &m = t.matrix;
+	const float (*uv)[4] = t.constants->uv;
+	const cVertex3D &v = *c->vertex;
+	if(c->moved)
+		return;
+	c->x = m.right.x * v.x + m.up.x * v.y + m.at.x * v.z + m.pos.x;
+	c->y = m.right.y * v.x + m.up.y * v.y + m.at.y * v.z + m.pos.y;
+	c->z = m.right.z * v.x + m.up.z * v.y + m.at.z * v.z + m.pos.z;
+	c->s = uv[0][0] * v.u + uv[1][0] * v.v + uv[2][0];
+	c->t = uv[0][1] * v.u + uv[1][1] * v.v + uv[2][1];
+	c->moved = true;
+}
+
+static void
+Mix(sCorner *out, const sCorner &a, const sCorner &b, float t)
+{
+	const float s = 1.0f - t;
+	const uint8 *from = a.vertex ? &a.vertex->r : nil, *to = b.vertex ? &b.vertex->r : nil;
+	out->x = a.x * s + b.x * t; out->y = a.y * s + b.y * t; out->z = a.z * s + b.z * t; out->w = a.w * s + b.w * t;
+	out->s = a.s * s + b.s * t; out->t = a.t * s + b.t * t;
+	for(int32 i = 0; i < 4; i++)
+		out->mixed[i] = (from ? from[i] : a.mixed[i]) * s + (to ? to[i] : b.mixed[i]) * t;
+	out->vertex = nil;
+	out->moved = true; out->placed = false;
+}
+
+static int32
+Cut(sCorner *const *in, int32 num, sCorner **out, sCorner *made, float limit, float sign)	// what lies at w * sign >= limit * sign. made: for two new corners
+{
+	int32 n = 0;
+	for(int32 i = 0; i < num; i++){
+		sCorner *a = in[i], *b = in[i + 1 < num ? i + 1 : 0];
+		const float da = (a->w - limit) * sign, db = (b->w - limit) * sign;
+		if(da >= 0.0f)
+			out[n++] = a;
+		if((da >= 0.0f) != (db >= 0.0f)){
+			Mix(made, *a, *b, da / (da - db));
+			out[n++] = made++;
+		}
+	}
+	return n;
+}
+
+static void
+Place(sCorner *v, const gfx::Constants &c)
+{
+	gfx::ScreenVertex &out = v->screen;
+	const float q = 1.0f / v->w;
+	out.x = v->x * q;
+	out.y = v->y * q;
+	out.z = Max(v->z * q, 0.0f);
+	out.fog = Clamp(v->w * c.fogScale + c.fogOffset, 0.0f, 255.0f);
+	out.s = v->s * q;
+	out.t = v->t * q;
+	out.q = q;
+	if(v->vertex)
+		memcpy(out.colour, &v->vertex->r, 4);
+	else
+		for(int32 i = 0; i < 4; i++) out.colour[i] = (uint8)v->mixed[i];
+	v->placed = true;
+}
+
+static void
+AddTriangle(sTriangles &t, sCorner *a, sCorner *b, sCorner *c)
+{
+	const float nearZ = t.constants->nearZ, farZ = t.constants->farZ;
+	sCorner *corners[5] = { a, b, c }, *cut[5], made[4];
+	int32 num = 3;
+	const int32 before = !(a->w >= nearZ) + !(b->w >= nearZ) + !(c->w >= nearZ), behind = !(a->w <= farZ) + !(b->w <= farZ) + !(c->w <= farZ);
+	if(before == 3 || behind == 3)
+		return;
+	Move(a, t); Move(b, t); Move(c, t);
+	if(before){
+		num = Cut(corners, 3, cut, made, nearZ, 1.0f);
+		if(!behind) memcpy(corners, cut, sizeof(cut));
+	}
+	if(behind)
+		num = before ? Cut(cut, num, corners, made + 2, farZ, -1.0f) : (memcpy(cut, corners, sizeof(cut)), Cut(cut, num, corners, made + 2, farZ, -1.0f));
+	for(int32 k = 0; k < num; k++)
+		if(!corners[k]->placed) Place(corners[k], *t.constants);
+	for(int32 k = 2; k < num; k++){
+		*t.out++ = corners[0]->screen;
+		*t.out++ = corners[k - 1]->screen;
+		*t.out++ = corners[k]->screen;
+	}
+}
+
+static inline bool
+IsSame(const cVertex3D &a, const cVertex3D &b)
+{
+	uint32 p[6], q[6];
+	memcpy(p, &a, sizeof(p)); memcpy(q, &b, sizeof(q));
+	return ((p[0] ^ q[0]) | (p[1] ^ q[1]) | (p[2] ^ q[2]) | (p[3] ^ q[3]) | (p[4] ^ q[4]) | (p[5] ^ q[5])) == 0;
+}
+
+static uint32
+PlaceTriangles(gfx::ScreenVertex *out, const cVuMatrix &matrix, const gfx::Constants &c, uint32 type, const cVertex3D *vertices, const uint16 *indices, uint32 num)
+{
+	sTriangles t;
+	t.matrix = matrix; t.constants = &c; t.out = out;
+	#define VERTEX(i) &vertices[indices ? indices[i] : (i)]
+	if(type != PRIMTYPE_TRIANGLE){	// a strip or a fan
+		sCorner corners[3];	// i: of vertex i % 3. The first one of a fan stays in 0, the others take turns in 1 and 2
+		if(num < 3)
+			return 0;
+		for(uint32 i = 0; i < num; i++){
+			sCorner *now = type == PRIMTYPE_TRIFAN ? &corners[i ? 1 + (i & 1) : 0] : &corners[i % 3];
+			Start(now, t, VERTEX(i));
+			if(i < 2)
+				continue;
+			if(type == PRIMTYPE_TRIFAN) AddTriangle(t, &corners[0], &corners[1 + ((i - 1) & 1)], now);
+			else AddTriangle(t, &corners[(i - 2) % 3], &corners[(i - 1) % 3], now);
+		}
+		return t.out - out;
+	}
+	// The lists have no indices any more (DrawVertices3D): the same corner comes again as another vertex. Looked for among the last six
+	enum { LAST = 6 };
+	sCorner corners[LAST + 3], *last[LAST + 3];
+	uint32 numLast = 0;
+	for(uint32 i = 0; i + 3 <= num; i += 3){
+		uint32 used = 0;
+		for(uint32 k = 0; k < numLast; k++) used |= 1u << (last[k] - corners);
+		for(uint32 k = 0; k < 3; k++){
+			const cVertex3D *v = VERTEX(i + k);
+			int32 l = numLast + k;
+			while(--l >= 0 && (last[l]->vertex->x != v->x || !IsSame(*last[l]->vertex, *v))) {}
+			if(l < 0){
+				const uint32 free = __builtin_ctz(~used);
+				used |= 1u << free;
+				Start(&corners[free], t, v);
+				last[numLast + k] = &corners[free];
+			}else
+				last[numLast + k] = last[l];
+		}
+		AddTriangle(t, last[numLast], last[numLast + 1], last[numLast + 2]);
+		if(numLast < LAST) numLast += 3;
+		else for(uint32 k = 0; k < LAST; k++) last[k] = last[k + 3];
+	}
+	#undef VERTEX
+	return t.out - out;
+}
+
 void
 DrawWorldNow(const gfx::State &state, const gfx::Constants &constants, uint32 primitive, const cVertex3D *vertices, uint32 numVertices, const uint16 *indices, uint32 numIndices)
 {
@@ -142,37 +291,26 @@ DrawWorldNow(const gfx::State &state, const gfx::Constants &constants, uint32 pr
 	memcpy((void*)&transform.matrix, constants.toScreen, sizeof(transform.matrix));
 	const gfx::Constants &c = transform.constants;
 	bool lines = type == PRIMTYPE_LINE || type == PRIMTYPE_LINESTRIP;
-	int32 corners = lines ? 2 : 3;
-	int32 step = type == PRIMTYPE_LINE ? 2 : type == PRIMTYPE_TRIANGLE ? 3 : 1;
 	gfx::ScreenVertex *out = gWorldBuffer.Get(num * (lines ? 2 : 9));	// a triangle has five corners at most when it is cut
-	for(uint32 i = 0; i + corners <= num; i += step){
-		sClipVertex a[8], b[8];
-		for(int32 k = 0; k < corners; k++){
-			uint32 at = type == PRIMTYPE_TRIFAN && k == 0 ? 0 : i + k;
-			const cVertex3D &v = vertices[indices ? indices[at] : at];
-			Transform(&a[k], transform, v.x, v.y, v.z, v.u, v.v, &v.r);
+	if(!lines)
+		n = PlaceTriangles(out, transform.matrix, c, type, vertices, indices, num);
+	else for(uint32 i = 0; i + 2 <= num; i += type == PRIMTYPE_LINE ? 2 : 1){
+		sClipVertex p[2], cut;
+		for(int32 k = 0; k < 2; k++){
+			const cVertex3D &v = vertices[indices ? indices[i + k] : i + k];
+			Transform(&p[k], transform, v.x, v.y, v.z, v.u, v.v, &v.r);
 		}
-		if(lines){
-			sClipVertex *p = a;
-			if((p[0].pos.w < c.nearZ && p[1].pos.w < c.nearZ) || (p[0].pos.w > c.farZ && p[1].pos.w > c.farZ))
-				continue;
-			for(int32 k = 0; k < 2; k++){
-				float limit = p[k].pos.w < c.nearZ ? c.nearZ : c.farZ;
-				if(p[k].pos.w < c.nearZ || p[k].pos.w > c.farZ){
-					Mix(&b[0], p[k], p[k ^ 1], (limit - p[k].pos.w) / (p[k ^ 1].pos.w - p[k].pos.w));
-					p[k] = b[0];
-				}
-			}
-			Project(&out[n++], p[0], c);
-			Project(&out[n++], p[1], c);
+		if((p[0].pos.w < c.nearZ && p[1].pos.w < c.nearZ) || (p[0].pos.w > c.farZ && p[1].pos.w > c.farZ))
 			continue;
+		for(int32 k = 0; k < 2; k++){
+			float limit = p[k].pos.w < c.nearZ ? c.nearZ : c.farZ;
+			if(p[k].pos.w < c.nearZ || p[k].pos.w > c.farZ){
+				Mix(&cut, p[k], p[k ^ 1], (limit - p[k].pos.w) / (p[k ^ 1].pos.w - p[k].pos.w));
+				p[k] = cut;
+			}
 		}
-		int32 left = Cut(b, Cut(a, 3, b, c.nearZ, 1.0f), a, c.farZ, -1.0f);
-		for(int32 k = 2; k < left; k++){
-			Project(&out[n++], a[0], c);
-			Project(&out[n++], a[k - 1], c);
-			Project(&out[n++], a[k], c);
-		}
+		Project(&out[n++], p[0], c);
+		Project(&out[n++], p[1], c);
 	}
 	const uint32 most = 65535 / 6 * 6;	// indices have 16 bits
 	for(uint32 i = 0; i < n; i += most)

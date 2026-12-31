@@ -796,6 +796,7 @@ CBrightLights::Render()
 		if(TempBufferIndicesStored > TEMPBUFFERINDEXSIZE - 40 || TempBufferVerticesStored > TEMPBUFFERVERTSIZE - 40)
 			RenderOutGeometryBuffer();
 
+		REPLAY(ReplayPart(aBrightLights[i].m_type == BRIGHTLIGHT_SIREN ? (uintptr)&aBrightLights[i] : 0, TempBufferIndicesStored);)	// traffic lights stay where they are
 		uint8 r, g, b, a;
 		float flicker = (CGeneral::GetRandomNumber() & 0xFF) * 0.2f;
 		switch(aBrightLights[i].m_type){
@@ -940,6 +941,7 @@ CBrightLights::Render()
 	}
 
 	RenderOutGeometryBuffer();
+	REPLAY(ReplayPart(0, 0);)
 	RslRenderStateSet(rslRENDERSTATEVERTEXALPHAENABLE, (void*)false);
 	EnableTextureMapping(1);
 	NumBrightLights = 0;

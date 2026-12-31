@@ -82,7 +82,7 @@ SetReflectionRegisters(const cLightingStage *stage)
 void
 DrawMeshPart(gfx::Mesh *mesh, uint32 part)
 {
-	gfx::Constants constants;
+	gfx::Constants own, &constants = *PlaceForConstants(&own);
 	sShaderStages stages = GetShaderStages(GetCurrentShader());
 	FillConstants(&constants, stages);
 	SubmitMesh(MakeGfxState(0, GetPrimitiveBits(0)), stages.bits & ~(gfx::STAGE_REFLECTION | gfx::STAGE_FADE), constants, mesh, part);
@@ -167,6 +167,7 @@ SetBones(RslElement *element, RslSkin *skin, const sGeometryPlugin *data)
 		bone.GetRight() *= data->scale.x;
 		bone.GetForward() *= data->scale.y;
 		bone.GetUp() *= data->scale.z;
+		bone.rw = bone.uw = bone.fw = 0.0f;	// the product does not fill them
 		bone.pw = 1.0f;
 		bone.px += gCurrentViewOffs.x;
 		bone.py += gCurrentViewOffs.y;

@@ -86,11 +86,13 @@ bool ReplayIsCut();	// it does. Known when the world is drawn
 void CutsceneMovesStart();	// a cutscene begins: which of its things does the animation put to another place at a cut?
 void CutsceneMovesStep(uint32 ms);	// they go there in one step, with the camera
 void ReplayKey(uintptr key);	// what is drawn next belongs to this thing: any number that is the same in the next tick. 0: to nothing
-void ReplayPart(uintptr key, int32 first);	// many things in one draw: the corners from place first of the index list on are this thing, until the next call. 0, 0: none any more
+void ReplayPart(uintptr key, int32 first, int32 list = 0);	// many things in one draw: the corners from place first of the index list on are this thing, until the next call; key 0: nothing that moves. 0, 0: none any more
+void ReplayParts(int32 list);	// the next draw has the things of this list (0 to 2); those of the one before are forgotten
 void ReplayMoves(uintptr key, const float *position);	// the vertices that follow move with this point; several things may have the same key
 void ReplayMover(const void *thing, const float *matrix, const float *centre, const float *scale);	// cWorldStream: the model that follows can move (street lights, garage doors, bridges). matrix: of the model, 4 x 4; nil: the next ones cannot
 void ReplayFlare(float factor);	// the next sprite lies on the line from the centre of the picture to the last projected point; 1: beside this point and moves with it
 void ReplayFixed();	// the next sprite belongs to the screen (HUD) and to no point of the world
+void ReplayOnGlass();	// the same, but it moves there by itself, under its ReplayKey: a drop of rain
 void ReplayProjected(const float *world, const float *screen);	// CSprite: this point lies there (x, y, distance)
 void ReplaySprite(float x, float y, int32 index);	// CSprite: number index of the buffer has its centre there; -1: is drawn at once
 void ReplayFlush(int32 num);	// CSprite: so many are drawn now

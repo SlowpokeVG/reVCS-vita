@@ -202,13 +202,34 @@ VitaSetBones(int id, const float *bones, unsigned count, unsigned serial)
 }
 #endif
 
+// The rows of a part of a model go from where Replay.cpp keeps them straight into the packet of its draw. While they are the last ones the
+// registry holds something older under their number
+static struct { int32 id; const float *toScreen, *others; uint32 serial; bool decal; } gRows = { -1 };
+
+void
+VitaSetRows(int32 id, const float *toScreen, uint32 serial, const float *others, bool decal)
+{
+	if(gRows.id == id && gRows.serial == serial && gRows.others == others && gRows.decal == decal) return;
+	gRows = { id, toScreen, others, serial, decal };
+	uniformRegistry.uniforms[id].serialNum++;
+}
+
+static void
+CopyRows(float *to, int32 rows)
+{
+	memcpy(to, gRows.toScreen, std::min(rows, 4) * 16);
+	if(rows > 4) memcpy(to + 16, gRows.others, (rows - 4) * 16);
+	if(rows > 9) to[39] = gRows.decal;	// the far plane in the constants
+}
+
 void
 setUniform(int32 id, void *data)
 {
 	if(id < 0) return;
 	Uniform &u = uniformRegistry.uniforms[id];
 	const size_t size = u.num * (u.type == UNIFORM_MAT4 ? 64 : 16);
-	if(memcmp(u.data, data, size) == 0) return;
+	if(id == gRows.id) gRows.id = -1;
+	else if(memcmp(u.data, data, size) == 0) return;
 	memcpy(u.data, data, size);
 	u.serialNum++;
 }
@@ -272,9 +293,6 @@ CreateShader(const std::string &v, const std::string &f, bool cg = false, const 
 		const GLuint vs = Compile(cg ? GL_CG_VERTEX_SHADER_EXT : GL_VERTEX_SHADER, v);
 		const GLuint fs = vs ? Compile(cg ? GL_CG_FRAGMENT_SHADER_EXT : GL_FRAGMENT_SHADER, f) : 0;
 		if(vs == 0 || fs == 0) return false;
-		data.vertexSteps = GxpWord(vs, 15);
-		data.pixelSteps = GxpWord(fs, 15);
-		data.pixelRegisters = GxpWord(fs, 13);
 		const GLuint program = glCreateProgram();
 		glAttachShader(program, vs);
 		glAttachShader(program, fs);
@@ -284,6 +302,9 @@ CreateShader(const std::string &v, const std::string &f, bool cg = false, const 
 		glGetProgramiv(program, GL_LINK_STATUS, &ok);
 		if(!ok){ fprintf(stderr, "SHADER does not link\n%s\n-----\n%s\n", v.c_str(), f.c_str()); return false; }
 		newProgram = program;
+		data.vertexSteps = GxpWord(vs, 15);	// only now: vitaGL compiles GLSL when it links
+		data.pixelSteps = GxpWord(fs, 15);
+		data.pixelRegisters = GxpWord(fs, 13);
 		for(int i = 0; i < NUM_ATTRIBUTES; i++)
 			if(glGetAttribLocation(program, gAttributes[i]) == i) data.attributes |= 1 << i;
 		glUseProgram(program);
@@ -377,19 +398,22 @@ struct UniformBatch {
 				new (next) Header(w.uniform);
 				next += sizeof(Header);
 				const unsigned size = w.uniform.rows * RowBytes;
-				memcpy(next, w.values, size);
+				if(w.values) memcpy(next, w.values, size);
+				else CopyRows(reinterpret_cast<float *>(next), w.uniform.rows);
 				next += size;
 			}
 		});
 		count = bytes = 0;
 	}
 
-	void add(GLint location, GLsizei rows, const void *data)
+	void add(GLint location, GLsizei rows, const void *data) // nullptr: gRows
 	{
 		if(rows <= 0) return;
 		const auto *values = static_cast<const float *>(data);
 		if(!gpu::active()){
-			glUniform4fv(location, rows, values);
+			float own[28 * 4];
+			if(!values) CopyRows(own, rows);
+			glUniform4fv(location, rows, values ? values : own);
 			return;
 		}
 		if(unsigned(rows) > (MaxBytes - sizeof(Header)) / RowBytes){
@@ -449,8 +473,9 @@ FlushTo(Shader *s, float flip)
 		}
 #endif
 		p.serial = u.serialNum;
-		if(p.rows) batch.add(p.at, std::min(p.rows, rows), u.data);
-		if(p.rowsVertex) batch.add(p.atVertex, std::min(p.rowsVertex, rows), u.data);
+		const void *data = p.id == gRows.id ? nullptr : u.data;
+		if(p.rows) batch.add(p.at, std::min(p.rows, rows), data);
+		if(p.rowsVertex) batch.add(p.atVertex, std::min(p.rowsVertex, rows), data);
 	}
 	batch.submit();
 	if(HasPlace(d->flip) && d->flipNow != flip){
@@ -1535,7 +1560,7 @@ WholeShader(const char *fragment, const char *defines, const char *name)
 
 // The short programs for the same, see lean_shaders.h
 namespace lean = revcs::lean;
-static Shader *gLean[lean::NumPrograms];	// nil: the long ones do it
+static Shader *gLean[lean::NumPrograms], *gPictures[lean::NumPictures];	// nil: the long ones do it
 static int32 u_leanFinal, u_leanMoves, u_leanBlur;
 static float32 gLeanLift;	// for a card that cuts off what it writes to 8 bits
 static struct { Raster *raster; float32 factor, x, y; } gGlow;	// for the next drawPS2Final
@@ -1548,6 +1573,7 @@ Lean(lean::Program which)
 	return gLean[which];
 }
 Shader *VitaCopyShader(bool solid) { return Lean(solid ? lean::CopySolid : lean::Copy); }
+Shader *VitaPictureShader(bool inSpace) { return revcs::trace::enabled(revcs::trace::LeanEffects) ? gPictures[inSpace] : nil; }
 bool VitaTakesGlow() { return gLean[lean::FinalGlow] && revcs::trace::enabled(revcs::trace::LeanEffects) && revcs::trace::enabled(revcs::trace::GlowInFilter); }
 void VitaAddGlow(Raster *glow, float factor, float x, float y) { gGlow = { glow, factor, x, y }; }
 static void OpenLean();
@@ -1570,6 +1596,7 @@ void closePS2Effects()
 	if(gFPSAtlas){ gFPSAtlas->destroy(); gFPSAtlas = nil; }
 	gBloomShader = gFinalShader = gAddedShader = nil;
 	for(Shader *&s : gLean) s = nil;
+	for(Shader *&s : gPictures) s = nil;
 }
 
 static void
@@ -1801,6 +1828,88 @@ OpenLean()
 		for(Shader *&s : gLean) if(s){ s->destroy(); s = nil; }
 	}
 	fprintf(stderr, "vita: no short shaders for the effects, the long ones stay\n");
+}
+
+// The same picture, a smooth one with four different corners, with the program that is known to be right and with the short one. -1: the card's pictures cannot be
+// read back, 0: they differ, 1: right
+static int
+TestPicture(Shader *const (&shaders)[2], bool inSpace, const char *name)
+{
+	enum { N = 64 };
+	struct sVertex { float32 pos[4], stq[3]; uint8 colour[4]; };
+	static uint8 seen[2][N * N * 4];
+	Raster *target = Raster::create(N, N, 32, Raster::CAMERATEXTURE | Raster::C8888), *picture = Raster::create(N, N, 32, Raster::TEXTURE | Raster::C8888);
+	if(uint8 *pixels = picture->lock(0, Raster::LOCKWRITE | Raster::LOCKNOFETCH)){
+		for(int y = 0; y < N; y++) for(int x = 0; x < N; x++) for(int k = 0; k < 4; k++){
+			const int v = (x * (k + 3) + y * (6 - k)) & 511;
+			pixels[(y * N + x) * 4 + k] = v < 256 ? v : 511 - v;
+		}
+		picture->unlock(0);
+	}
+	static const float32 corners[4][5] = { { 0, 0, 0.1f, 0.2f, 1.0f }, { N, 0, 1.4f, 0.1f, 0.5f }, { 0, N, 0.2f, 1.3f, 0.3f }, { N, N, 1.2f, 1.1f, 0.7f } };	// x, y, u, v, q
+	static const uint8 colours[4][4] = { { 255, 128, 20, 128 }, { 40, 200, 90, 64 }, { 128, 128, 128, 0 }, { 70, 10, 250, 100 } };
+	static uint16 indices[6] = { 0, 1, 2, 2, 1, 3 };
+	static const int32 states[] = { STENCILENABLE, ZTESTENABLE, ZWRITEENABLE };
+	sVertex vertices[4];
+	for(int i = 0; i < 4; i++){
+		const float32 *c = corners[i], q = inSpace ? c[4] : 1.0f;
+		vertices[i] = { { c[0], c[1], 4194304.0f, 255.0f }, { c[2] * q, c[3] * q, q }, { colours[i][0], colours[i][1], colours[i][2], colours[i][3] } };
+	}
+	AttribDesc a[3] = {
+		{ 0, ATTRIBTYPE_FLOAT, 0, 4, sizeof(sVertex), offsetof(sVertex, pos) },
+		{ 1, ATTRIBTYPE_FLOAT, 0, 3, sizeof(sVertex), offsetof(sVertex, stq) },
+		{ 2, ATTRIBTYPE_UBYTE, 0, 4, sizeof(sVertex), offsetof(sVertex, colour) } };
+	float32 place[4] = { 1, 1, 0, 0 }, onto[4] = { 2.0f / N, 2.0f / N, 0, 0 }, simple[4][4] = { { 1, 0, 0, 1 }, { 0.25f, 0.75f, 1, 0 } };	// alpha: a quarter and three times that of the texture; no fog
+	void *before[3];
+	for(int i = 0; i < 3; i++){ before[i] = GetState(states[i]); SetState(states[i], nil); }
+	setAlphaBlend(0);
+	int result = 1, far = 0, most = 0;
+	for(int i = 0; i < 2 && result > 0; i++){
+		SetTarget(target);
+		VitaScissor(0, 0, 0, 0);
+		setUniform(findUniform("u_place"), place);
+		setUniform(findUniform("u_target"), onto);
+		setUniform(findUniform("u_simple"), simple);
+		gCurrent[0] = picture;
+		gWanted[0].filter = Texture::LINEAR; gWanted[0].u = gWanted[0].v = Texture::WRAP;
+		im2dOverrideShader = shaders[i];
+		im2DRenderIndexedPrimitiveCustom(PRIMTYPETRILIST, a, 3, vertices, 4, indices, 6);
+		im2dOverrideShader = nil;
+		const uint8 *got = target->lock(0, Raster::LOCKREAD);
+		if(got) memcpy(seen[i], got, sizeof(seen[i]));
+		if(got) target->unlock(0);
+		if(!got || (i == 0 && std::all_of(seen[0], seen[0] + sizeof(seen[0]), [](uint8 v){ return v == seen[0][0]; }))) result = -1;
+	}
+	for(int i = 0; i < N * N * 4 && result > 0; i++){
+		const int off = abs(seen[0][i] - seen[1][i]);
+		far += off > 2;
+		most = std::max(most, off);
+	}
+	if(result > 0){
+		printf("shader test: %s: off by %d at most, by more than 2 at %d of %d\n", name, most, far, N * N * 4);
+		if(far > N * N * 4 / 64) result = 0;
+	}
+	gCurrent[0] = nil;
+	SetTarget(nil);
+	for(int i = 0; i < 3; i++) SetState(states[i], before[i]);
+	target->destroy(); picture->destroy();
+	return result;
+}
+
+void
+VitaOpenPictures(Shader *flat, Shader *inSpace)	// the long ones, which know their uniforms already
+{
+	Shader *const known[lean::NumPictures] = { flat, inSpace };
+	if(!revcs::trace::enabled(revcs::trace::LeanEffects)) return;
+	for(int i = 0; i < lean::NumPictures; i++)
+		for(unsigned way = 0; way < std::size(lean::pictureWays) && !gPictures[i] && known[i]; way++){
+			const std::string head = std::string(lean::ways[way].defines) + lean::pictureWays[way] + lean::pictureDefines[i];
+			Shader *const both[2] = { known[i], CreateShader(head + lean::pictureVertex, head + lean::pictureFragment, true, lean::pictureNames[i]) };
+			const int result = both[1] ? TestPicture(both, i == lean::PictureInSpace, lean::pictureNames[i]) : 0;
+			printf("short shader (%s): %s: %s\n", lean::ways[way].name, lean::pictureNames[i], !both[1] ? "does not compile" : result > 0 ? "right" : result < 0 ? "not tested" : "WRONG");
+			if(result) gPictures[i] = both[1];
+			else if(both[1]) both[1]->destroy();
+		}
 }
 
 }
