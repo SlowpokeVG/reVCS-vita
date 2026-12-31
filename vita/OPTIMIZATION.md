@@ -1152,7 +1152,7 @@ Vice Beach in the stress test, per picture's time, with the work that the consol
 
 ### Checks
 
-* The whole stress test under the emulator of the processor, all three places with crowds, rain and explosions, against 0.31, with **Ground Kept as Well** off: 14,698 pictures, 13,572,783 draws, the same.
+* The whole stress test under the emulator of the processor, all three places with crowds, rain and explosions, against 0.31, with **Ground Kept as Well** off: 14,699 pictures, 13,573,690 draws, the same.
   Scripted scenes: Haiti 1298 pictures (315,968 draws), Ocean Drive 1298 (399,262), Vice Beach 1298 (461,716), at 960×544 Haiti 1198 (293,855) and
   Vice Beach 1198 (441,315): the same, also with **Lean Game Tick** off.
 * **Ground Kept as Well** changes the order of some draws, so where two surfaces have nearly the same depth another one may win. Pictures of the PC build against 0.31, 22 of each place: Ocean Drive the
