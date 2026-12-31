@@ -583,6 +583,14 @@ vertices are written to their place at once and not one byte after the other, a 
 gives two pixels. In two ticks of a ride with a new model 1.2 and 1.3 instead of 2.1 and 2.4 million
 instructions, the same vertices, bounds and pixels (`vita/tests/model_data_arm.py`).
 
+**What is in view.** Every house, every tile of water, every car and person is tested against six planes, and
+against six more when one of the first goes through it. For that the planes were brought into the space of the
+model, 90 instructions each, four or five of them until one had the house outside. Now the box is brought into
+the world and compared with four planes at a time in the vector unit. The sums go another way there, so what
+comes closer to a plane than all errors of both ways together, a few hundredths of a unit, is left to the old
+test: 184 of 590 thousand boxes and spheres of three scenes. The answers are the same, all of them. 45 instead
+of 169 thousand instructions a picture in a ride through the city (`vita/tests/view_planes_arm.py`).
+
 ### The glow in two passes
 
 The glow is a small copy of the picture and four rounds of a blur with seven reads: to the sides,
