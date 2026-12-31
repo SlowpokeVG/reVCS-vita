@@ -41,6 +41,7 @@ const sGraphicsRow gDisplayRows[NUM_DISPLAY_ROWS] = {
 	{ OWN_PANEL, "OWN_RES", { "OWN_448", "OWN_544" }, SETTING_PANEL, false },
 	{ OWN_FRAMERATE, "OWN_FPS", { "OWN_30", "OWN_40", "OWN_60", "OWN_90", "OWN_120", "OWN_SCR" }, NUM_SETTINGS, false },
 	{ OWN_CAMERA, "OWN_CAM", { "OWN_CM0", "OWN_CM1", "OWN_CM2" }, SETTING_NEWCAMERA, false },
+	{ OWN_RAIN, "OWN_RAI", { "OWN_CM0", "OWN_CM1" }, SETTING_NEWRAIN, false },
 };
 #endif
 
@@ -138,6 +139,7 @@ FindOwnText(const char *key)
 		{ "OWN_SHA", "SHARP", "NETTE", "SCHARF", "NITIDA", "N\315TIDO" },
 		{ "OWN_CAM", "CAMERA", "CAMERA", "KAMERA", "VISUALE", "C\301MARA" },
 		{ "OWN_CM0", "ORIGINAL", "ORIGINALE", "ORIGINAL", "ORIGINALE", "ORIGINAL" }, { "OWN_CM1", "NEW", "NOUVELLE", "NEU", "NUOVA", "NUEVA" }, { "OWN_CM2", "NEW, FAST", "NOUVELLE, RAPIDE", "NEU, SCHNELL", "NUOVA, VELOCE", "NUEVA, R\301PIDA" },
+		{ "OWN_RAI", "RAIN", "PLUIE", "REGEN", "PIOGGIA", "LLUVIA" },
 		{ "OWN_544", "960 X 544" }, { "OWN_43", "4:3" }, { "OWN_448", "640 X 448" }, { "OWN_R0", "" }, { "OWN_R1", "" }, { "OWN_R2", "" },	// R0 to R2: worked out for this window
 		{ "OWN_30", "30" }, { "OWN_40", "40" }, { "OWN_60", "60" }, { "OWN_90", "90" }, { "OWN_120", "120" },
 	};

@@ -29,8 +29,9 @@ void VitaDrawFPS(Shader *copyShader);
 void VitaScissor(int x, int y, int w, int h);	// in pixels of the target from its upper left corner; w 0: none
 void VitaSubtract(bool on);	// picture - source
 Shader *VitaCopyShader(bool solid);	// from one picture to another without tests, solid: with an alpha of 1. nil: there is none
+Shader *VitaShortPicture(int kind);	// lean::Short: the same as the next one, only for an alpha that is the one of the texture times something, and a q above 0
 Shader *VitaPictureShader(bool inSpace);	// colour * texture, no fog, no test. inSpace: with a q that is not the same everywhere. nil: there is none
-void VitaOpenPictures(Shader *flat, Shader *inSpace);
+void VitaOpenPictures(Shader *flat, Shader *inSpace, Shader *plain);
 void VitaShortWorld(Shader *known, const char *defines, const char *vertex, bool starting);	// a program with less work, used in the place of this one from now on
 bool VitaTakesSoftGlow();	// the glow in two passes: a small copy with VitaPictureLess, then VitaSoftGlow to the sides and to the corners. false: four with drawPS2Bloom
 Shader *VitaPictureLess(float limit);	// as VitaPictureShader(false), less a colour (0 to 1)

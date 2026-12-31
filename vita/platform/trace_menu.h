@@ -19,6 +19,7 @@ struct Options {
 	bool gxmVariants = true, prebuiltCommands = true, sectorPrewarm = true;
 	bool asyncSwap = true, asyncUploads = true, backgroundPrep = true, drawThread = true;
 	bool leanEffects = true, glowInFilter = true, softGlow = true, leanDepth = true, tickMirror = true, ownMirror = true, leanWorld = true;
+	bool leanSprites = true;
 	bool softenPicture = false, gpuTimers = true, pacing = true;
 	TestSetup test;
 };

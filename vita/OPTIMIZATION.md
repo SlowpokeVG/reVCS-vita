@@ -1,6 +1,6 @@
 # Vita optimization notes
 
-[0.21](#021), [0.22](#022), [0.23](#023), [0.24](#024), [0.25](#025) and [0.26](#026) are described last. Everything before them records the 0.10
+[0.21](#021), [0.22](#022), [0.23](#023), [0.24](#024), [0.25](#025), [0.26](#026) and [0.27](#027) are described last. Everything before them records the 0.10
 development build and its measurements. See [0.13 timing and jump
 tests](FPS_FIXES.md) for the current clock, PSP reference and additional
 fixes. In particular the game clock now carries 33 game ms per PSP tick.
@@ -780,3 +780,76 @@ against 0.25:
 * Six random sessions (districts, weather, chases, explosions, missions) at 960×544 with the new camera, three of
   10,000 pictures and three of 6,000, ran to their end.
 
+## 0.27
+
+What the first console runs of 0.26 showed: a bridge whose lights came and went while the camera turned, a line
+above the radar, and the drops of the frame rate. Those were the card at every mark, never a core.
+
+### Rain at night is what the card is late with
+
+ms of the card for one picture of 960×544, from the marks of a drive and from the street series, night, in rain:
+
+| | Dry street | Rain |
+| --- | ---: | ---: |
+| Pixels of the world | 1.3 to 3.5 | 8 to 16 |
+| All of it, budget 16.7 | 9 to 12 | 13.9 to 23.3 |
+
+The models are drawn over each other 1.4 to 2.3 times, and of those layers the card draws only the one that is
+seen. Light and rain are added to it, so there every layer counts. Layers on a pixel of the whole picture,
+counted on the PC at the places of the marks:
+
+| | Layers |
+| --- | ---: |
+| Sheets of rain | 2.1 to 2.4 |
+| Pools of light on the ground | 0.4 to 0.9 |
+| Lamps in the wet road | 0.5 to 0.7 |
+| Drops on the glass, 11 steps of 255 bright at most | 0.4 |
+| Sprites that are black and add nothing | 0.1 |
+
+* **The sheets** (`CWeather::RenderRainStreaks`) are a haze almost everywhere: nothing of their texture is black, its
+  mean is 4 of 255 and its brightest texel 21. Nothing can be cut off them without changing the picture.
+  So it is the program that got shorter.
+* **Lean Sprites** (`shortVertex`, `shortFragment` in `platform/lean_shaders.h`): the factor of the alpha goes into the
+  colour of the corners, and in space the card gets the distance as the w of the corner. It finds the place in
+  the texture itself and reads ahead, where the old program divided for every pixel. The colour, which the GS
+  mixes along the screen, goes in times w and is multiplied with the 1 / w of the pixel. Two or three
+  instructions are left of eight in space and of four on the screen; what the compiler of the console makes
+  of it is in `log.txt`, with the program itself for reading at home. Three ways of writing it are tried at every start, each
+  is compared with the long program, and the shortest one that is right is taken. The sky has one without
+  a texture.
+* **Black sprites** that would be added to the picture are left out (`AddsItsColour`, `IsBlack` in
+  `platform/sprite_skip.h`): lights at the edge of their distance, clouds at night. They leave an alpha in the picture,
+  and nobody reads it: the game never blends or tests with the alpha of the picture and never takes a texture with alpha
+  from it. A build that reports every such use saw none in four scenes, and all of the draws of one kind when it
+  was told that these are such a use.
+
+On Mesa's card the short programs differ from the long ones by 1 step of 255 at most on the screen. In space
+0.01 % of 19 million values are off by 2 to 4, where a texture is made very large, and the depth stays
+within two steps of 24 bits (`stand/effects/sprites.cpp` in LanceVanceDance). A mistake made on purpose of
+2 % was found.
+
+### New rain, as an option
+
+DISPLAY → RAIN → NEW. ORIGINAL stays the default. `src/extras/Rain.cpp`: every streak is a drop in the air of the
+street, thin, bright at its head and nothing at the end and at the sides. 950 of them fill a box
+around the camera, some 300 are seen, and together they cover a few hundredths of the picture instead of 2.4 layers. They lean with the wind
+and the speed of the camera. A grid of squares of two metres knows how high the roof, bridge or ground
+is, so it does not rain under them. No random number of the game is taken. Between two ticks every drop moves on.
+
+### The bridge
+
+What stands at the edge of its distance fades, and the distance is measured from the camera less an offset of the
+sector. The picture between two ticks was given the offset of the sector before (`SetViewMatrix`), so
+a model was in one picture and not in the next one. The lights of the bridge at night are such models. In ten pictures of
+a turn the brightness of the bridge jumped by up to 645 units from one to the next, now by 93: the turn itself.
+
+### The line above the radar
+
+336 · 1.2142856 is 407.99996. The edge of the scissor was cut to 407 while the mask of the radar begins at line 408. Edges are
+rounded to the nearest pixel now at the top and the left, and outwards at the other two.
+
+### Checks
+
+* Direct mode, everything new switched off, against 0.25: 1,399 pictures, 785,566 draws, equal. Unlocked, in the cutscenes, ten
+  places and the pause menu, some pictures differ. With the one line of the bridge put back all 5,198 of them are equal.
+* **Threads.** 13.7 million accesses of a street in new rain, all threads: no pair.

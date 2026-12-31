@@ -221,6 +221,84 @@ constexpr const char *pictureFragment =
 "	texel.a = u_simple[1].x + u_simple[1].y * texel.a;\n"
 "	gl_FragColor = texel * v_colour;\n"
 "}\n";
+// The rain, the pools of light, their reflections on a wet road, smoke: at night in the
+// rain five such layers lie over every pixel, so here every instruction counts. The
+// factor of the alpha goes into the colour of the corner already (only where the alpha
+// is the one of the texture times something). In space the card gets the distance as the
+// w of the corner: it finds the place in the texture itself and reads it ahead. That
+// would bend the colour too, which the GS mixes along the screen: so it goes in times w
+// and is multiplied with the 1 / w of the pixel again.
+struct ShortWay { const char *name, *defines; bool flat; }; // flat: also for the other two
+constexpr ShortWay shortWays[] = { // all are tried on the card: the shortest one that is right is taken
+	{"half", "#define READ(texture_, at_) tex2D<half4>(texture_, at_)\n#define REAL4 half4\n#define OF_W(w_) half(w_)\n", true},
+	{"float", "#define READ(texture_, at_) half4(tex2D(texture_, at_))\n#define REAL4 float4\n#define OF_W(w_) (w_)\n", true},
+	{"projected", "#define PROJECTED\n#define READ(texture_, at_) tex2Dproj<half4>(texture_, at_)\n#define REAL4 half4\n", false},
+};
+enum Short { ShortFlat, ShortInSpace, ShortPlain, NumShort }; // plain: without a texture, the sky for one
+constexpr const char *shortNames[NumShort] = {"sprite", "sprite in space", "sprite without texture"};
+constexpr const char *shortDefines[NumShort] = {"", "#define SPACE\n", "#define PLAIN\n"};
+
+constexpr const char *shortVertex =
+"varying in float4 in_pos;\n"
+"varying in float3 in_uv;\n"
+"varying in float4 in_colour;\n"
+"uniform float4 u_place;\n"
+"uniform float4 u_target;\n"
+"uniform float4 u_simple[4];\n"
+"uniform float u_flip;\n"
+"varying out float4 gl_Position : POSITION;\n"
+"#ifdef PROJECTED\n"
+"varying out float4 v_uv : TEXCOORD0;\n"
+"#else\n"
+"varying out float2 v_uv : TEXCOORD0;\n"
+"#endif\n"
+"varying out float4 v_colour : TEXCOORD1;\n"
+"void main() {\n"
+"	float2 p = in_pos.xy + u_target.zw;\n"
+"	float z = 1.0 - in_pos.z / 8388608.0;\n"
+"	z = min((z + 1.0) * 1.0006254 - 1.0, 1.0);\n" // as in pictureVertex
+"	float y = 1.0 - p.y * u_target.y;\n"
+"	gl_Position = float4(p.x * u_target.x - 1.0, y * u_flip, z, 1.0);\n"
+"#ifdef PLAIN\n"
+"	v_colour = in_colour / 128.0;\n"
+"#else\n"
+"	v_colour = in_colour * float4(1.0 / 128.0, 1.0 / 128.0, 1.0 / 128.0, u_simple[1].y / 128.0);\n"
+"#endif\n"
+"#ifdef PROJECTED\n"
+"	v_uv = float4(in_uv.xy * u_place.xy + u_place.zw * in_uv.z, 0.0, in_uv.z);\n"
+"#elif defined(SPACE)\n"
+"	float w = 1.0 / in_uv.z;\n"
+"	gl_Position = gl_Position * w;\n"
+"	v_colour = v_colour * w;\n"
+"	v_uv = in_uv.xy * w * u_place.xy + u_place.zw;\n"
+"#else\n"
+"	v_uv = in_uv.xy * u_place.xy + u_place.zw;\n"
+"#endif\n"
+"}\n";
+
+constexpr const char *shortFragment =
+"#ifdef PROJECTED\n"
+"varying in float4 v_uv : TEXCOORD0;\n"
+"varying in half4 v_colour : TEXCOORD1;\n"
+"#else\n"
+"varying in float2 v_uv : TEXCOORD0;\n"
+"varying in REAL4 v_colour : TEXCOORD1;\n"
+"#ifdef SPACE\n"
+"varying in float4 v_at : WPOS;\n"
+"#endif\n"
+"#endif\n"
+"uniform sampler2D tex0;\n"
+"varying out half4 gl_FragColor : COLOR;\n"
+"void main() {\n"
+"#ifdef PLAIN\n"
+"	gl_FragColor = half4(v_colour);\n"
+"#elif defined(SPACE) && !defined(PROJECTED)\n"
+"	gl_FragColor = READ(tex0, v_uv) * half4(v_colour * OF_W(v_at.w));\n"
+"#else\n"
+"	gl_FragColor = READ(tex0, v_uv) * half4(v_colour);\n"
+"#endif\n"
+"}\n";
+
 constexpr const char *lessFragment = // nobody asks for the alpha of the small copy
 "varying in float2 v_uv : TEXCOORD0;\n"
 "varying in half4 v_colour : TEXCOORD1;\n"

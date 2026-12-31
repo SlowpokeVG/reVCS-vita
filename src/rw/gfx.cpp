@@ -474,7 +474,11 @@ SetScissor(const State &st)
 	const Surface *t = st.target;
 	const int x0 = (int)(st.scissor & 0x7FF), x1 = (int)(st.scissor >> 16 & 0x7FF), y0 = (int)(st.scissor >> 32 & 0x7FF), y1 = (int)(st.scissor >> 48 & 0x7FF);
 	if(x0 == 0 && y0 == 0 && x1 >= (int)t->width - 1 && y1 >= (int)t->height - 1){ gl3::VitaScissor(0, 0, 0, 0); return; }
-	const int left = (int)(x0 * t->scaleX), top = (int)(y0 * t->scaleY), right = (int)ceilf((x1 + 1) * t->scaleX), bottom = (int)ceilf((y1 + 1) * t->scaleY);
+	// From the first one whose middle lies in it, as with the vertices, to the last one that it touches. The scale is not exact here (the compiler divides two at once with an estimate,
+	// 1.21428561 for 544 / 448): line 336 of 448 was at 407.99996 and not at 408, and one line of the radar's map stood above its mask
+	const float little = 1.0f / 64.0f;
+	const int left = (int)ceilf(x0 * t->scaleX - 0.5f - little), top = (int)ceilf(y0 * t->scaleY - 0.5f - little);
+	const int right = (int)ceilf((x1 + 1) * t->scaleX - little), bottom = (int)ceilf((y1 + 1) * t->scaleY - little);
 	gl3::VitaScissor(left, top, right > left ? right - left : 1, bottom > top ? bottom - top : 1);
 }
 #endif
@@ -914,6 +918,14 @@ GetPictureShader(int how, const ScreenVertex *vertices, Word numVertices)
 {
 	const bool flat = IsFlat(how, vertices, numVertices);
 #ifdef __vita__
+	if(how == SIMPLE_DIRECT && gSimpleNow[1][2] != 0.0f)
+		if(gl3::Shader *s = gl3::VitaShortPicture(2)) return s;
+	if(how == (SIMPLE_TEXTURED | SIMPLE_DIRECT) && gSimpleNow[1][2] != 0.0f && gSimpleNow[1][0] == 0.0f && gTakeOff == 0.0f){	// no fog, the alpha is a multiple of the one of the texture
+		float least = 1.0f, most = 1.0f;
+		for(Word i = 0; i < numVertices; i++){ least = fminf(least, vertices[i].q); most = fmaxf(most, vertices[i].q); }
+		if(least > 0.0f)
+			if(gl3::Shader *s = gl3::VitaShortPicture(least != 1.0f || most != 1.0f ? 1 : 0)) return s;
+	}
 	if(flat && gTakeOff > 0.0f){
 		gl3::Shader *s = gl3::VitaPictureLess(gTakeOff);
 		gTakeOff = 0.0f;
@@ -1576,6 +1588,7 @@ DrawFans(const State &state, const ScreenVertex *vertices, Word num)
 	const bool canVanish = NothingWithoutAlpha(state);
 #endif
 #ifdef REVCS_TRACE
+	const bool adds = revcs::trace::enabled(revcs::trace::LeanSprites) && AddsItsColour(state);
 	const TextureInfo *trim = simple && state.texture && revcs::trace::enabled(revcs::trace::TrimSprites) ? GetTextureInfo(state.texture) : nil;
 	if(trim && !canTrim(state, *trim)) trim = nil;
 #endif
@@ -1592,6 +1605,9 @@ DrawFans(const State &state, const ScreenVertex *vertices, Word num)
 #endif
 #ifdef __vita__
 				if(canVanish && IsWithoutAlpha(v)) continue;
+#endif
+#ifdef REVCS_TRACE
+				if(adds && IsBlack(v, 4)){ revcs::trace::hit(revcs::trace::LeanSprites); continue; }
 #endif
 #ifdef REVCS_TRACE
 				if(trim){
@@ -1663,6 +1679,10 @@ DrawScreen(const State &state, Primitive primitive, const ScreenVertex *vertices
 	if(primitive >= TRIANGLES && InvisibleQuad(state, vertices, numVertices)) return;
 #endif
 #ifdef REVCS_TRACE
+	if(primitive >= TRIANGLES && revcs::trace::enabled(revcs::trace::LeanSprites) && AddsItsColour(state) && IsBlack(vertices, numVertices)){
+		revcs::trace::hit(revcs::trace::LeanSprites);
+		return;
+	}
 	// Join() and the layer queue copy the vertices. Never edit a replay buffer.
 	if(gSimple && revcs::trace::enabled(revcs::trace::TrimSprites) && !indices &&
 	   primitive >= TRIANGLES && state.texture && canTrim(state, *GetTextureInfo(state.texture))){
@@ -3156,7 +3176,7 @@ Init(const InitParams &given)
 	if(!gl3::openPS2Effects()) return false;
 	if(gSimple) MakeUsedShaders();
 #ifdef __vita__
-	if(gSimple) gl3::VitaOpenPictures(GetFlatShader(), GetSimpleScreenShader(SIMPLE_TEXTURED | SIMPLE_DIRECT));
+	if(gSimple) gl3::VitaOpenPictures(GetFlatShader(), GetSimpleScreenShader(SIMPLE_TEXTURED | SIMPLE_DIRECT), GetSimpleScreenShader(SIMPLE_DIRECT));
 #endif
 	return gScreenShader && gExactShader && gCopyShader;
 }

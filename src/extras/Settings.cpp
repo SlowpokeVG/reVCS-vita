@@ -36,6 +36,7 @@ static struct sSetting {
 	{ "panel", GAME_ENV "PANEL", 1, 0, 1 },
 	{ "subtitles", GAME_ENV "SUBTITLES", 1, 0, 1 },
 	{ "invertlook", GAME_ENV "INVERTLOOK", 0, 1, 1 },
+	{ "newrain", GAME_ENV "NEWRAIN", 0, 0, 1 },
 };
 static char gPath[600];
 static bool gRealTime;

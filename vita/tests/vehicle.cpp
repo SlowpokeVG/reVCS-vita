@@ -188,6 +188,33 @@ static void quads()
 	s.test = 1 | 6 << 1;
 	s.tex0 = 1ull << 35;
 	assert(!InvisibleQuad(s, v, 4));
+	// black that is added
+	s = {};
+	s.prim = 0x50;
+	s.alpha = 0x68;
+	s.zbuf = 1ull << 32;
+	for(ScreenVertex &corner : v) corner.colour[3] = 128;
+	assert(AddsItsColour(s) && IsBlack(v, 4));
+	v[2].colour[1] = 1;
+	assert(!IsBlack(v, 4));
+	assert(IsBlack(v, 2));
+	s.alpha = 0x44; // black that covers
+	assert(!AddsItsColour(s));
+	s.alpha = 0x48;
+	assert(AddsItsColour(s));
+	s.prim = 0x70; // fog has a colour of its own
+	assert(!AddsItsColour(s));
+	s.prim = 0x10; // nothing is added without the blending
+	assert(!AddsItsColour(s));
+	s.prim = 0x50;
+	s.tex0 = 2ull << 35; // HIGHLIGHT adds the alpha to the colour
+	assert(!AddsItsColour(s));
+	s.tex0 = 0;
+	s.zbuf = 0; // it writes its depth
+	assert(!AddsItsColour(s));
+	s.zbuf = 1ull << 32;
+	s.test = 1 << 14;
+	assert(!AddsItsColour(s));
 }
 
 int main()

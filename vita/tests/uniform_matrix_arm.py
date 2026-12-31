@@ -53,7 +53,7 @@ def trial(elf, index, enabled):
 
     floats('_Z13SetProjectionffff', (1.5, 1.125, 1.5, 900))
     floats('_Z11SetViewportPK12sDisplayRectiff', (1576., 1543.), rect, 24)
-    m.call('_Z13SetViewMatrixPK9CVuVectorS1_', axes, position)
+    m.call('_Z13SetViewMatrixPK9CVuVectorS1_RK7CVector', axes, position, offset)
     m.call('_Z14SetWorldMatrixPKN2rw6MatrixE', world)
     capture('initial')
     warm_ops = capture('warm', True)
@@ -73,7 +73,7 @@ def trial(elf, index, enabled):
     m.call('_Z14SetWorldMatrixPKN2rw6MatrixE', world)
     capture('same pointer', True)  # The existing setter ignores a second write from that pointer.
     m.put(position, '4f', 5, -4, -10, 1)
-    m.call('_Z13SetViewMatrixPK9CVuVectorS1_', axes, position)
+    m.call('_Z13SetViewMatrixPK9CVuVectorS1_RK7CVector', axes, position, offset)
     capture('view')
     floats('_Z13SetProjectionffff', (2, 1.2, 0.5, 1100))
     capture('projection')

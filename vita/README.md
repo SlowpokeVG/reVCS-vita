@@ -1,4 +1,4 @@
-# reVCS on the PS Vita (0.26-trace)
+# reVCS on the PS Vita (0.27-trace)
 
 Vita port of [Polarrrris/reVCS](https://github.com/Polarrrris/reVCS), based on the
 American PS2 release SLUS-21590. The Vita changes are applied directly to this
@@ -19,7 +19,7 @@ Original author credits and licensing notices remain in the [root README](../REA
 | `VERSION`, `APP_VERSION` | Release version and Vita package upgrade version |
 | `trace_report.py` | Offline analysis and comparisons of trace runs |
 
-## Diagnostic build 0.26-trace
+## Diagnostic build 0.27-trace
 
 The launcher opens on RUN. Playing and measuring need nothing but this page:
 
@@ -32,6 +32,14 @@ The launcher opens on RUN. Playing and measuring need nothing but this page:
 For a log worth reading choose Run → Street Series, press START, leave the
 sticks alone until DONE and send the run's folder. The report then prints what
 each switch is worth in ms per tick (see [TRACE.md](TRACE.md)).
+
+New in 0.27, on by default:
+
+* Lean Sprites (page Screen): rain, pools of light, lamps in the wet road and the sky with two or three
+  instructions a pixel instead of four to nine, the same picture. Tested on the console at every start like
+  the other short programs. Sprites that are black and add nothing are left out.
+* The lights of a bridge no longer flicker while the camera turns, and the line above the radar is gone.
+* An option: DISPLAY → RAIN → NEW. Drops in the air instead of the sheets of the PS2. ORIGINAL is the default.
 
 New in 0.26, on by default:
 

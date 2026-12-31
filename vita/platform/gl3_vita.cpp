@@ -276,6 +276,21 @@ GxpWord(GLuint shader, unsigned word)
 	return gxp && gxp[0] == 0x00505847 ? gxp[word] : 0;	// "GXP"
 }
 
+#ifdef REVCS_TRACE
+// What the compiler made of a short program, 8 bytes an instruction: to be read at home, there is no compiler for the card outside of the console
+static void
+PrintSteps(GLuint shader)
+{
+	enum { COUNT = 15, OFFSET = 16, MOST = 16 };	// words of the header
+	const uint32 *gxp = (const uint32*)vglGetShaderGxp(shader);
+	if(gxp == nil || gxp[0] != 0x00505847 || gxp[COUNT] > MOST) return;
+	const uint32 from = OFFSET * 4 + gxp[OFFSET];
+	if(from % 4 || from + gxp[COUNT] * 8 > gxp[2]) return;
+	for(uint32 i = 0; i < gxp[COUNT]; i++) printf("%s%08x%08x", i ? " " : "\t", gxp[from / 4 + i * 2 + 1], gxp[from / 4 + i * 2]);
+	printf("\n");
+}
+#endif
+
 static GLuint
 Compile(GLenum stage, const std::string &source)
 {
@@ -302,7 +317,7 @@ CreateShader(const std::string &v, const std::string &f, bool cg = false, const 
 {
 	const SceUInt64 from = sceKernelGetProcessTimeWide();
 	REVCS_PHASE(Shader);
-	GLuint newProgram = 0;
+	GLuint newProgram = 0, steps = 0;
 	VkShaderData data{};
 	const bool created = gpu::call([&]{
 		const GLuint vs = Compile(cg ? GL_CG_VERTEX_SHADER_EXT : GL_VERTEX_SHADER, v);
@@ -319,6 +334,7 @@ CreateShader(const std::string &v, const std::string &f, bool cg = false, const 
 		newProgram = program;
 		data.vertexSteps = GxpWord(vs, 15);	// only now: vitaGL compiles GLSL when it links
 		data.pixelSteps = GxpWord(fs, 15);
+		if(cg) steps = fs;
 		data.pixelRegisters = GxpWord(fs, 13);
 		for(int i = 0; i < NUM_ATTRIBUTES; i++)
 			if(glGetAttribLocation(program, gAttributes[i]) == i) data.attributes |= 1 << i;
@@ -354,6 +370,7 @@ CreateShader(const std::string &v, const std::string &f, bool cg = false, const 
 		at = end + 1;
 	}
 	printf("shader %u: %u instructions a vertex, %u a pixel, %u registers:%s\n", gVita.shaders, data.vertexSteps, data.pixelSteps, data.pixelRegisters, names.c_str());
+	if(steps) gpu::call([&]{ PrintSteps(steps); });
 #endif
 	return s;
 }
@@ -1735,7 +1752,7 @@ WholeShader(const char *fragment, const char *defines, const char *name)
 
 // The short programs for the same, see lean_shaders.h
 namespace lean = revcs::lean;
-static Shader *gLean[lean::NumPrograms], *gPictures[lean::NumPictures];	// nil: the long ones do it
+static Shader *gLean[lean::NumPrograms], *gPictures[lean::NumPictures], *gShort[lean::NumShort];	// nil: the long ones do it
 static int32 u_leanFinal, u_leanMoves, u_leanBlur, u_softMoves, u_softParts, u_leanLess;
 static Shader *gSoft;		// the glow in two passes. nil: four
 static float32 gLeanLift;	// for a card that cuts off what it writes to 8 bits
@@ -1749,6 +1766,7 @@ Lean(lean::Program which)
 	return gLean[which];
 }
 Shader *VitaCopyShader(bool solid) { return Lean(solid ? lean::CopySolid : lean::Copy); }
+Shader *VitaShortPicture(int kind) { return revcs::trace::enabled(revcs::trace::LeanSprites) ? gShort[kind] : nil; }
 Shader *VitaPictureShader(bool inSpace) { return revcs::trace::enabled(revcs::trace::LeanEffects) ? gPictures[inSpace] : nil; }
 bool VitaTakesGlow() { return gLean[lean::FinalGlow] && revcs::trace::enabled(revcs::trace::LeanEffects) && revcs::trace::enabled(revcs::trace::GlowInFilter); }
 void VitaAddGlow(Raster *glow, float factor, float x, float y) { gGlow = { glow, factor, x, y }; }
@@ -2047,7 +2065,7 @@ OpenLean()
 // The same picture, a smooth one with four different corners, with the program that is known to be right and with the short one. -1: the card's pictures cannot be
 // read back, 0: they differ, 1: right
 static int
-TestPicture(Shader *const (&shaders)[2], bool inSpace, uint8 less, const char *name)	// less: what the short one takes off
+TestPicture(Shader *const (&shaders)[2], bool inSpace, uint8 less, const char *name, float32 alpha = 0.25f)	// less: what the short one takes off; alpha: what is added to three quarters of the texture's
 {
 	enum { N = 64 };
 	struct sVertex { float32 pos[4], stq[3]; uint8 colour[4]; };
@@ -2073,7 +2091,7 @@ TestPicture(Shader *const (&shaders)[2], bool inSpace, uint8 less, const char *n
 		{ 0, ATTRIBTYPE_FLOAT, 0, 4, sizeof(sVertex), offsetof(sVertex, pos) },
 		{ 1, ATTRIBTYPE_FLOAT, 0, 3, sizeof(sVertex), offsetof(sVertex, stq) },
 		{ 2, ATTRIBTYPE_UBYTE, 0, 4, sizeof(sVertex), offsetof(sVertex, colour) } };
-	float32 place[4] = { 1, 1, 0, 0 }, onto[4] = { 2.0f / N, 2.0f / N, 0, 0 }, simple[4][4] = { { 1, 0, 0, 1 }, { 0.25f, 0.75f, 1, 0 } };	// alpha: a quarter and three times that of the texture; no fog
+	float32 place[4] = { 1, 1, 0, 0 }, onto[4] = { 2.0f / N, 2.0f / N, 0, 0 }, simple[4][4] = { { 1, 0, 0, 1 }, { alpha, 0.75f, 1, 0 } };	// no fog
 	void *before[3];
 	for(int i = 0; i < 3; i++){ before[i] = GetState(states[i]); SetState(states[i], nil); }
 	setAlphaBlend(0);
@@ -2279,7 +2297,7 @@ TestSoft()
 }
 
 void
-VitaOpenPictures(Shader *flat, Shader *inSpace)	// the long ones, which know their uniforms already
+VitaOpenPictures(Shader *flat, Shader *inSpace, Shader *plain)	// the long ones, which know their uniforms already
 {
 	Shader *const known[lean::NumPictures] = { flat, inSpace, flat };
 	if(!revcs::trace::enabled(revcs::trace::LeanEffects)) return;
@@ -2295,6 +2313,18 @@ VitaOpenPictures(Shader *flat, Shader *inSpace)	// the long ones, which know the
 			printf("short shader (%s): %s: %s\n", lean::ways[way].name, lean::pictureNames[i], !both[1] ? "does not compile" : result > 0 ? "right" : result < 0 ? "not tested" : "WRONG");
 			gPictures[i] = result ? both[1] : nil;
 			if(!result && both[1]) both[1]->destroy();
+		}
+	Shader *const knownShort[lean::NumShort] = { flat, inSpace, plain };
+	for(int i = 0; i < lean::NumShort; i++)
+		for(const lean::ShortWay &way : lean::shortWays){
+			if(!knownShort[i] || (i != lean::ShortInSpace && !way.flat)) continue;
+			const std::string name = std::string(lean::shortNames[i]) + ", " + way.name, head = std::string(way.defines) + lean::shortDefines[i];
+			Shader *made = CreateShader(head + lean::shortVertex, head + lean::shortFragment, true, name.c_str());
+			Shader *const both[2] = { knownShort[i], made };
+			const int result = made ? TestPicture(both, i == lean::ShortInSpace, 0, name.c_str(), 0.0f) : 0;
+			printf("short shader: %s: %s\n", name.c_str(), !made ? "does not compile" : result > 0 ? "right" : result < 0 ? "not tested" : "WRONG");
+			if(result && (gShort[i] == nil || made->vk->pixelSteps < gShort[i]->vk->pixelSteps)) std::swap(gShort[i], made);
+			if(made) made->destroy();
 		}
 	for(unsigned way = 0; way < std::size(lean::pictureWays) && !gSoft && gPictures[lean::PictureLess]; way++){
 		const std::string head = lean::ways[way].defines;
