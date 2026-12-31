@@ -993,15 +993,20 @@ The model is about 12 % too fast, so its differences count, not its numbers.
 On the PS2 the vector unit throws away what is closer than the near plane of the game. Ours left that to the card, with a depth that
 cut at 0.06 of that distance. Cameras of cutscenes stand inside walls: in RENIC6 5 cm behind one, with the near plane at
 30 cm, and the wall filled the picture. Now the near plane has the depth at which the card cuts, in all programs of the world.
-Pictures of the old and the new plane on the PC, one a second, cutscenes in rows. They are equal to the pixel but for these:
+All 48 cutscenes of the launcher ran on the PC with the old and with the new plane, one picture every two seconds, 2200 pairs. In 41
+cutscenes no picture differs in more than 0.2 % of its pixels. In the other seven the old plane showed something in front of the camera:
 
-| Cutscene | What stood in the way | Pictures of one a second |
+| Cutscene | What stood in the way | Pictures |
 | --- | --- | ---: |
-| LOUA1 | black, a wall | 13 of 65 |
-| RENIC6 | the wall behind the mirror | in the shot with the mirror |
+| LOUA1 | a wall, the screen was black | 13 of 65 |
+| RENIC6 | the wall behind the mirror | 5 of 33 |
 | DIAC2 | a wall | 2 of 41 |
 | LANB4 | a head, seen from inside | 1 of 33 |
+| LANC6 | the edge of a table | 1 of 55 |
 | LOUA2 | a blue triangle | 1 of 50 |
+| LOUA3 | a corner of something yellow | 1 of 45 |
+
+A shot shorter than two seconds can have been missed.
 
 ### Smaller things
 
@@ -1016,3 +1021,6 @@ Pictures of the old and the new plane on the PC, one a second, cutscenes in rows
 * The tests of `vita/check.sh`, with one for the deep queue and for the 30 mode.
 * The whole program under the emulator of the processor: with the new switches off every picture of a ride has the draws of
   before, 759 of 759. The 30 mode on two cores draws what Unlocked draws with one picture a tick, 759 of 759. Both modes in real time without a stop.
+* The series that turns switches while it plays, with all threads on, 2600 pictures in each mode, and the stress test at 30 to its end: no error.
+* The race detector: 5.6 million shared accesses Unlocked, 15.5 million at 30, no pair without a lock.
+* Not measured: anything on the console.

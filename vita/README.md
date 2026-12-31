@@ -36,7 +36,7 @@ each switch is worth in ms per tick (see [TRACE.md](TRACE.md)).
 New in 0.29, on by default:
 
 * Cutscenes no longer look at a wall. The GPU cut things off much closer to the camera than the game does, so a wall
-  just behind the camera came into view: LOUA1, LOUA2, RENIC6, DIAC2 and LANB4 at least.
+  just behind the camera came into view: LOUA1, LOUA2, LOUA3, RENIC6, DIAC2, LANB4 and LANC6 at least.
 * 30 FPS on Two Cores (page Pace): Frame Rate → 30 takes the same way as Unlocked, with one picture for each tick. It used to
   leave core 1 idle and miss most of what the GPU was spared since 0.24, and the stress test ran at 21 to 24.
 * Deep Queue (page Render) has room for most of a picture. The drawing thread used to stand in it for 3 to 5 ms

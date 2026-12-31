@@ -4,7 +4,7 @@ in `ux0:data/reVCS/disc/` and an installed `libshacccg.suprx`. It installs
 beside the ordinary build as `REVCS0002`.
 
 Cutscenes in rooms no longer show a wall in front of the scene. The graphics chip cut things off far closer to the camera
-than the game does, so a wall just behind the camera was in view: in LOUA1 for 13 seconds, in LOUA2, RENIC6, DIAC2 and LANB4.
+than the game does, so a wall just behind the camera was in view: in LOUA1 for about 26 seconds, in LOUA2, LOUA3, RENIC6, DIAC2, LANB4 and LANC6.
 
 30 frames a second now uses all three cores, as Unlocked does. In the heaviest views it ran at 21 to 24 in
 0.28, slower than Unlocked. Unlocked itself waits less between its threads: 38 to 45 pictures a second in the same views
