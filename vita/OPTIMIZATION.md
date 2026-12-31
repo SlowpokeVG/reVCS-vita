@@ -549,6 +549,10 @@ Instructions, counted on the host for the fullest street, thousands for one pict
 * What is known about the models of sectors that are gone was thrown away all at once, when there were
   4,096 of them. That took 20 ms, and everything in sight had to be worked out again in the same tick:
   53 ms in the run of 0.24, once in five minutes. Now a few old ones go in each tick.
+* What was worked out for a house that fades in was never used, because its state is another one in the next
+  tick; the same for the house that comes first after a change of the state. Such a house is tried every
+  fourth or eighth tick now: 3,700 houses kept in a ride through the city instead of 9,750, and where new ones
+  come into sight 15 in a tick instead of 46.
 * A house that comes into a page of the city made vitaGL take new storage for the whole page and copy
   its 1.5 MB, because other parts of it are in use. Its own place is one that nobody has drawn for at
   least eight ticks, so the vertices go there directly: 114 MB of copies in a ride of 28 seconds, 53 now.

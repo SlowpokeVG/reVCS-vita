@@ -48,6 +48,7 @@ struct sKeptModel {
 	gfx::Mesh *mesh; uint32 resource; cVuMatrix world; CVuVector offset;	// what it was made from
 	int32 base, decalBase;		// decalBase: of its decals, -1: it has none
 	uint32 slot, slotVersion, looksVersion, texturesVersion, tried;	// tried: tick. Another version: look whether something of this model has gone
+	bool used;			// it was good for a later tick at least once
 	std::vector<sKeptPart> parts;
 };
 struct sKeptUse { const sKeptModel *model; int32 place[2], constants[2]; };	// 1: of the decals
@@ -615,6 +616,7 @@ DrawKeptModel(const void *instance, uint32 resource, gfx::Mesh *mesh, const cVuM
 	}else if((m = TakeOver(m, instance, resource, mesh, world, offset)) == nil || !IsSameCityState(false))
 		return false;
 	*m->tick = CityTick();
+	m->used = true;
 	UseKept(m);
 	gRunNumber = FindNumber(offset);
 	if(!mayMove && m->base < 0x8000 && m->decalBase < 0x8000){
@@ -631,7 +633,13 @@ IsKeepingModel(const void *instance)
 	if(!gRecording || gThing || !gRun.any)
 		return false;
 	std::unordered_map<const void*, sKeptModel>::iterator it = gKept.find(instance);
-	return it == gKept.end() || (!it->second.draws.empty() && it->second.tried != CityTick()) || CityTick() - it->second.tried >= 8;
+	if(it == gKept.end())
+		return true;
+	sKeptModel &m = it->second;
+	const uint32 ago = CityTick() - m.tried;
+	// Of some nothing that is kept is ever used: one that fades in has another state in every tick, and one that is always the first after a change of the state is never looked for.
+	// They are tried now and then only
+	return ago >= 8 || (ago != 0 && !m.draws.empty() && (m.used || ago >= 4 || !IsFresh(m)));
 }
 
 void
@@ -645,7 +653,7 @@ KeepModel(const void *instance, uint32 resource, gfx::Mesh *mesh, const cVuMatri
 		return;
 	ForgetEntry(instance);
 	m.draws.clear();
-	m.tried = CityTick();
+	m.tried = CityTick(); m.used = false;
 	m.mesh = mesh; m.resource = resource; m.world = world;
 	m.offset = gNew->views[gNew->places[gRun.start.place].view].offset;
 	m.base = gRun.start.base; m.decalBase = -1;
