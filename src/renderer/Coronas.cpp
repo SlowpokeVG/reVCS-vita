@@ -150,6 +150,7 @@ void CCoronas::Render()
 
 	const int32 ticks = CTimer::GetTickCount();
 	for(i = 0; i < NUMCORONAS; i++){
+		REPLAY(for(uint32 line = 0; line < sizeof(CRegisteredCorona); line += 32) AHEAD((const char*)&aCoronas[i + 2] + line);)
 		// Keep six ticks of history. A missed sample repeats the latest
 		// position without another shift of all six arrays.
 		for(int16 j = 5; ticks && j > 0; j--){

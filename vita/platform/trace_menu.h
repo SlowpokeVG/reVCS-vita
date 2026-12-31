@@ -23,6 +23,7 @@ struct Options {
 	bool smallRain = true;
 	bool softenPicture = false, gpuTimers = true, pacing = true;
 	bool steadyThirty = true, lateJoin = true, screenPass = true;
+	bool warmQueue = true, keptPackets = true, keptGround = true, leanTick = true;
 	TestSetup test;
 };
 

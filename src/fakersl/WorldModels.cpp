@@ -874,6 +874,16 @@ sWorldStrips::DrawNative(uint32 part)
 }
 #endif
 
+static inline bool
+KeepsDecals()	// also a model that has nothing else, or begins with one
+{
+#ifdef REVCS_TRACE
+	return revcs::trace::enabled(revcs::trace::KeptGround);
+#else
+	return true;
+#endif
+}
+
 bool
 sWorldStrips::DrawKept(const sModelStrip *strip, uint32 part, sResource *texture)
 {
@@ -888,26 +898,37 @@ void
 sWorldStrips::Start(const sModelStrip *strip, uint32 part, sResource *texture)	// the state of this strip is set
 {
 	skipped = nil;
-	if(state != 0 || mesh == nil || strip->decal)
+	if(state != 0 || mesh == nil || (strip->decal && !KeepsDecals()))
 		return;
 	state = -1;
+	if(!SetUp(false))
+		return;
+	state = 1;
+	if(!strip->decal)	// a decal has a state of its own, see Draw. One that comes first shows here what that of its model is
+		done = SubmitKept(start, mesh, part, ((sWorldObject*)texture->allocation)->object->raster);
+}
+
+bool
+sWorldStrips::SetUp(bool decal)
+{
 	const sShaderStages stages = GetShaderStages(GetCurrentShader());
 	if(stages.environment)
-		return;
+		return false;
 #ifdef REVCS_TRACE
 	// The immediate draw below loads these constants itself. A recording still
 	// needs them here, even when it only produces a single picture.
 	if(SkipCityReplaySetup())
-		return;
+		return false;
 #endif
 	gfx::Constants constants;
 	FillConstants(&constants, stages);
+	if(decal)
+		return StartCityDecal(MakeGfxState(0, GetPrimitiveBits(0)), stages.bits & ~(gfx::STAGE_REFLECTION | gfx::STAGE_FADE), constants);
 	if(!StartCity(&start, MakeGfxState(0, GetPrimitiveBits(0)), stages.bits & ~gfx::STAGE_FADE, constants))
-		return;
-	state = 1;
+		return false;
 	if(!IsSameCityState(true))
 		CityStateChanges();
-	done = SubmitKept(start, mesh, part, ((sWorldObject*)texture->allocation)->object->raster);
+	return true;
 }
 
 void
@@ -938,6 +959,7 @@ IsWorldTexture(uint32 resource, const gfx::Texture *texture)	// still that one? 
 
 sWorldInstance::sWorldInstance(sInstance *i, sResource *resource) : instance(nil), mover(false), drawn(false), kept(false)
 {
+	needs.part = needs.decal = -1;
 #ifdef REVCS_TRACE
 	// The native draw obtains the mesh and transform from the game object.
 	// Copies here are only for replay's retained-model and mover lists.
@@ -955,8 +977,11 @@ sWorldInstance::sWorldInstance(sInstance *i, sResource *resource) : instance(nil
 		mover = true;
 		ReplayMover(i, i->ownMatrix, nil, nil);
 	}
-	kept = DrawKeptModel(i, i->resource, mesh, world, mover);
+	kept = DrawKeptModel(i, i->resource, mesh, world, mover, &needs);
 }
+
+bool sWorldInstance::DrawStarted() { return kept = DrawKeptStarted(instance, mover); }
+bool sWorldInstance::WantsAll() const { return instance && IsKeepingModel(instance, true); }
 
 sWorldInstance::~sWorldInstance()
 {

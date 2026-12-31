@@ -23,6 +23,11 @@ uint32 GetWorldSerial(), GetCameraSerial();	// the same number: nobody has set t
 cVuMatrix GetPictureMatrix(int32 context);	// camera space -> x, y in pixels of the picture and z of the GS, all times w
 gfx::State MakeGfxState(int32 context, uint32 primitive);	// the registers and the pictures they name
 void FillConstants(gfx::Constants *constants, const sShaderStages &stages);	// all but what belongs to a second pass
+// The next part of a model: since the last one only its texture and its colour have changed. The state and the constants are copies of those before
+uint32 GetMaterialColour();
+void NextPartState(gfx::State *state);
+bool HasNextPartOther(const gfx::Constants &before, uint32 colourBefore);	// other constants?
+void NextPartConstants(gfx::Constants *constants, const sShaderStages &stages, uint32 colourBefore);
 void DrawWorldNow(const gfx::State &state, const gfx::Constants &constants, uint32 primitive, const cVertex3D *vertices, uint32 numVertices, const uint16 *indices, uint32 numIndices);	// DrawVertices.cpp
 
 // Where a draw is seen from, as it was set (Display.cpp); for pictures between two ticks (Replay.cpp)

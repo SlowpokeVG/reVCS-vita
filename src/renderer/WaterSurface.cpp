@@ -93,7 +93,9 @@ CWaterSurface::CalcWaves(float wind)
 
 	tSurfaceVertex *vertex = m_vertices[m_current];
 	int32 n = 0;
-	for(int32 i = 0; i < SURFACE_POINTS; i++)
+	REPLAY(WaterBlock &model = *CWaterLevel::msWavyWaterModel;)
+	for(int32 i = 0; i < SURFACE_POINTS; i++){
+		REPLAY(const sWaterRow places(model, model.m_apPositions[model.m_nCurrent], i);)
 		for(int32 j = 0; j < SURFACE_POINTS; j++){
 			int32 x = 0, y = 0;
 			if(i != SURFACE_POINTS - 1)
@@ -107,9 +109,14 @@ CWaterSurface::CalcWaves(float wind)
 			z += ripple[d];
 			vertex->z = z;
 			vertex++;
+#ifdef LCS_LIBRW
+			places.SetZ(j, z);
+#else
 			CWaterLevel::msWavyWaterModel->SelectVertex(i, j);
 			CWaterLevel::msWavyWaterModel->SetPositionComponent(z, 2);
+#endif
 		}
+	}
 
 #ifdef REVCS_TRACE
 	const tNoise *tile = nil;
@@ -122,6 +129,7 @@ CWaterSurface::CalcWaves(float wind)
 	float fStep = 1.0f / 16.0f;
 	vertex = m_vertices[m_current];
 	for(int32 i = 0; i < SURFACE_POINTS; i++){
+		REPLAY(const sWaterRow normals(model, model.m_apNormals[model.m_nCurrent], i), uvs(model, model.m_apUVs[model.m_nCurrent], i);)
 		float fy = 0.0f;
 		for(int32 j = 0; j < SURFACE_POINTS; j++, fy += 1.0f / 16.0f){
 			tSurfaceVertex *first = &vertex[i * SURFACE_POINTS];
@@ -154,7 +162,9 @@ CWaterSurface::CalcWaves(float wind)
 			norm.y = cur->normal.y;
 			norm.z = cur->normal.z;
 			norm.w = 1.0f;
+#ifndef LCS_LIBRW
 			CWaterLevel::msWavyWaterModel->SelectVertex(i, j);
+#endif
 			tNoise noise =
 #ifdef REVCS_TRACE
 				tile ? tile[(i % (SURFACE_POINTS - 1)) * (SURFACE_POINTS - 1) + j % (SURFACE_POINTS - 1)] :
@@ -163,8 +173,16 @@ CWaterSurface::CalcWaves(float wind)
 			norm.x += fNoiseNormalScale * noise.x;
 			norm.y += fNoiseNormalScale * noise.y;
 			((CVector&)norm).Normalise();
+#ifdef LCS_LIBRW
+			if(model.m_bLit){
+				normals.SetXY(j, norm.x, norm.y);
+				normals.SetZ(j, norm.z);
+			}
+			uvs.SetXY(j, i / 16.0f + TEXTURE_ADDU + fNoiseUVScale * noise.z, j / 16.0f + TEXTURE_ADDV + fNoiseUVScale * noise.w);
+#else
 			CWaterLevel::msWavyWaterModel->SetNormal(norm.x, norm.y, norm.z);
 			CWaterLevel::msWavyWaterModel->SetUV(i / 16.0f + TEXTURE_ADDU + fNoiseUVScale * noise.z, j / 16.0f + TEXTURE_ADDV + fNoiseUVScale * noise.w);
+#endif
 		}
 		fx += fStep;
 	}

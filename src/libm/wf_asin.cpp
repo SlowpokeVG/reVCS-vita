@@ -4,7 +4,7 @@
 float asinf(float x)
 {
 	float z;
-	struct exception exc;
+	EXCEPTION_RECORD(exc);
 	z = __ieee754_asinf(x);
 	if(__fdlib_version == LIB_IEEE || isnanf(x)) return z;
 	if(fabsf(x) > (float)1.0){

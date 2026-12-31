@@ -1,4 +1,4 @@
-# reVCS on the PS Vita (0.31-trace)
+# reVCS on the PS Vita (0.32-trace)
 
 Vita port of [Polarrrris/reVCS](https://github.com/Polarrrris/reVCS), based on the
 American PS2 release SLUS-21590. The Vita changes are applied directly to this
@@ -19,7 +19,7 @@ Original author credits and licensing notices remain in the [root README](../REA
 | `VERSION`, `APP_VERSION` | Release version and Vita package upgrade version |
 | `trace_report.py` | Offline analysis and comparisons of trace runs |
 
-## Diagnostic build 0.31-trace
+## Diagnostic build 0.32-trace
 
 The launcher opens on RUN. Playing and measuring need nothing but this page:
 
@@ -51,6 +51,16 @@ New in 0.30, on by default:
   look back, or free aim while he aims. X runs, Square jumps, Triangle gets in and out. Helicopters and planes: X and Square for more and
   less, L and R turn. A and B follow [RemasteredControls](https://github.com/TheOfficialFloW/RemasteredControls) by TheFloW
   for the PSP game: B its first layout, A its second. The four setups of the PS2 are still there with `VCS_LAYOUT=0`.
+
+New in 0.32, on by default. In 0.31 the two cores of the game and of the drawing were late in the last minute of the stress test, not the GPU:
+
+* Packets Once per Tick (page Packets): both pictures of a tick show the same things from another place. The first one keeps its
+  commands, the second one sends them again and only works out new matrices and bones.
+* Warm Packets (page Packets): the commands for core 2 are written where it has just read some, not into memory that no cache has any more.
+* Ground Kept as Well (page Tick): the ground of a quarter was taken apart anew in every tick, piece by piece. Now it is kept like the houses.
+* Lean Game Tick (page Tick): cars, people, rays and scripts without repeated work. Rays that pass a model by are
+  dropped by its box, parts of a car share what is the same for all of them, the arguments of a script are read in one go.
+* Without a switch: square roots by the processor instead of a loop over the bits, waves, far water, half floats, and the lists of the game ask the memory ahead.
 
 New in 0.31, on by default, for the heaviest views:
 

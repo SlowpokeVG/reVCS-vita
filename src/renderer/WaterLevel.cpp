@@ -422,7 +422,9 @@ struct DrawFarWater {
 
 static void MakeWaterMatrix(cVuMatrix &matrix, float x, float y, float z, const CVector &offset)
 {
+#ifndef REVCS_TRACE
 	matrix.SetIdentity();
+#endif
 	CVector pos(x + offset.x, y + offset.y, z - 0.5f + offset.z);
 	pos.w = 1.0f;
 	matrix.SetTranslate(pos);

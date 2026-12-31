@@ -107,6 +107,14 @@ constexpr Row pace[] = {
 	{&Options::screenPass, "screenPass", nullptr, "LAST PASS ON THE SCREEN", "EFFECTS AND HUD WHERE THEY ARE SHOWN, WITHOUT A COPY"},
 	{&Options::cardVertices, "cardVertices", nullptr, "VERTICES TO THE CARD", "SHADOWS, LIGHTS AND LETTERS WITHOUT COPIES ON THE WAY"},
 };
+constexpr Row tick[] = {
+	{&Options::keptGround, "keptGround", nullptr, "GROUND KEPT AS WELL", "THE FIRST MODELS OF A PASS ARE NOT TAKEN APART EACH TICK"},
+	{&Options::leanTick, "leanTick", nullptr, "LEAN GAME TICK", "CARS, PEOPLE, RAYS AND SCRIPTS WITHOUT REPEATED WORK"},
+};
+constexpr Row packets[] = {
+	{&Options::warmQueue, "warmQueue", nullptr, "WARM PACKETS", "THE NEXT PACKET GOES WHERE CORE 2 HAS JUST READ ONE", &Options::renderWorker},
+	{&Options::keptPackets, "keptPackets", nullptr, "PACKETS ONCE PER TICK", "THE SECOND PICTURE SENDS THOSE OF THE FIRST AGAIN", &Options::drawThread},
+};
 
 struct Section {
 	const char *title;
@@ -123,7 +131,7 @@ struct Section {
 constexpr Section sections[] = {
 	{"CORE", core}, {"GAME", gameplay}, {"GRAPHICS", graphics},
 	{"CACHES", caches}, {"THREADS", threads}, {"RENDER", render}, {"PIPELINE", pipeline}, {"GPU", card},
-	{"SCREEN", screen}, {"PACE", pace}
+	{"SCREEN", screen}, {"PACE", pace}, {"PACKETS", packets}, {"TICK", tick}
 };
 // The launcher opens on RUN: all that a normal run needs is on it.
 constexpr unsigned switchPages = sizeof(sections) / sizeof(sections[0]);

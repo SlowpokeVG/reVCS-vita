@@ -68,7 +68,8 @@ int32 CCullZones::FindAttributesForCoors(CVector coors, int32 *wantedLevel)
 	int32 attribs = 0;
 	if(wantedLevel)
 		*wantedLevel = 0;
-	for(int32 i = 0; i < NumAttributeZones; i++)
+	for(int32 i = 0; i < NumAttributeZones; i++){
+		REPLAY(AHEAD(&aAttributeZones[i + 8]);)
 		if(coors.x > aAttributeZones[i].minx && coors.x < aAttributeZones[i].maxx &&
 		   coors.y > aAttributeZones[i].miny && coors.y < aAttributeZones[i].maxy &&
 		   coors.z > aAttributeZones[i].minz && coors.z < aAttributeZones[i].maxz){
@@ -76,6 +77,7 @@ int32 CCullZones::FindAttributesForCoors(CVector coors, int32 *wantedLevel)
 			if(wantedLevel)
 				*wantedLevel = *wantedLevel > aAttributeZones[i].wantedLevel ? *wantedLevel : aAttributeZones[i].wantedLevel;
 		}
+	}
 	return attribs;
 }
 

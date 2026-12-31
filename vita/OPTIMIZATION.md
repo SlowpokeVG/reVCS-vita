@@ -1100,3 +1100,67 @@ game waits for it when it asks for a sound at the wrong moment.
 * The race detector: 597 million shared accesses in Haiti and Vice Beach at 960×544, no pair. Without the lock of the late join 14 pairs.
 * The sound of 40 seconds of the stress test, old and new mixer: the same bytes.
 * Not measured: anything on the console.
+
+## 0.32
+
+The same aim, for what 0.31 left: the stress test at 60 pictures a second to its end.
+
+### What 0.31 did on the console
+
+One run, unlocked, 960×544. CPU time of the threads themselves, without waiting:
+
+| Place | Pictures | in 0.30 | Ticks | Card, ms a picture | Drawing thread, ms a picture | GL thread, ms a picture | Game thread, ms a tick |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Little Haiti | 55.9 | 35.4 | 30.0 | 11.0 | 12.0 | 8.7 | 21.3 |
+| Ocean Drive | 53.8 | 40.6 | 30.0 | 9.9 | 13.3 | 9.0 | 23.1 |
+| Vice Beach | 41.0 | 38.8 | 29.6 | 13.4 | 16.8 | 10.9 | 29.6 |
+| its worst 18 s | 34.1 | | 29.5 | 14.2 | 20.3 | 12.4 | 31.9 |
+
+60 pictures leave the drawing thread 33.3 ms for the two of a tick. At the end it would have needed 41, so most ticks were shown once, and the card had nothing to do for
+12 ms of a picture. The game's thread was close to its limit too. The 7 to 11 % of late pictures in the first two places are the same: they cost
+the drawing thread 17 to 19 ms, the others 12 to 13.
+
+### Commands once for each tick
+
+Both pictures of a tick draw the same list. Only the matrices of what moves and the bones of the people differ, by where the
+moment of the picture lies between two ticks. So the first picture writes the commands of most models and city parts to a tape, and
+they name a matrix by its place in the memory of the picture. The second picture fills that memory anew and sends the same commands again (**Packets Once per
+Tick**). Sky, effects, HUD and what depends on what is under it are drawn as before, and end a part of the tape.
+
+The card gets the same draws: every hash of the model of the card is the one of 0.31.
+
+A packet for the GL thread is written where the GL thread has just read one (**Warm Packets**). They were used in turn: some 390 KB a
+picture into memory that was no longer in any cache.
+
+Instructions of the drawing thread for a picture, average of both pictures of a tick, new switches off and on: Little Haiti 3.09 → 2.37 million, Vice Beach 2.11 → 1.63
+million. The second picture alone went from about 2.65 to 0.9 in Little Haiti.
+
+### The game's thread
+
+Vice Beach in the stress test, per picture's time, with the work that the console gives to other cores (sound, visibility, far water): 2.34 → 1.90 million instructions.
+
+* **Ground Kept as Well.** Models of the city that do not change are kept with everything the card needs, but the first ones of a pass were left out, because the state before them is another
+  one: the ground of the quarter, 129 to 143 pieces, was taken apart in every tick. Now it is kept, and only the strips that show the state of others are set anew.
+* **Lean Game Tick.** Of 200 tests of a ray with a model in the time of a picture nearly all are misses: the box of the model says so with four floats at once, and leaves 6 cm for rounding.
+  Parts of one car or person share matrices, lights and fog. The scripts read some 2400 arguments a tick, now in one loop. A model with a running texture is drawn twice
+  by the original (it goes on with the slow way without taking back what it has drawn); the second time comes from the recording.
+* Square roots: the library of the game works them out bit by bit. The processor's `vsqrt` rounds in the direction of the current mode, the library always to the nearest, so the
+  result is put right with one multiplication. 7 million values in both modes: the same.
+* The half floats of the game are not those of the processor (exponents 0 and 31 are ordinary numbers), so they are unpacked with integers instead of a call for each.
+* `-ftrivial-auto-var-init=zero` clears every local structure. Where that was a kilobyte in a hot loop, it is switched off for the variable.
+* Lists of pedestrians, cars, particles, lights and shadows: the next element is asked for while this one is worked on. The stand cannot measure that, its model of the caches does not know the instruction.
+
+### Checks
+
+* The whole stress test under the emulator of the processor, all three places with crowds, rain and explosions, against 0.31, with **Ground Kept as Well** off: 14,698 pictures, 13,572,783 draws, the same.
+  Scripted scenes: Haiti 1298 pictures (315,968 draws), Ocean Drive 1298 (399,262), Vice Beach 1298 (461,716), at 960×544 Haiti 1198 (293,855) and
+  Vice Beach 1198 (441,315): the same, also with **Lean Game Tick** off.
+* **Ground Kept as Well** changes the order of some draws, so where two surfaces have nearly the same depth another one may win. Pictures of the PC build against 0.31, 22 of each place: Ocean Drive the
+  same, in Little Haiti 23 pixels in all differ by more than 2 of 255, in Vice Beach 132, at most 55 in one picture and those on a distant building. Against a
+  build that draws in the order of the original, 0.32 differs in fewer pixels than 0.31: 22 instead of 45 in Little Haiti, 1443 instead of 1575 in Vice Beach.
+* A drive of 1898 pictures (705,786 draws): the same as 0.31, with **Ground Kept as Well** off.
+* Tests: the tape and the warm packets with real threads and 396,000 commands, 1500 rays against 60 models with and without the box, half of them within 20 cm of a side, all 65,536 half
+  floats, 26,000 roots in both modes, 768 lists of script arguments. Mistakes put in on purpose are found: seven in the tape, a margin of the box that is wrong by 2 mm.
+* The race detector, 100 pictures in Little Haiti and in Vice Beach at 960×544, 86 and 118 million accesses: the only word that two threads touch at the same time is the list
+  of free packets, which is an atomic.
+* Not measured: anything on the console.

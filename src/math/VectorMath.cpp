@@ -2,6 +2,7 @@
 #include "matrix.h"
 #include "rsl.h"
 
+#ifndef LCS_LIBRW	// matrix.h
 void
 CQuaternion::Set(float x_, float y_, float z_, float w_)
 {
@@ -10,6 +11,7 @@ CQuaternion::Set(float x_, float y_, float z_, float w_)
 	z = z_;
 	w = w_;
 }
+#endif
 
 void
 CMatrix::SetTranslateOnly(float x, float y, float z)	// 0x104568

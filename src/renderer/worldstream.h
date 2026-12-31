@@ -237,6 +237,9 @@ class cWorldStream : public base::cSingleton<cWorldStream> { public:
 	void Render(int32 pass);
 	bool RenderModel(sModelData *model, bool clip);	// 0x2409C8, true: do not keep the list
 	void RenderInstance(sInstance *instance);	// 0x240ED8
+#ifdef LCS_LIBRW
+	void StartKept(const sModelData *model, int32 part, int32 decal);
+#endif
 	// inline functions of Render
 	void RenderIfVisible(sInstance *instance, uint8 visibility = 0);
 #ifdef REVCS_TRACE

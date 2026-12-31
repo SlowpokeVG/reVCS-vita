@@ -56,7 +56,8 @@ cMatrixState::SetModelMatrix(CMatrix &matrix)
 static gfx::Mesh *gMesh;	// of the part that is set
 static const sPart *gPendingPart;	// an offscreen grid needs no upload
 static const sPart *gJoinedPart;	// or this one: drawn at all of its places at once, in world space (short shaders, without reflection)
-static std::vector<gfx::WaterVertex> gJoinedVertices;
+static std::vector<gfx::WaterVertex> gJoinedVertices;	// as many as there ever were
+static uint32 gNumJoined;
 
 #if defined(__vita__) && defined(REVCS_TRACE)
 static gfx::Mesh *gStreamed;
@@ -110,14 +111,14 @@ MakeMesh(const sPart *part)
 static void
 DrawJoinedParts()
 {
-	if(gJoinedPart && !gJoinedVertices.empty()){
-		gfx::Mesh *mesh = UploadWater(gJoinedVertices.data(), gJoinedVertices.size(), gJoinedPart->numVertices);
+	if(gJoinedPart && gNumJoined){
+		gfx::Mesh *mesh = UploadWater(gJoinedVertices.data(), gNumJoined, gJoinedPart->numVertices);
 		cVuMatrix world;	// not CMatrix::SetUnity: that leaves the 4th number of each row as it was, and all 16 are used
 		world.SetIdentity();
 		SetWorldMatrix2((CMatrix&)world);
 		DrawMeshPart(mesh, 0);
 		FinishMesh(mesh);
-		gJoinedVertices.clear();
+		gNumJoined = 0;
 	}
 }
 
@@ -139,22 +140,42 @@ SetPart(void *part)
 		gPendingPart = (sPart*)part;
 }
 
+// Nearly always a tile is only moved. The sum of the four products is the same as one addition then, but for the sign of a zero: that comes out as in the sum if what is added is not a zero with a sign
+static bool
+OnlyMoves(const float *matrix)
+{
+	uint32 m[16];
+	memcpy(m, matrix, sizeof(m));
+	const uint32 one = 0x3F800000, minusZero = 0x80000000;
+	return ((m[0] ^ one) | m[1] | m[2] | m[4] | (m[5] ^ one) | m[6] | m[8] | m[9] | (m[10] ^ one)) == 0 && m[12] != minusZero && m[13] != minusZero && m[14] != minusZero;
+}
+
 void
 DrawPart(cMatrixState *matrix)
 {
 	if(gJoinedPart){
 		const float *m = matrix->m_matrix;
-		if(gJoinedVertices.size() + gJoinedPart->numVertices > 0xFFFF)
+		const uint32 num = gJoinedPart->numVertices;
+		if(gNumJoined + num > 0xFFFF)
 			DrawJoinedParts();
-		for(uint32 i = 0; i < gJoinedPart->numVertices; i++){
-			const CVuVector &p = gJoinedPart->positions[i];
-			gfx::WaterVertex v;
-			for(uint32 k = 0; k < 3; k++)
-				v.position[k] = m[k] * p.x + m[4 + k] * p.y + m[8 + k] * p.z + m[12 + k];
-			v.uv[0] = gJoinedPart->uvs[i].x; v.uv[1] = gJoinedPart->uvs[i].y;
-			v.normal[0] = v.normal[1] = v.normal[2] = 0.0f;
-			gJoinedVertices.push_back(v);
-		}
+		if(gNumJoined + num > gJoinedVertices.size())
+			gJoinedVertices.resize(2 * (gNumJoined + num));
+		gfx::WaterVertex *v = &gJoinedVertices[gNumJoined];
+		gNumJoined += num;
+		const CVuVector *p = gJoinedPart->positions, *uv = gJoinedPart->uvs;
+		if(OnlyMoves(m))
+			for(uint32 i = 0; i < num; i++, v++, p++, uv++){
+				v->position[0] = p->x + m[12]; v->position[1] = p->y + m[13]; v->position[2] = p->z + m[14];
+				v->uv[0] = uv->x; v->uv[1] = uv->y;
+				v->normal[0] = v->normal[1] = v->normal[2] = 0.0f;
+			}
+		else
+			for(uint32 i = 0; i < num; i++, v++, p++, uv++){
+				for(uint32 k = 0; k < 3; k++)
+					v->position[k] = m[k] * p->x + m[4 + k] * p->y + m[8 + k] * p->z + m[12 + k];
+				v->uv[0] = uv->x; v->uv[1] = uv->y;
+				v->normal[0] = v->normal[1] = v->normal[2] = 0.0f;
+			}
 		return;
 	}
 	if(gPendingPart){

@@ -1437,6 +1437,7 @@ void CParticle::Render()
 		float minStretch = 0.1f, maxStretch = 1.0f;
 		while ( particle != nil )
 		{
+			REPLAY(AHEAD(particle->m_pNext); AHEAD((const char*)particle->m_pNext + 32); AHEAD((const char*)particle->m_pNext + 64);)
 			bool canDraw = particle->m_nAlpha != 0;
 			if(gDisplayList.GetFree() < 0x64000 || gbDontDrawParticles)
 				canDraw = false;

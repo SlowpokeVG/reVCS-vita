@@ -505,8 +505,49 @@ static inline int32 *ScalarArgument(CRunningScript *script, int32 type, uint32 *
 }
 #endif
 
+#ifdef REVCS_TRACE
+// CollectParameters with the place in the script in a register: the scripts of a tick read some 2400 arguments
+static int32 CollectAtOnce(CRunningScript *script, uint32 *pIp, int count, int32 *params)
+{
+	const uint8 *const space = CTheScripts::ScriptSpace, *at = space + *pIp;
+	while(count--){
+		const uint32 type = *at++;
+		int32 value;
+		if(type >= ARGUMENT_TIMER){
+			if(type - ARGUMENT_GLOBAL < ARGUMENT_GLOBAL_ARRAY - ARGUMENT_GLOBAL)
+				memcpy(&value, space + ((type - ARGUMENT_GLOBAL) << 8 | *at++) * 4, 4);
+			else if(type - ARGUMENT_LOCAL < ARGUMENT_LOCAL_ARRAY - ARGUMENT_LOCAL)
+				value = script->m_anLocalVariables[script->m_nLocalsPointer + type - ARGUMENT_LOCAL];
+			else{
+				*pIp = at - 1 - space;
+				value = *GetPointerToScriptVariable(script, pIp);
+				at = space + *pIp;
+			}
+		}else switch(type){
+		case ARGUMENT_END: *pIp = at - space; return count;
+		case ARGUMENT_INT_ZERO:
+		case ARGUMENT_FLOAT_ZERO: value = 0; break;
+		case ARGUMENT_INT8: value = (int8)*at++; break;
+		case ARGUMENT_INT16: value = at[0] | (int8)at[1] << 8; at += 2; break;
+		case ARGUMENT_FLOAT_1BYTE: value = *at++ << 24; break;
+		case ARGUMENT_FLOAT_2BYTES: value = at[0] << 16 | at[1] << 24; at += 2; break;
+		case ARGUMENT_FLOAT_3BYTES: value = at[0] << 8 | at[1] << 16 | at[2] << 24; at += 3; break;
+		case ARGUMENT_STRING: value = at - space; at += strlen((const char*)at) + 1; break;	// the place of the text in the script
+		default: memcpy(&value, at, 4); at += 4; break;	// ARGUMENT_INT32, ARGUMENT_FLOAT
+		}
+		*params++ = value;
+	}
+	*pIp = at - space;
+	return 0;
+}
+#endif
+
 int32 CRunningScript::CollectParameters(uint32 *pIp, int count, int32 *params)
 {
+#ifdef REVCS_TRACE
+	if(revcs::trace::enabled(revcs::trace::LeanTick))
+		return CollectAtOnce(this, pIp, count, params);
+#endif
 	while(count--){
 		uint32 ip = *pIp;
 		int32 type = CTheScripts::Read1UByteFromScript(pIp);
@@ -979,6 +1020,7 @@ void CRunningScript::Process()
 }
 
 PC_ONLY(bool SkipNilHandle(CRunningScript *script, int32 command);)
+PC_ONLY(extern int16 gNilHandleRows[1400];)	// row + 1 of a command that has handles
 int32 CRunningScript::ProcessOneCommand()
 {
 	int32 command = CTheScripts::Read2BytesFromScript(&m_nIp);
@@ -987,7 +1029,7 @@ int32 CRunningScript::ProcessOneCommand()
 	else
 		m_bNotFlag = false;
 	command &= 0x7FFF;
-	PC_ONLY(if(SkipNilHandle(this, command)) return 0;)	// a handle that names nothing: the original uses the nil pointer (src/skel/NilHandles.cpp)
+	PC_ONLY(if(gNilHandleRows[0] == 0 || ((uint32)command < ARRAY_SIZE(gNilHandleRows) && gNilHandleRows[command] > 0)) if(SkipNilHandle(this, command)) return 0;)	// a handle that names nothing: the original uses the nil pointer (src/skel/NilHandles.cpp)
 	tScriptCommand handler = ScriptCommands[command];
 	int8 result = -1;
 	if(handler)

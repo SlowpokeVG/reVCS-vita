@@ -46,6 +46,9 @@ struct sDisplayList {	// size 0x1CCD10
 	uint8 *ReserveAtEnd(uint32 size) { m_end -= size; if(GetFree() < size) return nil; return m_end; }	// name ours, ElementDefaultRenderCallBack: the memory is at m_end
 	uint8 *EndCall() { uint8 *tag = m_current; *(uint64*)tag = 0x60000000; ((uint32*)tag)[2] = 0; ((uint32*)tag)[3] = 0; return tag; }	// `ret`
 } __attribute__((aligned(16)));
+#ifdef LCS_LIBRW
+inline uint32 sDisplayList::GetUsed() { uint8 *buffer = m_buffers[m_building]; return m_current - buffer + 16 + (buffer + BUFFERSIZE - m_end); }
+#endif
 inline uint32 sDisplayList::GetFree() { return BUFFERSIZE - GetUsed(); }	// a call inside the class, inline elsewhere
 extern sDisplayList gDisplayList;	// 0x43EA70
 

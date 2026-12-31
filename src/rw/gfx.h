@@ -132,6 +132,20 @@ void ReadAhead(int look);
 struct MeshKnown { Word opaque, pass, version; };	// what was found out when a draw that stays was drawn the first time; 0 at the start
 void DrawKeptMesh(State *state, MeshKnown *known, Word stages, const Constants &constants, const float *toScreen, Word serial, Mesh *mesh, Word part);
 void FlushMesh();
+#if defined(__vita__) && defined(REVCS_TRACE)
+// Most draws of models and of the city are the same in all pictures of a tick, but for the matrices and bones that they refer to. Those are not copied, they lie in the memory of the
+// picture: at the same place for the same draw, and until the picture after the next one begins. memory nil: everything is copied.
+// So the first picture (first, keeps) can keep draws for the next ones, in parts of consecutive ones, each made up of units that nothing may come between
+void KeepPicture(const void *memory, Word size, bool first, bool keeps);
+bool CanKeep(const State &state);	// is it a draw for that, here? For each one before it is drawn
+bool CanKeep(int look);
+bool StartKept();		// a part begins, true: it does
+bool EndKeptUnit();		// after each unit. false: something in it was not for keeping, or there is no more room: call EndKept
+int EndKept();			// the number of the part, up to the last good unit. -1: too few draws
+bool SendKept(int part, void (*ready)(Word needs));	// in another picture, where it came in the first one. false: it is another situation, draw them. ready: called before each piece of it goes, with KeptNeeds as it was
+void AwaitPictures();		// until the card's thread has done all of them
+void KeptNeeds(Word num);	// what comes from now on refers to that many things that differ from picture to picture, or fewer
+#endif
 // For lists that are drawn several times (Replay.cpp), with the short shaders: several parts of a mesh as one draw
 struct Range { Word firstIndex, numIndices, group; bool solid, full, layer; short low[3], high[3]; };	// low, high: box around the vertices, as they are stored
 // layer: lies on another part of its mesh, at the same depth, so it has to come after that one

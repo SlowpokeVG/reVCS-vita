@@ -2494,7 +2494,7 @@ DrawMeshNow(const MeshDraw &draw, gl3::InstanceData *inst, const State *shine = 
 	float nearFog = c.nearZ * c.fogScale + c.fogOffset;
 	p.pixel[9][2] = nearFog < 0.0f ? 0.0f : nearFog > 255.0f ? 255.0f : nearFog;
 #if defined(__vita__) && defined(REVCS_TRACE)
-	if(draw.serial) gl3::VitaSetRows(u_vertex, draw.toScreen, draw.serial, c.positionScale, decal);
+	if(draw.serial) gl3::VitaSetRows(u_vertex, draw.toScreen, draw.serial, c.positionScale, 24, decal);
 	else
 #endif
 	{
@@ -3230,9 +3230,15 @@ DrawLook(int number, const float *toScreen, const float (*rows)[4], Mesh *mesh, 
 	const bool newRows = fresh || gLastLook < 0 || rows != lastRows || page != lastPage;
 	lastPage = page;
 	if(newRows || toScreen != lastToScreen){
-		memcpy(vertex[0], toScreen, 64);
-		memcpy(vertex[4], rows, LOOK_ROWS * 16);
-		gl3::setUniform(u_vertex, vertex);
+#if defined(__vita__) && defined(REVCS_TRACE)
+		if(gl3::VitaRefers()) gl3::VitaSetRows(u_vertex, toScreen, 0, rows[0], LOOK_ROWS, false);
+		else
+#endif
+		{
+			memcpy(vertex[0], toScreen, 64);
+			memcpy(vertex[4], rows, LOOK_ROWS * 16);
+			gl3::setUniform(u_vertex, vertex);
+		}
 		lastToScreen = toScreen; lastRows = rows;
 	}
 	gl3::InstanceData inst;
@@ -3454,6 +3460,94 @@ DrawKeptMesh(State *state, MeshKnown *known, Word stages, const Constants &c, co
 }
 
 void FlushMesh() { DrawWaitingMesh(); }
+
+#if defined(__vita__) && defined(REVCS_TRACE)
+// ----- draws of the first picture of a tick that its next pictures send again. Their commands are on a tape (gl3_vita.cpp), here is what this file has to know of them. Nothing may be
+// among them that depends on what was drawn before: what looks at the alpha of the picture, or has a picture as its texture, other than the finished reflection
+struct KeptPart {
+	Surface *target; const Surface *unwritten, *sky, *shown;	// as it was where the part begins. shown: the reflection
+	Raster *raster;		// of that one
+	Word alphas, draws, fromAlphas, fromDraws;	// how far Surface::alphaVersion and the counter of the draws go on
+	gl3::sVitaTape tape;
+};
+static std::vector<KeptPart> gKeptParts;
+static KeptPart gKeeps;	// the one that is made now
+enum { FEWEST_KEPT = 8 };	// draws. Less is not worth it
+
+void
+KeepPicture(const void *memory, Word size, bool first, bool keeps)
+{
+	gl3::VitaPictureMemory(memory, size);
+	gl3::VitaTapePicture(first, keeps);
+	if(first) gKeptParts.clear();
+}
+
+void KeptNeeds(Word num) { gl3::VitaTapeNeeds(num); }
+void AwaitPictures() { gl3::VitaAwaitPictures(); }
+
+static bool NothingWaits() { return !gHold && !gWaiting.any && !GlowWaits() && !gLayers.any && !gEffect.shrunk && !gJoined.any; }	// but the sky may
+
+static KeptPart
+WhereKept()
+{
+	KeptPart k;
+	memset((void*)&k, 0, sizeof(k));
+	k.target = gTarget; k.unwritten = gUnwritten.target; k.sky = gSky.size() ? gSky[0].state.target : nil; k.shown = gReflection;
+	k.raster = gReflection ? gReflection->raster : nil;
+	return k;
+}
+
+static bool IsStale(const Surface *s) { return gStale && (s == gStale || s == gStaleFrom); }
+
+bool
+CanKeep(const State &st)
+{
+	return st.target && st.target == gTarget && st.target->width >= 512 && !BITS(st.test, 14, 1) && !IsStale(st.target) &&
+		(st.textureSurface == nil || (st.textureSurface == gReflection && st.textureSurface->width == 128 && !IsStale(st.textureSurface)));
+}
+bool CanKeep(int look) { return CanKeep(GetLook(look).state); }
+
+bool
+StartKept()
+{
+	if(!NothingWaits() || gTarget == nil) return false;
+	gKeeps = WhereKept();
+	if(!gl3::VitaTapeOpen(&gKeeps.tape)) return false;
+	gKeeps.fromAlphas = gTarget->alphaVersion; gKeeps.fromDraws = gCounters.draws;
+	gLastLook = -1;
+	return true;
+}
+
+bool
+EndKeptUnit()
+{
+	DrawWaitingMesh();
+	if(gTarget != gKeeps.target || gUnwritten.target != gKeeps.unwritten || !gl3::VitaTapeUnit(&gKeeps.tape)) return false;
+	gKeeps.alphas = gTarget->alphaVersion - gKeeps.fromAlphas; gKeeps.draws = gCounters.draws - gKeeps.fromDraws;
+	return true;
+}
+
+int
+EndKept()
+{
+	if(!gl3::VitaTapeClose(&gKeeps.tape, FEWEST_KEPT)) return -1;
+	gKeptParts.push_back(gKeeps);
+	return gKeptParts.size() - 1;
+}
+
+bool
+SendKept(int part, void (*ready)(Word))
+{
+	const KeptPart &k = gKeptParts[part], now = WhereKept();
+	if(!NothingWaits() || now.target != k.target || now.unwritten != k.unwritten || now.sky != k.sky || now.shown != k.shown || now.raster != k.raster || IsStale(k.target) || IsStale(k.shown) ||
+	   !gl3::VitaTapeSend(k.tape, ready)) return false;
+	k.target->alphaVersion += k.alphas;
+	gCounters.draws += k.draws;
+	gFresh = nil;
+	gLastLook = -1;
+	return true;
+}
+#endif
 
 // ----- device
 bool IsSimple() { return gSimple; }

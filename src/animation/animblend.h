@@ -7,6 +7,9 @@
 #include "streaming.h"
 #include "modelinfo.h"
 #include "animation.h"
+#ifdef LCS_LIBRW
+#include "../math/halffloat.h"
+#endif
 float HalfToFloat(uint16 half);	// 0x1459D8, name ours
 uint16 FloatToHalf(float f);	// 0x145A28, name ours
 struct CompressedFloat {	// name ours
@@ -14,7 +17,11 @@ struct CompressedFloat {	// name ours
 	CompressedFloat() {}
 	CompressedFloat(const CompressedFloat &f) { v = f.v; }	// makes the compiler keep the temporaries in memory, as in the original
 	CompressedFloat(float f) { v = FloatToHalf(f); }
+#ifdef LCS_LIBRW
+	operator float() const { return UnpackHalf(v); }
+#else
 	operator float() const { return HalfToFloat(v); }
+#endif
 };
 uint16 SubtractHalf(uint16 a, uint16 b);	// 0x145AC0, name ours (the table: operator-(CompressedAnimVector const&, CompressedAnimVector const&))
 inline CompressedFloat operator-(const CompressedFloat &a, const CompressedFloat &b) { CompressedFloat r(a); r.v = SubtractHalf(r.v, b.v); return r; }

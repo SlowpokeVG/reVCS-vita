@@ -80,6 +80,7 @@ extern "C" float fabsf(float);
 #endif
 #ifdef LCS_LIBRW	// more pixels and more pictures than the PS2: the program with fakersl only
 #define REPLAY(...) __VA_ARGS__	// calls of the functions of src/fakersl/Replay.cpp and DrawImmediate.cpp
+#define AHEAD(address) __builtin_prefetch((const char*)(address))	// asks the memory for a line (32 bytes) that is read soon. Any address may be given. Lists of things that lie anywhere in the memory wait for it at every step otherwise
 void ReplayScene();	// from here to the end of the picture the world is drawn
 void ReplayCut();	// the camera jumps in this tick: there is nothing between it and the last one
 bool ReplaySingle();	// at 30 pictures a second a tick is recorded, too, and has one picture

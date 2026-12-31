@@ -51,6 +51,21 @@ class WaterBlock { public:	// 0x90 bytes
 	void SetEnvironment(const CVuVector &right, const CVuVector &up);	// 0x154618, name ours
 } __attribute__((aligned(16)));
 
+#ifdef LCS_LIBRW
+struct sWaterRow { CVuVector *first, *second;	// the vertices (x, 0), (x, 1), ... of `pairs`, two apart: what SelectVertex finds for each of them. At the edges of the grid both are the same
+	sWaterRow(const WaterBlock &block, tWaterVertexPair *pairs, uint32 x)
+	{
+		const uint32 row = 2 * (block.m_nNumY + 1);
+		first = (CVuVector*)pairs + row * x;
+		second = (CVuVector*)pairs + row * (x - 1) + 1;
+		if(x == 0) second = first;
+		if(x == block.m_nNumX - 1) first = second;
+	}
+	void SetXY(uint32 y, float a, float b) const { first[2 * y].x = second[2 * y].x = a; first[2 * y].y = second[2 * y].y = b; }
+	void SetZ(uint32 y, float value) const { first[2 * y].z = second[2 * y].z = value; }
+};
+#endif
+
 // Noise that moves with time; four values for each point. Names ours
 typedef CVuVector tNoise;
 

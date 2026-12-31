@@ -6,6 +6,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <mutex>
+#include <random>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -515,11 +516,148 @@ static void testScreen()
 	for(const auto &sema : semaphores) assert(!sema.open);
 }
 
+// What the pictures of a tick have in common is written down once and sent again (gl3_vita.cpp, VitaTapeOpen). The worker has to get what
+// it would get without that: every command once in each picture, in its turn, with what the memory of its own picture says
+static void testTape()
+{
+	using namespace revcs;
+	struct Step { unsigned number, at; bool kept; };
+	struct Part { unsigned first, end, strip, endStrip; };
+	static unsigned memory[2][400];
+	static std::vector<std::pair<unsigned, unsigned>> got; // the worker's
+	std::vector<std::pair<unsigned, unsigned>> want;
+	std::vector<std::vector<Step>> units; // steps that belong together
+	std::vector<Part> parts;
+	std::mt19937 random(1986);
+	unsigned picture = 0, number = 0, filled = 0, sent = 0, broken = 0, full = 0;
+	assert(gpu::start());
+
+	const auto begin = [&]{ // The one before the last is on the screen: its memory is free
+		unsigned *m = memory[++picture & 1];
+		std::fill(m, m + 400, 0);
+		filled = 0;
+		gpu::post([m, slow = random() % 4 == 0]{
+			gpu::pictureMemory = reinterpret_cast<const char *>(m);
+			if(slow) std::this_thread::sleep_for(std::chrono::microseconds(300)); // meanwhile the next one is made
+		});
+	};
+	const auto fill = [&](unsigned end){ for(; filled < end; ++filled) memory[picture & 1][filled] = picture * 1000 + filled; };
+	const auto send = [&](const Step &s){
+		const auto pack = [&](auto rest){
+			rest.fill(s.number & 255);
+			const auto task = [n = s.number, at = s.at, rest]{
+				for(auto c : rest) assert(c == (n & 255));
+				got.emplace_back(n, reinterpret_cast<const unsigned *>(gpu::pictureMemory)[at]);
+			};
+			if(s.kept) gpu::postKept(task);
+			else gpu::post(task);
+		};
+		fill(s.at + 1);
+		if(s.number % 5 == 0) pack(std::array<unsigned char, 180>{});
+		else if(s.number % 5 < 3) pack(std::array<unsigned char, 61>{});
+		else pack(std::array<unsigned char, 4>{});
+	};
+	const auto show = [&]{
+		gpu::post([]{ gpu::swapped(); });
+		gpu::awaitSwaps(1);
+	};
+	const auto expect = [&](unsigned first, unsigned end){
+		for(unsigned u = first; u < end; ++u) for(auto &s : units[u]) want.emplace_back(s.number, picture * 1000 + s.at);
+	};
+	for(unsigned tick = 0; tick < 240; ++tick){
+		trace::experiments[trace::WarmQueue] = tick % 3;
+		trace::experiments[trace::DeepQueue] = tick % 5;
+		floatControl = tick % 4 ? 0x01c00000 : 0;
+		unsigned places = 0;
+		units.assign(tick % 40 == 7 ? 4000 : random() % 200, {});
+		for(auto &unit : units) for(unsigned k = 1 + random() % 6; k; --k){
+			if(!places || (places < 400 && random() % 8 == 0)) ++places;
+			unit.push_back({++number, random() % 4 ? places - 1 : unsigned(random() % places), random() % 256 != 0});
+		}
+
+		gpu::tapeStart();
+		begin();
+		parts.clear();
+		bool open = false;
+		Part part{};
+		gpu::TapeMark end{};
+		const auto close = [&]{
+			gpu::tapeClose();
+			gpu::tapeCut(end);
+			part.endStrip = gpu::tapeStrips();
+			if(part.end > part.first) parts.push_back(part);
+			open = false;
+		};
+		for(unsigned u = 0; u < units.size(); ++u){
+			if(!open && random() % 4){
+				open = gpu::tapeOpen();
+				full += !open;
+				part = {u, u, gpu::tapeStrips(), 0};
+				if(open) end = gpu::tapeUnit();
+			}
+			for(auto &s : units[u]){
+				gpu::tapeNeedsNow = std::max(filled, s.at + 1);
+				send(s);
+			}
+			if(!open) continue;
+			if(gpu::tapeIsOpen()){
+				end = gpu::tapeUnit();
+				part.end = u + 1;
+				if(random() % 64 == 0) close();
+			}else{ // a step that is not for the tape, or no room: this unit is not on it
+				++broken;
+				close();
+			}
+		}
+		if(open) close();
+		expect(0, units.size());
+		show();
+
+		for(unsigned more = random() % 4; more; --more){ // the next pictures
+			begin();
+			for(unsigned u = 0, k = 0; u < units.size(); ){
+				if(k < parts.size() && parts[k].first == u){
+					const Part &p = parts[k++];
+					if(random() % 16){
+						for(unsigned i = p.strip; i < p.endStrip; ++i){
+							fill(gpu::tapeNeeds(i));
+							gpu::tapeSend(i);
+						}
+						expect(p.first, p.end);
+						u = p.end;
+						++sent;
+						continue;
+					}
+				} // or it does not fit: as before
+				for(auto &s : units[u]) send(s);
+				expect(u, u + 1);
+				++u;
+			}
+			show();
+		}
+		if(tick % 8 == 0) assert(gpu::call([&]{ return got == want; }));
+	}
+	assert(gpu::call([&]{ return got == want; }) && sent > 200 && broken > 100 && full > 0);
+
+	// While the worker keeps up all packets lie in one place, and in turn in all of them without the switch
+	for(const bool warm : {true, false}){
+		trace::experiments[trace::WarmQueue] = warm;
+		for(unsigned i = 0; i < 2 * gpu::maxSlots; ++i) gpu::call([]{});
+		for(unsigned i = 0; i < gpu::maxSlots; ++i) assert(gpu::order[i] == (warm ? 0 : i));
+	}
+	trace::experiments[trace::DeepQueue] = false;
+	floatControl = 0;
+	gpu::stop();
+	for(const auto &sema : semaphores) assert(!sema.open);
+	printf("tape: %zu commands, %u parts sent again, %u of them ended by something else, %u times no room\n", got.size(), sent, broken, full);
+}
+
 int main()
 {
 	using namespace revcs;
 	testBackground();
 	testDrawing();
+	testTape();
 	testScreen();
 	assert(!gpu::active());
 	assert(gpu::call([]{return core;}) == 0);

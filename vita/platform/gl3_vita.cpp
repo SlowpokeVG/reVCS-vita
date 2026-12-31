@@ -48,6 +48,13 @@ static void QueueGL(Args... args)
 	gpu::post([=]{ Function(args...); });
 }
 
+// The same for what may go to the tape (render_submit.h)
+template<auto Function, class... Args>
+static void KeepGL(Args... args)
+{
+	gpu::postKept([=]{ Function(args...); });
+}
+
 sVitaCounters gVita;
 float32 pipelineTime;
 const char *shaderDecl = "";
@@ -184,52 +191,89 @@ registerUniform(const char *name, UniformType type, int32 num)
 	return i;
 }
 
+// While Replay.cpp draws the pictures of a tick, what it has made for one of them (matrices, bones) stays where it is until the card's thread is done with that picture, and
+// what belongs to the tick even longer. Nothing of it is copied into the packets then: they say where it lies, and what belongs to the picture by its place in the memory of the
+// picture. So the same packets do for the next one, whose memory is another one: see VitaTapeOpen
+static const char *gPictureFrom;	// nil: nothing stays, all of it is copied
+static uint32 gPictureSize;
+
+void
+VitaPictureMemory(const void *from, unsigned size)
+{
+	if(!gpu::active()) from = nil;
+	gPictureFrom = (const char*)from; gPictureSize = size;
+	if(from) gpu::post([=]{ gpu::pictureMemory = (const char*)from; });
+}
+bool VitaRefers() { return gPictureFrom != nil; }
+
+static inline uint32
+Reference(const void *p)	// the lowest bit: from the start of that memory
+{
+	const uint32 at = (const char*)p - gPictureFrom;
+	return at < gPictureSize ? at | 1 : (uint32)(uintptr)p;
+}
+static inline const float *Referred(uint32 r) { return (const float*)(r & 1 ? gpu::pictureMemory + (r - 1) : (const char*)(uintptr)r); }	// GL owner
+
 #ifdef REVCS_TRACE
 // Only the game thread writes the registry. Keep the unused tail from the
 // previous pose, exactly as the padded array in DrawMeshNow does.
 static int32 boneUniform = -1, boneRows;
 static uint32 boneSerial;
+// Those that are not copied. While they are the last ones the registry holds something older under their number
+static struct { int32 id; const float *at; int32 rows; } gBones = { -1 };
 
 void
 VitaSetBones(int id, const float *bones, unsigned count, unsigned serial)
 {
-	static unsigned before; // the serial of what the registry holds, 0: not known
+	static unsigned before; // the serial of the last ones, 0: not known
 	if(id < 0 || !count || (serial && serial == before)) return;
 	before = serial;
 	Uniform &u = uniformRegistry.uniforms[id];
 	const unsigned matrices = std::min(count, unsigned(u.num));
+	if(gPictureFrom){
+		gBones = { id, bones, int32(matrices * 4) };
+		u.serialNum++;
+		gUniformChanges++;
+		return;
+	}
 	const size_t bytes = matrices * 16 * sizeof(float);
-	if(memcmp(u.data, bones, bytes) == 0) return;
+	if(gBones.id != id && memcmp(u.data, bones, bytes) == 0) return;
+	const bool tail = gBones.id != id; // the shader that had the ones before has what the registry holds behind these
+	gBones.id = -1;
 	memcpy(u.data, bones, bytes);
-	boneUniform = id;
+	boneUniform = tail ? id : -1;
 	boneRows = matrices * 4;
 	boneSerial = ++u.serialNum;
 	gUniformChanges++;
 }
 #endif
 
-// The rows of a part of a model go from where Replay.cpp keeps them straight into the packet of its draw. While they are the last ones the
+// The rows of a part of a model go from where Replay.cpp keeps them straight into the packet of its draw, or stay there. While they are the last ones the
 // registry holds something older under their number
-static struct { int32 id; const float *toScreen, *others; uint32 serial; bool decal; } gRows = { -1 };
+static struct { int32 id; const float *toScreen, *others; int32 numOthers; uint32 serial; bool decal; } gRows = { -1 };
 
 void
-VitaSetRows(int32 id, const float *toScreen, uint32 serial, const float *others, bool decal)
+VitaSetRows(int32 id, const float *toScreen, uint32 serial, const float *others, uint32 numOthers, bool decal)
 {
-	if(gRows.id == id && gRows.serial == serial && gRows.others == others && gRows.decal == decal) return;
-	gRows = { id, toScreen, others, serial, decal };
+	if(serial && gRows.id == id && gRows.serial == serial && gRows.others == others && gRows.decal == decal) return;
+	gRows = { id, toScreen, others, (int32)numOthers, serial, decal };
 	uniformRegistry.uniforms[id].serialNum++;
 	gUniformChanges++;
 }
 
 static inline void CopyRow(float *to, const float *from) { vst1q_f32(to, vld1q_f32(from)); }
 
-static void
-CopyRows(float *to, int32 rows)
+static inline void
+JoinRows(float *to, int32 rows, const float *toScreen, const float *others, int32 numOthers, bool decal)
 {
-	memcpy(to, gRows.toScreen, std::min(rows, 4) * 16);
-	if(rows > 4) memcpy(to + 16, gRows.others, (rows - 4) * 16);
-	if(rows > 9) to[39] = gRows.decal;	// the far plane in the constants
+	int32 r = 0;
+	for(; r < 4 && r < rows; r++) CopyRow(to + r * 4, toScreen + r * 4);
+	const int32 end = std::min(rows, 4 + numOthers);
+	for(others -= 16; r < end; r++) CopyRow(to + r * 4, others + r * 4);
+	for(; r < rows; r++) vst1q_f32(to + r * 4, vdupq_n_f32(0.0f));
+	if(rows > 9) to[39] = decal;	// the far plane in the constants
 }
+static void CopyRows(float *to, int32 rows) { JoinRows(to, rows, gRows.toScreen, gRows.others, gRows.numOthers, gRows.decal); }
 
 void
 setUniform(int32 id, void *data)
@@ -238,6 +282,9 @@ setUniform(int32 id, void *data)
 	Uniform &u = uniformRegistry.uniforms[id];
 	const size_t size = u.num * (u.type == UNIFORM_MAT4 ? 64 : 16);
 	if(id == gRows.id) gRows.id = -1;
+#ifdef REVCS_TRACE
+	else if(id == gBones.id) gBones.id = -1;
+#endif
 	else if(memcmp(u.data, data, size) == 0) return;
 	memcpy(u.data, data, size);
 	u.serialNum++;
@@ -258,11 +305,13 @@ struct VkShaderData {
 	bool second, third, fourth;	// it has tex1, tex2, tex3
 	uint16 vertexSteps, pixelSteps, pixelRegisters;	// instructions, and registers for values in between
 	uint32 seen;		// of gUniformChanges
+	uint32 epoch;		// of gEpoch: what is known of the program on the card is from then
 	uint32 mostWrites, mostBytes;	// when all of them change
 	Shader *lean;		// does the same with less work, see lean_world.h
 };
 
 static GLuint gProgram;	// that is bound when the commands so far are done, 0: not known
+static uint32 gEpoch = 1;	// another one: nobody knows any more what uniforms the programs have, see ForgetCard
 
 static const char *const gAttributes[] = { "in_pos", "in_uv", "in_colour", "in_normal", "in_weights", "in_bones" };
 enum { NUM_ATTRIBUTES = 6 };
@@ -412,8 +461,10 @@ static bool HasPlace(GLint at) { return at != -1; }
 // A draw usually updates several uniforms. Copy all of them into one packet
 // entry so the threaded renderer reserves and dispatches that entry once.
 struct UniformBatch {
-	struct Header { GLint location; GLsizei rows; };
-	struct Write { Header uniform; const float *values; };
+	enum : uint8 { VALUES, ROWS, DECAL_ROWS, BONES };	// VALUES: they lie behind the header. Of the others there is only where they lie: ROWS as gRows has them
+	struct Header { GLint location; uint16 rows; uint8 kind, others; };
+	struct Places { uint32 first, others; };
+	struct Write { Header uniform; const float *values; };	// nullptr: gRows
 	enum { Capacity = 12, MaxBytes = 24 * 1024, RowBytes = 4 * sizeof(float) };
 	Write writes[Capacity];
 	unsigned count = 0, bytes = 0;
@@ -424,8 +475,20 @@ struct UniformBatch {
 		for(unsigned i = 0; i < n; ++i){
 			const auto &h = *reinterpret_cast<const Header *>(next);
 			next += sizeof(Header);
-			glUniform4fv(h.location, h.rows, reinterpret_cast<const float *>(next));
-			next += h.rows * RowBytes;
+			if(h.kind == VALUES){
+				glUniform4fv(h.location, h.rows, reinterpret_cast<const float *>(next));
+				next += h.rows * RowBytes;
+				continue;
+			}
+			const auto &p = *reinterpret_cast<const Places *>(next);
+			next += sizeof(Places);
+			if(h.kind == BONES){
+				glUniform4fv(h.location, h.rows, Referred(p.first));
+				continue;
+			}
+			float rows[28 * 4];
+			JoinRows(rows, h.rows, Referred(p.first), Referred(p.others), h.others, h.kind == DECAL_ROWS);
+			glUniform4fv(h.location, h.rows, rows);
 		}
 	}
 
@@ -435,6 +498,12 @@ struct UniformBatch {
 			const Write &w = writes[i];
 			new (next) Header(w.uniform);
 			next += sizeof(Header);
+			if(w.uniform.kind != VALUES){
+				const bool bones = w.uniform.kind == BONES;
+				new (next) Places{Reference(bones ? w.values : gRows.toScreen), bones ? 0 : Reference(gRows.others)};
+				next += sizeof(Places);
+				continue;
+			}
 			const unsigned size = w.uniform.rows * RowBytes;
 			if(!w.values) CopyRows(reinterpret_cast<float *>(next), w.uniform.rows);
 			else if(w.uniform.rows > 4) memcpy(next, w.values, size);
@@ -450,13 +519,15 @@ struct UniformBatch {
 		count = bytes = 0;
 	}
 
-	void put(GLint location, GLsizei rows, const void *data)	// the caller knows that there is room
+	void put(GLint location, GLsizei rows, const void *data, bool bones = false)	// the caller knows that there is room. bones: they stay
 	{
-		writes[count++] = {{location, rows}, static_cast<const float *>(data)};
-		bytes += sizeof(Header) + rows * RowBytes;
+		const bool stays = bones || (!data && gPictureFrom);
+		const uint8 kind = !stays ? VALUES : bones ? BONES : gRows.decal ? DECAL_ROWS : ROWS;
+		writes[count++] = {{location, uint16(rows), kind, uint8(gRows.numOthers)}, static_cast<const float *>(data)};
+		bytes += sizeof(Header) + (stays ? sizeof(Places) : rows * RowBytes);
 	}
 
-	void add(GLint location, GLsizei rows, const void *data) // nullptr: gRows
+	void add(GLint location, GLsizei rows, const void *data, bool bones = false) // nullptr: gRows
 	{
 		if(rows <= 0) return;
 		const auto *values = static_cast<const float *>(data);
@@ -473,7 +544,7 @@ struct UniformBatch {
 		}
 		const unsigned size = sizeof(Header) + rows * RowBytes;
 		if(count == Capacity || bytes + size > MaxBytes) submit();
-		put(location, rows, data);
+		put(location, rows, data, bones);
 	}
 };
 
@@ -510,6 +581,11 @@ FindUniformPlaces(Shader &shader)
 static inline void
 CollectUniforms(VkShaderData *d, UniformBatch &batch, bool fits)	// what the shader has not got yet. fits: all of them do
 {
+	if(d->epoch != gEpoch){
+		d->epoch = gEpoch;
+		d->seen = 0; d->flipNow = 0.0f;
+		for(int32 i = 0; i < d->active; i++) d->places[i].serial = 0;
+	}
 	if(d->seen == gUniformChanges) return;
 	d->seen = gUniformChanges;
 	for(int32 i = 0; i < d->active; i++){
@@ -517,23 +593,28 @@ CollectUniforms(VkShaderData *d, UniformBatch &batch, bool fits)	// what the sha
 		const Uniform &u = uniformRegistry.uniforms[p.id];
 		if(p.serial == u.serialNum) continue;
 		int32 rows = u.num * (u.type == UNIFORM_MAT4 ? 4 : 1);
+		const void *data = p.id == gRows.id ? nullptr : u.data;
+		bool bones = false;
 #ifdef REVCS_TRACE
+		if(p.id == gBones.id){	// what lies behind them no vertex asks for
+			data = gBones.at; rows = gBones.rows; bones = true;
+			revcs::trace::hit(revcs::trace::BoneUploads);
+		}
 		// A new shader, or one that missed a pose, needs the complete array.
 		// Only a shader holding the preceding version has the correct tail.
-		if(p.id == boneUniform && u.serialNum == boneSerial && p.serial &&
+		else if(p.id == boneUniform && u.serialNum == boneSerial && p.serial &&
 		   p.serial + 1 == u.serialNum && boneRows < rows){
 			rows = boneRows;
 			revcs::trace::hit(revcs::trace::BoneUploads);
 		}
 #endif
 		p.serial = u.serialNum;
-		const void *data = p.id == gRows.id ? nullptr : u.data;
 		if(fits){
-			if(p.rows > 0) batch.put(p.at, std::min(p.rows, rows), data);
-			if(p.rowsVertex > 0) batch.put(p.atVertex, std::min(p.rowsVertex, rows), data);
+			if(p.rows > 0) batch.put(p.at, std::min(p.rows, rows), data, bones);
+			if(p.rowsVertex > 0) batch.put(p.atVertex, std::min(p.rowsVertex, rows), data, bones);
 		}else{
-			if(p.rows) batch.add(p.at, std::min(p.rows, rows), data);
-			if(p.rowsVertex) batch.add(p.atVertex, std::min(p.rowsVertex, rows), data);
+			if(p.rows) batch.add(p.at, std::min(p.rows, rows), data, bones);
+			if(p.rowsVertex) batch.add(p.atVertex, std::min(p.rowsVertex, rows), data, bones);
 		}
 	}
 }
@@ -741,7 +822,7 @@ void registerNativeRaster() { nativeRasterOffset = Raster::registerPlugin(sizeof
 // ----- states: kept here, given to vitaGL before a draw when they are others
 static uint32 gState[64];	// RenderState
 static bool gBlend, gAlphaReplace, gSubtract;
-static struct { int32 x, y, w, h; bool on; } gScissor;
+static sVitaScissor gScissor;
 enum { BLENDING = 1, DEPTH = 2, STENCIL = 4, ALL_STATES = BLENDING | DEPTH | STENCIL };
 static unsigned gDirty = ALL_STATES;
 
@@ -750,14 +831,19 @@ bool32 getAlphaBlend() { return gBlend; }
 void setAlphaReplace(bool32 on) { if(gAlphaReplace != (on != 0)){ gAlphaReplace = on != 0; gDirty |= BLENDING; } }
 bool32 getAlphaTest() { return 0; }
 void VitaSubtract(bool on) { if(gSubtract != on){ gSubtract = on; gDirty |= BLENDING; } }
+static void
+SendScissor()
+{
+	if(gScissor.on){ KeepGL<glEnable>(GL_SCISSOR_TEST); KeepGL<glScissor>(gScissor.x, gScissor.y, gScissor.w, gScissor.h); }	// the first line of a picture is the lowest one of GL, see u_flip
+	else KeepGL<glDisable>(GL_SCISSOR_TEST);
+}
 void
 VitaScissor(int32 x, int32 y, int32 w, int32 h)	// w 0: none
 {
 	const bool on = w > 0;
 	if(on == gScissor.on && (!on || (x == gScissor.x && y == gScissor.y && w == gScissor.w && h == gScissor.h))) return;
-	gScissor.on = on; gScissor.x = x; gScissor.y = y; gScissor.w = w; gScissor.h = h;
-	if(on){ QueueGL<glEnable>(GL_SCISSOR_TEST); QueueGL<glScissor>(x, y, w, h); }	// the first line of a picture is the lowest one of GL, see u_flip
-	else QueueGL<glDisable>(GL_SCISSOR_TEST);
+	gScissor = { x, y, w, h, on };
+	SendScissor();
 }
 
 void
@@ -862,6 +948,19 @@ TakeStates(sCardStates *s)
 }
 
 static void
+ApplyStencil()
+{
+	if(gState[STENCILENABLE]){
+		QueueGL<glEnable>(GL_STENCIL_TEST);
+		QueueGL<glStencilFunc>(StencilTest(gState[STENCILFUNCTION]), gState[STENCILFUNCTIONREF], gState[STENCILFUNCTIONMASK]);
+		QueueGL<glStencilMask>(gState[STENCILFUNCTIONWRITEMASK]);
+		QueueGL<glStencilOp>(StencilOperation(gState[STENCILFAIL]), StencilOperation(gState[STENCILZFAIL]), StencilOperation(gState[STENCILPASS]));
+	}else
+		QueueGL<glDisable>(GL_STENCIL_TEST);
+	gDirty &= ~STENCIL;
+}
+
+static void
 ApplyStates()
 {
 	if(!gDirty) return;
@@ -870,45 +969,51 @@ ApplyStates()
 		TakeStates(&s);
 		gpu::post(s);
 	}
-	if(gDirty & STENCIL){
-		if(gState[STENCILENABLE]){
-			QueueGL<glEnable>(GL_STENCIL_TEST);
-			QueueGL<glStencilFunc>(StencilTest(gState[STENCILFUNCTION]), gState[STENCILFUNCTIONREF], gState[STENCILFUNCTIONMASK]);
-			QueueGL<glStencilMask>(gState[STENCILFUNCTIONWRITEMASK]);
-			QueueGL<glStencilOp>(StencilOperation(gState[STENCILFAIL]), StencilOperation(gState[STENCILZFAIL]), StencilOperation(gState[STENCILPASS]));
-		}else
-			QueueGL<glDisable>(GL_STENCIL_TEST);
-	}
-	gDirty = 0;
+	if(gDirty & STENCIL) ApplyStencil();
 }
 
 static GLenum Wrap(uint32 a) { return a == Texture::WRAP ? GL_REPEAT : a == Texture::MIRROR ? GL_MIRRORED_REPEAT : GL_CLAMP_TO_EDGE; }
 
+// GL keeps the filter and the edges with the texture, not with the draw. A part of the tape that does not set them had them right when it was made: where a texture has got others since
+// the first picture of the tick they have to be set back before that part is sent again
+struct sTextureChange { Gl3Raster *of; sTextureState before, after; };
+static std::vector<sTextureChange> gTextureChanges;	// in the pictures of this tick
+enum { NO_CHANGES, ALL_CHANGES, NEW_CHANGES };	// what is noted. ALL: in the first picture. NEW: only of textures that are not in the list
+static int gNotesChanges;
+
+static sTextureState StateOf(const Gl3Raster *n) { return { (uint8)n->filterMode, (uint8)n->addressU, (uint8)n->addressV }; }
+static bool operator!=(const sTextureState &a, const sTextureState &b) { return a.filter != b.filter || a.u != b.u || a.v != b.v; }
+
 static void
-ApplyTexture(int unit)
+UseTexture(int unit, Gl3Raster *n, const sTextureState &w)
 {
-	Raster *r = gCurrent[unit];
-	if(r == nil) return;
-	Gl3Raster *n = GETGL3RASTEREXT(r);
-	const sTextureState &w = gWanted[unit];
-	const bool other = n->filterMode != w.filter || n->addressU != w.u || n->addressV != w.v;
+	const sTextureState before = StateOf(n);
+	const bool other = before != w;
 	if(gBound[unit] == n->texid && !other) return;
 	if(gActiveTexture != unit){
-		QueueGL<glActiveTexture>(GL_TEXTURE0 + unit);
+		KeepGL<glActiveTexture>(GL_TEXTURE0 + unit);
 		gActiveTexture = unit;
 	}
-	if(gBound[unit] != n->texid) QueueGL<glBindTexture>(GL_TEXTURE_2D, gBound[unit] = n->texid);
+	if(gBound[unit] != n->texid) KeepGL<glBindTexture>(GL_TEXTURE_2D, gBound[unit] = n->texid);
 	if(other){
 		const bool nearest = w.filter <= Texture::NEAREST || w.filter == Texture::MIPNEAREST;
 		const bool levels = n->numLevels > 1 && w.filter > Texture::LINEAR;
 		if(n->filterMode != w.filter){
-			QueueGL<glTexParameteri>(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, levels ? (nearest ? GL_NEAREST_MIPMAP_NEAREST : GL_LINEAR_MIPMAP_NEAREST) : nearest ? GL_NEAREST : GL_LINEAR);
-			QueueGL<glTexParameteri>(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, nearest ? GL_NEAREST : GL_LINEAR);
+			KeepGL<glTexParameteri>(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, levels ? (nearest ? GL_NEAREST_MIPMAP_NEAREST : GL_LINEAR_MIPMAP_NEAREST) : nearest ? GL_NEAREST : GL_LINEAR);
+			KeepGL<glTexParameteri>(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, nearest ? GL_NEAREST : GL_LINEAR);
 		}
-		if(n->addressU != w.u || n->filterMode == 0xFF) QueueGL<glTexParameteri>(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, Wrap(w.u));
-		if(n->addressV != w.v || n->filterMode == 0xFF) QueueGL<glTexParameteri>(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, Wrap(w.v));
+		if(n->addressU != w.u || n->filterMode == 0xFF) KeepGL<glTexParameteri>(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, Wrap(w.u));
+		if(n->addressV != w.v || n->filterMode == 0xFF) KeepGL<glTexParameteri>(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, Wrap(w.v));
 		n->filterMode = w.filter; n->addressU = w.u; n->addressV = w.v;
+		if(gNotesChanges == ALL_CHANGES || (gNotesChanges == NEW_CHANGES && std::none_of(gTextureChanges.begin(), gTextureChanges.end(), [=](const sTextureChange &c){ return c.of == n; })))
+			gTextureChanges.push_back({ n, before, w });
 	}
+}
+
+static void
+ApplyTexture(int unit)
+{
+	if(Raster *r = gCurrent[unit]) UseTexture(unit, GETGL3RASTEREXT(r), gWanted[unit]);
 }
 
 // ----- vertices
@@ -1038,7 +1143,7 @@ RunMesh(const void *memory)	// GL owner
 }
 
 static bool
-DrawAtOnce(GLuint vertices, GLuint indices, uint32 first, uint32 count)	// false: nothing is done
+DrawAtOnce(GLuint vertices, GLuint indices, uint32 first, uint32 count, bool keeps)	// false: nothing is done. keeps: the buffers are the same in all pictures of the tick
 {
 	Shader *s = currentShader;
 	VkShaderData *d = s->vk;
@@ -1055,7 +1160,7 @@ DrawAtOnce(GLuint vertices, GLuint indices, uint32 first, uint32 count)	// false
 	}
 	UniformBatch batch;
 	CollectUniforms(d, batch, true);
-	sMeshCommand &c = *static_cast<sMeshCommand *>(gpu::reserve(RunMesh, sizeof(sMeshCommand) + batch.bytes));	// from here to the end nobody else hands anything over
+	sMeshCommand &c = *static_cast<sMeshCommand *>((keeps ? gpu::reserveKept : gpu::reserve)(RunMesh, sizeof(sMeshCommand) + batch.bytes));	// from here to the end nobody else hands anything over
 	c.program = gProgram != s->program ? s->program : 0;
 	gProgram = s->program;
 	c.texture = texture; c.bind = bind;
@@ -1071,6 +1176,112 @@ DrawAtOnce(GLuint vertices, GLuint indices, uint32 first, uint32 count)	// false
 	return true;
 }
 
+// ----- the tape: draws that the next pictures of the tick have as well, see render_submit.h. Each part of it begins as if nothing were known of the card, so all that its draws need is
+// in it (but for the stencil, which none of them has, and the parameters of the textures); and after it has been sent once more nothing is known, either
+static void
+ForgetCard()
+{
+	gProgram = 0;
+	gBound[0] = ~0u;	// no draw of the tape has a second one
+	gActiveTexture = -1;
+	gDirty |= BLENDING | DEPTH;
+	if(++gEpoch == 0) gEpoch = 1;
+}
+
+void
+VitaTapePicture(bool first, bool keeps)	// of a tick; keeps: the next pictures want its draws
+{
+	if(!first){
+		if(gNotesChanges) gNotesChanges = NEW_CHANGES;
+		return;
+	}
+	gNotesChanges = keeps ? ALL_CHANGES : NO_CHANGES;
+	gTextureChanges.clear();
+	if(keeps) gpu::tapeStart();
+}
+void VitaTapeNeeds(unsigned num) { gpu::tapeNeedsNow = num; }
+void VitaAwaitPictures() { gpu::settle(); }
+
+static void
+NoteTape(sVitaTape *t)	// what comes from here on may be cut off again
+{
+	const gpu::TapeMark end = gpu::tapeUnit();
+	t->wholeStrips = end.strips; t->moreBytes = end.bytes;
+	t->endChange = gTextureChanges.size();
+	t->endScissor = gScissor;
+	t->draws = gVita.draws - t->fromDraws; t->direct = gVita.direct - t->fromDirect; t->indices = gVita.indices - t->fromIndices;
+}
+
+bool
+VitaTapeOpen(sVitaTape *t)
+{
+	if(gNotesChanges != ALL_CHANGES || !gPictureFrom || !gpu::active() || gState[STENCILENABLE]) return false;
+	if(gDirty & STENCIL) ApplyStencil();
+	if(!gpu::tapeOpen()) return false;
+	t->strip = gpu::tapeStrips();
+	t->change = gTextureChanges.size();
+	t->toScreen = gVita.targetNow == 0;
+	t->fromDraws = gVita.draws; t->fromDirect = gVita.direct; t->fromIndices = gVita.indices;
+	t->scissor = gScissor;	// not sent again: vitaGL draws a mask for each one it is told
+	ForgetCard();
+	NoteTape(t);
+	return true;
+}
+
+bool
+VitaTapeUnit(sVitaTape *t)	// draws that belong together are complete. false: something among them could not go to the tape, and closed it
+{
+	if(!gpu::tapeIsOpen()) return false;
+	NoteTape(t);
+	return true;
+}
+
+bool
+VitaTapeClose(sVitaTape *t, unsigned least)	// it goes up to the last complete ones
+{
+	gpu::tapeClose();
+	const bool enough = t->draws >= least;
+	gpu::tapeCut(enough ? gpu::TapeMark{t->wholeStrips, t->moreBytes} : gpu::TapeMark{t->strip, 0});
+	t->endStrip = gpu::tapeStrips();
+	return enough;
+}
+
+bool
+VitaTapeSend(const sVitaTape &t, void (*ready)(unsigned))	// in another picture. false: it does not fit here
+{
+	if(gNotesChanges != NEW_CHANGES || !gPictureFrom || !gpu::active() || t.toScreen != (gVita.targetNow == 0)) return false;
+	SetState(STENCILENABLE, nil);
+	if(gDirty & STENCIL) ApplyStencil();
+	VitaScissor(t.scissor.x, t.scissor.y, t.scissor.on ? t.scissor.w : 0, t.scissor.h);
+	const uint32 num = gTextureChanges.size();
+	for(uint32 i = 0; i < num; i++){	// each texture in the list once, by its first entry
+		Gl3Raster *n = gTextureChanges[i].of;
+		uint32 at = 0;
+		while(gTextureChanges[at].of != n) at++;
+		if(at != i) continue;
+		sTextureState then{};
+		for(at = i; at < num; at++){
+			if(gTextureChanges[at].of != n) continue;
+			then = at < t.change ? gTextureChanges[at].after : gTextureChanges[at].before;
+			if(at >= t.change) break;
+		}
+		if(then.filter != 0xFF && StateOf(n) != then) UseTexture(0, n, then);
+	}
+	for(unsigned i = t.strip; i < t.endStrip; i++){
+		ready(gpu::tapeNeeds(i));
+		gpu::tapeSend(i);
+	}
+	ForgetCard();
+	gScissor = t.endScissor;
+	for(uint32 i = t.change; i < t.endChange; i++){
+		const sTextureChange &c = gTextureChanges[i];
+		c.of->filterMode = c.after.filter; c.of->addressU = c.after.u; c.of->addressV = c.after.v;
+	}
+	gVita.draws += t.draws; gVita.direct += t.direct; gVita.indices += t.indices;
+	if(t.toScreen) gVita.screenDraws += t.draws;
+	return true;
+}
+
 static void
 DrawMesh(InstanceDataHeader *header, GLuint ibo, GLenum mode, uint32 offset, uint32 count)
 {
@@ -1079,7 +1290,7 @@ DrawMesh(InstanceDataHeader *header, GLuint ibo, GLenum mode, uint32 offset, uin
 	const auto from = measure ? sceKernelGetProcessTimeWide() : 0;
 	if(!count || currentShader == nil) return;
 	const bool direct = mode == GL_TRIANGLES && header->vbo && ibo && !(offset & 1) && DirectLayout(header->vk);
-	if(direct && gpu::active() && DrawAtOnce(header->vbo, ibo, offset / 2, count)){
+	if(direct && gpu::active() && DrawAtOnce(header->vbo, ibo, offset / 2, count, true)){
 		if(measure) revcs::trace::drawCost(0, sceKernelGetProcessTimeWide() - from, true);
 		gVita.direct++;
 		gVita.indices += count;
@@ -1459,7 +1670,7 @@ DrawStreamed(const AttribDesc *attribs, int32 numAttribs, const void *vertices, 
 	uint16 *to = VitaReserveCityIndices((numIndices + 7) & ~7, buffer, firstIndex);
 	if(!to || !AddBase(to, indices, numIndices, first, numVertices)) return false;
 	memcpy(slot.memory + first * stride, vertices, bytes);
-	if(!DrawAtOnce(slot.vbo, buffer->ibo, firstIndex, numIndices)) return false;
+	if(!DrawAtOnce(slot.vbo, buffer->ibo, firstIndex, numIndices, false)) return false;
 	gStreamUsed = first * stride + bytes;
 	gVita.indices += numIndices;
 	gpu::countImmediate(true);

@@ -595,6 +595,7 @@ bool CWorld::ProcessVerticalLineSectorList(CPtrList &list, const CColLine &line,
 	while(node){
 		CEntity *e = (CEntity*)node->item;
 		node = node->next;
+		REPLAY(if(node){ const char *next = (const char*)node->item; AHEAD(next + 0x40); AHEAD(next); AHEAD(next + 0x20); })
 		if(!e)
 			continue;
 		if(!(e->IsObject() && ((CObject*)e)->GetIsStreetLight() && ignoreFallenLights) || e->GetUp().z >= 0.66f)

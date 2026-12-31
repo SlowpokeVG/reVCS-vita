@@ -4,7 +4,7 @@
 float atan2f(float y, float x)
 {
 	float z;
-	struct exception exc;
+	EXCEPTION_RECORD(exc);
 	z = __ieee754_atan2f(y, x);
 	if(__fdlib_version == LIB_IEEE || isnanf(x) || isnanf(y)) return z;
 	if(x == (float)0.0 && y == (float)0.0){

@@ -1514,12 +1514,17 @@ bool CPhysical::ProcessCollisionSectorList(CPtrList *lists)
 			CObject *Bobj = (CObject*)B;
 			CPed *Bped = (CPed*)B;
 			node = node->next;
+			REPLAY(if(node){ const char *next = (const char*)node->item; AHEAD(next + 0x40); AHEAD(next); AHEAD(next + 0x20); })
 
 			if(A == CWorld::unk_4cd2d8 || B == CWorld::unk_4cd2d8)
 				continue;
 
 			bool isTouching = true;
+#ifdef LCS_LIBRW
+			if(B->bUsesCollision && B->m_scanCode != CWorld::GetCurrentScanCode() && B != A && (isTouching = IsNear(B, center, center.w))){
+#else
 			if(B->bUsesCollision && B->m_scanCode != CWorld::GetCurrentScanCode() && B != A && (isTouching = B->GetIsTouching(center, center.w))){
+#endif
 				bool skipCollision = false;
 				bool altCollision = false;
 				A->bSkipLineCol = false;

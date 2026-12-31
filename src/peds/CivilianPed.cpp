@@ -351,6 +351,7 @@ CCivilianPed::UseNearbyAttractors()
 			for (CPtrNode *node = s->m_lists[ENTITYLIST_BUILDINGS].first; node; ) {
 				CEntity *entity = (CEntity*)node->item;
 				node = node->next;
+				REPLAY(if(node) AHEAD((const char*)node->item + 0x40);)
 				if (!CanHaveAttractor(entity))
 					continue;
 				CBaseModelInfo *mi = CModelInfo::GetModelInfo(entity->GetModelIndex());
@@ -375,6 +376,7 @@ CCivilianPed::UseNearbyAttractors()
 			for (CPtrNode *node = s->m_lists[ENTITYLIST_OBJECTS].first; node; ) {
 				CEntity *entity = (CEntity*)node->item;
 				node = node->next;
+				REPLAY(if(node) AHEAD((const char*)node->item + 0x40);)
 				if (!CanHaveAttractor(entity))
 					continue;
 				CBaseModelInfo *mi = CModelInfo::GetModelInfo(entity->GetModelIndex());

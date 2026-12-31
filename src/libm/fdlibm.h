@@ -20,6 +20,14 @@ typedef union { double value; struct { uint32 lsw, msw; } parts; } DoubleShape;
 #define EDOM 33
 #define ERANGE 34
 struct exception { int type; const char *name; double arg1, arg2, retval; int err; };
+#if defined(LCS_LIBRW) && defined(__has_attribute)
+#if __has_attribute(uninitialized)
+#define EXCEPTION_RECORD(name) struct exception name __attribute__((uninitialized))	// filled where one is reported: no need to clear it at each call
+#endif
+#endif
+#ifndef EXCEPTION_RECORD
+#define EXCEPTION_RECORD(name) struct exception name
+#endif
 enum { LIB_IEEE = -1, LIB_SVID, LIB_XOPEN, LIB_POSIX };
 #ifdef __cplusplus
 extern "C" {

@@ -4,7 +4,7 @@
 float fmodf(float x, float y)
 {
 	float z;
-	struct exception exc;
+	EXCEPTION_RECORD(exc);
 	z = __ieee754_fmodf(x, y);
 	if(__fdlib_version == LIB_IEEE || isnanf(y) || isnanf(x)) return z;
 	if(y == (float)0.0){

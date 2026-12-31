@@ -397,6 +397,7 @@ bool CPathFind::GeneratePedCreationCoors(const CVector &centreOfWorld, bool dens
 		if(m_pedNodeCounter >= m_numPedNodesInRange)
 			m_pedNodeCounter = 0;
 		node1 = m_pedNodesInRange[m_pedNodeCounter];
+		REPLAY(if(m_pedNodeCounter + 4 < m_numPedNodesInRange) AHEAD(&m_pathNodes[m_pedNodesInRange[m_pedNodeCounter + 4]]);)
 		CVector nodePos1;
 		m_pathNodes[node1].GetPosition(nodePos1);
 		centre.z = nodePos1.z;

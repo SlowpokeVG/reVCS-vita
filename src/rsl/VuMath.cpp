@@ -439,6 +439,13 @@ Max(const CVuVector &a, const CVuVector &b)	// 0x2BADC8
 void
 cVuMatrix::SetIdentity()
 {
+#if defined(__ARM_NEON) && defined(REVCS_TRACE)
+	static const float unit[8] __attribute__((aligned(16))) = { 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f };	// its rows are four windows of this
+	vst1q_f32(&right.x, vld1q_f32(unit + 3));
+	vst1q_f32(&up.x, vld1q_f32(unit + 2));
+	vst1q_f32(&at.x, vld1q_f32(unit + 1));
+	vst1q_f32(&pos.x, vld1q_f32(unit));
+#else
 	float *p = (float*)this;
 	for(int32 i = 15; i >= 0; i--)
 		*p++ = 0.0f;
@@ -446,6 +453,7 @@ cVuMatrix::SetIdentity()
 	up.y = 1.0f;
 	at.z = 1.0f;
 	pos.w = 1.0f;
+#endif
 }
 
 void

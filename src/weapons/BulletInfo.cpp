@@ -87,6 +87,7 @@ void CBulletInfo::Update()
 	bool checkHit = true;	// never changed; the original compares 1 with 1 at both places, name ours
 	for(int i = 0; i < NUM_BULLETS; i++){
 		CBulletInfo *pBullet = &gaBulletInfo[i];
+		REPLAY(AHEAD(pBullet + 3); AHEAD(&pBullet[3].m_bInUse);)
 		if(pBullet->m_pSource && pBullet->m_pSource->GetType() == ENTITY_TYPE_PED && !((CPed*)pBullet->m_pSource)->IsPointerValid())
 			pBullet->m_pSource = nil;
 		if(!pBullet->m_bInUse)

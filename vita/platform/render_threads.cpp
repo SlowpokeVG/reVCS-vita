@@ -236,11 +236,23 @@ struct Slot {
 	alignas(8) char bytes[bytesPerSlot];
 };
 Slot slots[maxSlots];
+// They were used in turn until 0.31: a picture went through all of them, 390 KB that no cache still had when the next one came to the same place. With warmQueue
+// the first one that is free is taken, so only as many are in use as the worker is behind, and what is written to is what it has just read.
+unsigned char order[maxSlots]; // which one a packet lies in, by its number. Written before it is published
+std::atomic<unsigned> empty{}; // a bit for each. Whoever submits takes them away, the worker gives them back
+unsigned filled; // the one that is written to, while editing
+
+// What comes behind this command, or will: the next one is as long as this one, more or less
+inline void ahead(const char *next)
+{
+	for(unsigned i = 0; i < 128; i += 32) __builtin_prefetch(next + i);
+}
 
 void execute(const char *bytes, unsigned size)
 {
 	for(unsigned offset = 0; offset < size; ){
 		const auto *record = reinterpret_cast<const Record *>(bytes + offset);
+		ahead(bytes + offset + record->size); // another core has written it, or it lies on a tape since the picture before
 		record->execute(bytes + offset + headerSize);
 		offset += record->size;
 	}
@@ -277,11 +289,13 @@ void *worker(void *)
 			if(exiting.load(std::memory_order_acquire)) return nullptr;
 			std::abort();
 		}
-		Slot &slot = slots[read & slotMask];
+		const unsigned at = order[read & slotMask];
+		const Slot &slot = slots[at];
 		const Clock from = sceKernelGetProcessTimeWide();
 		SetFloatMode(slot.fp);
 		execute(slot.bytes, slot.size);
 		workUs.fetch_add(since(from), std::memory_order_relaxed);
+		empty.fetch_or(1u << at, std::memory_order_release);
 		consumed.store(read + 1, std::memory_order_release);
 		give(space);
 		if(signalOnComplete){
@@ -315,6 +329,7 @@ bool start()
 		stats = {};
 		editing = false;
 		published = consumed = signalled = workUs = 0;
+		empty = ~0u;
 		exiting = false;
 		pthread_attr_t attributes;
 		if(pthread_attr_init(&attributes) == 0){
@@ -340,9 +355,10 @@ bool start()
 void flush()
 {
 	if(!editing || !used) return;
-	Slot &slot = slots[next & slotMask];
+	Slot &slot = slots[filled];
 	slot.size = used;
 	slot.fp = fp;
+	order[next & slotMask] = filled;
 	++stats.packets;
 	published.store(++next, std::memory_order_release);
 	give(work);
@@ -358,8 +374,108 @@ void setDepth(unsigned slots) // whoever has the queue
 }
 }
 
+namespace {
+constexpr unsigned bytesPerBlock = 64 * 1024, maxBlocks = 12, maxStrips = 256, stripCommands = 32;
+struct Strip {
+	const char *from;
+	unsigned bytes, needs;
+};
+struct Tape {
+	char *blocks[maxBlocks];
+	Strip strips[maxStrips];
+	unsigned block, used, numStrips;
+} tapes[2], *tape = &tapes[0];
+bool taping;
+unsigned stripStart, stripLength; // of the one that is written to: where it starts in its block, commands
+
+void sendStrip(const Strip &strip)
+{
+	post([from = strip.from, bytes = strip.bytes]{ execute(from, bytes); });
+	flush();
+}
+
+void endStrip()
+{
+	if(tape->used == stripStart) return;
+	Strip &strip = tape->strips[tape->numStrips++];
+	strip = {tape->blocks[tape->block] + stripStart, tape->used - stripStart, tapeNeedsNow};
+	stripStart = tape->used;
+	stripLength = 0;
+	taping = false; // this one goes the usual way
+	sendStrip(strip);
+	taping = true;
+}
+}
+const char *pictureMemory;
+unsigned tapeNeedsNow;
+
+void tapeStart()
+{
+	tape = &tapes[tape == &tapes[0]];
+	tape->block = tape->used = tape->numStrips = 0;
+}
+
+bool tapeOpen()
+{
+	if(tape->numStrips + 2 > maxStrips) return false;
+	if(!tape->blocks[tape->block] && !(tape->blocks[tape->block] = static_cast<char *>(std::malloc(bytesPerBlock)))) return false;
+	stripStart = tape->used;
+	stripLength = 0;
+	return taping = true;
+}
+
+bool tapeIsOpen() { return taping; }
+
+void tapeClose()
+{
+	if(!taping) return;
+	endStrip();
+	taping = false;
+}
+
+TapeMark tapeUnit()
+{
+	if(stripLength >= stripCommands) endStrip();
+	if(tape->numStrips + 1 >= maxStrips) tapeClose();
+	return {tape->numStrips, tape->used - stripStart};
+}
+
+void tapeCut(TapeMark end)
+{
+	if(end.bytes) tape->strips[end.strips].bytes = end.bytes;
+	tape->numStrips = end.strips + (end.bytes != 0);
+}
+
+unsigned tapeStrips() { return tape->numStrips; }
+unsigned tapeNeeds(unsigned strip) { return tape->strips[strip].needs; }
+void tapeSend(unsigned strip) { sendStrip(tape->strips[strip]); }
+
+void *reserveKept(void (*execute)(const void *), unsigned bytes)
+{
+	if(!taping) return reserve(execute, bytes);
+	const unsigned size = headerSize + ((bytes + 7u) & ~7u);
+	if(tape->used + size > bytesPerBlock){
+		endStrip();
+		const bool more = size <= bytesPerBlock && tape->block + 1 < maxBlocks && tape->numStrips + 1 < maxStrips;
+		if(more && !tape->blocks[tape->block + 1]) tape->blocks[tape->block + 1] = static_cast<char *>(std::malloc(bytesPerBlock));
+		if(!more || !tape->blocks[tape->block + 1]){
+			taping = false;
+			return reserve(execute, bytes);
+		}
+		++tape->block;
+		tape->used = stripStart = 0;
+	}
+	char *record = tape->blocks[tape->block] + tape->used;
+	new (record) Record{execute, size};
+	tape->used += size;
+	++stripLength;
+	ahead(record + size); // nobody has touched that since the tick before the last one
+	return record + headerSize;
+}
+
 void *reserve(void (*execute)(const void *), unsigned bytes)
 {
+	if(taping) tapeClose();
 	const unsigned size = headerSize + ((bytes + 7u) & ~7u);
 	if(size > bytesPerSlot) std::abort();
 	const unsigned mode = FloatMode() & fpControl;
@@ -374,10 +490,13 @@ void *reserve(void (*execute)(const void *), unsigned bytes)
 		}
 		// Pair with the consumer before reusing its packet, including at wraparound.
 		if(next - consumed.load(std::memory_order_acquire) > slotMask) std::abort();
+		const unsigned all = empty.load(std::memory_order_acquire), turn = next & slotMask;
+		filled = trace::enabled(trace::WarmQueue) || !(all >> turn & 1) ? __builtin_ctz(all) : turn;
+		empty.fetch_and(~(1u << filled), std::memory_order_relaxed);
 		editing = true;
 		fp = mode;
 	}
-	char *record = slots[next & slotMask].bytes + used;
+	char *record = slots[filled].bytes + used;
 	new (record) Record{execute, size};
 	used += size;
 	return record + headerSize;
@@ -467,12 +586,8 @@ void swapped() // on the worker
 	give(swaps);
 }
 
-void awaitSwaps(unsigned ahead)
+static void takeSwaps(unsigned ahead)
 {
-	if(!active()) return;
-	flush();
-	setDepth(trace::enabled(trace::DeepQueue) ? maxSlots : fewSlots);
-	++swapsAhead;
 	while(swapsAhead > ahead){
 		if(sceKernelPollSema(swaps, 1) < 0){
 			trace::Scope phase(trace::phase() == trace::TraceHUD ? trace::TraceHUD : trace::RenderQueueWait);
@@ -483,6 +598,22 @@ void awaitSwaps(unsigned ahead)
 		}
 		--swapsAhead;
 	}
+}
+
+void awaitSwaps(unsigned ahead)
+{
+	if(!active()) return;
+	flush();
+	setDepth(trace::enabled(trace::DeepQueue) ? maxSlots : fewSlots);
+	++swapsAhead;
+	takeSwaps(ahead);
+}
+
+void settle()
+{
+	if(!swapsAhead) return;
+	flush();
+	takeSwaps(0);
 }
 
 namespace {
@@ -553,7 +684,7 @@ void use(bool on)
 	if(!started || on == running) return;
 	if(!on){
 		call([]{}); // the worker is idle after it, and every swap has been reported
-		for(; swapsAhead; --swapsAhead) take(swaps);
+		settle();
 	}
 	running = on;
 }

@@ -38,7 +38,6 @@ def check(path):
     hook('sceClibMemcpy', 3, lambda d, s, n: cpu.mem_write(d, bytes(cpu.mem_read(s, n))) or d)
     hook('sceClibMemset', 3, lambda d, v, n: cpu.mem_write(d, bytes([v & 255])*n) or d)
     hook('sceClibMemcmp', 3, lambda a, b, n: cpu.mem_read(a, n) != cpu.mem_read(b, n))
-    hook('_ZN12sDisplayList7GetUsedEv', 0, lambda: 0)
     hook('_Z15GetWorldTextureP9sResource', 1, lambda resource: rasters + (resource-resources)//12*256)
     for i in range(4):
         w, h, depth = 6+i, 7, (4 if i & 1 else 8)

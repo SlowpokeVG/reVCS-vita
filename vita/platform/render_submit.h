@@ -20,6 +20,31 @@ extern bool running; // changes only while the drawing thread has nothing to do
 inline bool active() { return running; }
 void *reserve(void (*execute)(const void *), unsigned bytes);
 void flush();
+
+// Commands that are sent more than once. What the meshes of a picture become is
+// the same in the next picture of the tick, but for the matrices and bones, and
+// the packets only name those by their place in the memory of the picture
+// (gl3_vita.cpp). So it is written once, to a tape. While that is open whatever
+// comes through reserveKept() goes there, and is sent in strips. Anything else
+// goes its usual way, behind what is on the tape so far, and closes it: on a
+// tape there is only what can be done again.
+// The tape of a tick is written over in the tick after the next one.
+void *reserveKept(void (*execute)(const void *), unsigned bytes);
+struct TapeMark { unsigned strips, bytes; }; // whole strips, and what there is of the next one
+void tapeStart(); // of a tick
+bool tapeOpen(); // false: there is no room left
+bool tapeIsOpen();
+extern unsigned tapeNeedsNow; // a number of the caller's that each strip gets when it is complete
+TapeMark tapeUnit(); // commands that belong together are complete
+void tapeClose();
+void tapeCut(TapeMark end); // forget what came behind it. It has been sent
+unsigned tapeStrips();
+unsigned tapeNeeds(unsigned strip);
+void tapeSend(unsigned strip); // once more
+void settle(); // wait for all swaps that are under way
+// Where the packets find what belongs to the picture. The worker's
+extern const char *pictureMemory;
+
 void wait();
 void signal();
 void countImmediate(bool queued);
@@ -57,6 +82,19 @@ void post(Task task)
 	}
 	const auto execute = [](const void *data){ (*static_cast<const Task *>(data))(); };
 	new (reserve(execute, sizeof(Task))) Task(task);
+}
+
+// The same for the tape: only what sets a state or draws from buffers.
+template<class Task>
+void postKept(Task task)
+{
+	static_assert(std::is_trivially_copyable_v<Task> && alignof(Task) <= 8);
+	if(!active()){
+		task();
+		return;
+	}
+	const auto execute = [](const void *data){ (*static_cast<const Task *>(data))(); };
+	new (reserveKept(execute, sizeof(Task))) Task(task);
 }
 
 // When active, fill the packet's private payload before it can be published.

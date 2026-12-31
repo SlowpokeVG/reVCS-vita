@@ -10,6 +10,18 @@ float __ieee754_sqrtf(float x)
 	int32 ix, s, q, m, t, i;
 
 	GET_FLOAT_WORD(ix, x);
+#if defined(__arm__) && defined(__VFP_FP__) && !defined(__SOFTFP__)
+	// The processor has a root, but it rounds as it is told to, toward zero in the game. What follows rounds to the nearest number whatever the mode is (one - tiny is 1 for the
+	// compiler). So: is the number above the middle between the root and the next number? Both and the square of the middle are exact as doubles
+	if((uint32)ix - 0x00800000 < 0x7f000000){
+		__asm__("vsqrt.f32 %0, %1" : "=t"(z) : "t"(x));
+		float next;
+		GET_FLOAT_WORD(i, z);
+		SET_FLOAT_WORD(next, i + 1);
+		const double middle = ((double)z + (double)next) * 0.5;
+		return (double)x > middle * middle ? next : z;
+	}
+#endif
 	if((ix & 0x7f800000) == 0x7f800000)
 		return x * x + x;
 	if(ix <= 0){

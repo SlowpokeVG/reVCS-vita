@@ -5,7 +5,7 @@ static const float o_threshold = 8.8721679688e+01f, u_threshold = -1.0397208405e
 float expf(float x)
 {
 	float z;
-	struct exception exc;
+	EXCEPTION_RECORD(exc);
 	z = __ieee754_expf(x);
 	if(__fdlib_version == LIB_IEEE) return z;
 	if(finitef(x)){

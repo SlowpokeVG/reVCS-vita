@@ -1070,6 +1070,7 @@ void CRenderer::ScanSectorList(CPtrList *lists)
 		while(node){
 			CEntity *ent = (CEntity*)node->item;
 			node = node->next;
+			REPLAY(if(node){ const char *next = (const char*)node->item; AHEAD(next + 0x40); AHEAD(next); AHEAD(next + 0x20); })
 			if(ent->m_scanCode == CWorld::GetCurrentScanCode())
 				continue;	// already seen
 			ent->m_scanCode = CWorld::GetCurrentScanCode();
@@ -1117,6 +1118,7 @@ void CRenderer::ScanSectorList_Priority(CPtrList *lists)
 		while(node){
 			CEntity *ent = (CEntity*)node->item;
 			node = node->next;
+			REPLAY(if(node){ const char *next = (const char*)node->item; AHEAD(next + 0x40); AHEAD(next); AHEAD(next + 0x20); })
 			if(ent->m_scanCode == CWorld::GetCurrentScanCode())
 				continue;	// already seen
 			ent->m_scanCode = CWorld::GetCurrentScanCode();

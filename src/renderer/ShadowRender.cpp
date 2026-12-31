@@ -106,6 +106,7 @@ RenderShadow(CVector *base, sVertexLong *vertices, uint32 numVertices, uint32 co
 	quarter.b = (uint8)(colour >> 16) >> 2;
 	quarter.a = (uint8)(colour >> 24) >> 2;
 	for(uint32 i = 0; i < numVertices; i++){
+		REPLAY(AHEAD(vertices + i + 6);)
 		gShadowVertices3D[i].SetPos(vertices[i].x, vertices[i].y, vertices[i].z);
 		gShadowVertices3D[i].u = vertices[i].u;
 		gShadowVertices3D[i].v = vertices[i].v;

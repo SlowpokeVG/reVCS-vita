@@ -50,6 +50,7 @@ struct sKeptModel {
 	int32 base, decalBase;		// decalBase: of its decals, -1: it has none
 	uint32 slot, slotVersion, looksVersion, texturesVersion, tried;	// tried: tick. Another version: look whether something of this model has gone
 	bool used;			// it was good for a later tick at least once
+	int32 firstPart, firstDecal;	// the strips that show the state of the others, see sKeptNeeds
 	std::vector<sKeptPart> parts;
 };
 struct sKeptUse { const sKeptModel *model; int32 place[2], constants[2]; };	// 1: of the decals
@@ -59,7 +60,6 @@ struct sCityPage { gfx::Mesh *mesh; float origin[3]; };
 struct sPictureViews {	// the camera of one picture
 	std::vector<sView> views;		// those of the tick, moved
 	std::vector<cVuMatrix> matrices;	// world -> screen
-	std::vector<float> pages;		// 16 for each page of each view
 };
 struct sTick {
 	std::vector<sCommand> commands;
@@ -251,7 +251,6 @@ CurrentView()
 		return gNew->views.size() - 1;
 	last = serial;
 	sView v;
-	memset((void*)&v, 0, sizeof(v));
 	GetView(&v);
 	if(gNew->views.empty() || memcmp((void*)&v, (void*)&gNew->views.back(), sizeof(v)) != 0)
 		gNew->views.push_back(v);
@@ -321,9 +320,13 @@ SubmitScreen(const gfx::State &state, gfx::Primitive primitive, const gfx::Scree
 		d.key = 0;
 		const bool clouds = IsCloud(gBuffered[gFirstWaiting].key);
 		for(uint32 i = 0; i < numVertices / d.perSprite; i++){
-			sSprite none;
-			memset(&none, 0, sizeof(none));
-			gNew->sprites.push_back(i < gNumWaiting ? gBuffered[gFirstWaiting + i] : none);
+			if(i < gNumWaiting)
+				gNew->sprites.push_back(gBuffered[gFirstWaiting + i]);
+			else{
+				sSprite none;
+				memset(&none, 0, sizeof(none));
+				gNew->sprites.push_back(none);
+			}
 			sSprite &s = gNew->sprites.back();
 			s.visible = clouds || IsCloud(s.key) ? CloudVisible(&vertices[i * d.perSprite], d.perSprite) : 1.0f;	// only they are asked for it
 		}
@@ -380,6 +383,37 @@ AddCity(gfx::Mesh *mesh, const gfx::Range &range, int32 look, const sCityStart &
 	}
 	gNew->city.push_back(d);
 	AddCommand(DRAW_CITY, num);
+}
+
+uint32 GetNumRecorded() { return gRecording ? gNew->commands.size() : 0; }
+
+// What was recorded since then once more, as if the game had drawn it again in the same state. false: it has to do so
+bool
+RecordAgain(uint32 since)
+{
+	if(!gRecording)
+		return false;
+#ifdef REVCS_TRACE
+	if(!revcs::trace::enabled(revcs::trace::LeanTick))
+		return false;
+#endif
+	const uint32 end = gNew->commands.size();
+	for(uint32 i = since; i < end; i++)
+		if(gNew->commands[i].kind != DRAW_CITY && gNew->commands[i].kind != DRAW_MESH)
+			return false;
+	for(uint32 i = since; i < end; i++){
+		const sCommand c = gNew->commands[i];
+		if(c.kind == DRAW_CITY){
+			const sCityDraw d = gNew->city[c.index];
+			gNew->city.push_back(d);
+			AddCommand(DRAW_CITY, gNew->city.size() - 1);
+		}else{
+			const sMeshDraw d = gNew->meshes[c.index];
+			gNew->meshes.push_back(d);
+			AddCommand(DRAW_MESH, gNew->meshes.size() - 1);
+		}
+	}
+	return true;
 }
 
 // The box of a part, in the coordinates of its page
@@ -622,20 +656,9 @@ TakeOver(sKeptModel *m, const void *instance, uint32 resource, gfx::Mesh *mesh, 
 	return m;
 }
 
-bool
-DrawKeptModel(const void *instance, uint32 resource, gfx::Mesh *mesh, const cVuMatrix &world, bool mayMove)
+static void
+UseKeptModel(sKeptModel *m, const void *instance, bool mayMove, const CVuVector &offset)
 {
-	if(!gRecording || gThing || !gRun.any)
-		return false;
-	ForgetEntry(instance);
-	std::unordered_map<const void*, sKeptModel>::iterator it = gKept.find(instance);
-	sKeptModel *m = it == gKept.end() ? nil : &it->second;
-	const CVuVector &offset = gNew->views[gNew->places[gRun.start.place].view].offset;
-	if(m && m->mesh == mesh && m->resource == resource && memcmp((const void*)&m->world, (const void*)&world, 64) == 0 && memcmp((const void*)&m->offset, (const void*)&offset, 12) == 0){
-		if(!HasSameBase(*m) || !IsSameCityState(false) || !IsFresh(*m))
-			return false;
-	}else if((m = TakeOver(m, instance, resource, mesh, world, offset)) == nil || !IsSameCityState(false))
-		return false;
 	*m->tick = CityTick();
 	m->used = true;
 	UseKept(m);
@@ -645,13 +668,73 @@ DrawKeptModel(const void *instance, uint32 resource, gfx::Mesh *mesh, const cVuM
 		memcpy(e.head, instance, sizeof(e.head));
 		GetEntry(instance) = e;
 	}
+}
+
+// Is the first model after another state kept, too? Then it takes the state of one strip to draw it, not all of them. The first one in each tick is the ground of the whole sector with more than
+// a hundred strips, and there are some ten others: those took more time than all the rest of the city
+static inline bool
+KeepsGround()
+{
+#ifdef REVCS_TRACE
+	return revcs::trace::enabled(revcs::trace::KeptGround);
+#else
+	return true;
+#endif
+}
+
+bool
+DrawKeptModel(const void *instance, uint32 resource, gfx::Mesh *mesh, const cVuMatrix &world, bool mayMove, sKeptNeeds *needs)
+{
+	needs->part = needs->decal = -1;
+	if(!gRecording || gThing || (!gRun.any && !KeepsGround()))
+		return false;
+	ForgetEntry(instance);
+	std::unordered_map<const void*, sKeptModel>::iterator it = gKept.find(instance);
+	sKeptModel *m = it == gKept.end() ? nil : &it->second;
+	const bool same = m && m->mesh == mesh && m->resource == resource && memcmp((const void*)&m->world, (const void*)&world, 64) == 0;
+	if(!gRun.any){		// the first one in this tick
+		if(same && !m->draws.empty() && IsFresh(*m)){
+			needs->part = m->firstPart;
+			needs->decal = m->firstDecal;
+		}
+		return false;
+	}
+	const CVuVector &offset = gNew->views[gNew->places[gRun.start.place].view].offset;
+	if(same && memcmp((const void*)&m->offset, (const void*)&offset, 12) == 0){
+		const bool sameState = IsSameCityState(false);
+		if(!HasSameBase(*m) || !sameState || !IsFresh(*m)){
+			if(KeepsGround() && !m->draws.empty() && IsFresh(*m)){
+				needs->part = sameState && m->base == gRun.start.base ? -1 : m->firstPart;
+				needs->decal = m->firstDecal;
+			}
+			return false;
+		}
+	}else if((m = TakeOver(m, instance, resource, mesh, world, offset)) == nil || !IsSameCityState(false))
+		return false;
+	UseKeptModel(m, instance, mayMove, offset);
 	return true;
 }
 
 bool
-IsKeepingModel(const void *instance)
+DrawKeptStarted(const void *instance, bool mayMove)
 {
-	if(!gRecording || gThing || !gRun.any)
+	std::unordered_map<const void*, sKeptModel>::iterator it = gKept.find(instance);
+	if(!gRun.any || it == gKept.end())
+		return false;
+	const CVuVector &offset = gNew->views[gNew->places[gRun.start.place].view].offset;
+	if(memcmp((const void*)&it->second.offset, (const void*)&offset, 12) != 0 || !HasSameBase(it->second))
+		return false;
+	UseKeptModel(&it->second, instance, mayMove, offset);
+#ifdef REVCS_TRACE
+	revcs::trace::hit(revcs::trace::KeptGround);
+#endif
+	return true;
+}
+
+bool
+IsKeepingModel(const void *instance, bool before)
+{
+	if(!gRecording || gThing || (before ? !KeepsGround() || !CityBatching() : !gRun.any))
 		return false;
 	std::unordered_map<const void*, sKeptModel>::iterator it = gKept.find(instance);
 	if(it == gKept.end())
@@ -678,7 +761,7 @@ KeepModel(const void *instance, uint32 resource, gfx::Mesh *mesh, const cVuMatri
 	m.tried = CityTick(); m.used = false;
 	m.mesh = mesh; m.resource = resource; m.world = world;
 	m.offset = gNew->views[gNew->places[gRun.start.place].view].offset;
-	m.base = gRun.start.base; m.decalBase = -1;
+	m.base = gRun.start.base; m.decalBase = m.firstPart = m.firstDecal = -1;
 	sCityPlace at;
 	if(!CityFindPlace(&at, mesh, world, m.offset))
 		return;
@@ -695,6 +778,9 @@ KeepModel(const void *instance, uint32 resource, gfx::Mesh *mesh, const cVuMatri
 				return;
 			m.decalBase = gRun.decal.base;
 		}
+		int32 &first = p.decal ? m.firstDecal : m.firstPart;
+		if(first < 0)
+			first = parts[i].part;
 		if(!gfx::FindPart(mesh, parts[i].part, p.decal ? m.decalBase : m.base, parts[i].texture, &p.look, &p.range))
 			return;
 		bool joined = false;
@@ -709,6 +795,8 @@ KeepModel(const void *instance, uint32 resource, gfx::Mesh *mesh, const cVuMatri
 		if(!joined)
 			all.push_back(p);
 	}
+	if(m.firstPart < 0)
+		m.firstPart = m.firstDecal;
 	m.page = at.page; m.first = at.first; m.tick = at.tick;
 	m.slot = at.slot; m.slotVersion = at.version; m.looksVersion = gfx::LooksVersion(); m.texturesVersion = gTexturesVersion;
 	m.parts.assign(parts, parts + num);
@@ -765,6 +853,17 @@ StartCity(sCityStart *start, const gfx::State &state, uint32 stages, const gfx::
 }
 
 bool
+StartCityDecal(const gfx::State &state, uint32 stages, const gfx::Constants &constants)
+{
+	sCityStart start;
+	if(!gRun.any || (start.base = gfx::FindBase(state, stages, constants)) < 0)
+		return false;
+	SetCityPlace(&start, state, constants);
+	gRun.decal = start;
+	return gRun.decals = true;
+}
+
+bool
 SubmitKept(const sCityStart &start, gfx::Mesh *mesh, uint32 part, gfx::Texture *texture)	// false: not drawn like this before
 {
 	int look;
@@ -774,6 +873,8 @@ SubmitKept(const sCityStart &start, gfx::Mesh *mesh, uint32 part, gfx::Texture *
 	AddCity(mesh, range, look, start);
 	return true;
 }
+
+static uint32 MeshKey(const gfx::Mesh *mesh, uint32 part, uint32 stages);
 
 gfx::Constants *
 PlaceForConstants(gfx::Constants *own)
@@ -809,7 +910,7 @@ SubmitMesh(const gfx::State &state, uint32 stages, const gfx::Constants &constan
 	sMeshDraw &d = gNew->meshes.back();
 	d.state = state; d.mesh = mesh; d.stages = stages; d.part = part;
 	d.place = gNew->meshPlaces.size() - 1; d.constants = gNew->constants.size() - 1;
-	d.key = gThing && gFrom < 0 ? (gThing * 31 + (uintptr)mesh) * 31 + (part << 8 | stages) | 1 : 0;
+	d.key = MeshKey(mesh, part, stages);
 	d.bones = -1;
 	d.known.opaque = d.known.pass = 0;
 	if(constants.bones && constants.numBones && (stages & gfx::STAGE_SKIN)){
@@ -828,6 +929,47 @@ SubmitMesh(const gfx::State &state, uint32 stages, const gfx::Constants &constan
 			d.constants--;
 		}
 	}
+	AddCommand(DRAW_MESH, gNew->meshes.size() - 1);
+}
+
+static uint32
+MeshKey(const gfx::Mesh *mesh, uint32 part, uint32 stages)
+{
+	return gThing && gFrom < 0 ? (gThing * 31 + (uintptr)mesh) * 31 + (part << 8 | stages) | 1 : 0;
+}
+
+int32 LastMesh() { return gRecording && gThing ? (int32)gNew->meshes.size() - 1 : -1; }
+const gfx::Constants &MeshConstants(int32 number) { return gNew->constants[gNew->meshes[number].constants]; }
+
+gfx::State *
+SubmitNextPart(int32 before, uint32 stages, gfx::Mesh *mesh, uint32 part, gfx::Constants **other)
+{
+	gNew->meshes.emplace_back();
+	sMeshDraw &d = gNew->meshes.back();
+	const sMeshDraw &b = gNew->meshes[before];
+	d.state = b.state; d.mesh = mesh; d.stages = stages; d.part = part;
+	d.place = b.place; d.bones = b.bones;
+	d.key = MeshKey(mesh, part, stages);
+	d.known.opaque = d.known.pass = 0;
+	if(other){
+		gNew->constants.push_back(gNew->constants[b.constants]);
+		*other = &gNew->constants.back();
+	}
+	d.constants = gNew->constants.size() - 1;
+	AddCommand(DRAW_MESH, gNew->meshes.size() - 1);
+	return &d.state;
+}
+
+void
+SubmitSecondPass(const gfx::State &state, uint32 stages)
+{
+	gNew->meshes.emplace_back();
+	sMeshDraw &d = gNew->meshes.back();
+	const sMeshDraw &b = gNew->meshes[gNew->meshes.size() - 2];
+	d.state = state; d.mesh = b.mesh; d.stages = stages; d.part = b.part;
+	d.place = b.place; d.constants = b.constants; d.bones = b.bones;
+	d.key = MeshKey(b.mesh, b.part, stages);
+	d.known.opaque = d.known.pass = 0;
 	AddCommand(DRAW_MESH, gNew->meshes.size() - 1);
 }
 
@@ -1343,6 +1485,59 @@ GetPivot(float *out, const cVuMatrix &world, const float *p)
 
 static uint32 gPicture;	// number of the picture that is drawn, for SetBones
 
+// What belongs to one picture and not to its tick: the matrices of the city's pages and of the models, and the bones. It has to stay until the card's thread has done the picture,
+// which is known when the one after it has been shown. So there are two of them. The commands may refer to it by the place in it, see gfx::KeepPicture
+struct sPictureMemory { float *at; uint32 size, used; void *whole; std::vector<float*> more; };	// size, used: in floats
+static sPictureMemory gPictureMemories[2], *gMemory = &gPictureMemories[0];
+
+static void
+StartPictureMemory(const sTick &t)
+{
+	gMemory = &gPictureMemories[gMemory == &gPictureMemories[0]];
+	sPictureMemory &m = *gMemory;
+	for(uint32 i = 0; i < m.more.size(); i++) free(m.more[i]);
+	m.more.clear();
+	m.used = 0;
+	// Each model once for the reflection and once for the picture, and in the next pictures once more: behind what the first one had
+	const uint32 most = t.views.size() * t.pages.size() * 16 + 3 * (t.meshes.size() * 16 + t.bones.size()) + 1024;
+	if(m.size >= most) return;
+	free(m.whole);
+	m.size = most + most / 4;
+	m.whole = malloc(m.size * sizeof(float) + 64);
+	m.at = (float*)(((uintptr)m.whole + 63) & ~(uintptr)63);
+}
+
+static float*
+RoomInPicture(uint32 num)
+{
+	sPictureMemory &m = *gMemory;
+	if(m.used + num <= m.size){
+		m.used += num;
+		return m.at + m.used - num;
+	}
+	m.more.push_back((float*)malloc(num * sizeof(float)));
+	return m.more.back();
+}
+
+#if defined(__vita__) && defined(REVCS_TRACE)
+// The first picture of a tick keeps the commands of most draws (gfx::StartKept), the next ones only make what those refer to: the matrix of a model, or bones. Each as in the
+// first picture, at the same place of the memory
+struct sFill { uint32 at; int32 place, old, to; uint32 num; float shift[3]; };	// place -1: num bones, from old of the tick before to `to`
+struct sKeptCommands { uint32 from, end, fills, endFills; int32 part; };	// of sTick::drawn, of the fills
+static struct { std::vector<sKeptCommands> parts; std::vector<sFill> fills; uint32 used; bool linked, beside; } gTape;	// used: of the memory, by the first picture. beside: something is not in it
+static sKeptCommands gKeeps;	// the part that is made now
+static bool gKeeping;		// there is one
+
+static void
+AddFill(const float *at, int32 place, int32 old, int32 to, uint32 num, const float *shift)
+{
+	const sFill f = { (uint32)(at - gMemory->at), place, old, to, num, { shift[0], shift[1], shift[2] } };
+	gTape.beside |= f.at >= gMemory->size;
+	gTape.fills.push_back(f);
+	gfx::KeptNeeds(gTape.fills.size());
+}
+#endif
+
 // Every vertex goes straight from one place to the other, so the parts of the body stay together
 static void
 MixBones(float *out, const float *from, const float *to, uint32 num, const float *shift, float a)
@@ -1365,42 +1560,39 @@ MixBones(float *out, const float *from, const float *to, uint32 num, const float
 }
 
 // A person has up to 40 parts with the same bones, one after the other: worked out for the first of them in each picture. from: in the bones of the tick before, -1: as they are
+static struct { const float *bones; uint32 picture, num; int32 to, from; float shift[3]; } gLastBones;
+
 static void
 SetBones(gfx::Constants *c, const sTick &t, int32 to, int32 from, const float *shift, float a)
 {
-	static float mixed[gfx::MAX_BONES * 16];
-	static struct { const float *bones; uint32 picture, num; int32 to, from; float shift[3]; } last;
 	static gfx::Word serial = 1;	// odd: see gBoneSets
-	if(last.picture != gPicture || last.to != to || last.from != from || last.num != c->numBones || (from >= 0 && memcmp(last.shift, shift, sizeof(last.shift)) != 0)){
-		last.picture = gPicture; last.to = to; last.from = from; last.num = c->numBones;
-		last.bones = &t.bones[to];
+	if(gLastBones.picture != gPicture || gLastBones.to != to || gLastBones.from != from || gLastBones.num != c->numBones || (from >= 0 && memcmp(gLastBones.shift, shift, sizeof(gLastBones.shift)) != 0)){
+		gLastBones.picture = gPicture; gLastBones.to = to; gLastBones.from = from; gLastBones.num = c->numBones;
+		gLastBones.bones = &t.bones[to];
 		if(from >= 0){
-			memcpy(last.shift, shift, sizeof(last.shift));
-			MixBones(mixed, &t.before->bones[from], last.bones, Min(c->numBones, (uint32)gfx::MAX_BONES), shift, a);
-			last.bones = mixed;
+			memcpy(gLastBones.shift, shift, sizeof(gLastBones.shift));
+			const uint32 num = Min(c->numBones, (uint32)gfx::MAX_BONES);
+			float *mixed = RoomInPicture(num * 16);
+			MixBones(mixed, &t.before->bones[from], gLastBones.bones, num, shift, a);
+			gLastBones.bones = mixed;
+#if defined(__vita__) && defined(REVCS_TRACE)
+			if(gKeeping) AddFill(mixed, -1, from, to, num, shift);
+#endif
 		}
 		serial += 2;
 	}
-	c->bones = last.bones;
+	c->bones = gLastBones.bones;
 	c->boneSerial = serial;
 }
 
 // The matrices of the models of a picture. The parts of one come one after the other: worked out for the first of them
 enum { AS_IT_IS = -1, AS_A_MOVER = -2, AS_IN_THE_TICK = -3 };
-static std::vector<float> gModelMatrices;	// they stay until the end of the picture: a draw may wait
-static uint32 gNumModelMatrices, gModelMatrixSerial;
+static uint32 gModelMatrixSerial;
+static struct { uint32 picture, place; int32 old; const float *matrix; } gLastMatrix;
 
-static const float *
-GetModelMatrix(const sTick &t, const sPictureViews &views, uint32 place, int32 old, const float *shift, float a)	// old: place in the tick before, or one of those above
+static void
+PutModelMatrix(float *matrix, const sTick &t, const sPictureViews &views, const sMeshPlace &p, int32 old, const float *shift, float a)
 {
-	static struct { uint32 picture, place; int32 old; const float *matrix; } last;
-	if(last.picture == gPicture && last.place == place && last.old == old)
-		return last.matrix;
-	const sMeshPlace &p = t.meshPlaces[place];
-	last.picture = gPicture; last.place = place; last.old = old;
-	if(++gModelMatrixSerial == 0) gModelMatrixSerial = 1;
-	if(old == AS_IN_THE_TICK)
-		return last.matrix = p.toScreen;
 	cVuMatrix world = p.world;
 	if(old != AS_IT_IS){
 		const cVuMatrix &oldWorld = old == AS_A_MOVER ? t.movers[p.from] : t.before->meshPlaces[old].world;
@@ -1419,9 +1611,25 @@ GetModelMatrix(const sTick &t, const sPictureViews &views, uint32 place, int32 o
 			world.pos.z = Mix(from[2], to[2], a) - turned[2];
 		}
 	}
-	float *matrix = &gModelMatrices[gNumModelMatrices++ * 16];
 	MultiplyScreen(matrix, views.matrices[p.view], world);
-	return last.matrix = matrix;
+}
+
+static const float *
+GetModelMatrix(const sTick &t, const sPictureViews &views, uint32 place, int32 old, const float *shift, float a)	// old: place in the tick before, or one of those above
+{
+	if(gLastMatrix.picture == gPicture && gLastMatrix.place == place && gLastMatrix.old == old)
+		return gLastMatrix.matrix;
+	const sMeshPlace &p = t.meshPlaces[place];
+	gLastMatrix.picture = gPicture; gLastMatrix.place = place; gLastMatrix.old = old;
+	if(++gModelMatrixSerial == 0) gModelMatrixSerial = 1;
+	if(old == AS_IN_THE_TICK)
+		return gLastMatrix.matrix = p.toScreen;
+	float *matrix = RoomInPicture(16);
+	PutModelMatrix(matrix, t, views, p, old, shift, a);
+#if defined(__vita__) && defined(REVCS_TRACE)
+	if(gKeeping) AddFill(matrix, place, old, 0, 0, shift);
+#endif
+	return gLastMatrix.matrix = matrix;
 }
 
 #if defined(__vita__) && defined(REVCS_TRACE)
@@ -1485,7 +1693,7 @@ ReplayMesh(sTick &t, const sPictureViews &views, uint32 n, float a, bool thin)
 	const sTick &before = *t.before;
 	gfx::Constants &c = t.constants[d.constants];
 	int32 old = gLinked ? AS_IT_IS : AS_IN_THE_TICK, oldBones = -1;
-	float shift[3];
+	float shift[3] = { 0.0f, 0.0f, 0.0f };
 	if(!t.cut && a < 1.0f){
 		const int32 link = t.meshLinks[n];
 		old = AS_IT_IS;
@@ -1746,10 +1954,9 @@ IsSameCamera(const sView &a, const sView &b)
 }
 
 static void
-GetPageMatrices(sPictureViews *out, const sTick &t)	// after MixViews
+GetPageMatrices(float *out, const sPictureViews &views, const sTick &t)	// 16 for each page of each view
 {
 	const uint32 numPages = t.pages.size(), numViews = t.views.size();
-	out->pages.resize(numViews * numPages * 16);
 	for(uint32 v = 0; v < numViews; v++){
 		if(t.sameView[v] != (int32)v)
 			continue;
@@ -1759,7 +1966,7 @@ GetPageMatrices(sPictureViews *out, const sTick &t)	// after MixViews
 			cVuMatrix page;
 			page.right = CVuVector(1.0f, 0.0f, 0.0f, 0.0f); page.up = CVuVector(0.0f, 1.0f, 0.0f, 0.0f); page.at = CVuVector(0.0f, 0.0f, 1.0f, 0.0f);
 			page.pos = CVuVector(origin[0] + offset.x, origin[1] + offset.y, origin[2] + offset.z, 1.0f);
-			MultiplyScreen(&out->pages[(v * numPages + k) * 16], out->matrices[v], page);
+			MultiplyScreen(&out[(v * numPages + k) * 16], views.matrices[v], page);
 		}
 	}
 }
@@ -1841,6 +2048,8 @@ JoinCity(sTick &t)
 	}
 	static std::vector<sEdges> edges;
 	static sPictureViews views;
+	static std::vector<float> pages;
+	pages.resize(numViews * numPages * 16);
 	const int32 numTimes = t.cut ? 1 : 3;
 	edges.resize(numViews * numPages * 3);
 	float roomX = 0.0f, roomY = 0.0f;	// in halves of the picture: as far as the stick may still turn it
@@ -1851,10 +2060,10 @@ JoinCity(sTick &t)
 	}
 	for(int32 i = numTimes - 1; i >= 0; i--){	// views: at the end those of the end
 		MixViews(&views, t, 1.0f - i * 0.5f);
-		GetPageMatrices(&views, t);
+		GetPageMatrices(pages.data(), views, t);
 		for(uint32 v = 0; v < numViews; v++)
 			for(uint32 k = 0; k < numPages && t.sameView[v] == (int32)v; k++)
-				GetEdges(&edges[(v * numPages + k) * 3 + i], &views.pages[(v * numPages + k) * 16], widths[v * 2], widths[v * 2 + 1], 2.0f + roomX * 0.5f * widths[v * 2], 2.0f + roomY * 0.5f * widths[v * 2 + 1]);
+				GetEdges(&edges[(v * numPages + k) * 3 + i], &pages[(v * numPages + k) * 16], widths[v * 2], widths[v * 2 + 1], 2.0f + roomX * 0.5f * widths[v * 2], 2.0f + roomY * 0.5f * widths[v * 2 + 1]);
 	}
 	const bool thin = t.before->needs.squeezed && ThinMirror();	// most likely it is wanted again
 	gInsertAt = -1;
@@ -1882,7 +2091,7 @@ JoinCity(sTick &t)
 					time++;
 				if(time == numTimes)
 					continue;
-				const sItem item = { d.indices, d.num, m.first, 0, thin && IsSpeck(&views.pages[(view * numPages + m.page) * 16], d.centre, d.half) };
+				const sItem item = { d.indices, d.num, m.first, 0, thin && IsSpeck(&pages[(view * numPages + m.page) * 16], d.centre, d.half) };
 				AddItem(t, d.look, use.place[d.decal], use.constants[d.decal], view, m.page, d.free, item);
 			}
 		}else if(c.kind == DRAW_CITY && t.city[c.index].at.page >= 0){
@@ -1897,7 +2106,7 @@ JoinCity(sTick &t)
 				time++;
 			if(time == numTimes)
 				continue;
-			const sItem item = { d.at.indices + d.range.firstIndex, d.range.numIndices, d.at.first, 0, thin && IsSpeck(&views.pages[(view * numPages + d.at.page) * 16], centre, half) };
+			const sItem item = { d.at.indices + d.range.firstIndex, d.range.numIndices, d.at.first, 0, thin && IsSpeck(&pages[(view * numPages + d.at.page) * 16], centre, half) };
 			AddItem(t, d.look, d.place, d.constants, view, d.at.page, d.range.solid && !d.range.layer, item);
 		}else
 			t.drawn.push_back(c);
@@ -1990,8 +2199,70 @@ bool DirectCityPassEnabled()
 
 #endif
 
+#if defined(__vita__) && defined(REVCS_TRACE)
 static void
-Replay(sTick &t, float a)
+StartKeeping(uint32 command)
+{
+	gfx::FlushMesh();
+	if(!gfx::StartKept()) return;
+	gKeeping = true;
+	gTape.beside = false;
+	const uint32 fills = gTape.fills.size();
+	const sKeptCommands k = { command, command, fills, fills, -1 };
+	gKeeps = k;
+	gLastMatrix.picture = gLastBones.picture = 0;	// what it refers to is all its own
+}
+
+static void
+StopKeeping()	// it goes up to the last unit that was good
+{
+	if(!gKeeping) return;
+	gKeeping = false;
+	gKeeps.part = gfx::EndKept();
+	if(gKeeps.part >= 0) gTape.parts.push_back(gKeeps);
+}
+
+static void
+EndUnit(uint32 end)
+{
+	if(gfx::EndKeptUnit() && !gTape.beside){
+		gKeeps.end = end; gKeeps.endFills = gTape.fills.size();
+	}else
+		StopKeeping();
+}
+
+static struct { const sTick *tick; const sPictureViews *views; float a; uint32 next, end; } gFilling;
+
+static void
+MakeFills(gfx::Word needs)	// of the part that is sent, up to that number of the tick
+{
+	const sTick &t = *gFilling.tick;
+	const float a = gFilling.a;
+	const uint32 end = Min((uint32)needs, gFilling.end);
+	for(; gFilling.next < end; gFilling.next++){
+		const sFill *f = &gTape.fills[gFilling.next];
+		if(gFilling.next + 3 < end && f[3].place >= 0){
+			__builtin_prefetch(&t.meshPlaces[f[3].place].world); __builtin_prefetch(&t.meshPlaces[f[3].place].world.at);
+			if(f[3].old >= 0){ const cVuMatrix &old = t.before->meshPlaces[f[3].old].world; __builtin_prefetch(&old); __builtin_prefetch(&old.at); }
+			__builtin_prefetch(gMemory->at + f[3].at); __builtin_prefetch(gMemory->at + f[3].at + 8);	// where it goes
+		}
+		float *to = gMemory->at + f->at;
+		if(f->place < 0){
+			if(a < 1.0f) MixBones(to, &t.before->bones[f->old], &t.bones[f->to], f->num, f->shift, a);
+			else memcpy(to, &t.bones[f->to], f->num * 64);
+			continue;
+		}
+		const sMeshPlace &place = t.meshPlaces[f->place];
+		if(gLinked) PutModelMatrix(to, t, *gFilling.views, place, a < 1.0f ? f->old : (int32)AS_IT_IS, f->shift, a);
+		else memcpy(to, place.toScreen, 64);
+	}
+}
+#endif
+
+enum { ALONE, FIRST_OF_TICK, NEXT_OF_TICK };	// ALONE: by the game's thread, there is no other picture
+
+static void
+Replay(sTick &t, float a, int32 which = ALONE)
 {
 	REVCS_PHASE(ReplayDraw);
 	REVCS_TIME(Replay);
@@ -2019,29 +2290,65 @@ Replay(sTick &t, float a)
 	}
 	const bool linked = gLinked;
 	const uint32 numPages = t.pages.size();
+	StartPictureMemory(t);
+	float *pages = RoomInPicture(t.views.size() * numPages * 16);
 	// Only non-page city draws still need per-model transforms. Material
-	// passes for a model are adjacent. Keep a distinct matrix address for
-	// each place because DrawLook uses pointer identity to cache uniforms.
-	static std::vector<float> gPlaces;
-	gPlaces.resize(t.places.size() * 16);
-	gModelMatrices.resize(t.meshes.size() * 16);
-	gNumModelMatrices = 0;
+	// passes for a model are adjacent. Each has a matrix at another
+	// address: DrawLook knows by it what the shader has already.
+	float *matrix = nil;
 	int32 lastPlace = -1;
 	sEdges edges;
 	if(!t.joined.empty())
-		GetPageMatrices(&views, t);
+		GetPageMatrices(pages, views, t);
 	if(t.joinedIndices)
 		gfx::SetWorldIndices(t.joinedIndices);
 	gfx::StartPictures();
 	const std::vector<sCommand> &commands = t.drawn;
 	bool thin = false;	// what is drawn now is the reflection, without what nobody sees there
-	const auto draw = [&](uint32 first, uint32 end){
+#if defined(__vita__) && defined(REVCS_TRACE)
+	const bool refers = which != ALONE && revcs::trace::enabled(revcs::trace::KeptPackets);
+	gfx::KeepPicture(refers ? gMemory->at : nil, refers ? gMemory->size * sizeof(float) : 0, which != NEXT_OF_TICK, refers && !t.single);
+	bool sends = false;
+	uint32 part = 0;	// the next one that comes
+	if(which == NEXT_OF_TICK){
+		sends = refers && (gTape.linked || !linked) && gTape.used <= gMemory->size;
+		gMemory->used = Max(gMemory->used, gTape.used);
+		gFilling.tick = &t; gFilling.views = &views; gFilling.a = a;
+	}else{
+		gTape.parts.clear(); gTape.fills.clear();
+		gTape.linked = linked;
+		gfx::KeptNeeds(0);
+	}
+#endif
+	const auto draw = [&](uint32 first, uint32 end, bool keeps){	// keeps: the next pictures can have it as well
+#ifdef REVCS_TRACE
+		uint32 kindBefore = ~0u;
+#endif
+#if defined(__vita__) && defined(REVCS_TRACE)
+		bool begins = true;	// a unit, see gfx::KeepPicture
+#endif
 		for(uint32 i = first; i < end; i++){
+			const uint32 n = commands[i].index, kind = commands[i].kind;
+#if defined(__vita__) && defined(REVCS_TRACE)
+			if(sends && part < gTape.parts.size() && gTape.parts[part].from == i){
+				const sKeptCommands &k = gTape.parts[part++];
+				gfx::FlushMesh();
+				REVCS_PHASE_SET(MeshReplay);
+				kindBefore = ~0u;
+				gFilling.next = k.fills; gFilling.end = k.endFills;
+				if(gfx::SendKept(k.part, MakeFills)){
+					revcs::trace::hit(revcs::trace::KeptPackets, k.end - i);
+					i = k.end - 1;
+					continue;
+				}
+			}
+#endif
 #ifdef REVCS_TRACE
 			// Publish one phase per run of similar draws. Replay's outer scope
 			// restores the caller, and nested GPU submissions restore this run.
-			if(i == first || commands[i - 1].kind != commands[i].kind){
-				switch(commands[i].kind){
+			if(kind != kindBefore){
+				kindBefore = kind;
+				switch(kind){
 				case DRAW_MESH:   REVCS_PHASE_SET(MeshReplay); break;
 				case DRAW_WORLD:  REVCS_PHASE_SET(WorldReplay); break;
 				case DRAW_SCREEN: REVCS_PHASE_SET(ScreenReplay); break;
@@ -2049,8 +2356,13 @@ Replay(sTick &t, float a)
 				}
 			}
 #endif
-			const uint32 n = commands[i].index;
-			switch(commands[i].kind){
+#if defined(__vita__) && defined(REVCS_TRACE)
+			if(keeps){
+				if(!(kind == DRAW_JOINED ? gfx::CanKeep(t.joined[n].look) : kind == DRAW_MESH && gfx::CanKeep(t.meshes[n].state))) StopKeeping();
+				else if(!gKeeping && begins) StartKeeping(i);
+			}
+#endif
+			switch(kind){
 			case DRAW_JOINED: {
 				const sJoined &j = t.joined[n];
 				const uint32 num = thin ? j.mirror : j.num;
@@ -2058,15 +2370,15 @@ Replay(sTick &t, float a)
 #if defined(__vita__) && defined(REVCS_TRACE)
 				if(n + 2 < t.joined.size()) gfx::ReadAhead((&j)[2].look);
 #endif
-				gfx::DrawLookOfPage(j.look, &views.pages[(t.sameView[t.places[j.place].view] * numPages + j.page) * 16], t.cityConstants[j.constants].rows, t.pages[j.page].mesh, thin ? j.firstOfMirror : j.first, num);
+				gfx::DrawLookOfPage(j.look, &pages[(t.sameView[t.places[j.place].view] * numPages + j.page) * 16], t.cityConstants[j.constants].rows, t.pages[j.page].mesh, thin ? j.firstOfMirror : j.first, num);
 				break;
 			}
 			case DRAW_CITY: {
 				const sCityDraw &d = t.city[n];
-				float *matrix = &gPlaces[d.place * 16];
 				if(d.place != lastPlace){
 					lastPlace = d.place;
 					const sPlace &p = t.places[d.place];
+					matrix = RoomInPicture(16);
 					if(linked) MultiplyScreen(matrix, views.matrices[p.view], p.world);
 					else memcpy(matrix, p.toScreen, 64);
 					GetEdges(&edges, matrix, p.width, p.height);
@@ -2080,24 +2392,41 @@ Replay(sTick &t, float a)
 			case DRAW_SCREEN: ReplayScreen(t, n, a, toScreen, limit, factor); break;
 			case CLEAR: Clear(t.clears[n]); break;
 			}
+#if defined(__vita__) && defined(REVCS_TRACE)
+			if(keeps){
+				begins = kind != DRAW_MESH || i + 1 == end || commands[i + 1].kind != DRAW_MESH || t.meshes[commands[i + 1].index].mesh != t.meshes[n].mesh;
+				if(gKeeping && begins) EndUnit(i + 1);
+			}
+#endif
 		}
+#if defined(__vita__) && defined(REVCS_TRACE)
+		StopKeeping();
+#endif
 	};
+#if defined(__vita__) && defined(REVCS_TRACE)
+	const bool keeps = which == FIRST_OF_TICK && refers && !t.single;
+#else
+	const bool keeps = false;
+#endif
 	uint32 left = commands.size(), next = left;		// what the reflection has had already
 	if(gfx::DrawsReflectionAside()){
 		left = t.needs.at[0]; next = t.needs.at[1];
 		gfx::BeginReflection();
 		thin = ThinMirror();
-		draw(0, left);
+		draw(0, left, false);
 		thin = false;
 		gfx::EndReflection();
-		draw(left + 1, next);
+		draw(left + 1, next, false);
 		gfx::FlushMesh();
 		lastPlace = -1;
-		gNumModelMatrices = 0;
 	}
-	draw(0, left);
-	draw(next, commands.size());
+	draw(0, left, keeps);
+	draw(next, commands.size(), keeps);
 	gfx::FlushMesh();
+#if defined(__vita__) && defined(REVCS_TRACE)
+	if(which != NEXT_OF_TICK) gTape.used = gMemory->used;
+	gfx::KeepPicture(nil, 0, false, false);
+#endif
 }
 
 static void
@@ -2327,6 +2656,16 @@ FollowScreen(sScreenClock *screen)
 	return true;
 }
 
+static void
+ReleaseTick(bool only)	// the game may begin the tick after the next one. only: it had no picture before this one
+{
+	// It writes over the tick before this one then. The packets of the last picture of that one may refer to it; the card's thread has done them, if this is not the first picture since
+#ifdef __vita__
+	if(only) gfx::AwaitPictures();
+#endif
+	revcs::draw::release();
+}
+
 // Each picture is made for a certain refresh of the screen (replayclock.h)
 static void
 ShowInTime(sTick &t)
@@ -2361,13 +2700,13 @@ ShowInTime(sTick &t)
 		begun[number % NUM_LAST].kind = kind;
 		revcs::trace::shows(Microseconds(t.from + clock.fraction * t.step), Microseconds(t.begun), Microseconds(clock.lead));
 		gfx::StartPicture(t.numPictures == 0, &t.needs);
-		Replay(t, clock.fraction);
+		Replay(t, clock.fraction, t.numPictures == 0 ? FIRST_OF_TICK : NEXT_OF_TICK);
 		const double drawn = (double)WindowClock();
 		last = clock.IsLast(drawn + showing);
 		if(last){
 			gShown = clock;
 			TellLook();
-			revcs::draw::release();		// the game may begin the tick after the next one
+			ReleaseTick(t.numPictures == 0);
 		}
 		ShowPicture(t.surfaces);
 		now = (double)WindowClock();
@@ -2378,6 +2717,15 @@ ShowInTime(sTick &t)
 		t.showing += now - drawn;
 		t.numPictures++;
 	}while(!last);
+}
+
+static void
+EndTick(sTick &t)
+{
+	DestroyOld(t.oldMeshes, t.oldTextures, t.oldSurfaces);
+#ifdef __vita__
+	gfx::KeepPicture(nil, 0, true, false);
+#endif
 }
 
 static void
@@ -2395,19 +2743,19 @@ DrawTick(void *data)	// on that thread
 		const int32 parts = t.single ? 1 : TestParts();
 		for(int32 i = 1; i <= parts; i++){
 			gfx::StartPicture(i == 1, &t.needs);
-			Replay(t, (float)i / parts);
+			Replay(t, (float)i / parts, i == 1 ? FIRST_OF_TICK : NEXT_OF_TICK);
 			if(i == parts){
 				TellLook();
-				revcs::draw::release();
+				ReleaseTick(parts == 1);
 			}
 			ShowPicture(t.surfaces, i < parts ? i : -1);
 		}
-		DestroyOld(t.oldMeshes, t.oldTextures, t.oldSurfaces);
+		EndTick(t);
 		return;
 	}
 	if(t.timed){
 		ShowInTime(t);
-		DestroyOld(t.oldMeshes, t.oldTextures, t.oldSurfaces);
+		EndTick(t);
 		return;
 	}
 	static sPictureClock clock;	// until 0.24
@@ -2419,11 +2767,11 @@ DrawTick(void *data)	// on that thread
 		const float fraction = t.single ? 1.0f : clock.Fraction();
 		revcs::trace::shows(Microseconds(t.from + fraction * t.step), Microseconds(t.begun));
 		gfx::StartPicture(t.numPictures == 0, &t.needs);
-		Replay(t, fraction);
+		Replay(t, fraction, t.numPictures == 0 ? FIRST_OF_TICK : NEXT_OF_TICK);
 		const bool last = t.single || clock.IsLast();
 		if(last){
 			TellLook();
-			revcs::draw::release();		// the game may begin the tick after the next one
+			ReleaseTick(t.numPictures == 0);
 		}
 		const double drawn = (double)WindowClock();
 		ShowPicture(t.surfaces);
@@ -2441,7 +2789,7 @@ DrawTick(void *data)	// on that thread
 		more = clock.Picture(now) && !last;
 		gPicturePeriod = (uint32)clock.period;
 	}while(more);
-	DestroyOld(t.oldMeshes, t.oldTextures, t.oldSurfaces);
+	EndTick(t);
 }
 
 static bool

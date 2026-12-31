@@ -13,6 +13,30 @@ void TransformPoints(CVuVector *out, int32 n, const CMatrix &mat, const CVector 
 
 struct CVuLine { CVuVector p0, p1; CVuLine() {} CColLine &Line() { return *(CColLine*)this; } };
 
+#if defined(__ARM_NEON) && defined(REVCS_TRACE)
+#include <arm_neon.h>
+// Most rays miss the box of a model, and far: the ends in its space, then on which side of the box they are. What follows calculates in another way and rounds
+// otherwise, but by less than a hundredth of a metre; so what is further away than MARGIN is a miss for TestLineBox as well. false: ask it
+static inline bool
+MissesBox(const CColLine &line, const CMatrix &matrix, const CBox &box)
+{
+	if(!revcs::trace::enabled(revcs::trace::LeanTick))
+		return false;
+	const float MARGIN = 0.0625f;
+	const float32x4x4_t axes = vld4q_f32(matrix.f[0]);	// the x of right, forward, up and position, then the y and the z
+	const float32x4_t place = vld1q_f32(matrix.f[3]);
+	const float32x4_t from = vsubq_f32(vld1q_f32(&line.p0.x), place), to = vsubq_f32(vld1q_f32(&line.p1.x), place);
+	const float32x4_t p0 = vmlaq_lane_f32(vmlaq_lane_f32(vmulq_lane_f32(axes.val[0], vget_low_f32(from), 0), axes.val[1], vget_low_f32(from), 1), axes.val[2], vget_high_f32(from), 0);
+	const float32x4_t p1 = vmlaq_lane_f32(vmlaq_lane_f32(vmulq_lane_f32(axes.val[0], vget_low_f32(to), 0), axes.val[1], vget_low_f32(to), 1), axes.val[2], vget_high_f32(to), 0);
+	const float32x4_t gap = vmaxq_f32(vsubq_f32(vminq_f32(p0, p1), vld1q_f32(&box.max.x)), vsubq_f32(vld1q_f32(&box.min.x), vmaxq_f32(p0, p1)));	// by axis
+	const float32x2_t most = vmax_f32(vpmax_f32(vget_low_f32(gap), vget_low_f32(gap)), vget_high_f32(gap));
+	return vget_lane_f32(most, 0) > MARGIN;
+}
+#define MISSES_BOX(line, matrix, model) AHEAD(&(model).boundingBox); if(MissesBox(line, matrix, (model).boundingBox)) return false;
+#else
+#define MISSES_BOX(line, matrix, model)
+#endif
+
 inline void UnpackTriangle(VuTriangleData &tri, const CompressedVector &a, const CompressedVector &b, const CompressedVector &c, const CColTrianglePlane &plane)
 {
 	tri.v0 = a.Unpack();
@@ -223,6 +247,7 @@ void CCollision::FindSphereTriangles(const CColTriangle *tris, const CompressedV
 
 bool CCollision::TestLineOfSight(const CColLine &line, const CMatrix &matrix, CColModel &model, bool ignoreSeeThrough, bool ignoreShootThrough)
 {
+	MISSES_BOX(line, matrix, model)
 	CMatrix matTransform;
 
 	// line to model space
@@ -265,6 +290,7 @@ bool CCollision::TestLineOfSight(const CColLine &line, const CMatrix &matrix, CC
 
 bool CCollision::ProcessLineOfSight(const CColLine &line, const CMatrix &matrix, CColModel &model, CColPoint &point, float &mindist, bool ignoreSeeThrough, bool ignoreShootThrough)
 {
+	MISSES_BOX(line, matrix, model)
 	CMatrix matTransform;
 
 	// line to model space
@@ -314,6 +340,7 @@ point.normal = Multiply3x3(matrix, point.GetNormal());
 bool CCollision::ProcessVerticalLine(const CColLine &line, const CMatrix &matrix, CColModel &model, CColPoint &point, float &mindist, bool ignoreSeeThrough, bool ignoreShootThrough, CStoredCollPoly *poly)
 {
 	// both ignore flags are not looked at
+	MISSES_BOX(line, matrix, model)
 	CMatrix matTransform;
 	CStoredCollPoly storedPoly;
 

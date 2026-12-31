@@ -25,6 +25,7 @@
 
 namespace base { template<> void cSingleton<cWorldStream>::CreateInstance(); }
 #ifdef LCS_LIBRW
+#include "halffloat.h"
 #include "worldmodels.h"	// fakersl: native objects in sResource::allocation instead of display lists
 #undef FLT_MAX
 inline void FreeModel(void *model) { DestroyWorldResource(model); }
@@ -1060,8 +1061,14 @@ enum StaticVisibility { CheckVisibility, Outside, Visible };
 
 static bool SphereVisible(const uint16 *bound)
 {
+#ifdef LCS_LIBRW
+	float sphere[4];
+	UnpackHalves4(sphere, bound);
+	return TheCamera.IsSphereVisible(CVector(sphere[0], sphere[1], sphere[2]), sphere[3]);
+#else
 	const CVector center(HalfToFloat(bound[0]), HalfToFloat(bound[1]), HalfToFloat(bound[2]));
 	return TheCamera.IsSphereVisible(center, HalfToFloat(bound[3]));
+#endif
 }
 
 #ifdef REVCS_TRACE
@@ -1089,8 +1096,9 @@ void TestCitySpheres()
 	for(unsigned i = 0; i < cityVisibility.count; ++i){
 		CitySphere &s = cityVisibility.spheres[i];
 		if(s.visibility == CheckVisibility) continue;
-		const CVector center(HalfToFloat(s.bound[0]), HalfToFloat(s.bound[1]), HalfToFloat(s.bound[2]));
-		s.visibility = cityVisibility.view.IsVisible(center, HalfToFloat(s.bound[3])) ? Visible : Outside;
+		float sphere[4];
+		UnpackHalves4(sphere, s.bound);
+		s.visibility = cityVisibility.view.IsVisible(CVector(sphere[0], sphere[1], sphere[2]), sphere[3]) ? Visible : Outside;
 	}
 }
 
@@ -1697,6 +1705,39 @@ bool cWorldStream::RenderModel(sModelData *model, bool clip)
 	return matrixChanged | ambientChanged;
 }
 
+#ifdef LCS_LIBRW
+// The model is kept (Replay.cpp), only the state is not the one that was remembered last. All its strips have that of the first one, and all its decals that of the first of them: set as in
+// RenderModel, and nothing is drawn. part, decal: these two, -1: not needed
+void cWorldStream::StartKept(const sModelData *model, int32 part, int32 decal)
+{
+	sWorldStrips strips(gWorldMesh);
+	cGSDevice *device = &gGSDevice;
+	for(int32 k = 0; k < 2; k++){
+		const int32 i = k == 0 ? part : decal;
+		if(i < 0)
+			continue;
+		const sModelStrip *strip = &model->strips[i];
+		sResource *resource = &m_level->resources[strip->texture];
+		sLevelTexture *texture = (sLevelTexture*)resource->data;
+		device->SetShaderConstantArrayVec4F(strip->unk_A);
+		device->Flush();
+		device->SetWrap(texture->GetWrapU(), texture->GetWrapV());
+		SetTextureScale(HalfToFloat(strip->uvScale[0]) * 2.0f, HalfToFloat(strip->uvScale[1]) * 2.0f);
+		SetTexture((C_Texture*)GetWorldTexture(resource), 1.0f);
+		TakeGSRegisters();
+		if(k == 0)
+			strips.SetUp(false);
+		else{
+			PS2SetDepthOffset(m_depthOffset + 2.0f);
+			SetDecal(true);
+			strips.SetUp(true);
+			PS2SetDepthOffset(m_depthOffset);
+			SetDecal(false);
+		}
+	}
+}
+#endif
+
 void cWorldStream::RenderInstance(sInstance *instance)
 {
 	if(gDisplayList.GetFree() <= 0x12BFF)
@@ -1733,18 +1774,29 @@ void cWorldStream::RenderInstance(sInstance *instance)
 	gWorldMaterials = gWorldMesh && StaticSphere(*instance) && !IsRecording() &&
 		revcs::trace::enabled(revcs::trace::PrecompiledMaterials) ? GetCityMaterials(resource) : nil;
 #endif
+	if(still.needs.part >= 0 || still.needs.decal >= 0){
+		StartKept(model, still.needs.part, still.needs.decal);
+		if(still.DrawStarted())
+			return;
+	}
 	still.drawn = true;
-#endif
+	if(visible == 2){
+		RenderModel(model, !still.WantsAll());
+		return;
+	}
+#else
 	if(visible == 2){
 		RenderModel(model, true);
 		return;
 	}
+#endif
 	if(CDraw::ms_fFOV < 60.0f){
 		RenderModel(model, false);
 		return;
 	}
 #ifdef LCS_LIBRW	// nothing is recorded. As in the original below, a model that cannot be recorded (scrolling texture) is drawn twice: the attempt stays in the display list
-	if(RenderModel(model, false))
+	const uint32 before = GetNumRecorded();
+	if(RenderModel(model, false) && !RecordAgain(before))
 		RenderModel(model, false);
 	gGSDevice.Flush();
 #else

@@ -15,7 +15,7 @@ void VitaMemoryPools(unsigned (&capacity)[3], unsigned (&free)[3]);
 void VitaRunKept(revcs::gpu::Chunk *first);	// what the game thread has made while another one was drawing
 #ifdef REVCS_TRACE
 void VitaSetBones(int id, const float *bones, unsigned count, unsigned serial = 0); // serial not 0: the same number, the same bones
-void VitaSetRows(int id, const float *toScreen, unsigned serial, const float *others, bool decal); // u_vertex of the next draws: four rows, then the others. Not copied. The same serial and address mean the same numbers
+void VitaSetRows(int id, const float *toScreen, unsigned serial, const float *others, unsigned numOthers, bool decal); // u_vertex of the next draws: four rows, then the others. Not copied. The same serial (0: none) and address mean the same numbers
 void VitaFragmentVariants(bool on);
 struct InstanceDataHeader;
 unsigned short *VitaReserveCityIndices(unsigned count, InstanceDataHeader *&buffer, unsigned &first);
@@ -29,6 +29,24 @@ void VitaDrawFPS(Shader *copyShader);
 Raster *VitaNextOfScreen(unsigned width, unsigned height);	// the buffer of the display that the next swap shows, as a picture. nil: not of that size, or not wanted
 bool VitaIsOfScreen(Raster *raster);
 void VitaScissor(int x, int y, int w, int h);	// in pixels of the target from its upper left corner; w 0: none
+struct sVitaScissor { int x, y, w, h; bool on; };
+// The memory of a picture whose matrices and bones stay where they are until the card's thread is done with it. The packets refer to them then. nil: they do not
+void VitaPictureMemory(const void *from, unsigned size);
+bool VitaRefers();
+// Draws of the first picture of a tick for its next ones, see revcs::gpu::reserveKept. A part of the tape: it begins with VitaTapeOpen
+struct sVitaTape {
+	unsigned strip, endStrip, wholeStrips, moreBytes, change, endChange;
+	sVitaScissor scissor, endScissor;
+	unsigned draws, direct, indices, fromDraws, fromDirect, fromIndices;
+	bool toScreen;
+};
+void VitaTapePicture(bool first, bool keeps);
+void VitaTapeNeeds(unsigned num);
+void VitaAwaitPictures();
+bool VitaTapeOpen(sVitaTape *part);
+bool VitaTapeUnit(sVitaTape *part);
+bool VitaTapeClose(sVitaTape *part, unsigned least);	// false: there are not even so many draws in it
+bool VitaTapeSend(const sVitaTape &part, void (*ready)(unsigned needs));	// ready: before each piece, how much of what the draws refer to has to be there
 void VitaSubtract(bool on);	// picture - source
 Shader *VitaCopyShader(bool solid);	// from one picture to another without tests, solid: with an alpha of 1. nil: there is none
 Shader *VitaShortPicture(int kind);	// lean::Short: the same as the next one, only for an alpha that is the one of the texture times something, and a q above 0
