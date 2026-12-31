@@ -68,6 +68,11 @@ class CPathSearch { public:	// size 0x34 ok
 	void Free(tSearchNode *node);	// 0x11CFC8
 };
 
+#ifdef LCS_LIBRW	// src/skel/RoadSearch.cpp
+void SearchRoads(tPathRequest *request, bool includeDisabled);	// all of the search over a CPathGraph: Start, Step until it is finished, GetPath
+void SearchRoadsSlowly(tPathRequest *request, bool includeDisabled);	// the same with the classes above
+#endif
+
 // The searches for single peds (CPedSeek, 0x17AE90 and 0x17B1A0): a pool of one search with a pool of 0 nodes, so it cannot be in real use
 class CPathSearchPool { public:	// size 0x38 ok
 	CPathSearch *m_firstFree;	// 0x0; the first word of a free search is the next one

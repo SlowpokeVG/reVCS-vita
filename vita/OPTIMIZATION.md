@@ -559,6 +559,16 @@ Instructions, counted on the host for the fullest street, thousands for one pict
   trace writes them now. Music files are read ahead in a thread of their own: 256 KB every seven
   seconds used to be read under the lock of the sound.
 
+**The way that a car looks for along the roads.** Police cars and cars that chase somebody look for their
+way over the nodes of the roads: 3,079 for cars, 17,652 links in the city. Each search began by linking a
+pool of 4,096 entries anew, with a division for every one, looked through all open nodes for the best one at
+every step, and through a tenth of all known nodes for every neighbour. A search without a result goes
+through a whole island. One tick of a chase took 4.1 million instructions for that alone, as much as
+everything else together. Now the nodes are found by their number and the best one lies on top of a heap:
+1.4 million in the same tick, 6.2 instead of 39.2 million in 43 seconds of a chase. The same ways come out,
+also where two are equally good and where the pool runs empty. A way of more than 300 nodes (there are some
+with 548) was written behind the end of its array; that is gone.
+
 ### The glow in two passes
 
 The glow is a small copy of the picture and four rounds of a blur with seven reads: to the sides,
@@ -595,6 +605,9 @@ the changes to the picture:
 | Jumps between ten places | 1,499 | 523,666 | equal |
 | Drive, the pause menu opened again and again | 1,699 | 461,240 | equal |
 | Drive, direct mode | 1,399 | 785,566 | equal |
+
+The quick search for a way gives what the original search gives: 23,995 pairs of nodes in the real city
+(9,395 ways, 13,560 times none, 1,040 times too many nodes) and all 77 searches of a chase, no difference.
 
 The Linux build draws the same pixels in 84 pictures of two scenes. The race detector looked at 365
 million accesses of a ride in real time; apart from the counters that are made for it, no two

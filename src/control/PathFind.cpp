@@ -112,6 +112,9 @@ void CPathFind::DoPathSearch(uint8 type, CVector start, int32 startNodeId, CVect
 
 	uint16 path[300];
 	tPathRequest request(targetNode, startNodeId, path, 300);
+#ifdef LCS_LIBRW
+	SearchRoads(&request, includeDisabled);	// the same, but not a tenth of the tick for each police car
+#else
 	tSearchNode poolNodes[4096];
 	tSearchNodePool pool(poolNodes, 4096);
 	CPathGraph graph;
@@ -119,6 +122,7 @@ void CPathFind::DoPathSearch(uint8 type, CVector start, int32 startNodeId, CVect
 	CPathSearch search(pool, &graph);
 	search.Start(&request);
 	while(!search.Step(&request));
+#endif
 	if(request.status == tPathRequest::POOL_FULL){
 		*pNumNodes = 0;
 		if(pDist)
@@ -131,7 +135,9 @@ void CPathFind::DoPathSearch(uint8 type, CVector start, int32 startNodeId, CVect
 			*pDist = 100000.0f;
 		return;
 	}
+#ifndef LCS_LIBRW
 	search.GetPath(&request);
+#endif
 	int32 numNodes = FMin((float)maxNumNodes, (float)(request.numNodes - 1));
 	for(int32 i = 0; i < numNodes; i++)
 		nodes[i] = &m_pathNodes[path[i + 1]];
