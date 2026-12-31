@@ -87,6 +87,7 @@ constexpr Row pipeline[] = {
 constexpr Row card[] = {
 	{&Options::leanEffects, "leanEffects", nullptr, "SHORT FILTER SHADERS", "GLOW, COLOUR FILTER AND TRAILS WITH A THIRD OF THE WORK"},
 	{&Options::glowInFilter, "glowInFilter", nullptr, "GLOW IN THE FILTER", "ADD THE GLOW IN THE LAST PASS, NOT IN ONE OF ITS OWN", &Options::leanEffects},
+	{&Options::softGlow, "softGlow", nullptr, "GLOW IN TWO PASSES", "BLUR THE GLOW IN TWO PASSES OF THE CARD INSTEAD OF FOUR", &Options::leanEffects},
 	{&Options::leanDepth, "leanDepth", nullptr, "LEAN DEPTH", "DO NOT LOAD AND STORE A DEPTH BUFFER THAT NOBODY READS"},
 	{&Options::tickMirror, "tickMirror", nullptr, "MIRROR ONCE PER TICK", "UNLOCKED ONLY: CARS REFLECT THE FIRST PICTURE OF A TICK"},
 	{&Options::gpuTimers, "gpuTimers", nullptr, "GPU TIMERS", "WRITE TO TRACE.BIN HOW LONG THE CARD NEEDS FOR EACH PASS"},

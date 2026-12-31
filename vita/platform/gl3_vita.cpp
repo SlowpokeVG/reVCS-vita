@@ -1706,7 +1706,8 @@ WholeShader(const char *fragment, const char *defines, const char *name)
 // The short programs for the same, see lean_shaders.h
 namespace lean = revcs::lean;
 static Shader *gLean[lean::NumPrograms], *gPictures[lean::NumPictures];	// nil: the long ones do it
-static int32 u_leanFinal, u_leanMoves, u_leanBlur;
+static int32 u_leanFinal, u_leanMoves, u_leanBlur, u_softMoves, u_softParts, u_leanLess;
+static Shader *gSoft;		// the glow in two passes. nil: four
 static float32 gLeanLift;	// for a card that cuts off what it writes to 8 bits
 static struct { Raster *raster; float32 factor, x, y; } gGlow;	// for the next drawPS2Final
 
@@ -1742,10 +1743,11 @@ void closePS2Effects()
 	gBloomShader = gFinalShader = gAddedShader = nil;
 	for(Shader *&s : gLean) s = nil;
 	for(Shader *&s : gPictures) s = nil;
+	gSoft = nil;
 }
 
-static void
-DrawWhole(Raster *source, uint8 filter, Shader *shader)
+template<class F> static void
+DrawParts(Raster *source, uint8 filter, Shader *shader, int32 num, F next)	// next(i, vertices): sets the constants of a part and gives where its left and right edge are
 {
 	static float32 vertices[4][4] = { { -1, 1, 0, 0 }, { 1, 1, 1, 0 }, { -1, -1, 0, 1 }, { 1, -1, 1, 1 } };
 	static uint16 indices[6] = { 0, 1, 2, 2, 1, 3 };
@@ -1760,11 +1762,17 @@ DrawWhole(Raster *source, uint8 filter, Shader *shader)
 	gWanted[0].filter = filter; gWanted[0].u = gWanted[0].v = Texture::CLAMP;
 	setAlphaBlend(0);
 	im2dOverrideShader = shader;
-	im2DRenderIndexedPrimitiveCustom(PRIMTYPETRILIST, &a, 1, vertices, 4, indices, 6);
+	for(int32 i = 0; i < num; i++){
+		float32 edges[2] = { 0.0f, 1.0f };
+		next(i, edges);
+		for(int k = 0; k < 4; k++){ vertices[k][2] = edges[k & 1]; vertices[k][0] = 2.0f * edges[k & 1] - 1.0f; }
+		im2DRenderIndexedPrimitiveCustom(PRIMTYPETRILIST, &a, 1, vertices, 4, indices, 6);
+	}
 	im2dOverrideShader = shaderBefore;
 	gCurrent[0] = raster; gWanted[0] = wanted;
 	for(int i = 0; i < 3; i++) SetState(states[i], before[i]);
 }
+static void DrawWhole(Raster *source, uint8 filter, Shader *shader) { DrawParts(source, filter, shader, 1, [](int32, float32*){}); }
 
 void
 drawPS2Bloom(Raster *source, const PS2Bloom *b)
@@ -1793,6 +1801,36 @@ drawPS2Bloom(Raster *source, const PS2Bloom *b)
 	u[2][0] = b->brightness; u[2][1] = b->limit; u[2][2] = 0.5f / b->width;
 	setUniform(u_ps2Bloom, u);
 	DrawWhole(source, Texture::NEAREST, gBloomShader);
+}
+
+bool
+VitaTakesSoftGlow()
+{
+	return gSoft && gPictures[lean::PictureLess] && revcs::trace::enabled(revcs::trace::LeanEffects) && revcs::trace::enabled(revcs::trace::SoftGlow);
+}
+
+Shader *
+VitaPictureLess(float32 limit)
+{
+	const float32 less[4] = { limit, limit, limit, 0.0f };
+	setUniform(u_leanLess, less);
+	return gPictures[lean::PictureLess];
+}
+
+void
+VitaSoftGlow(Raster *source, bool corners, float32 brightness)
+{
+	const lean::SoftPart *const parts = corners ? lean::softCorners : lean::softSides;
+	revcs::trace::hit(revcs::trace::SoftGlow);
+	DrawParts(source, Texture::LINEAR, gSoft, corners ? std::size(lean::softCorners) : std::size(lean::softSides), [=](int32 i, float32 *edges){
+		float32 moves[lean::SoftMoves][4], weights[lean::SoftParts][4];
+		lean::softValues(parts[i], source->width, brightness, moves, weights);
+		weights[2][1] += gLeanLift;
+		setUniform(u_softMoves, moves);
+		setUniform(u_softParts, weights);
+		edges[0] = i ? parts[i - 1].end / 256.0f : 0.0f;
+		edges[1] = parts[i].end / 256.0f;
+	});
 }
 
 static void
@@ -1849,6 +1887,7 @@ drawPS2Final(Raster *picture, Raster *before, const PS2Final *f)
 
 // Draws with each of the short programs over small patterns and does the same sums here. What the compiler of the
 // console makes of a text cannot be seen anywhere else. -1: the card's pictures cannot be read back, 0: wrong, 1: right
+static bool gCanRead = true;	// the card's pictures, as TestLean has found out
 static int
 TestLean()
 {
@@ -1896,7 +1935,7 @@ TestLean()
 	gCurrent[1] = pictures[0];
 	DrawWhole(pictures[0], Texture::LINEAR, gFinalShader);
 	gCurrent[1] = nil;
-	if(!right("reading back", [&](int x, int y, int k){ return k == 3 ? 0.0f : read(0, x, y, k); })) result = -1;
+	if(!right("reading back", [&](int x, int y, int k){ return k == 3 ? 0.0f : read(0, x, y, k); })){ result = -1; gCanRead = false; }
 	lifted = 0.0f; compared = 0;
 
 	static const float32 sides[4][2] = { { -1, 0 }, { 1, 0 }, { 0, -1 }, { 0, 1 } };
@@ -1978,7 +2017,7 @@ OpenLean()
 // The same picture, a smooth one with four different corners, with the program that is known to be right and with the short one. -1: the card's pictures cannot be
 // read back, 0: they differ, 1: right
 static int
-TestPicture(Shader *const (&shaders)[2], bool inSpace, const char *name)
+TestPicture(Shader *const (&shaders)[2], bool inSpace, uint8 less, const char *name)	// less: what the short one takes off
 {
 	enum { N = 64 };
 	struct sVertex { float32 pos[4], stq[3]; uint8 colour[4]; };
@@ -2015,6 +2054,7 @@ TestPicture(Shader *const (&shaders)[2], bool inSpace, const char *name)
 		setUniform(findUniform("u_place"), place);
 		setUniform(findUniform("u_target"), onto);
 		setUniform(findUniform("u_simple"), simple);
+		if(less) VitaPictureLess(less / 255.0f);
 		gCurrent[0] = picture;
 		gWanted[0].filter = Texture::LINEAR; gWanted[0].u = gWanted[0].v = Texture::WRAP;
 		im2dOverrideShader = shaders[i];
@@ -2026,7 +2066,8 @@ TestPicture(Shader *const (&shaders)[2], bool inSpace, const char *name)
 		if(!got || (i == 0 && std::all_of(seen[0], seen[0] + sizeof(seen[0]), [](uint8 v){ return v == seen[0][0]; }))) result = -1;
 	}
 	for(int i = 0; i < N * N * 4 && result > 0; i++){
-		const int off = abs(seen[0][i] - seen[1][i]);
+		if(less && i % 4 == 3) continue;
+		const int off = abs(std::max(seen[0][i] - less, 0) - seen[1][i]);
 		far += off > 2;
 		most = std::max(most, off);
 	}
@@ -2041,20 +2082,81 @@ TestPicture(Shader *const (&shaders)[2], bool inSpace, const char *name)
 	return result;
 }
 
+// The two passes of the glow over noise, against the same sums here
+static int
+TestSoft()
+{
+	enum { N = 256 };
+	if(!gCanRead) return -1;
+	Raster *target = Raster::create(N, N, 32, Raster::CAMERATEXTURE | Raster::C8888), *picture = Raster::create(N, N, 32, Raster::TEXTURE | Raster::C8888);
+	std::vector<uint8> pattern(N * N * 4);
+	uint32 seed = 1;
+	for(uint8 &v : pattern){ seed = seed * 1664525 + 1013904223; v = seed >> 24; }
+	if(uint8 *pixels = picture->lock(0, Raster::LOCKWRITE | Raster::LOCKNOFETCH)){
+		memcpy(pixels, pattern.data(), pattern.size());
+		picture->unlock(0);
+	}
+	int result = 1;
+	for(int corners = 0; corners < 2 && result > 0; corners++){
+		const float32 brightness = 0x13 / 128.0f;
+		SetTarget(target);
+		VitaScissor(0, 0, 0, 0);
+		VitaSoftGlow(picture, corners, brightness);
+		const uint8 *got = target->lock(0, Raster::LOCKREAD);
+		if(!got){ result = -1; break; }
+		const lean::SoftPart *part = corners ? lean::softCorners : lean::softSides;
+		float32 most = 0.0f, sum = 0.0f;
+		int far = 0, compared = 0;
+		for(int x = 0; x < N; x++){
+			while(x >= part->end) part++;
+			for(int y = x % 9; y < N; y += 9) for(int k = 0; k < 3; k++){
+				float32 value = -lean::softCut + 255.0f * gLeanLift;
+				for(const lean::SoftRead &r : part->reads){
+					const float32 u = x + r.x, v = y + r.y;
+					const int left = (int)floorf(u), up = (int)floorf(v);
+					for(int i = 0; i < 4; i++)
+						value += pattern[(std::clamp(up + (i >> 1), 0, N - 1) * N + std::clamp(left + (i & 1), 0, N - 1)) * 4 + k] * r.weight * brightness * brightness *
+						         (i & 1 ? u - left : 1.0f - (u - left)) * (i >> 1 ? v - up : 1.0f - (v - up));
+				}
+				const float32 off = got[(y * N + x) * 4 + k] - std::clamp(value, 0.0f, 255.0f);
+				most = std::max(most, fabsf(off)); sum += off; compared++;
+				far += fabsf(off) > 3.0f;
+			}
+		}
+		target->unlock(0);
+		printf("shader test: glow in two, %s: off by %.2f on average, by %.1f at most, by more than 3 at %d of %d\n", corners ? "corners" : "sides", sum / compared, most, far, compared);
+		if(far > compared / 32) result = 0;
+	}
+	SetTarget(nil);
+	target->destroy(); picture->destroy();
+	return result;
+}
+
 void
 VitaOpenPictures(Shader *flat, Shader *inSpace)	// the long ones, which know their uniforms already
 {
-	Shader *const known[lean::NumPictures] = { flat, inSpace };
+	Shader *const known[lean::NumPictures] = { flat, inSpace, flat };
 	if(!revcs::trace::enabled(revcs::trace::LeanEffects)) return;
+	u_leanLess = registerUniform("u_leanLess", UNIFORM_VEC4, 1);
+	u_softMoves = registerUniform("u_softMoves", UNIFORM_VEC4, lean::SoftMoves);
+	u_softParts = registerUniform("u_softParts", UNIFORM_VEC4, lean::SoftParts);
 	for(int i = 0; i < lean::NumPictures; i++)
 		for(unsigned way = 0; way < std::size(lean::pictureWays) && !gPictures[i] && known[i]; way++){
 			const std::string head = std::string(lean::ways[way].defines) + lean::pictureWays[way] + lean::pictureDefines[i];
-			Shader *const both[2] = { known[i], CreateShader(head + lean::pictureVertex, head + lean::pictureFragment, true, lean::pictureNames[i]) };
-			const int result = both[1] ? TestPicture(both, i == lean::PictureInSpace, lean::pictureNames[i]) : 0;
+			Shader *const both[2] = { known[i], CreateShader(head + lean::pictureVertex, head + (i == lean::PictureLess ? lean::lessFragment : lean::pictureFragment), true, lean::pictureNames[i]) };
+			if(i == lean::PictureLess) gPictures[i] = both[1];	// VitaPictureLess gives it
+			const int result = both[1] ? TestPicture(both, i == lean::PictureInSpace, i == lean::PictureLess ? 60 : 0, lean::pictureNames[i]) : 0;
 			printf("short shader (%s): %s: %s\n", lean::ways[way].name, lean::pictureNames[i], !both[1] ? "does not compile" : result > 0 ? "right" : result < 0 ? "not tested" : "WRONG");
-			if(result) gPictures[i] = both[1];
-			else if(both[1]) both[1]->destroy();
+			gPictures[i] = result ? both[1] : nil;
+			if(!result && both[1]) both[1]->destroy();
 		}
+	for(unsigned way = 0; way < std::size(lean::pictureWays) && !gSoft && gPictures[lean::PictureLess]; way++){
+		const std::string head = lean::ways[way].defines;
+		gSoft = CreateShader(head + lean::softVertex, head + lean::softFragment, true, "glow in two");
+		const int result = gSoft ? TestSoft() : 0;
+		printf("short shader (%s): glow in two: %s\n", lean::ways[way].name, !gSoft ? "does not compile" : result > 0 ? "right" : result < 0 ? "not tested" : "WRONG");
+		if(result == 0 && gSoft){ gSoft->destroy(); gSoft = nil; }
+	}
 }
 
 }

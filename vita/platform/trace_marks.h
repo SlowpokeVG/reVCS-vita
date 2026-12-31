@@ -37,7 +37,7 @@
  X(StaticUniforms, staticUniforms) X(GxmVariants, gxmVariants) X(PrebuiltCommands, prebuiltCommands) \
  X(SectorPrewarm, sectorPrewarm) X(AsyncSwap, asyncSwap) X(AsyncUploads, asyncUploads) \
  X(BackgroundPrep, backgroundPrep) X(DrawThread, drawThread) \
- X(LeanEffects, leanEffects) X(GlowInFilter, glowInFilter) X(LeanDepth, leanDepth) \
+ X(LeanEffects, leanEffects) X(GlowInFilter, glowInFilter) X(SoftGlow, softGlow) X(LeanDepth, leanDepth) \
  X(TickMirror, tickMirror) X(SoftenPicture, softenPicture) X(GpuTimers, gpuTimers) X(Pacing, pacing)
 
 // Statistics share the per-frame hit array but have no launcher switch.

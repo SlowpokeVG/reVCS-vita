@@ -30,6 +30,9 @@ void VitaSubtract(bool on);	// picture - source
 Shader *VitaCopyShader(bool solid);	// from one picture to another without tests, solid: with an alpha of 1. nil: there is none
 Shader *VitaPictureShader(bool inSpace);	// colour * texture, no fog, no test. inSpace: with a q that is not the same everywhere. nil: there is none
 void VitaOpenPictures(Shader *flat, Shader *inSpace);
+bool VitaTakesSoftGlow();	// the glow in two passes: a small copy with VitaPictureLess, then VitaSoftGlow to the sides and to the corners. false: four with drawPS2Bloom
+Shader *VitaPictureLess(float limit);	// as VitaPictureShader(false), less a colour (0 to 1)
+void VitaSoftGlow(Raster *source, bool corners, float brightness);	// two rounds of the blur at once, over the whole target; both are 256 x 256
 bool VitaTakesGlow();		// can drawPS2Final add the blurred copy too?
 void VitaAddGlow(Raster *glow, float factor, float x, float y);	// for the next drawPS2Final; x, y: so far it reads beside its place
 void VitaNoDepth(Raster *picture);	// what lies in its depth buffer is not used once another picture was drawn to

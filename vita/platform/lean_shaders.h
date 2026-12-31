@@ -19,6 +19,7 @@ namespace revcs { namespace lean {
 // The rows of u_leanFinal: factors for the picture, its three moved copies, the
 // picture before, the glow, the glow in all copies together, and what is added.
 enum { FinalRows = 8, FinalMoves = 2, BlurRows = 3, BlurMoves = 3 };
+enum { SoftReads = 9, SoftMoves = 5, SoftParts = 3 };
 
 struct Way { const char *name, *defines; bool cg; };
 constexpr Way ways[] = {
@@ -164,9 +165,10 @@ constexpr const char *cgFragment[] = {
 // shaders_vita.cpp) divides for every pixel, and only then can the card read the
 // texture. Here the card divides while it reads ahead. gl3_vita.cpp draws the same
 // with both and compares.
-enum Picture { PictureFlat, PictureInSpace, NumPictures };
-constexpr const char *pictureNames[NumPictures] = {"picture", "picture in space"};
-constexpr const char *pictureDefines[NumPictures] = {"", "#define SPACE\n"};
+// The third one takes a colour off, for the small copy of the glow.
+enum Picture { PictureFlat, PictureInSpace, PictureLess, NumPictures };
+constexpr const char *pictureNames[NumPictures] = {"picture", "picture in space", "picture - limit"};
+constexpr const char *pictureDefines[NumPictures] = {"", "#define SPACE\n", ""};
 constexpr const char *pictureWays[] = { // for the first two of the ways above
 	"#define READ_AT(texture_, at_) tex2Dproj<half4>(texture_, at_)\n",
 	"#define READ_AT(texture_, at_) half4(tex2Dproj(texture_, at_))\n",
@@ -218,6 +220,90 @@ constexpr const char *pictureFragment =
 "#endif\n"
 "	texel.a = u_simple[1].x + u_simple[1].y * texel.a;\n"
 "	gl_FragColor = texel * v_colour;\n"
+"}\n";
+constexpr const char *lessFragment = // nobody asks for the alpha of the small copy
+"varying in float2 v_uv : TEXCOORD0;\n"
+"varying in half4 v_colour : TEXCOORD1;\n"
+"uniform sampler2D tex0;\n"
+"uniform half4 u_leanLess;\n"
+"varying out half4 gl_FragColor : COLOR;\n"
+"void main() {\n"
+"	gl_FragColor = READ(tex0, v_uv) * v_colour - u_leanLess;\n"
+"}\n";
+
+// The glow in two passes. The game blurs its small copy in four rounds of seven
+// layers: moved to the sides, to the corners, and both once more. In any other order
+// that comes to the same, so here one pass does both rounds to the sides and one both
+// to the corners. The GS moves by whole pixels, and not everywhere by the same ones:
+// the layers between two moves go from the one to the other along the picture. So the
+// picture falls into parts. A read between pixels takes a share of each, and nine of
+// them are both rounds: exactly, but for the middle of the corners (0.4 of 49).
+struct SoftRead { float x, y, weight; }; // moved by, in pixels; of 49 = seven layers twice
+struct SoftPart { int end; SoftRead reads[SoftReads]; }; // up to this column of the 256
+constexpr SoftPart softSides[] = {
+	{67, {{0, -2, 4}, {-1, -1, 4}, {1, -1, 8}, {-2, 0, 1}, {0, 0, 12}, {2, 0, 4}, {-1, 1, 4}, {1, 1, 8}, {0, 2, 4}}},
+	{124, {{0, -2, 4}, {-.5f, -1, 8}, {.5f, -1, 8}, {-1.2f, 0, 5}, {0, 0, 10}, {1.2f, 0, 5}, {-.5f, 1, 4}, {.5f, 1, 4}, {0, 2, 1}}},
+	{195, {{0, -2, 1}, {-.5f, -1, 4}, {2/3.f, -1, 6}, {-1.2f, 0, 5}, {0, 0, 10}, {4/3.f, 0, 12}, {-.5f, 1, 4}, {2/3.f, 1, 6}, {0, 2, 1}}},
+	{256, {{0, -2, 4}, {-1, -1, 8}, {1, -1, 8}, {-2, 0, 4}, {0, 0, 12}, {2, 0, 4}, {-1, 1, 4}, {1, 1, 4}, {0, 2, 1}}},
+};
+constexpr SoftPart softCorners[] = {
+	{65, {{-2, -2, 1}, {0, -2, 4}, {2, -2, 4}, {-2, 0, 4}, {0, 0, 12}, {2, 0, 8}, {-2, 2, 4}, {0, 2, 8}, {2, 2, 4}}},
+	{193, {{-1.2f, -1.6f, 5}, {0, -1.6f, 5}, {1.2f, -1.6f, 5}, {-4/3.f, 0, 6}, {0, 0, 7}, {4/3.f, 0, 6}, {-1.2f, 1.6f, 5}, {0, 1.6f, 5}, {1.2f, 1.6f, 5}}},
+	{256, {{-2, -2, 4}, {0, -2, 8}, {2, -2, 4}, {-2, 0, 8}, {0, 0, 12}, {2, 0, 4}, {-2, 2, 4}, {0, 2, 4}, {2, 2, 1}}},
+};
+constexpr float softCut = 5.9f; // what the GS cuts off in fourteen layers
+
+constexpr const char *softVertex =
+"varying in float4 in_pos;\n"
+"uniform float4 u_softMoves[5];\n"
+"uniform float u_flip;\n"
+"varying out float4 gl_Position : POSITION;\n"
+"varying out float2 v_uv : TEXCOORD0;\n"
+"varying out float2 v_uv1 : TEXCOORD1;\n"
+"varying out float2 v_uv2 : TEXCOORD2;\n"
+"varying out float2 v_uv3 : TEXCOORD3;\n"
+"varying out float2 v_uv4 : TEXCOORD4;\n"
+"varying out float2 v_uv5 : TEXCOORD5;\n"
+"varying out float2 v_uv6 : TEXCOORD6;\n"
+"varying out float2 v_uv7 : TEXCOORD7;\n"
+"varying out float2 v_uv8 : TEXCOORD8;\n"
+"void main() {\n"
+"	gl_Position = float4(in_pos.x, in_pos.y * u_flip, 0.0, 1.0);\n"
+"	v_uv = in_pos.zw + u_softMoves[0].xy;\n"
+"	v_uv1 = in_pos.zw + u_softMoves[0].zw;\n"
+"	v_uv2 = in_pos.zw + u_softMoves[1].xy;\n"
+"	v_uv3 = in_pos.zw + u_softMoves[1].zw;\n"
+"	v_uv4 = in_pos.zw + u_softMoves[2].xy;\n"
+"	v_uv5 = in_pos.zw + u_softMoves[2].zw;\n"
+"	v_uv6 = in_pos.zw + u_softMoves[3].xy;\n"
+"	v_uv7 = in_pos.zw + u_softMoves[3].zw;\n"
+"	v_uv8 = in_pos.zw + u_softMoves[4].xy;\n"
+"}\n";
+
+constexpr const char *softFragment =
+"varying in float2 v_uv : TEXCOORD0;\n"
+"varying in float2 v_uv1 : TEXCOORD1;\n"
+"varying in float2 v_uv2 : TEXCOORD2;\n"
+"varying in float2 v_uv3 : TEXCOORD3;\n"
+"varying in float2 v_uv4 : TEXCOORD4;\n"
+"varying in float2 v_uv5 : TEXCOORD5;\n"
+"varying in float2 v_uv6 : TEXCOORD6;\n"
+"varying in float2 v_uv7 : TEXCOORD7;\n"
+"varying in float2 v_uv8 : TEXCOORD8;\n"
+"uniform sampler2D tex0;\n"
+"uniform half4 u_softParts[3];\n"
+"varying out half4 gl_FragColor : COLOR;\n"
+"void main() {\n"
+"	half3 c = READ(tex0, v_uv).rgb * u_softParts[0].x + u_softParts[2].yyy;\n"
+"	c += READ(tex0, v_uv1).rgb * u_softParts[0].y;\n"
+"	c += READ(tex0, v_uv2).rgb * u_softParts[0].z;\n"
+"	c += READ(tex0, v_uv3).rgb * u_softParts[0].w;\n"
+"	c += READ(tex0, v_uv4).rgb * u_softParts[1].x;\n"
+"	c += READ(tex0, v_uv5).rgb * u_softParts[1].y;\n"
+"	c += READ(tex0, v_uv6).rgb * u_softParts[1].z;\n"
+"	c += READ(tex0, v_uv7).rgb * u_softParts[1].w;\n"
+"	c += READ(tex0, v_uv8).rgb * u_softParts[2].x;\n"
+"	gl_FragColor = half4(c, 1.0);\n"
 "}\n";
 
 // The same in the GLSL that vitaGL translates, for a compiler that refuses the above
@@ -384,6 +470,18 @@ inline void blurValues(const float (*taps)[2], float brightness, float limit, fl
 		moves[i >> 1][(i & 1) * 2 + 1] = taps[i][1];
 	}
 	moves[2][0] = halfPixel;
+}
+
+// size: of the picture in pixels; brightness: of one layer
+inline void softValues(const SoftPart &part, float size, float brightness, float (*moves)[4], float (*parts)[4])
+{
+	moves[4][2] = moves[4][3] = parts[2][2] = parts[2][3] = 0;
+	for(int i = 0; i < SoftReads; i++){
+		moves[i >> 1][(i & 1) * 2] = part.reads[i].x / size;
+		moves[i >> 1][(i & 1) * 2 + 1] = part.reads[i].y / size;
+		parts[i >> 2][i & 3] = part.reads[i].weight * brightness * brightness;
+	}
+	parts[2][1] = -softCut / 255;
 }
 
 } }

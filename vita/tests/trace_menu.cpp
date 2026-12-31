@@ -99,7 +99,7 @@ int main()
 		"parallelWater:1 parallelCity:1 backgroundPrep:1 audioFlex:0 traceFlex:0 syncDisc:0 audioOne:0 renderWorker:1 drawThread:1 "
 		"meshPassCache:1 fastBoxCull:1 deepQueue:1 boneUploads:1 asyncSwap:1 asyncUploads:1 "
 		"precompiledMaterials:1 nativeCity:1 staticUniforms:1 gxmVariants:1 prebuiltCommands:1 sectorPrewarm:1 "
-		"leanEffects:1 glowInFilter:1 leanDepth:1 tickMirror:1 gpuTimers:1 pacing:1 softenPicture:0 unlock:0";
+		"leanEffects:1 glowInFilter:1 softGlow:1 leanDepth:1 tickMirror:1 gpuTimers:1 pacing:1 softenPicture:0 unlock:0";
 	char text[1024], shortText[8];
 	const int size = describeOptions(text, sizeof(text), defaults);
 	assert(size == (int)strlen(expected) && !strcmp(text, expected));
@@ -177,8 +177,8 @@ int main()
 	assert(!current.cityMerge && current.skipReplaySetup && current.uniformMatrixCache && current.waveNoiseCache);
 
 	// The new switches can be combined and their saved profile survives a launch.
-	// The filter with the glow needs the short shaders: without them its row does nothing.
-	input = {0, L, 0, L, X, down, X, 0, L, down, X, up, X, down, X, down, X, down, X, down, X,
+	// Both rows of the glow need the short shaders: without them they do nothing.
+	input = {0, L, 0, L, X, down, X, 0, L, down, X, down, X, up, 0, up, X, down, X, down, X, down, X, down, X, down, X,
 	         L, X, down, X, down, X, down, X, down, X, down, X,
 	         L, X, down, X, down, X, down, X, down, X, down, X, L, up, X, up, X, L, up, X, up, X, up, X, SCE_CTRL_START};
 	launchMenu(current);

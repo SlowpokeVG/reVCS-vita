@@ -850,11 +850,19 @@ IsFlat(int how, const ScreenVertex *vertices, Word numVertices)
 	return true;
 }
 
+#ifdef __vita__
+static float gTakeOff;		// what the next picture is to be made darker by, 0 to 1: see DrawSoftGlow. 0 again when that was done
+#endif
 static gl3::Shader *
 GetPictureShader(int how, const ScreenVertex *vertices, Word numVertices)
 {
 	const bool flat = IsFlat(how, vertices, numVertices);
 #ifdef __vita__
+	if(flat && gTakeOff > 0.0f){
+		gl3::Shader *s = gl3::VitaPictureLess(gTakeOff);
+		gTakeOff = 0.0f;
+		return s;
+	}
 	if(flat || (how == (SIMPLE_TEXTURED | SIMPLE_DIRECT) && gSimpleNow[1][2] != 0.0f))
 		if(gl3::Shader *s = gl3::VitaPictureShader(!flat)) return s;
 #endif
@@ -1200,7 +1208,7 @@ DrawEffect()	// what AddToEffect has taken
 }
 
 static void
-DrawBlur(const State &st, const ScreenVertex *v)	// BLUR in gfx.h
+DrawBlur(const State &st, const ScreenVertex *v, int soft = 0)	// BLUR in gfx.h. soft: two rounds at once, 1: to the sides, 2: to the corners
 {
 	Surface *s = st.target, *from = st.textureSurface;
 	if(s == nil || from == nil || s == from) return;
@@ -1213,11 +1221,84 @@ DrawBlur(const State &st, const ScreenVertex *v)	// BLUR in gfx.h
 	gl3::PS2Bloom b;
 	for(int i = 0; i < 4; i++){ b.moves[i][0] = v[i].s; b.moves[i][1] = v[i].t; }
 	b.brightness = v[0].colour[0] / 128.0f; b.limit = v[0].z; b.width = s->width;
+#ifdef __vita__
+	if(soft) gl3::VitaSoftGlow(from->raster, soft == 2, b.brightness);
+	else
+#endif
 	gl3::drawPS2Bloom(from->raster, &b);
-	ListDraw("blur", st, nil, 0, 0, 6, 0);
+	ListDraw("blur", st, nil, 0, soft, 6, 0);
 	s->alphaVersion++;
 	s->sameVersion = s->alphaVersion; s->allOne = true;
 }
+
+#ifdef __vita__
+// The glow of VCS is a small copy of the picture and four rounds of the blur: to the sides, to the corners, and both once more. With VitaSoftGlow the card does it in two
+// passes instead of four, and takes the limit off when it makes the copy. So these five wait until all of them are there; when something else comes, they are drawn as they are
+enum { GLOW_STEPS = 5 };
+static struct { int num; State states[GLOW_STEPS]; ScreenVertex vertices[GLOW_STEPS][4]; } gSteps;
+
+static bool
+IsNextStep(const State &st, Primitive primitive, const ScreenVertex *v)
+{
+	static const signed char moves[2][4][2] = { { { -1, 0 }, { 1, 0 }, { 0, -1 }, { 0, 1 } }, { { -1, -1 }, { 1, -1 }, { -1, 1 }, { 1, 1 } } };	// those that VitaSoftGlow knows
+	const Surface *t = st.target, *from = st.textureSurface;
+	if(t == nil || from == nil || t == from || t->rasterWidth != 256 || t->rasterHeight != 256) return false;
+	if(gSteps.num == 0) return primitive == TRIANGLE_STRIP && from->width >= 512 && IsWholeTarget(st, v, 4, nil);
+	const State &before = gSteps.states[gSteps.num - 1], &first = gSteps.states[1];
+	if(primitive != BLUR || from != before.target || (gSteps.num > 1 && t != before.textureSurface)) return false;
+	if(v[0].colour[0] != (gSteps.num > 1 ? gSteps.vertices[1][0].colour[0] : 0x13) || (gSteps.num > 1 && (v[0].z != 0.0f || st.scissor != first.scissor))) return false;
+	for(int i = 0; i < 4; i++)
+		if(v[i].s != moves[~gSteps.num & 1][i][0] || v[i].t != moves[~gSteps.num & 1][i][1]) return false;
+	return true;
+}
+
+static void
+DrawSteps()	// as they are
+{
+	const int num = gSteps.num;
+	gSteps.num = 0;		// first: drawing comes back here
+	if(num == 0) return;
+	DrawScreenNow(gSteps.states[0], TRIANGLE_STRIP, gSteps.vertices[0], 4, nil, 0);
+	for(int i = 1; i < num; i++) DrawBlur(gSteps.states[i], gSteps.vertices[i]);
+}
+
+static void
+DrawSoftGlow()	// all five
+{
+	const float limit = gSteps.vertices[1][0].z / 255.0f;
+	gSteps.num = 0;
+	gTakeOff = limit;
+	DrawScreenNow(gSteps.states[0], TRIANGLE_STRIP, gSteps.vertices[0], 4, nil, 0);
+	if(gTakeOff > 0.0f){	// not with that program: the limit is still to be taken off
+		gTakeOff = 0.0f;
+		for(int i = 1; i < GLOW_STEPS; i++) DrawBlur(gSteps.states[i], gSteps.vertices[i]);
+		return;
+	}
+	DrawBlur(gSteps.states[1], gSteps.vertices[1], 1);
+	DrawBlur(gSteps.states[2], gSteps.vertices[2], 2);
+}
+
+static bool
+IsGlowStep(const State &st, Primitive primitive, const ScreenVertex *v, Word numVertices, const Half *indices)
+{
+	if(gSteps.num == 0 && primitive != TRIANGLE_STRIP) return false;
+	if(numVertices != 4 || indices || !IsNextStep(st, primitive, v) || (gSteps.num == 0 && !gl3::VitaTakesSoftGlow())){
+		DrawSteps();
+		return false;
+	}
+	if(gSteps.num == 0){
+		gFresh = nil;
+		DrawWaiting();	// is in the copy
+	}
+	gSteps.states[gSteps.num] = st;
+	memcpy(gSteps.vertices[gSteps.num], v, sizeof(gSteps.vertices[0]));
+	if(++gSteps.num == GLOW_STEPS) DrawSoftGlow();
+	return true;
+}
+static bool GlowWaits() { return gSteps.num != 0; }
+#else
+static bool GlowWaits() { return false; }
+#endif
 
 // Two draws over the whole target that show nothing: the game clears the depth with one, and sets the alpha of all pixels with the other
 static bool
@@ -1488,6 +1569,9 @@ void
 DrawScreen(const State &state, Primitive primitive, const ScreenVertex *vertices, Word numVertices, const Half *indices, Word numIndices)
 {
 	Own();
+#ifdef __vita__
+	if(IsGlowStep(state, primitive, vertices, numVertices, indices)) return;
+#endif
 	if(primitive == FANS){
 		DrawFans(state, vertices, numVertices / 4);
 		return;
@@ -2141,6 +2225,9 @@ static void
 DrawWaiting()
 {
 	if(gHold) return;
+#ifdef __vita__
+	DrawSteps();
+#endif
 	if(gEffect.shrunk) DrawEffect();
 	if(gLayers.any) DrawLayers(gLayerPrimitive);
 	if(gJoined.any) DrawJoined();
@@ -2527,7 +2614,7 @@ DrawLook(int number, const float *toScreen, const float (*rows)[4], Mesh *mesh, 
 	static float one[4] = { 1.0f, 1.0f, 0.0f, 0.0f };
 	Look &l = GetLook(number);
 	gFresh = nil;
-	if(gLayers.any || gEffect.shrunk || gJoined.any || (gSky.size() && !(l.solid && l.state.target == gSky[0].state.target))) DrawWaiting();
+	if(GlowWaits() || gLayers.any || gEffect.shrunk || gJoined.any || (gSky.size() && !(l.solid && l.state.target == gSky[0].state.target))) DrawWaiting();
 	DrawWaitingMesh();
 	if(l.writeAlpha) l.state.target->alphaVersion++;
 	if(gTarget != l.state.target || gStale == l.state.target){
@@ -2708,7 +2795,7 @@ AddMesh(const MeshDraw &draw, gl3::InstanceData *inst, Word part, bool stays)	//
 		if(!stays){ gWaiting.own[1] = *draw.state; gWaiting.shine = &gWaiting.own[1]; }
 		return;
 	}
-	if(gLayers.any || gEffect.shrunk || gJoined.any || (gSky.size() && !IsSolid(*draw.state))) DrawWaiting();
+	if(GlowWaits() || gLayers.any || gEffect.shrunk || gJoined.any || (gSky.size() && !IsSolid(*draw.state))) DrawWaiting();
 	if(!gSimple || draw.stages & STAGE_SKIN){	// the bones belong to the caller
 		DrawWaiting();
 		DrawMeshNow(draw, inst);
