@@ -127,6 +127,7 @@ constexpr Row packets[] = {
 constexpr Row leaves[] = {
 	{&Options::leafTest, "leafTest", nullptr, "SHORT LEAF SHADERS", "LEAVES AND FENCES WITH LESS WORK FOR EACH PIXEL", &Options::leanWorld},
 	{&Options::leafCores, "leafCores", nullptr, "LEAVES HIDE LEAVES", "THE SOLID MIDDLES FIRST: WHAT IS BEHIND COSTS NOTHING"},
+	{&Options::cutLeaves, "cutLeaves", nullptr, "CUT PALM LEAVES", "NO WORK FOR THE EMPTY HALF OF THEIR TEXTURES", &Options::leafCores},
 };
 
 struct Section {

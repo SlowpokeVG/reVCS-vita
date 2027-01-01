@@ -34,11 +34,31 @@ void SetWorldVertices(Mesh *mesh, Word, const WorldVertex *vertices, Word count)
 }
 
 // The solid middles of leaves: of which triangles they were asked for, and that what was made goes with its model
-unsigned made, solid = 1;
-Mesh middles[4];
+unsigned made, solid = 1, cuts;
+Mesh middles[4], cut;
+bool wanted = true;
+bool CutLeavesWanted() { return wanted; }
+LeafCores oak{}, palm{};
+LeafFields holes{};
+bool GetLeafParts(int look, bool dense, bool *searched, LeafParts *out) // look 1: oak, 2: palm, 3: nobody knows its texture
+{
+    if (look == 3 && *searched) return false;
+    *searched |= look == 3;
+    memset(out, 0, sizeof(*out));
+    out->repeatU = true;
+    if (dense) out->cores = look == 1 ? &oak : &palm, out->hash = out->cores->hash;
+    else out->fields = &holes, out->hash = 7 + look, out->numPasses = 2;
+    return true;
+}
+Mesh *MakeCutLeaves(const LeafParts &parts, const float *scale, const PlainVertex *, const uint16_t *, Word num)
+{
+    assert(parts.fields == &holes && num == 6 && std::fabs(scale[0] - 1.0f) < 0.01f);
+    ++cuts;
+    return &cut;
+}
 Mesh *MakeLeafCores(const LeafCores &, bool repeatU, bool repeatV, const PlainVertex *, const uint16_t *indices, Word num)
 {
-    assert(repeatU && !repeatV && num == 3 && indices[0] < 3);
+    assert(repeatU && !repeatV && num >= 6 && indices[0] < 78);
     return ++made <= solid ? &middles[made - 1] : nullptr;
 }
 }
@@ -169,20 +189,62 @@ int main()
     assert(known({0, 0}, false) && !parts[1].program);
     assert(!known({0, 0}, true)); // a decal keeps the whole model out of the pages of the direct path
 
-    // The middles of leaves: made once for each part and texture, also when there is nothing solid, and destroyed with the model.
-    gfx::LeafCores oak{}, palm{};
-    oak.hash = 1, palm.hash = 2;
-    assert(!CityLeafCores(&stranger, 0, 3, oak, true, false) && !gfx::made);
-    assert(CityLeafCores(&mesh, 0, 3, oak, true, false) == &gfx::middles[0] && gfx::made == 1);
-    assert(CityLeafCores(&mesh, 0, 3, oak, true, false) == &gfx::middles[0] && gfx::made == 1);
-    assert(!CityLeafCores(&mesh, 3, 3, oak, true, false) && gfx::made == 2);
-    assert(!CityLeafCores(&mesh, 3, 3, oak, true, false) && gfx::made == 2);
+    // Plants. A dense one: the middles of its leaves are made once for each part and texture, also when there is nothing solid. A thin one: its triangles are cut, once, too. Nothing for
+    // what is flat or too small. All of it is destroyed with the model.
+    std::vector<gfx::PlainVertex> leaves;
+    std::vector<uint16> triangles;
+    const auto leaf = [&](int axis, int at) { // a triangle across the axis
+        for (int c = 0; c < 3; ++c) {
+            gfx::PlainVertex v{};
+            v.v.position[axis] = at;
+            v.v.position[(axis + 1) % 3] = c == 1 ? 32767 : -32767;
+            v.v.position[(axis + 2) % 3] = c == 2 ? 32767 : -32767;
+            triangles.push_back(leaves.size());
+            leaves.push_back(v);
+        }
+    };
+    for (int i = 0; i < 4; ++i) for (int axis = 0; axis < 3; ++axis) for (int k = 0; k < 2; ++k) leaf(axis, 8000 * i - 12000); // 0, 72: dense
+    leaf(0, 0); leaf(1, 0);               // 72, 6: thin
+    leaf(0, 0);                           // 78, 3: flat
+    gfx::Mesh plant{};
+    keep(&plant, leaves, triangles);
+    gfx::oak.hash = 1, gfx::palm.hash = 2;
+    cVuMatrix one;
+    one.right = CVuVector(0, 1, 0, 0); one.up = CVuVector(-1, 0, 0, 0); one.at = CVuVector(0, 0, 1, 0); one.pos = CVuVector(5, 6, 7, 1);
+    bool searched = false, cut = true;
+    const auto get = [&](gfx::Mesh *model, uint32 first, uint32 num, int look, float least = 0.0f) { searched = false; return CityLeaves(model, one, first, num, look, least, &searched, &cut); };
+    assert(!get(&stranger, 0, 72, 1) && !gfx::made);
+    assert(get(&plant, 0, 72, 1) == &gfx::middles[0] && gfx::made == 1 && !cut);
+    assert(get(&plant, 0, 72, 1) == &gfx::middles[0] && gfx::made == 1);
+    assert(!get(&plant, 0, 72, 1, 1000.0f));   // 24 triangles of 2 units each
+    assert(get(&plant, 0, 72, 1, 47.0f) == &gfx::middles[0]);
+    assert(!get(&plant, 3, 69, 1) && gfx::made == 2);
+    assert(!get(&plant, 3, 69, 1) && gfx::made == 2);
     gfx::solid = 3;
-    assert(CityLeafCores(&mesh, 0, 3, palm, true, false) == &gfx::middles[2] && gfx::made == 3);
-    assert(!CityLeafCores(&mesh, 6, 3, oak, true, false) && gfx::made == 3); // beyond the model
+    assert(get(&plant, 0, 72, 2) == &gfx::middles[2] && gfx::made == 3);
+    assert(get(&plant, 0, 72, 1) == &gfx::middles[0] && gfx::made == 3);
+    assert(!get(&plant, 72, 15, 1) && gfx::made == 3); // beyond the model
+    assert(get(&plant, 72, 6, 1) == &gfx::cut && cut && gfx::cuts == 1);
+    assert(get(&plant, 72, 6, 1) == &gfx::cut && cut && gfx::cuts == 1 && gfx::made == 3);
+    assert(!get(&plant, 78, 3, 1) && gfx::cuts == 1 && gfx::made == 3);
+    searched = true; // another texture was searched or another plant cut in this tick: only what is there already
+    assert(!CityLeaves(&plant, one, 72, 6, 3, 0.0f, &searched, &cut) && gfx::cuts == 1);
+    assert(!CityLeaves(&plant, one, 72, 6, 2, 0.0f, &searched, &cut) && gfx::cuts == 1);
+    assert(CityLeaves(&plant, one, 72, 6, 1, 0.0f, &searched, &cut) == &gfx::cut && gfx::cuts == 1);
+    searched = false;
+    assert(CityLeaves(&plant, one, 72, 6, 1, 0.0f, &searched, &cut) == &gfx::cut && !searched);
+    assert(CityLeaves(&plant, one, 72, 6, 2, 0.0f, &searched, &cut) == &gfx::cut && searched && gfx::cuts == 2);
+    gfx::wanted = false; // as in 0.38: middles for all
+    gfx::solid = 2;
+    assert(!get(&plant, 72, 6, 1) && gfx::made == 4);
+    gfx::wanted = true;
+    assert(get(&plant, 72, 6, 1) == &gfx::cut && cut && gfx::cuts == 2);
     CityForgetModels(others, 2, destroy);
     assert(destroyed.empty());
     CityForgetModels(gone, 2, destroy);
-    assert(destroyed == (std::vector<gfx::Mesh*>{&gfx::middles[0], &gfx::middles[2]}));
+    assert(destroyed.empty());
+    gfx::Mesh *const plants[1] = {&plant};
+    CityForgetModels(plants, 1, destroy);
+    assert(destroyed == (std::vector<gfx::Mesh*>{&gfx::middles[0], &gfx::middles[2], &gfx::cut, &gfx::cut}));
     puts("Direct city pages: deferred uploads, transformed vertices, reuse, layers and retirement OK");
 }

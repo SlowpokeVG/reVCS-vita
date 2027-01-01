@@ -1022,7 +1022,7 @@ struct PipeKey
 	uint32 blend : 1;
 	uint32 src : 4;
 	uint32 dst : 4;
-	uint32 ztest : 1;
+	uint32 ztest : 2;	// 2: only what is nearer, not the same depth
 	uint32 zwrite : 1;
 	uint32 cull : 2;
 	uint32 stencil : 1;
@@ -1131,7 +1131,7 @@ createPipeline(const PipeDesc &desc)
 	// RW: no z test but z write means test always
 	ds.depthTestEnable = k.ztest || k.zwrite;
 	ds.depthWriteEnable = k.zwrite;
-	ds.depthCompareOp = k.ztest ? VK_COMPARE_OP_LESS_OR_EQUAL : VK_COMPARE_OP_ALWAYS;
+	ds.depthCompareOp = k.ztest == 2 ? VK_COMPARE_OP_LESS : k.ztest ? VK_COMPARE_OP_LESS_OR_EQUAL : VK_COMPARE_OP_ALWAYS;
 	ds.stencilTestEnable = k.stencil;
 	VkStencilOpState so = {};
 	so.failOp = stencilOpMap[k.sfail];
@@ -1676,7 +1676,7 @@ drawPass(VkPrimitiveTopology topo, int32 layout, uint32 count, uint32 first, boo
 		k.dst = rwStateCache.destblend;
 		k.alphaReplace = alphaReplace ? 1 : 0;
 	}
-	k.ztest = rwStateCache.ztest ? 1 : 0;
+	k.ztest = rwStateCache.ztest == 2 ? 2 : rwStateCache.ztest ? 1 : 0;
 	k.zwrite = rwStateCache.zwrite && gsTest != GSTEST_FAIL && !gsColorOnly ? 1 : 0;
 	k.noColor = gsDepthOnly;
 	k.cull = rwStateCache.cullmode == CULLBACK ? 1 :

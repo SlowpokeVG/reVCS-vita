@@ -1,4 +1,4 @@
-# reVCS on the PS Vita (0.38-trace)
+# reVCS on the PS Vita (0.39-trace)
 
 Vita port of [Polarrrris/reVCS](https://github.com/Polarrrris/reVCS), based on the
 American PS2 release SLUS-21590. The Vita changes are applied directly to this
@@ -19,7 +19,7 @@ Original author credits and licensing notices remain in the [root README](../REA
 | `VERSION`, `APP_VERSION` | Release version and Vita package upgrade version |
 | `trace_report.py` | Offline analysis and comparisons of trace runs |
 
-## Diagnostic build 0.38-trace
+## Diagnostic build 0.39-trace
 
 The launcher opens on RUN. Playing and measuring need nothing but this page:
 
@@ -51,6 +51,11 @@ New in 0.30, on by default:
   look back, or free aim while he aims. X runs, Square jumps, Triangle gets in and out. Helicopters and planes: X and Square for more and
   less, L and R turn. A and B follow [RemasteredControls](https://github.com/TheOfficialFloW/RemasteredControls) by TheFloW
   for the PSP game: B its first layout, A its second. The four setups of the PS2 are still there with `VCS_LAYOUT=0`.
+
+New in 0.39:
+
+* Reflections of lights on a wet road and the trails behind lights no longer shine through walls, posts and cars. A reflection has the depth of the road it lies on now, a trail that of its light.
+* Cut Palm Leaves (page Leaves), on by default: more than half of a palm's texture is empty, and the graphics chip worked on that as long as on the leaves, twice for each of them. The triangles are cut to what is not empty now.
 
 New in 0.38: it starts. 0.37 died behind the vitaGL logo with a black screen. Its tests of the shaders at the start used up the 48 render targets that a program can have, and none was left for the
 first picture of the game. All tests share three now. vitaGL also survives a refusal of the graphics chip: that pass is missing in the picture and `errors.txt` has a line with `vita: the card:`.

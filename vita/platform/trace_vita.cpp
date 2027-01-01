@@ -371,7 +371,7 @@ void start(const Options &options)
 #define REVCS_CONFIG(id, field) experiments[id] = options.field;
 	REVCS_EXPERIMENTS(REVCS_CONFIG)
 #undef REVCS_CONFIG
-	char path[176], settings[1280];
+	char path[176], settings[1536];
 	snprintf(path, sizeof(path), "%s/trace.bin", folder);
 	describeOptions(settings, sizeof(settings), options);
 	char clocks[64];

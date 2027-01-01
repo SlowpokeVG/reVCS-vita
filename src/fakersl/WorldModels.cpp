@@ -547,7 +547,7 @@ TakeOrder(sOrder &o)
 	sKeptObject *object = o.result == sOrder::SKIPPED ? nil : FindObject(o.hash);
 	if(object){
 		if(o.result == sOrder::MADE && o.job.model < 0)
-			free(o.texture.pixels);
+			free(o.texture.pixels), free(o.texture.info.fields);
 	}else if(o.result == sOrder::MADE){
 		revcs::trace::hit(revcs::trace::BackgroundPrep);
 		if(o.job.model >= 0)

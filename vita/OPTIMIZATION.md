@@ -1594,3 +1594,60 @@ The refusal is seen on the stand, the last step of the crash in the dumps. That 
 * `ux0:data/reVCS/errors.txt` is one file for all runs. It has what the `errors.txt` of each run has, and the next run writes behind it. A refusal is on the memory card before the program goes on.
 
 On the stand the game goes on when every fortieth scene fails, those of the display among them, and when there are six render targets for everything. What is missing then is a pass in a picture.
+
+## 0.39
+
+### What the runs of 0.38 said
+
+It starts, nothing was refused by the card, and no program failed its test. The stress test on a console: 57.5 pictures a second in Little Haiti, 59.8 in Ocean Drive, 59.4 in Vice Beach, no picture longer than 43.6 ms.
+Two things were left: lights seen through walls, and palms over the whole screen.
+
+### Lights through walls
+
+A light on a wet road has a stretched reflection, a light that moves has a trail behind it. Both are added to the picture, and neither looked at the depth.
+
+| | Why it showed through walls |
+| --- | --- |
+| Reflections, since 0.36 | Everything soft that is added without a test of the depth went into the small picture, which is added at the very end, over everything |
+| Reflections, on the PC as well | The parts of the city are joined by their textures. A wall with a texture that was used before came before the reflections, not behind them |
+| Trails | As in the game: it looks every two seconds whether the light can be seen, and the trail stays until then |
+
+The game draws the reflections after the roads and before the walls, so walls cover them. Nothing keeps that order any more, so they have a depth now: each corner of a reflection that of the road below the light, each
+piece of a trail that of the light at its moment, half a metre nearer so that it does not end in its own car.
+
+### Palms
+
+An alley full of palms, at night in the rain: 46 to 55 pictures a second, 20 to 21 ms of the card for each of them. 12.3 ms of pixels and 6.7 ms of vertices in the pass of the world, against 4.9 and 3.3 ms on a street without palms.
+
+* 34 % of a palm's texture is neither solid nor empty, so palms keep the two passes of the game: the solid pixels with depth, then the edges, blended. Bushes and fences have up to 25 % and are drawn once, as in reVCS from its beginning.
+* 53 % of the texture is empty, and the card runs its program there as well, in both passes.
+* The solid middles of 0.37 are for plants whose leaves hide each other. A palm hardly has any of that: its leaves cover 0.07 to 0.57 of its box, those of a bush 1.2 to 2.2. Here the middles were 7,600 to 11,000 more triangles that hid next to nothing.
+
+**Cut Palm Leaves** (`cutLeaves`, page Leaves):
+
+* In each texture of a plant the fields of a 64 × 64 grid that have something in them are marked, for each of the limits of the tests, on the two levels of detail that are used near the camera.
+* Each triangle of a large plant is cut from eight directions to the marked fields it touches. Empty ones are gone. The corners in between have their place, colour and texture where they had them.
+* The second pass draws only what is strictly nearer than the first one. Before, it was blended over each solid pixel once more, where it changes nothing.
+* What a plant gets is measured once for each of its parts: how often its triangles cover its box. From 1.0 on the middles of 0.37, below that the cut. Flat things with such textures, signs and lines on the road, get neither.
+* *Large* is the area of the leaves now and no longer the box: the palms of a whole street are one model of a hundred metres.
+* The textures are searched by the background thread, the triangles cut by the thread of the game, one part of a plant in a tick.
+
+Counted on the PC from what the game drew, for the plants alone, 640 × 448, with the instructions of the short programs:
+
+| Place | Instructions for a pixel of the picture | Triangles of the middles |
+| --- | --- | --- |
+| The alley, three places | 26.8 → 16.5, 20.3 → 16.7, 9.0 → 6.7 | 11,110 → 1,088, 7,658 → 0, 8,700 → 0; the cut plants have about 1,500 |
+| In a bush | 10.2 → 10.2, its middles stay | |
+
+To cut the largest plant of the alley, 180 triangles, took 2.4 ms on a PC at first, which would be a jerk of some 40 ms on the console. Now 0.4 to 0.6 ms, once, and never two plants in a tick.
+
+### Checks
+
+* A reflection on a road behind a wall, and headlights of traffic behind a car and a wall: gone where something is before them, and everywhere else the same but for at most 69 pixels at edges. At four distances the depth of
+  the road is that of the projection.
+* The cut, 400 textures at random with two triangles each, mirrored, turned and repeated: 828,649 points that pass the test, all of them still drawn, with the texture, colour and place of before. Six mistakes put in on purpose are found.
+* Pictures with and without the cut in three places of the alley: of 286,720 points 300 to 650 are off by more than 2 of 255 and up to 15 by more than 32, all at edges of leaves. Nearly all of that is there as well when the same triangles are drawn
+  uncut: a plant that is drawn alone instead of from a page is off by some hundredths of a pixel.
+* The emulator: 1500 pictures of the stress test in Little Haiti, 1000 in Ocean Drive, in Vice Beach, in the alley and in the bush run through, and the card refuses nothing.
+* All 42 tests of the tree.
+* Not measured: anything on the console.

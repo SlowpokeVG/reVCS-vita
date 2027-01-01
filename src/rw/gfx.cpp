@@ -128,7 +128,19 @@ LeastAlpha(const Word *pixels, Word num, Word least, Word *soft)	// least: so fa
 	return least;
 }
 
-static inline bool IsLeaves(const TextureInfo &info) { return info.minAlpha < 8 && info.soft <= LEAF_SOFT; }
+bool
+CutLeavesWanted()
+{
+#ifdef REVCS_TRACE
+	return revcs::trace::enabled(revcs::trace::CutLeaves);
+#else
+	static const bool wanted = !getenv(GAME_ENV "CUTLEAVES") || atoi(getenv(GAME_ENV "CUTLEAVES"));
+	return wanted;
+#endif
+}
+
+enum { PLANT_SOFT = 60 };	// percent: palms have more soft edges than bushes
+static inline bool IsPlant(const TextureInfo &info) { return info.minAlpha < 8 && info.soft <= (CutLeavesWanted() ? PLANT_SOFT : LEAF_SOFT); }
 enum { LEAF_LEAST = 68 };	// the test lets pass what has 63.75 and more
 
 static void
@@ -161,7 +173,7 @@ CreateTexture(Word width, Word height, Word numLevels, const Word *const *levels
 	const Word full = numLevels > 1 ? r->getNumLevels() : 1;
 	MeasureTexture(GetTextureInfo(r), width, height, numLevels, full, levels);
 	// Few leaves ever come near. So here only the alpha is kept, and GetLeafCores looks for their solid middles when they are wanted
-	if(IsLeaves(*GetTextureInfo(r)) && LeafCoresWanted()) GetTextureInfo(r)->leaves = LeafAlpha(levels[0], width, height);
+	if(IsPlant(*GetTextureInfo(r)) && LeafCoresWanted()) GetTextureInfo(r)->leaves = LeafAlpha(levels[0], width, height);
 #ifdef __vita__
 	const Word *base = levels[0];
 	// rasterUnlock uploads only level zero and asks vitaGL to build the chain.
@@ -219,7 +231,13 @@ PrepareTexture(const TextureData &d, PreparedTexture *out)
 	out->width = 1 << d.logWidth; out->height = 1 << d.logHeight; out->numLevels = num;
 	out->pixels = levels[0];
 	MeasureTexture(&out->info, out->width, out->height, num, num > 1 ? Raster::calculateNumLevels(out->width, out->height) : 1, levels);
-	if(IsLeaves(out->info) && LeafCoresWanted()) FindLeafCores(&out->info.cores, levels[0], out->width, out->height, LEAF_LEAST);	// nobody waits for this thread
+	if(IsPlant(out->info) && LeafCoresWanted()){	// nobody waits for this thread
+		uint8 *alpha = LeafAlpha(levels[0], out->width, out->height);
+		if(alpha && CutLeavesWanted() && (out->info.fields = (LeafFields*)malloc(sizeof(LeafFields))))
+			FindLeafFields(out->info.fields, alpha, out->width, out->height);
+		if(alpha && out->info.soft <= LEAF_SOFT) FindLeafCores(&out->info.cores, alpha, out->width, out->height, LEAF_LEAST);
+		free(alpha);
+	}
 	if(numPixels) free(levels[1]);
 	return true;
 }
@@ -250,6 +268,7 @@ DestroyTexture(Texture *t)
 #endif
 	if(t){
 		free(GetTextureInfo(t)->leaves);
+		free(GetTextureInfo(t)->fields);
 		t->destroy();
 	}
 }
@@ -3062,6 +3081,7 @@ struct Look {
 	int numPasses;
 	struct { gl3::Shader *shader, *world; bool depth; uint8_t leaf; float simple[4][4]; } passes[2];
 	gl3::Shader *core;	// of leaves that are drawn once: for their solid middles, without the test. nil: none
+	Byte cut[2];	// of a plant, for each pass: 1 + which LeafFields its test needs. 0: it may not be cut
 	Word serial;	// 0: its texture is gone
 	int base;	// that it was made with, -1: none
 	Long key;
@@ -3467,6 +3487,19 @@ MakeLook(const State &given, Word stages, const Constants &c, const Mesh *mesh, 
 		l.blend = false;
 		if((GetTextureInfo(st.texture)->cores.num || GetTextureInfo(st.texture)->leaves) && first & SIMPLE_TEST && !(first & SIMPLE_SHINE)) l.core = GetMeshShader(stages | STAGE_PLAIN, first & ~SIMPLE_TEST);
 	}
+	// The alpha of a pixel is that of the texture and nothing else
+	const TextureInfo *info = full && st.texture ? GetTextureInfo(st.texture) : nil;
+	if(info && (info->leaves || info->fields) && l.zTest && l.passes[0].depth && (l.numPasses == 1 || !l.passes[1].depth)){
+		bool fits = true;
+		for(int i = 0; i < l.numPasses; i++){
+			const float (*f)[4] = l.passes[i].simple;	// see SimplePass
+			fits = fits && f[1][0] == 0.0f && fabsf(f[1][1] * 128.0f - 255.0f) < 0.5f && f[2][3] == (i ? -1.0f : 1.0f);
+			const float least = f[1][3] * 128.0f;
+			l.cut[i] = 1 + (i ? SOME_LEAF : least >= LEAF_FIELD_ALPHA[SOLID_LEAF] + 0.5f ? SOLID_LEAF : least >= LEAF_FIELD_ALPHA[HALF_LEAF] + 0.5f ? HALF_LEAF : SOME_LEAF);
+		}
+		if(l.numPasses == 2 && l.passes[0].simple[1][3] != l.passes[1].simple[1][3]) fits = false;	// what the first one draws the second one leaves out
+		if(!fits) l.cut[0] = l.cut[1] = 0;
+	}
 	l.key = key; l.serial = ++gLookSerial; l.base = -1;
 	int number = gNumLooks;
 	if(!gFreeLooks.empty()){
@@ -3528,22 +3561,42 @@ GetLookConstants(float (*v)[4], const State &st, const Constants &c)	// rows 4 t
 	memcpy(v[7], c.ambient, 16); memcpy(v[8], c.diffuse, 16); memcpy(v[9], c.maximum, 16);
 }
 
-bool HasLeafCores(int look) { return GetLook(look).core != nil; }
-bool KnowsLeafCores(int look) { return !GetTextureInfo(GetLook(look).state.texture)->leaves; }
+bool HasLeafParts(int look) { return GetLook(look).core != nil || GetLook(look).cut[0]; }
+Word NumPasses(int look) { return GetLook(look).numPasses; }
 
-const LeafCores *
-GetLeafCores(int look, bool *repeatU, bool *repeatV)
+bool
+GetLeafParts(int look, bool dense, bool *searched, LeafParts *out)
 {
 	const Look &l = GetLook(look);
-	if(!l.core || !LeafCoresWanted()) return nil;
-	*repeatU = l.wrapU == rw::Texture::WRAP; *repeatV = l.wrapV == rw::Texture::WRAP;
+	if(!LeafCoresWanted() || (dense ? l.core == nil : !l.cut[0] || !CutLeavesWanted())) return false;
+	memset(out, 0, sizeof(*out));
+	out->repeatU = l.wrapU == rw::Texture::WRAP; out->repeatV = l.wrapV == rw::Texture::WRAP;
 	TextureInfo *info = GetTextureInfo(l.state.texture);
-	if(info->leaves){
-		FindLeafCores(&info->cores, info->leaves, 1 << info->logWidth, 1 << info->logHeight, LEAF_LEAST);
-		free(info->leaves);
-		info->leaves = nil;
+	const bool known = dense ? info->cores.num || info->leaves == nil : info->fields != nil;
+	if(!known){
+		if(*searched || info->leaves == nil) return false;
+		*searched = true;
+		if(info->fields == nil){	// both in one tick at most
+			LeafFields *fields = (LeafFields*)malloc(sizeof(LeafFields));
+			if(fields) FindLeafFields(fields, info->leaves, 1 << info->logWidth, 1 << info->logHeight);
+			info->fields = fields;
+		}
+		if(dense){	// it needs the memory for the smaller levels
+			FindLeafCores(&info->cores, info->leaves, 1 << info->logWidth, 1 << info->logHeight, LEAF_LEAST);
+			free(info->leaves);
+			info->leaves = nil;
+		}
 	}
-	return info->cores.num ? &info->cores : nil;
+	if(dense){
+		out->cores = &info->cores;
+		out->hash = info->cores.hash;
+		return info->cores.num != 0;
+	}
+	out->fields = info->fields;
+	out->numPasses = l.numPasses;
+	for(int i = 0; i < l.numPasses; i++) out->test[i] = l.cut[i] - 1;
+	out->hash = info->fields ? info->fields->hash + out->test[0] * 3 + out->numPasses : 0;
+	return info->fields != nil;
 }
 
 Mesh *
@@ -3557,6 +3610,28 @@ MakeLeafCores(const LeafCores &cores, bool repeatU, bool repeatV, const PlainVer
 	return CreateMesh(&vertices[0], vertices.size(), &indices[0], indices.size(), &all, 1);
 }
 
+Mesh *
+MakeCutLeaves(const LeafParts &p, const float *scale, const PlainVertex *from, const Half *triangles, Word num)
+{
+	static std::vector<PlainVertex> vertices;	// of the game's thread
+	static std::vector<Half> indices;
+	static std::vector<int> places;
+	vertices.clear(); indices.clear();
+	Word most = 0;
+	for(Word i = 0; i < num; i++) if(triangles[i] > most) most = triangles[i];
+	places.assign(most + 1, -1);
+	Part parts[2] = {};
+	float left[2] = {};	// of what the card has to look at, for all passes: now and before
+	for(Word i = 0; i < p.numPasses; i++){
+		parts[i].firstIndex = indices.size();
+		if(!CutToLeaves(&vertices, &indices, &places, left, from, triangles, num, scale, p.fields->rows[p.test[i]], p.repeatU, p.repeatV)) return nil;
+		parts[i].numIndices = indices.size() - parts[i].firstIndex;
+		if(parts[i].numIndices == 0) return nil;
+	}
+	if(left[0] > left[1] * 0.85f) return nil;
+	return CreateMesh(&vertices[0], vertices.size(), &indices[0], indices.size(), parts, p.numPasses);
+}
+
 // By 1/2048 of the distance: a few millimetres. The corners of the middles do not lie on those of the leaves, so their depths differ a little where a leaf is seen from the side
 void
 LiftCores(float *out, const float *toScreen)
@@ -3565,8 +3640,10 @@ LiftCores(float *out, const float *toScreen)
 	for(int i = 2; i < 16; i += 4) out[i] *= 1.0f + 1.0f / 2048.0f;
 }
 
+enum { NO_CUT = -2, ALL_PASSES = -1, TEST_NEARER = 2 };	// cut: a mesh of MakeCutLeaves, and which pass of it. TEST_NEARER: ZTESTENABLE of our libraries
+
 static void
-DrawLook(int number, const float *toScreen, const float (*rows)[4], Mesh *mesh, Word firstIndex, Word numIndices, bool page, bool fresh = false, bool core = false)
+DrawLook(int number, const float *toScreen, const float (*rows)[4], Mesh *mesh, Word firstIndex, Word numIndices, bool page, bool fresh = false, bool core = false, int cut = NO_CUT)
 {
 	static bool lastPage, lastCore;
 	static float vertex[28][4];
@@ -3624,6 +3701,12 @@ DrawLook(int number, const float *toScreen, const float (*rows)[4], Mesh *mesh, 
 	inst.offset = firstIndex * sizeof(Half); inst.numIndex = numIndices;
 	if(!page) gl3::setupVertexInput(mesh);
 	for(int i = 0; i < l.numPasses; i++){
+		if(cut != NO_CUT){
+			if(cut != ALL_PASSES && cut != i) continue;
+			inst.offset = mesh->inst[i].offset; inst.numIndex = numIndices = mesh->inst[i].numIndex;
+			// The soft edges around what the first pass has drawn. Those pixels have the same depth now: the card leaves them out before it runs the program, which would do the same
+			if(i) SetRenderState(ZTESTENABLE, TEST_NEARER);
+		}
 		if(gLastLook != number || l.numPasses > 1 || newRows){
 			memcpy(l.passes[i].simple[3], rows[LOOK_ROWS], 16);
 			SetRenderState(ZWRITEENABLE, l.passes[i].depth);
@@ -3639,6 +3722,7 @@ DrawLook(int number, const float *toScreen, const float (*rows)[4], Mesh *mesh, 
 		if(page) gl3::drawInstIndexedBy(mesh, gWorldIndices, gWorldFirstIndex + firstIndex, numIndices);
 		else gl3::drawInst_simple(mesh, &inst);
 		gCounters.draws++;
+		if(cut != NO_CUT && i) SetRenderState(ZTESTENABLE, l.zTest);
 	}
 	gLastLook = number;
 }
@@ -3681,6 +3765,14 @@ DrawLeafCores(int look, const float *toScreen, const float (*rows)[4], Mesh *cor
 	revcs::trace::hit(revcs::trace::LeafCores);
 #endif
 	DrawLook(look, toScreen, rows, cores, 0, cores->inst[0].numIndex, false, false, true);
+}
+void
+DrawCutLeaves(int look, const float *toScreen, const float (*rows)[4], Mesh *mesh, int pass)
+{
+#ifdef REVCS_TRACE
+	revcs::trace::hit(revcs::trace::CutLeaves);
+#endif
+	DrawLook(look, toScreen, rows, mesh, 0, 0, false, false, false, pass);
 }
 void DrawLookOfPage(int look, const float *toScreen, const float (*rows)[4], Mesh *page, Word first, Word num) { DrawLook(look, toScreen, rows, page, first, num, true); }
 

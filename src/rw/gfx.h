@@ -36,9 +36,12 @@ struct SpriteShape { Byte left, right, top, bottom, cut[4]; };	// trace_sprites.
 #endif
 enum { MAX_CORES = 24, CORE_GRID = 64 };
 struct LeafCores { unsigned hash; unsigned char num, rects[MAX_CORES][4]; };	// left, top, right, bottom in 64ths of the texture, right and bottom not included. hash: of all of them	// leafcores.h
+enum { SOME_LEAF, HALF_LEAF, SOLID_LEAF, LEAF_FIELDS };
+struct LeafFields { unsigned hash; unsigned long long rows[LEAF_FIELDS][CORE_GRID]; };	// a bit for each field of the grid: there is at least so much alpha somewhere in it, see LEAF_FIELD_ALPHA
 struct TextureInfo {
 	Byte logWidth, logHeight, depth, numLevels, wrapU, wrapV, minAlpha, soft;
 	LeafCores cores;	// of leaves: what hides those behind them
+	LeafFields *fields;	// of plants: where there is something. malloc, nil: nobody has looked yet
 	Byte *leaves;		// malloc, the alpha: nobody has looked for the cores yet, see GetLeafCores. nil: that is done, or these are no leaves
 #ifdef REVCS_TRACE
 	SpriteShape seen[SHAPES], bright[SHAPES];	// around the texels with an alpha, with a colour of at least 1, 2, 3, 4, 6, 8, 12, 16
@@ -160,10 +163,13 @@ struct Range { Word firstIndex, numIndices, group; bool solid, full, layer; shor
 // layer: lies on another part of its mesh, at the same depth, so it has to come after that one
 // solid: hides what is behind it, so the order with others does not matter; full: no alpha from the vertices
 Range GetRange(State *state, Word stages, const Constants &constants, Mesh *mesh, Word part);	// state: what is not needed is switched off
-const LeafCores *GetLeafCores(int look, bool *repeatU, bool *repeatV);	// nil: no leaves, or nothing of them is solid. The first time it may take two milliseconds
-bool HasLeafCores(int look);	// it may, whether they are wanted now or not
-bool KnowsLeafCores(int look);	// GetLeafCores will not take long
-Mesh *MakeLeafCores(const LeafCores &cores, bool repeatU, bool repeatV, const PlainVertex *vertices, const Half *triangles, Word num);	// nil: nothing. See leafcores.h
+// Plants that are large in the picture, see leafcores.h. A dense one gets its solid middles drawn first. Another one is drawn with triangles that are cut to what there is to see
+struct LeafParts { Word hash; const LeafCores *cores; const LeafFields *fields; Word numPasses; Byte test[2]; bool repeatU, repeatV; };	// cores of a dense one, fields of the others; test: which of the fields
+bool HasLeafParts(int look);	// it may, whether they are wanted now or not
+bool CutLeavesWanted();
+bool GetLeafParts(int look, bool dense, bool *searched, LeafParts *out);	// false: nothing, or not now. The search may take two milliseconds: only if nobody has *searched, and sets it
+Mesh *MakeLeafCores(const LeafCores &cores, bool repeatU, bool repeatV, const PlainVertex *vertices, const Half *triangles, Word num);	// nil: nothing
+Mesh *MakeCutLeaves(const LeafParts &parts, const float *scale, const PlainVertex *vertices, const Half *triangles, Word num);	// a part for each pass. scale: squares for the axes. nil: not worth it
 bool JoinRange(Range *range, const Range &next);	// false: not possible
 // The state of a draw of the city, worked out once and kept until its texture goes. -1: not possible, DrawMesh has to do it. The colour of the fog is not part of it
 int MakeLook(const State &state, Word stages, const Constants &constants, const Mesh *mesh, bool full);
@@ -224,6 +230,8 @@ enum { LOOK_ROWS = 10, CITY_ROWS = LOOK_ROWS + 1 };	// the last one: colour of t
 void GetLookConstants(float (*rows)[4], const State &state, const Constants &constants);	// CITY_ROWS: what of the constants counts there, without toScreen
 void DrawLook(int look, const float *toScreen, const float (*rows)[4], Mesh *mesh, const Range &range);
 void DrawLeafCores(int look, const float *toScreen, const float (*rows)[4], Mesh *cores);	// toScreen: LiftCores
+void DrawCutLeaves(int look, const float *toScreen, const float (*rows)[4], Mesh *cut, int pass);	// pass -1: all. toScreen: LiftCores
+Word NumPasses(int look);
 void LiftCores(float *out, const float *toScreen);	// a hair nearer, so that the leaves are not drawn over their own middles
 // Vertices of many meshes in one buffer, and their indices written new for each picture: DrawLook for all parts with one look
 Mesh *CreateWorldPage(Word numVertices);

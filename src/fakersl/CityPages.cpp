@@ -5,6 +5,7 @@
 #include "rsl.h"
 #include "replay.h"
 #include "worldbuild.h"
+#include "../rw/leafcores.h"
 #include "skel.h"
 #include "../skel/phase.h"
 int32 CitySector();	// WorldModels.cpp
@@ -17,8 +18,8 @@ int32 CitySector();	// WorldModels.cpp
 
 enum { PAGE_VERTICES = 0xFFFF, MAX_PAGES = 6, VERTICES_PER_TICK = 6000, WAIT = 8, UNUSED = 15 };	// WAIT: ticks until the card has drawn the last picture with them
 
-struct sLeafCores { uint32 first, num, texture; gfx::Mesh *mesh; };	// texture: the hash of its rectangles
-struct sCityModel { std::vector<gfx::PlainVertex> vertices; std::vector<uint16> indices; bool layersKnown, hasLayers; std::vector<sLeafCores> cores; };
+struct sLeaves { uint32 first, num, texture; gfx::Mesh *mesh; float area; bool known, dense, bushy, cut; };	// texture: hash of what is known of it. known: with this texture the mesh was made, or there is none
+struct sCityModel { std::vector<gfx::PlainVertex> vertices; std::vector<uint16> indices; bool layersKnown, hasLayers; std::vector<sLeaves> leaves; };
 struct sHole { uint32 first, num, tick; };	// free from this tick on
 struct sPage { gfx::Mesh *mesh; float origin[3]; std::vector<sHole> holes; };
 struct sAtPlace { gfx::Mesh *mesh; cVuMatrix world; float offset[3]; int32 page; uint32 first, num, tick, seen, slot, prepared;
@@ -90,8 +91,8 @@ CityForgetModels(gfx::Mesh *const *meshes, uint32 num, void (*destroy)(gfx::Mesh
 			continue;
 		gGoneIndices[0].push_back(std::vector<uint16>());
 		gGoneIndices[0].back().swap(model->second.indices);
-		for(uint32 k = 0; k < model->second.cores.size(); k++)
-			if(model->second.cores[k].mesh) destroy(model->second.cores[k].mesh);
+		for(uint32 k = 0; k < model->second.leaves.size(); k++)
+			if(model->second.leaves[k].mesh) destroy(model->second.leaves[k].mesh);
 		gModels.erase(model);
 		gone.push_back(meshes[i]);
 	}
@@ -106,23 +107,62 @@ CityForgetModels(gfx::Mesh *const *meshes, uint32 num, void (*destroy)(gfx::Mesh
 			++it;
 }
 
+// Dense: from one layer of leaves behind the other on. Bushes of the city have 1.2 to 2.2, palms 0.1 to 0.6. Flat things (signs, lines on the road) may lie on something: they stay as they are.
+// Everything that grows has 0.54 to 0.64 there
+static const float DENSE = 1.0f, FLAT = 0.75f;
+
 gfx::Mesh *
-CityLeafCores(gfx::Mesh *mesh, uint32 first, uint32 num, const gfx::LeafCores &cores, bool repeatU, bool repeatV)
+CityLeaves(gfx::Mesh *mesh, const cVuMatrix &world, uint32 first, uint32 num, int32 look, float least, bool *searched, bool *cut)
 {
 	std::unordered_map<gfx::Mesh*, sCityModel>::iterator model = gModels.find(mesh);
 	if(model == gModels.end())
 		return nil;
 	sCityModel &m = model->second;
-	for(uint32 i = 0; i < m.cores.size(); i++)
-		if(m.cores[i].first == first && m.cores[i].num == num && m.cores[i].texture == cores.hash)
-			return m.cores[i].mesh;
-	sLeafCores c = { first, num, cores.hash, nil };
-	if(m.cores.size() < 16 && first + num <= m.indices.size())	// more: its parts are joined in another way each time
-		c.mesh = gfx::MakeLeafCores(cores, repeatU, repeatV, &m.vertices[0], &m.indices[first], num);
-	else
+	sLeaves *l = nil;
+	for(uint32 i = 0; i < m.leaves.size() && l == nil; i++)
+		if(m.leaves[i].first == first && m.leaves[i].num == num)
+			l = &m.leaves[i];
+	const float scale[3] = { world.right.x * world.right.x + world.right.y * world.right.y + world.right.z * world.right.z,
+		world.up.x * world.up.x + world.up.y * world.up.y + world.up.z * world.up.z, world.at.x * world.at.x + world.at.y * world.at.y + world.at.z * world.at.z };
+	if(l == nil){
+		if(m.leaves.size() >= 16 || first + num > m.indices.size())	// more: its parts are joined in another way each time
+			return nil;
+		const gfx::LeafShape shape = gfx::MeasureLeaves(&m.vertices[0], &m.indices[first], num, scale);
+		const sLeaves one = { first, num, 0, nil, shape.area, false, shape.layers >= DENSE, shape.flat < FLAT, false };
+		m.leaves.push_back(one);
+		l = &m.leaves.back();
+	}
+	if(l->area < least)
 		return nil;
-	m.cores.push_back(c);
-	return c.mesh;
+	const bool dense = l->dense || !gfx::CutLeavesWanted();
+	if(!dense && !l->bushy)
+		return nil;
+	const bool enough = *searched;
+	gfx::LeafParts parts;
+	if(!gfx::GetLeafParts(look, dense, searched, &parts))
+		return nil;
+	for(uint32 i = 0; i < m.leaves.size(); i++){	// the same with another texture
+		const sLeaves &k = m.leaves[i];
+		if(k.first == first && k.num == num && k.known && k.texture == parts.hash && k.cut == !dense){
+			*cut = k.cut;
+			return k.mesh;
+		}
+	}
+	if(enough)	// some milliseconds of this thread for a whole street of palms
+		return nil;
+	if(l->known){
+		if(m.leaves.size() >= 16)
+			return nil;
+		const sLeaves other = *l;
+		m.leaves.push_back(other);
+		l = &m.leaves.back();
+	}
+	*searched = true;
+	l->known = true; l->texture = parts.hash; l->cut = !dense;
+	l->mesh = dense ? gfx::MakeLeafCores(*parts.cores, parts.repeatU, parts.repeatV, &m.vertices[0], &m.indices[first], num) :
+		gfx::MakeCutLeaves(parts, scale, &m.vertices[0], &m.indices[first], num);
+	*cut = l->cut;
+	return l->mesh;
 }
 
 static bool IsBefore(const sHole &a, const sHole &b) { return a.first < b.first; }

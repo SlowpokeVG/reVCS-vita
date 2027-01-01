@@ -32,14 +32,14 @@ extern uint32 gNumPictures;
 struct sMeshPlace { cVuMatrix world; float toScreen[16], pivot[3]; int32 view, from; uint32 worldSerial; sMeshPlace() {} };	// where a model stands, for all of its parts. from: of sTick::movers, -1. pivot: where the frame of the model lies in it, see SetDrawnThing
 struct sConstants : gfx::Constants { sConstants() {} sConstants(const gfx::Constants &c) : gfx::Constants(c) {} };	// not set to 0 first
 struct sMeshDraw { gfx::State state; gfx::Mesh *mesh; uint32 stages, part, key, place, constants; int32 bones; gfx::MeshKnown known; sMeshDraw() {} };
-struct sCityDraw { gfx::Mesh *mesh; gfx::Range range; int32 look, place, constants; sCityPlace at; float centre[3], half[3]; gfx::Mesh *cores; };	// a part of the world that does not move. cores: the solid middles of its leaves, nil
+struct sCityDraw { gfx::Mesh *mesh; gfx::Range range; int32 look, place, constants; sCityPlace at; float centre[3], half[3]; gfx::Mesh *leaves; bool cut; };	// a part of the world that does not move. leaves: of a plant that is large in the picture, its solid middles or (cut) what is drawn instead of it, see CityLeaves. nil
 struct sPlace { cVuMatrix world; float toScreen[16]; int32 view; float width, height; };	// width, height: of the target
 struct sCityConstants { float rows[gfx::CITY_ROWS][4]; };
 struct sScreenDraw { gfx::State state; gfx::Primitive primitive; uint32 first, num, firstIndex, numIndices, key; int32 sprites; uint32 perSprite; bool indexed; };
 struct sWorldDraw { gfx::State state; gfx::Constants constants; cVuMatrix world; uint32 primitive, first, num, key; int32 view, before; bool moves; float position[3]; };	// before: the same vertices in the last tick, from this one of sTick::points on; -1: see the links
 struct sClearing { gfx::Surface *surface; bool colour, depth; };
 struct sSprite { float world[3], x, y, w, flare, visible; uintptr key; };	// a point of the world and where it lies on the screen; w 0: none, -1: none, it moves on the screen (drops on the glass). flare 1: the sprite goes with it. visible: see FadeCloud
-enum { DRAW_MESH, DRAW_CITY, DRAW_SCREEN, DRAW_WORLD, CLEAR, DRAW_JOINED, DRAW_KEPT, DRAW_LEAVES };
+enum { DRAW_MESH, DRAW_CITY, DRAW_SCREEN, DRAW_WORLD, CLEAR, DRAW_JOINED, DRAW_KEPT, DRAW_LEAVES, DRAW_LEAF_EDGES };
 struct sJoined { int32 look, place, constants, page; uint32 first, num, firstOfMirror, mirror; };	// many parts of the city that look the same; first, num: of the indices of the tick. The last two: for the reflection of the cars, the same ones or a list of its own without the specks
 struct sKeptDraw { int32 look; uint32 serial; const uint16 *indices; uint32 num; bool free, decal, leaves; float centre[3], half[3]; };	// free: may be drawn in any order. decal: see sKeptPart. The box lies in the coordinates of the page
 struct sKeptModel {
@@ -107,7 +107,7 @@ struct sKeys {
 	}
 };
 struct sCityPage { gfx::Mesh *mesh; float origin[3]; };
-struct sLeafDraw { bool kept; uint32 index, draw; int32 look, constants, view, joined; gfx::Mesh *cores; cVuMatrix world; };	// solid middles of something in a page: of sTick::kept or city. joined: they come before this one, -1: it is not in the picture
+struct sLeafDraw { bool kept, cut; uint32 index, draw; int32 look, constants, view, joined; gfx::Mesh *mesh; cVuMatrix world; };	// sCityDraw::leaves of something in a page: of sTick::kept or city. joined: the middles come before this one, -1: it is not in the picture
 struct sPictureViews {	// the camera of one picture
 	std::vector<sView> views;		// those of the tick, moved
 	std::vector<cVuMatrix> matrices;	// world -> screen
@@ -828,7 +828,7 @@ FindDraws(std::vector<sKeptDraw> *draws, const sKeptModel &m, int32 base, int32 
 	draws->clear();
 	for(uint32 i = 0; i < all.size(); i++){
 		const gfx::Range &r = all[i].range;
-		sKeptDraw d = { all[i].look, gfx::LookSerial(all[i].look), m.indices + r.firstIndex, r.numIndices, r.solid && !r.layer, all[i].decal, gfx::HasLeafCores(all[i].look) };
+		sKeptDraw d = { all[i].look, gfx::LookSerial(all[i].look), m.indices + r.firstIndex, r.numIndices, r.solid && !r.layer, all[i].decal, gfx::HasLeafParts(all[i].look) };
 		GetPageBox(d.centre, d.half, r, m.world, m.offset, origin);
 		draws->push_back(d);
 	}
@@ -2280,21 +2280,23 @@ StartJoin(sTick &t)		// false: nothing is joined
 	return true;
 }
 
-static void
-TellLeaves(sTick &t, bool kept, uint32 index, uint32 draw)	// that was it, the last item
+static sLeafDraw*
+FindLeaves(sTick &t, bool kept, uint32 index, uint32 draw)
 {
 	for(uint32 i = 0; i < t.leaves.size(); i++)
 		if(t.leaves[i].kept == kept && t.leaves[i].index == index && t.leaves[i].draw == draw)
-			t.leaves[i].joined = gItems.back().joined;
+			return &t.leaves[i];
+	return nil;
 }
 
 static void
-PlaceLeaves(sTick &t)	// right before what they belong to: then the order stays what it was
+PlaceLeaves(sTick &t)	// right before what they belong to: then the order stays what it was. Soft edges come after all of the same look, as its second pass does
 {
 	for(uint32 i = 0; i < t.leaves.size(); i++)
 		for(uint32 k = 0; k < t.drawn.size() && t.leaves[i].joined >= 0; k++)
 			if(t.drawn[k].kind == DRAW_JOINED && t.drawn[k].index == (uint32)t.leaves[i].joined){
-				const sCommand c = { DRAW_LEAVES, i };
+				const sCommand edges = { DRAW_LEAF_EDGES, i }, c = { DRAW_LEAVES, i };
+				if(t.leaves[i].cut && gfx::NumPasses(t.leaves[i].look) > 1) t.drawn.insert(t.drawn.begin() + k + 1, edges);
 				t.drawn.insert(t.drawn.begin() + k, c);
 				break;
 			}
@@ -2332,9 +2334,10 @@ JoinCommands(sTick &t, uint32 most)	// false: that was the last one
 					time++;
 				if(time == numTimes)
 					continue;
-				const sItem item = { d.indices, d.num, m.first, 0, thin && IsSpeck(&pages[(view * numPages + m.page) * 16], d.centre, d.half) };
+				sLeafDraw *leaves = d.leaves ? FindLeaves(t, true, c.index, k) : nil;
+				const sItem item = { d.indices, leaves && leaves->cut ? 0 : d.num, m.first, 0, thin && IsSpeck(&pages[(view * numPages + m.page) * 16], d.centre, d.half) };
 				AddItem(t, d.look, use.place[d.decal], use.constants[d.decal], view, m.page, d.free, item);
-				if(d.leaves) TellLeaves(t, true, c.index, k);
+				if(leaves) leaves->joined = gItems.back().joined;
 			}
 		}else if(c.kind == DRAW_CITY && t.city[c.index].at.page >= 0){
 			const sCityDraw &d = t.city[c.index];
@@ -2348,9 +2351,10 @@ JoinCommands(sTick &t, uint32 most)	// false: that was the last one
 				time++;
 			if(time == numTimes)
 				continue;
-			const sItem item = { d.at.indices + d.range.firstIndex, d.range.numIndices, d.at.first, 0, thin && IsSpeck(&pages[(view * numPages + d.at.page) * 16], centre, half) };
+			sLeafDraw *leaves = d.leaves ? FindLeaves(t, false, c.index, 0) : nil;
+			const sItem item = { d.at.indices + d.range.firstIndex, leaves && leaves->cut ? 0 : d.range.numIndices, d.at.first, 0, thin && IsSpeck(&pages[(view * numPages + d.at.page) * 16], centre, half) };
 			AddItem(t, d.look, d.place, d.constants, view, d.at.page, d.range.solid && !d.range.layer, item);
-			if(d.cores) TellLeaves(t, false, c.index, 0);
+			if(leaves) leaves->joined = gItems.back().joined;
 		}else
 			t.drawn.push_back(c);
 	}
@@ -2643,21 +2647,26 @@ Replay(sTick &t, float a, int32 which = ALONE)
 					GetEdges(&edges, matrix, p.width, p.height);
 				}
 				if(IsOutside(edges, d.centre, d.half) || (thin && IsSpeck(matrix, d.centre, d.half))) break;
-				if(d.cores && !thin){
+				if(d.leaves && (d.cut || !thin)){
 					float *lifted = RoomInPicture(16);
 					gfx::LiftCores(lifted, matrix);
-					gfx::DrawLeafCores(d.look, lifted, t.cityConstants[d.constants].rows, d.cores);
+					if(d.cut){
+						gfx::DrawCutLeaves(d.look, lifted, t.cityConstants[d.constants].rows, d.leaves, -1);
+						break;
+					}
+					gfx::DrawLeafCores(d.look, lifted, t.cityConstants[d.constants].rows, d.leaves);
 				}
 				gfx::DrawLook(d.look, matrix, t.cityConstants[d.constants].rows, d.mesh, d.range);
 				break;
 			}
-			case DRAW_LEAVES: {
-				if(thin) break;
+			case DRAW_LEAVES: case DRAW_LEAF_EDGES: {
+				if(thin && !t.leaves[n].cut) break;
 				const sLeafDraw &l = t.leaves[n];
 				float *at = RoomInPicture(16), *lifted = RoomInPicture(16);
 				MultiplyScreen(at, views.matrices[l.view], l.world);
 				gfx::LiftCores(lifted, at);
-				gfx::DrawLeafCores(l.look, lifted, t.cityConstants[l.constants].rows, l.cores);
+				if(l.cut) gfx::DrawCutLeaves(l.look, lifted, t.cityConstants[l.constants].rows, l.mesh, kind == DRAW_LEAF_EDGES);
+				else gfx::DrawLeafCores(l.look, lifted, t.cityConstants[l.constants].rows, l.mesh);
 				break;
 			}
 			case DRAW_MESH: ReplayMesh(t, views, n, a, thin); break;
@@ -2808,39 +2817,44 @@ enum eStep { LINK, START_JOIN, JOIN_COMMANDS, COUNT_JOINED, JOIN_INDICES, LAST_S
 
 // A bush that one stands in: four layers of leaves over the whole picture, and the card works out each of them. Those that are large on the screen get their solid middles drawn first, see
 // leafcores.h. What moves in the wind has its own matrix in each tick and is drawn alone. The rest lies in the pages, its middles have a mesh of their own there, too
+enum { LARGE_LEAF = FAKERSL_PICTURE_WIDTH * FAKERSL_PICTURE_HEIGHT / 25 };	// pixels
+
 static bool
-IsLargeLeaf(const float *toScreen, const float *centre, const float *half, const sPlace &p)
+IsLargeLeaf(const float *m, const float *centre, const float *half, const sPlace &p, float *least)
 {
 	sEdges edges;
-	GetEdges(&edges, toScreen, p.width, p.height);
-	return !IsOutside(edges, centre, half) && IsLarge(toScreen, centre, half, 0.04f * FAKERSL_PICTURE_WIDTH * FAKERSL_PICTURE_HEIGHT);
+	GetEdges(&edges, m, p.width, p.height);
+	if(IsOutside(edges, centre, half) || !IsLarge(m, centre, half, LARGE_LEAF)) return false;
+	// The palms of a whole street are one model with a box of a hundred metres. What counts is the area of their leaves: from the front, as near as the box comes
+	const float close = m[3] * centre[0] + m[7] * centre[1] + m[11] * centre[2] + m[15] - fabsf(m[3]) * half[0] - fabsf(m[7]) * half[1] - fabsf(m[11]) * half[2];
+	const float ahead = m[3] * m[3] + m[7] * m[7] + m[11] * m[11], x = m[0] * m[3] + m[4] * m[7] + m[8] * m[11], y = m[1] * m[3] + m[5] * m[7] + m[9] * m[11];
+	const float width = m[0] * m[0] + m[4] * m[4] + m[8] * m[8] - x * x / ahead, height = m[1] * m[1] + m[5] * m[5] + m[9] * m[9] - y * y / ahead;	// of one unit, at one unit of distance; squares
+	*least = close > 0.0f ? LARGE_LEAF * close * close / sqrtf(width * height) : 0.0f;
+	return true;
 }
 
 static void
 AskForLeafCores(sTick &t)
 {
-	bool searched = false, repeatU, repeatV;
-	const auto get = [&](int32 look) -> const gfx::LeafCores* {	// one texture in a tick is searched, the others have time until the next one
-		if(!gfx::KnowsLeafCores(look) && searched) return nil;
-		searched |= !gfx::KnowsLeafCores(look);
-		return gfx::GetLeafCores(look, &repeatU, &repeatV);
-	};
+	bool searched = false;	// one texture and one plant in a tick, the others have time until the next one
 	for(uint32 i = 0; i < t.city.size(); i++){
 		sCityDraw &d = t.city[i];
-		d.cores = nil;
-		if(!gfx::HasLeafCores(d.look)) continue;
+		d.leaves = nil;
+		if(!gfx::HasLeafParts(d.look)) continue;
 		const float (*rows)[4] = t.cityConstants[d.constants].rows;	// scale, offset
-		float centre[3], half[3];
-		for(int32 k = 0; k < 3; k++){
-			centre[k] = (d.range.low[k] + d.range.high[k]) * 0.5f * rows[0][k] + rows[1][k];
-			half[k] = (d.range.high[k] - d.range.low[k]) * 0.5f * fabsf(rows[0][k]);
-		}
 		const sPlace &p = t.places[d.place];
-		const gfx::LeafCores *cores = IsLargeLeaf(p.toScreen, centre, half, p) ? get(d.look) : nil;
-		if(cores == nil) continue;
-		d.cores = CityLeafCores(d.mesh, d.range.firstIndex, d.range.numIndices, *cores, repeatU, repeatV);
-		if(d.cores == nil || d.at.page < 0) continue;
-		const sLeafDraw leaf = { false, i, 0, d.look, d.constants, p.view, -1, d.cores, p.world };
+		float centre[3], half[3], least, toScreen[16];	// in units of the game: the models are stored from -1 to 1
+		memcpy(toScreen, p.toScreen, sizeof(toScreen));
+		for(int32 k = 0; k < 3; k++){
+			const float *axis = &p.world.right.x + k * 4, size = Max(sqrtf(axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2]), 1e-6f);
+			centre[k] = ((d.range.low[k] + d.range.high[k]) * 0.5f * rows[0][k] + rows[1][k]) * size;
+			half[k] = (d.range.high[k] - d.range.low[k]) * 0.5f * fabsf(rows[0][k]) * size;
+			for(int32 j = 0; j < 4; j++) toScreen[k * 4 + j] /= size;
+		}
+		if(!IsLargeLeaf(toScreen, centre, half, p, &least)) continue;
+		d.leaves = CityLeaves(d.mesh, p.world, d.range.firstIndex, d.range.numIndices, d.look, least, &searched, &d.cut);
+		if(d.leaves == nil || d.at.page < 0) continue;
+		const sLeafDraw leaf = { false, d.cut, i, 0, d.look, d.constants, p.view, -1, d.leaves, p.world };
 		t.leaves.push_back(leaf);
 	}
 	for(uint32 i = 0; i < t.keptLeaves.size(); i++){
@@ -2859,11 +2873,12 @@ AskForLeafCores(sTick &t)
 			world.right = CVuVector(1.0f, 0.0f, 0.0f, 0.0f); world.up = CVuVector(0.0f, 1.0f, 0.0f, 0.0f); world.at = CVuVector(0.0f, 0.0f, 1.0f, 0.0f);
 			world.pos = CVuVector(origin[0] + offset.x, origin[1] + offset.y, origin[2] + offset.z, 1.0f);
 			MultiplyScreen(toScreen, view, world);
-			const gfx::LeafCores *cores = IsLargeLeaf(toScreen, d.centre, d.half, p) ? get(d.look) : nil;
-			if(cores == nil) continue;
-			gfx::Mesh *mesh = CityLeafCores(m.mesh, d.indices - m.indices, d.num, *cores, repeatU, repeatV);
+			float least;
+			bool cut;
+			if(!IsLargeLeaf(toScreen, d.centre, d.half, p, &least)) continue;
+			gfx::Mesh *mesh = CityLeaves(m.mesh, m.world, d.indices - m.indices, d.num, d.look, least, &searched, &cut);
 			if(mesh == nil) continue;
-			sLeafDraw leaf = { true, index, k, d.look, use.constants[d.decal], p.view, -1, mesh, m.world };
+			sLeafDraw leaf = { true, cut, index, k, d.look, use.constants[d.decal], p.view, -1, mesh, m.world };
 			leaf.world.pos.x += offset.x - m.offset.x; leaf.world.pos.y += offset.y - m.offset.y; leaf.world.pos.z += offset.z - m.offset.z;
 			t.leaves.push_back(leaf);
 		}

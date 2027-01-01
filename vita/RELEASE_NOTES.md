@@ -1,9 +1,15 @@
-Diagnostic build 0.38-trace of the reVCS port for PlayStation Vita, based on
+Diagnostic build 0.39-trace of the reVCS port for PlayStation Vita, based on
 the American PS2 release (SLUS-21590). Requires your own extracted game files
 in `ux0:data/reVCS/disc/` and an installed `libshacccg.suprx`. It installs
 beside the ordinary build as `REVCS0002`.
 
-New in this build: it starts. 0.37 ended behind the vitaGL logo with a black screen, because its tests of the shaders at the start left no render target for the game. They share
+New in this build, after a run of 0.38 with 57.5, 59.8 and 59.4 pictures a second in the three places of the stress test:
+
+* Reflections of lights on a wet road and the trails behind lights were seen through walls, posts and cars. They have a depth now: a reflection that of the road it lies on, a trail that of its light.
+* Palms that fill the screen: 46 to 55 pictures a second in an alley at night in the rain. More than half of their texture is empty, and the graphics chip worked on that as well, twice. Their triangles are cut
+  to what is not empty now. The row is *Cut Palm Leaves* on the page Leaves.
+
+From 0.38: it starts. 0.37 ended behind the vitaGL logo with a black screen, because its tests of the shaders at the start left no render target for the game. They share
 theirs now, and when the graphics chip refuses something, that pass is missing in one picture instead of the program ending. Otherwise it is 0.37.
 `ux0:data/reVCS/errors.txt` collects the errors of all runs and is never emptied: after some hours of play it is the one file to send.
 
@@ -83,6 +89,6 @@ Keep the matching ELF when reporting a crash. Include the whole folder of the
 run from `ux0:data/reVCS/logs/` and screenshots for rendering issues.
 
 0.26 showed 55 pictures a second on average in a drive of 15 minutes at 960 × 544.
-0.34 ran the stress test on a console with the numbers above. 0.36 ran it at 59.8, 57.6 and 59.4. 0.38 has not run on one yet, only on a PC, with host and
+0.34 ran the stress test on a console with the numbers above. 0.36 ran it at 59.8, 57.6 and 59.4. 0.38 ran it at 57.5, 59.8 and 59.4. 0.39 has not run on one yet, only on a PC, with host and
 ARM tests and the whole program under an emulator of the processor. If it is too slow, take
 640 × 448 in DISPLAY. No original game assets are included.

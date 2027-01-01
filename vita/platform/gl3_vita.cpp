@@ -916,7 +916,7 @@ static GLenum StencilTest(uint32 f) { return f == STENCILEQUAL ? GL_EQUAL : f ==
 
 struct sCardStates {	// as the GL owner sets them
 	bool blending, depth;	// whether there is something new about it. The others mean nothing without
-	bool blend, test, write;
+	bool blend, test, nearer, write;	// nearer: not the same depth
 	uint16 equation, source, dest, sourceAlpha, destAlpha;
 
 	void operator()() const
@@ -932,7 +932,7 @@ struct sCardStates {	// as the GL owner sets them
 		if(depth){
 			if(test || write){	// GL writes no depth without a test
 				glEnable(GL_DEPTH_TEST);
-				glDepthFunc(test ? GL_LEQUAL : GL_ALWAYS);
+				glDepthFunc(nearer ? GL_LESS : test ? GL_LEQUAL : GL_ALWAYS);
 			}else
 				glDisable(GL_DEPTH_TEST);
 			glDepthMask(write ? GL_TRUE : GL_FALSE);
@@ -950,7 +950,7 @@ TakeStates(sCardStates *s)
 		s->sourceAlpha = gAlphaReplace ? GL_ONE : s->source; s->destAlpha = gAlphaReplace ? GL_ZERO : s->dest;
 		if(gSmallAlpha){ s->sourceAlpha = GL_ZERO; s->destAlpha = gSmallAlpha == ALPHA_SHOWS ? GL_ONE_MINUS_SRC_ALPHA : GL_ONE; }
 	}
-	if(s->depth){ s->test = gState[ZTESTENABLE] != 0; s->write = gState[ZWRITEENABLE] != 0; }
+	if(s->depth){ s->test = gState[ZTESTENABLE] != 0; s->nearer = gState[ZTESTENABLE] == 2; s->write = gState[ZWRITEENABLE] != 0; }
 	gDirty &= ~(BLENDING | DEPTH);
 }
 

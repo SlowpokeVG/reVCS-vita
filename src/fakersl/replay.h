@@ -69,7 +69,8 @@ gfx::Mesh *CityPage(int32 page, float *origin);
 int32 CityNumPages();
 void CityKeepModel(gfx::Mesh *mesh, struct sBuiltModel *built);
 void CityForgetModels(gfx::Mesh *const *meshes, uint32 num, void (*destroy)(gfx::Mesh*));	// before they are destroyed. destroy: is told what has to go with them
-gfx::Mesh *CityLeafCores(gfx::Mesh *mesh, uint32 first, uint32 num, const gfx::LeafCores &cores, bool repeatU, bool repeatV);	// the solid middles of the leaves of a model, nil: none. Kept with it
+// For a plant that is large in the picture: its solid middles, or its triangles without what is empty in them (*cut), see leafcores.h. least: area of its triangles, in units of the game. nil: nothing, or not in this tick (*searched: see gfx::GetLeafParts)
+gfx::Mesh *CityLeaves(gfx::Mesh *mesh, const cVuMatrix &world, uint32 first, uint32 num, int32 look, float least, bool *searched, bool *cut);
 bool CityIsThere(uint32 slot, uint32 version);	// still at the place that was found before
 bool CityFindSlot(uint32 *slot, gfx::Mesh *mesh, const cVuMatrix &world, const CVuVector &offset);	// false: not in a page. Changes nothing
 uint32 CityTick();

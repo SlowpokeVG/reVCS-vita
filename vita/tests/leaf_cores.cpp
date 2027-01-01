@@ -1,5 +1,5 @@
 // The solid middles of leaves (src/rw/leafcores.h): wherever one of them is drawn, the leaf itself would have been drawn, too, in all levels of the texture that are looked at. And what is
-// cut out of a triangle lies in the triangle, with its texture, colour and place.
+// cut out of a triangle lies in the triangle, with its texture, colour and place. And palms, whose triangles are cut to what is not empty: nothing that is seen is missing.
 #undef NDEBUG
 #include "../../src/rw/leafcores.h"
 #include <assert.h>
@@ -47,6 +47,106 @@ Filtered(const Level &l, int w, int h, float u, float v, bool repeat)
 		return l[b * w + a];
 	};
 	return (at(i, j) * (1 - s) + at(i + 1, j) * s) * (1 - t) + (at(i, j + 1) * (1 - s) + at(i + 1, j + 1) * s) * t;
+}
+
+// Palms: their triangles without what is empty in them. Wherever the whole triangle would draw a pixel the cut one has it, too, with the same texture
+static void
+TestCut(int rounds)
+{
+	int triangles = 0, corners = 0, seen = 0;
+	double before = 0, after = 0, fields = 0;
+	for(int round = 0; round < rounds; round++){
+		const int w = 32 << Whole(0, 2), h = 32 << Whole(0, 2);
+		const std::vector<unsigned> pixels = MakePicture(w, h);
+		std::vector<unsigned char> alpha(w * h);
+		for(int i = 0; i < w * h; i++) alpha[i] = pixels[i] >> 24;
+		LeafFields f;
+		memset(&f, 0xAA, sizeof(f));
+		FindLeafFields(&f, &alpha[0], w, h);
+		Level levels[2] = { Level(alpha.begin(), alpha.end()), Level(w * h / 4) };
+		for(int j = 0; j < h / 2; j++) for(int i = 0; i < w / 2; i++)
+			levels[1][j * (w / 2) + i] = (levels[0][2 * j * w + 2 * i] + levels[0][2 * j * w + 2 * i + 1] + levels[0][(2 * j + 1) * w + 2 * i] + levels[0][(2 * j + 1) * w + 2 * i + 1]) / 4;
+		const bool repeat = Whole(0, 1);
+		for(int n = 0; n < 3000; n++){	// no pixel above a limit in a field without its bit
+			const float u = Any(0, 1), v = Any(0, 1), a = fmaxf(Filtered(levels[0], w, h, u, v, repeat), Filtered(levels[1], w / 2, h / 2, u, v, repeat));
+			for(int k = 0; k < LEAF_FIELDS; k++)
+				assert(a < LEAF_FIELD_ALPHA[k] + 0.3f || f.rows[k][(int)(v * CORE_GRID)] >> (int)(u * CORE_GRID) & 1);
+		}
+		for(int y = 0; y < CORE_GRID; y++){
+			fields += __builtin_popcountll(f.rows[HALF_LEAF][y]) / double(CORE_GRID * CORE_GRID) / rounds;
+			assert(!(f.rows[SOLID_LEAF][y] & ~f.rows[HALF_LEAF][y]) && !(f.rows[HALF_LEAF][y] & ~f.rows[SOME_LEAF][y]));
+		}
+		std::vector<PlainVertex> from(4), to;
+		std::vector<unsigned short> indices;
+		std::vector<int> places(4, -1);
+		const unsigned short two[6] = { 0, 1, 2, 2, 1, 3 };
+		const float scale[3] = { 1.0f, 4.0f, 9.0f };
+		for(PlainVertex &p : from){
+			for(int k = 0; k < 4; k++) p.v.position[k] = Whole(-32767, 32767), p.v.colour[k] = Whole(0, 255);
+			p.uv[0] = repeat ? Any(-1.2f, 1.7f) : Any(-0.02f, 1); p.uv[1] = repeat ? Any(-1.2f, 1.7f) : Any(0, 1.02f);
+		}
+		const int test = Whole(0, LEAF_FIELDS - 1);
+		float left[2] = {};
+		assert(CutToLeaves(&to, &indices, &places, left, &from[0], two, 6, scale, f.rows[test], repeat, repeat));
+		assert(indices.size() % 3 == 0 && left[0] <= left[1] * 1.0001f && to.size() <= 22);
+		before += left[1]; after += left[0]; triangles += indices.size() / 3; corners += to.size();
+		// Which of the two a cut triangle comes from, and that it lies in it: by its colours and places, which are mixed in the same way as s, t
+		for(int t = 0; t < 2; t++){
+			const PlainVertex &a = from[two[t * 3]], &b = from[two[t * 3 + 1]], &c = from[two[t * 3 + 2]];
+			const float area = (b.uv[0] - a.uv[0]) * (c.uv[1] - a.uv[1]) - (c.uv[0] - a.uv[0]) * (b.uv[1] - a.uv[1]);
+			if(fabsf(area) < 0.01f) continue;
+			const auto where = [&](const float *uv, float *x, float *y){
+				*x = ((uv[0] - a.uv[0]) * (c.uv[1] - a.uv[1]) - (c.uv[0] - a.uv[0]) * (uv[1] - a.uv[1])) / area;
+				*y = ((b.uv[0] - a.uv[0]) * (uv[1] - a.uv[1]) - (uv[0] - a.uv[0]) * (b.uv[1] - a.uv[1])) / area;
+			};
+			std::vector<size_t> own;	// of its parts
+			for(size_t i = 0; i < indices.size(); i += 3){
+				bool in = true;
+				for(int k = 0; k < 3 && in; k++){
+					const PlainVertex &p = to[indices[i + k]];
+					float x, y;
+					where(p.uv, &x, &y);
+					in = x > -1e-3f && y > -1e-3f && x + y < 1.001f;
+					for(int j = 0; j < 3 && in; j++) in = fabsf(a.v.position[j] + (b.v.position[j] - a.v.position[j]) * x + (c.v.position[j] - a.v.position[j]) * y - p.v.position[j]) < 40.0f;
+					for(int j = 0; j < 4 && in; j++) in = fabsf(a.v.colour[j] + (b.v.colour[j] - a.v.colour[j]) * x + (c.v.colour[j] - a.v.colour[j]) * y - p.v.colour[j]) < 1.5f;
+				}
+				if(!in) continue;
+				own.push_back(i);
+				const float *p = to[indices[i]].uv, *q = to[indices[i + 1]].uv, *r = to[indices[i + 2]].uv;
+				assert(((q[0] - p[0]) * (r[1] - p[1]) - (r[0] - p[0]) * (q[1] - p[1])) * area >= -1e-6f);	// it turns as before
+			}
+			for(int n = 0; n < 2000; n++){
+				float x = Any(0, 1), y = Any(0, 1);
+				if(x + y > 1.0f) x = 1.0f - x, y = 1.0f - y;
+				const float uv[2] = { a.uv[0] + (b.uv[0] - a.uv[0]) * x + (c.uv[0] - a.uv[0]) * y, a.uv[1] + (b.uv[1] - a.uv[1]) * x + (c.uv[1] - a.uv[1]) * y };
+				if(fmaxf(Filtered(levels[0], w, h, uv[0], uv[1], repeat), Filtered(levels[1], w / 2, h / 2, uv[0], uv[1], repeat)) < LEAF_FIELD_ALPHA[test] + 0.3f) continue;
+				seen++;
+				bool there = false;
+				for(size_t i : own){
+					const float *p = to[indices[i]].uv, *q = to[indices[i + 1]].uv, *r = to[indices[i + 2]].uv, turn = area < 0.0f ? -1.0f : 1.0f;
+					const auto side = [&](const float *l, const float *m){ return ((m[0] - l[0]) * (uv[1] - l[1]) - (uv[0] - l[0]) * (m[1] - l[1])) * turn > -1e-5f; };
+					there = there || (side(p, q) && side(q, r) && side(r, p));
+				}
+				assert(there);
+			}
+		}
+	}
+	assert(seen > rounds * 100 && after < before * 0.95);
+	printf("cut leaves: %d pictures, %.2f of them not empty; %d triangles became %d with %d corners, %.2f of the area; %d points that are seen are all there\n", rounds, fields, rounds * 2, triangles, corners,
+		after / before, seen);
+
+	// A wall is flat, two that stand on each other are not; six in a row lie behind each other
+	PlainVertex v[4] = {}, x[4] = {};
+	const short wall[4][3] = { { -32767, 0, -32767 }, { 32767, 0, -32767 }, { -32767, 0, 32767 }, { 32767, 0, 32767 } };
+	for(int i = 0; i < 4; i++) for(int k = 0; k < 3; k++) v[i].v.position[k] = wall[i][k], x[i].v.position[k] = wall[i][(k + 1) % 3];
+	std::vector<PlainVertex> cross(v, v + 4);
+	cross.insert(cross.end(), x, x + 4);
+	const unsigned short both[12] = { 0, 1, 2, 2, 1, 3, 4, 5, 6, 6, 5, 7 };
+	const float scale[3] = { 1.0f, 1.0f, 1.0f };
+	LeafShape shape = MeasureLeaves(&cross[0], both, 6, scale);
+	assert(shape.flat > 0.999f && fabsf(shape.area - 4.0f) < 0.01f);
+	shape = MeasureLeaves(&cross[0], both, 12, scale);
+	assert(fabsf(shape.flat - 0.5f) < 0.001f && fabsf(shape.area - 8.0f) < 0.01f && shape.layers < 1.0f);
 }
 
 int
@@ -139,4 +239,5 @@ main(int argc, char **argv)
 	}
 	assert(found > rounds / 3);
 	printf("leaf cores: %d pictures, %d with solid middles: %.2f of the texture, %.2f of it stays; the smallest alpha in them %.1f at %d points; %d corners cut\n", rounds, found, covered / found, stays / found, lowest, points, cuts);
+	TestCut(rounds);
 }
