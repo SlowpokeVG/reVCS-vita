@@ -43,7 +43,7 @@ constexpr Row gameplay[] = {
 };
 constexpr Row graphics[] = {
 	{&Options::softAlpha, "softAlpha", nullptr, "SOFT ALPHA", "KEEP FAINT 2D PIXELS. CHECK TEXT EDGES AND THE HUD"},
-	{&Options::trimSprites, "trimSprites", nullptr, "TRIM SPRITES", "CROP EMPTY SPRITE EDGES. WATCH FOR CLIPPED ICONS"},
+	{&Options::trimSprites, "trimSprites", nullptr, "TRIM SPRITES", "SMOKE, FIRE, LIGHTS: THE EMPTY EDGES COST NOTHING"},
 	{&Options::scale75, "scale75", nullptr, "3/4 RESOLUTION", "GPU TEST ONLY. A SMALLER IMAGE MAY LOOK BLURRY"},
 	{&Options::drawTimers, "drawTimers", nullptr, "GL DRAW TIMERS", "TIME INDIVIDUAL MESH DRAWS. THIS LOWERS FPS"},
 	{&Options::waterMeshes, "waterMeshes", nullptr, "WATER MESH CACHE", "REUSE WATER BUFFERS. CHECK WAVES AND SHORELINES"},
@@ -109,6 +109,7 @@ constexpr Row pace[] = {
 	{&Options::drawAhead, "drawAhead", nullptr, "CORE 1 GOES ON DRAWING", "IT DOES NOT WAIT FOR THE CARD WITH THE PICTURE BEFORE", &Options::pacing},
 };
 constexpr Row tick[] = {
+	{&Options::nimbleClock, "nimbleClock", nullptr, "QUICK AGAIN AT ONCE", "AFTER A HEAVY SPELL PICTURES ARE NOT PLANNED TOO LATE", &Options::pacing},
 	{&Options::keptGround, "keptGround", nullptr, "GROUND KEPT AS WELL", "THE FIRST MODELS OF A PASS ARE NOT TAKEN APART EACH TICK"},
 	{&Options::keptFade, "keptFade", nullptr, "FADING HOUSES KEPT", "WHEN THE SECTOR CHANGES ONLY THE ALPHA IS WORKED OUT ANEW", &Options::keptGround},
 	{&Options::leanTick, "leanTick", nullptr, "LEAN GAME TICK", "CARS, PEOPLE, RAYS AND SCRIPTS WITHOUT REPEATED WORK"},
@@ -147,7 +148,10 @@ constexpr const char *title(unsigned page)
 }
 constexpr char path[] = REVCS_ROOT "/launch.txt";
 // Counts up when the defaults change: older files must not bring back the old ones.
-constexpr char profile[] = "settings=2";
+constexpr char profile[] = "settings=3";
+// This one is still read, but for the rows that have another default since then
+constexpr char formerProfile[] = "settings=2";
+constexpr const char *newSince[] = { "trimSprites" };
 constexpr char pointPath[] = REVCS_ROOT "/last-mark.bin";
 constexpr char rateVariable[] = "VCS_FRAMERATE"; // 30: every tick is drawn directly, 0: as many pictures as fit
 
@@ -327,10 +331,11 @@ void load(Options &options)
 	FILE *f = fopen(path, "r");
 	if(!f) return normalize(options);
 	char line[80];
-	bool first = true;
+	bool first = true, former = false;
 	while(fgets(line, sizeof(line), f)){
 		line[strcspn(line, "\r\n")] = 0;
-		if(first && strcmp(line, profile)){
+		if(first) former = !strcmp(line, formerProfile);
+		if(first && !former && strcmp(line, profile)){
 			fprintf(stderr, "trace: launch.txt is from an older version, starting with the defaults\n");
 			break;
 		}
@@ -349,6 +354,7 @@ void load(Options &options)
 			for(unsigned i = 0; i < cutsceneCount; ++i)
 				if(!strcmp(value, cutscenes[i].name)) options.test.scene = i;
 		if(strcmp(value, "0") && strcmp(value, "1")) continue;
+		if(former && std::any_of(std::begin(newSince), std::end(newSince), [&](const char *key){ return !strcmp(key, line); })) continue;
 		if(!strcmp(line, "series")) options.test.series = *value == '1';
 		if(!strcmp(line, "unlock")) options.unlock = *value == '1';
 		for(auto &section : sections) for(auto &row : section)

@@ -1650,6 +1650,36 @@ static bool IsSolid(const State &st) { return gSky.size() && st.target == gSky[0
 static void DrawWaitingMesh();
 static void DrawSky();
 
+#ifdef REVCS_TRACE
+// Big sprites without the empty edges of their textures (trace_sprites.h). Never in the vertices that were given: those are drawn again for the next picture
+static void
+TrimSprites(const State &state, Primitive *primitive, const ScreenVertex **vertices, Word *numVertices)
+{
+	const Word n = *numVertices, stride = *primitive == TRIANGLES ? 6 : 4;
+	if(!gSimple || *primitive < TRIANGLES || *primitive > TRIANGLE_FAN || n == 0 || n % stride || (stride == 4 && n != 4) || state.texture == nil || !revcs::trace::enabled(revcs::trace::TrimSprites)) return;
+	const SpriteTrim trim = spriteTrim(state, *GetTextureInfo(state.texture));
+	if(trim.shapes == nil) return;
+	static std::vector<ScreenVertex> all;
+	bool any = false;
+	for(Word i = 0; i < n; i += stride){
+		const ScreenVertex *v = *vertices + i;
+		ScreenVertex less[8];
+		const Word num = trimQuad(v, stride, trim, *primitive, less);
+		if(num && !any){
+			any = true;
+			all.assign(*vertices, v);
+		}
+		if(num){
+			revcs::trace::hit(revcs::trace::TrimSprites);
+			for(Word k = 1; k + 1 < num; k++){ all.push_back(less[0]); all.push_back(less[k]); all.push_back(less[k + 1]); }
+		}else if(any)
+			all.insert(all.end(), v, v + stride);
+	}
+	if(!any) return;
+	*primitive = TRIANGLES; *vertices = all.data(); *numVertices = all.size();
+}
+#endif
+
 // Rain, shadows, letters, the map: many small draws one after the other with the same state. As the buffers of Vice City they wait here and become one
 enum { MAX_JOINED = 16384 };	// vertices
 template<class T> struct Room {	// a vector that does not fill what is written next
@@ -1796,14 +1826,25 @@ DrawSky()
 	Surface *target = sky[0].state.target;
 	const bool same = target->sameVersion == target->alphaVersion, one = target->allOne;	// the game has set the alpha of all pixels while the sky was waiting
 	for(SkyDraw &d : sky){
+#ifdef REVCS_TRACE
+		if(d.primitive >= TRIANGLES && revcs::trace::enabled(revcs::trace::LeanSprites) && AddsItsColour(d.state) && IsBlack(d.vertices.data(), d.vertices.size())){	// clouds at night
+			revcs::trace::hit(revcs::trace::LeanSprites);
+			continue;
+		}
+#endif
 		d.state.test = (d.state.test & ~(7ull << 16)) | 1 << 16 | 2 << 17;
 		for(ScreenVertex &v : d.vertices) v.z = 0.0f;
 		const Half *indices = d.indexed ? d.indices.data() : nil;
-		if(CanJoin(d.state, d.vertices.data(), d.vertices.size(), indices))
-			Join(d.state, d.primitive, d.vertices.data(), d.vertices.size(), indices, d.indices.size());
+		const ScreenVertex *vertices = d.vertices.data();
+		Word num = d.vertices.size();
+#ifdef REVCS_TRACE
+		if(!indices) TrimSprites(d.state, &d.primitive, &vertices, &num);	// clouds
+#endif
+		if(CanJoin(d.state, vertices, num, indices))
+			Join(d.state, d.primitive, vertices, num, indices, d.indices.size());
 		else{
 			DrawWaiting();
-			DrawScreenNow(d.state, d.primitive, d.vertices.data(), d.vertices.size(), indices, d.indices.size());
+			DrawScreenNow(d.state, d.primitive, vertices, num, indices, d.indices.size());
 		}
 	}
 	if(gNumJoined) DrawJoined();
@@ -1861,8 +1902,8 @@ DrawFans(const State &state, const ScreenVertex *vertices, Word num)
 #endif
 #ifdef REVCS_TRACE
 	const bool adds = revcs::trace::enabled(revcs::trace::LeanSprites) && AddsItsColour(state);
-	const TextureInfo *trim = simple && state.texture && revcs::trace::enabled(revcs::trace::TrimSprites) ? GetTextureInfo(state.texture) : nil;
-	if(trim && !canTrim(state, *trim)) trim = nil;
+	SpriteTrim trim = { nil, 0.0f, 0.0f, false };
+	if(simple && state.texture && revcs::trace::enabled(revcs::trace::TrimSprites)) trim = spriteTrim(state, *GetTextureInfo(state.texture));
 #endif
 	State states[2] = { state, state };	// the second one: the texture alone, as in Join
 	states[1].tex0 &= ~(3ull << 35);
@@ -1872,8 +1913,9 @@ DrawFans(const State &state, const ScreenVertex *vertices, Word num)
 			IsReflection(state, nil, 4, nil);	// that it was none
 			for(; i < num; i++){
 				const ScreenVertex *v = &vertices[i * 4];
+				Word corners = 4;
 #ifdef REVCS_TRACE
-				ScreenVertex trimmed[4];
+				ScreenVertex trimmed[8];
 #endif
 #ifdef __vita__
 				if(canVanish && IsWithoutAlpha(v)) continue;
@@ -1882,30 +1924,35 @@ DrawFans(const State &state, const ScreenVertex *vertices, Word num)
 				if(adds && IsBlack(v, 4)){ revcs::trace::hit(revcs::trace::LeanSprites); continue; }
 #endif
 #ifdef REVCS_TRACE
-				if(trim){
-					for(int k = 0; k < 4; k++) trimmed[k] = v[k];
-					if(trimQuad(trimmed, 4, *trim, TRIANGLE_FAN)){
+				if(trim.shapes){
+					if(const Word less = trimQuad(v, 4, trim, TRIANGLE_FAN, trimmed)){
 						revcs::trace::hit(revcs::trace::TrimSprites);
 						v = trimmed;
+						corners = less;
 					}
 				}
 #endif
-				if(canCover && CoversTarget(state, v, 4, nil)) break;
+				if(canCover && CoversTarget(state, &vertices[i * 4], 4, nil)) break;
 				const int which = hasFunction && IsAllOne(v, 4);
-				if(waits != which || gJoined->vertices.num + 4 > MAX_JOINED){
+				if(waits != which || gJoined->vertices.num + corners > MAX_JOINED){
 					if(waits < 0){
 						gFresh = nil;
 						if(gLayers.any || gWaiting.any) DrawWaiting();
 					}
-					JoinNext(states[which], false, 4);
+					JoinNext(states[which], false, corners);
 					waits = which;
 				}
 				const Half first = gJoined->vertices.num;
-				ScreenVertex *to = gJoined->vertices.Add(4);
-				for(int k = 0; k < 4; k++) to[k] = v[k];
-				Half *index = gJoined->indices.Add(6);
-				index[0] = first; index[1] = first + 1; index[2] = first + 2;
-				index[3] = first; index[4] = first + 2; index[5] = first + 3;
+				ScreenVertex *to = gJoined->vertices.Add(corners);
+				Half *index = gJoined->indices.Add(3 * (corners - 2));
+				if(corners == 4){
+					for(int k = 0; k < 4; k++) to[k] = v[k];
+					index[0] = first; index[1] = first + 1; index[2] = first + 2;
+					index[3] = first; index[4] = first + 2; index[5] = first + 3;
+				}else{
+					memcpy(to, v, corners * sizeof(ScreenVertex));
+					for(Word k = 1; k + 1 < corners; k++, index += 3){ index[0] = first; index[1] = first + k; index[2] = first + k + 1; }
+				}
 			}
 			if(i == num) return;
 		}
@@ -1962,19 +2009,7 @@ DrawScreen(const State &state, Primitive primitive, const ScreenVertex *vertices
 		revcs::trace::hit(revcs::trace::LeanSprites);
 		return;
 	}
-	// Join() and the layer queue copy the vertices. Never edit a replay buffer.
-	if(gSimple && revcs::trace::enabled(revcs::trace::TrimSprites) && !indices &&
-	   primitive >= TRIANGLES && state.texture && canTrim(state, *GetTextureInfo(state.texture))){
-		const Word stride = primitive == TRIANGLES ? 6 : 4;
-		if(numVertices && numVertices % stride == 0 && (stride == 6 || numVertices == 4)){
-			static std::vector<ScreenVertex> scratch;
-			scratch.assign(vertices, vertices + numVertices);
-			for(Word i = 0; i < numVertices; i += stride)
-				if(trimQuad(scratch.data()+i, stride, *GetTextureInfo(state.texture), primitive))
-					revcs::trace::hit(revcs::trace::TrimSprites);
-			vertices = scratch.data();
-		}
-	}
+	if(!indices) TrimSprites(state, &primitive, &vertices, &numVertices);
 #endif
 	if(gSky.size() && state.target == gSky[0].state.target && state.frame >> 56 != 0xFF && BITS(state.zbuf, 32, 1)){	// only the alpha of all pixels: the sky can go on waiting
 		DrawWaitingMesh();

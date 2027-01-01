@@ -1,7 +1,11 @@
-// GPU-1 on the PS2 renderer. Only trim zero-coverage texels. The GS can
-// write separate alpha, depth and stencil even for apparently black RGB.
+// Sprites without their empty edges. Smoke, fire and the lights on a wet street are
+// small spots in the middle of textures of which up to 3/4 are empty, and a card that
+// blends needs as long for a pixel that changes nothing as for any other: near a fire
+// that were more than two whole pictures. Here such a quad becomes a box or an octagon
+// around what there is of its texture. Each pixel that is left gets what it had.
 #pragma once
 #include "gfx.h"
+#include "sprite_skip.h"
 #include <math.h>
 #include <string.h>
 
@@ -22,77 +26,157 @@ inline bool softAlpha(const State &s)
 		&& (test == 5 || test == 6) && ref <= 8;
 }
 
-inline void measureSprite(TextureInfo &info, Word w, Word h, const Word *pixels)
+inline int shapeTexels(const SpriteShape &a)
 {
-	if(w > 256 || h > 256 || w < 4 || h < 4 || info.numLevels != 1) return;
-	Word left = w, right = 0, top = h, bottom = 0;
-	for(Word y = 0; y < h; ++y){
-		for(Word x = 0; x < w; ++x){
-			if(!(*pixels++ >> 24)) continue;
-			if(x < left) left = x;
-			if(y < top) top = y;
-			if(x + 1 > right) right = x + 1;
-			bottom = y + 1;
+	return (a.right - a.left) * (a.bottom - a.top) - (a.cut[0]*a.cut[0] + a.cut[1]*a.cut[1] + a.cut[2]*a.cut[2] + a.cut[3]*a.cut[3]) / 2;
+}
+
+// A sprite that fades away is smaller and smaller: where a texel times the corner's alpha is less than half a step, nothing of it arrives in the picture.
+// (The GS even cuts off what it multiplies, there a whole step would do. But the card mixes with fractions, and ten flames over each other made 11 steps of 255.)
+// So there is a shape for the texels of at least 1, one for those of at least 2 ...
+inline Word shapeLevel(Word value)	// how many of the shapes a texel with this value is in
+{
+	return value <= 4 ? value : value < 6 ? 4 : value < 8 ? 5 : value < 12 ? 6 : value < 16 ? 7 : 8;
+}
+
+// The box and its corners around the texels that count, in texels: one more on each
+// side for the filter, and another half for the card's rounding.
+// A texel at one edge is filtered into the opposite one when the texture repeats.
+template<class F>
+inline void measureShapes(SpriteShape *shapes, int w, int h, F level)
+{
+	struct { int left, right, top, bottom, least, most, lowest, highest; } all[SHAPES];	// least, most: of x + y, lowest, highest: of x - y
+	for(auto &a : all){
+		a.left = w; a.right = 0; a.top = h; a.bottom = 0;
+		a.least = a.lowest = 2*(w+h); a.most = a.highest = -2*(w+h);
+	}
+	for(int y = -1; y <= h; ++y){
+		const Word row = (y + h) % h * w;
+		int firsts[SHAPES], lasts[SHAPES];
+		Word num = 0, back = 0;
+		for(int x = 0; x < w && num < SHAPES; ++x)
+			for(const Word l = level(row + x); num < l; ++num) firsts[num] = x;
+		for(int x = w; back < num; )
+			for(const Word l = level(row + --x); back < l; ++back) lasts[back] = x;
+		for(Word i = 0; i < num; ++i){
+			auto &a = all[i];
+			const int first = lasts[i] == w - 1 ? -1 : firsts[i], last = firsts[i] == 0 ? w : lasts[i];
+			if(first < a.left) a.left = first;
+			if(last > a.right) a.right = last;
+			if(y < a.top) a.top = y;
+			a.bottom = y;
+			if(first + y < a.least) a.least = first + y;
+			if(last + y > a.most) a.most = last + y;
+			if(first - y < a.lowest) a.lowest = first - y;
+			if(last - y > a.highest) a.highest = last - y;
 		}
 	}
-	// One texel of padding on every side for bilinear filtering. Leave
-	// textures without a usable inner rectangle on the existing path.
-	if(!right) return;
-	if(left) --left;
-	if(top) --top;
-	if(right < w) ++right;
-	if(bottom < h) ++bottom;
-	if((right-left)*(bottom-top)*20 >= w*h*19) return;
-	info.left = left; info.right = right; info.top = top; info.bottom = bottom;
+	memset(shapes, 0, SHAPES * sizeof(*shapes));
+	const auto within = [](int x, int end){ return x < 0 ? 0 : x > end ? end : x; };
+	for(Word i = 0; i < SHAPES; ++i){
+		const auto &a = all[i];
+		if(a.left == w) return; // nothing at all: those are not worth a rule
+		const int left = within(a.left - 1, w), right = within(a.right + 2, w), top = within(a.top - 1, h), bottom = within(a.bottom + 2, h);
+		const int width = right - left, height = bottom - top;
+		int cut[4] = { a.least - 2 - left - top, right - top - (a.highest + 3), (a.lowest - 3) - (left - bottom), right + bottom - (a.most + 4) };
+		for(int &c : cut) if(c < 0) c = 0;
+		static const Byte sides[4][2] = { {0, 1}, {2, 3}, {0, 2}, {1, 3} };
+		for(int k = 0; k < 4; ++k){ // two corners do not take more than the side between them
+			int &one = cut[sides[k][0]], &two = cut[sides[k][1]];
+			const int more = one + two - (k < 2 ? width : height);
+			if(more > 0){ const int half = (more + 1) / 2; one = one > half ? one - half : 0; two = two > half ? two - half : 0; }
+		}
+		SpriteShape &shape = shapes[i];
+		shape.left = left; shape.right = right; shape.top = top; shape.bottom = bottom;
+		for(int k = 0; k < 4; ++k) shape.cut[k] = cut[k];
+		if(shapeTexels(shape) * 20 > w * h * 19) memset(&shape, 0, sizeof(shape));
+	}
 }
 
-inline bool canTrim(const State &s, const TextureInfo &info)
+inline void measureSprite(TextureInfo &info, Word w, Word h, const Word *pixels)
 {
-	if(!info.right || !traceBlend(s) || (s.clamp & 0xa) ||
-	   (s.tex0 >> 26 & 15) != info.logWidth || (s.tex0 >> 30 & 15) != info.logHeight)
-		return false;
-	// Wrapping can sample a nonzero texel from the opposite edge.
-	const Word w = 1u << info.logWidth, h = 1u << info.logHeight;
-	if(!(s.clamp & 1) && (!info.left || info.right == w)) return false;
-	if(!(s.clamp & 4) && (!info.top || info.bottom == h)) return false;
-	if(s.frame >> 56 == 255) return true;
-	const Word test = s.test >> 1 & 7;
-	return (s.test & 1) && !(s.test & 0x3000) && (test == 6 || (test == 5 && (s.test & 0xff0)));
+	if(w > 128 || h > 128 || w < 4 || h < 4 || info.numLevels != 1) return;
+	measureShapes(info.seen, w, h, [=](Word i){ return shapeLevel(pixels[i] >> 24); });
+	measureShapes(info.bright, w, h, [=](Word i){
+		const Word p = pixels[i], r = p & 255, g = p >> 8 & 255, b = p >> 16 & 255, rg = r > g ? r : g;
+		return shapeLevel(rg > b ? rg : b);
+	});
 }
 
-// Support both a strip/fan and the two triangles emitted by DrawScreenVertices.
-// The original UV mapping is affine. Vertex order, including repeats, survives.
-inline bool trimQuad(ScreenVertex *v, Word n, const TextureInfo &info, Primitive kind)
+// The shapes that hold all that a sprite of this state can change of the colours
+struct SpriteTrim {
+	const SpriteShape *shapes;	// nullptr: none
+	float perWidth, perHeight;
+	bool bright;	// by its colour, not by its alpha
+};
+inline SpriteTrim spriteTrim(const State &s, const TextureInfo &info)
 {
+	SpriteTrim trim = { nullptr, 0.0f, 0.0f, false };
+	if((s.prim & 0x70) != 0x50 || !s.texture || s.textureSurface || ((s.tex0 >> 34) & 7) != 1 || (s.clamp & 0xa) ||
+	   (s.tex0 >> 26 & 15) != info.logWidth || (s.tex0 >> 30 & 15) != info.logHeight) return trim;
+	trim.bright = (s.alpha & 255) == 0x68;
+	// Smoke leaves its alpha in the picture, also where it is 0. Nobody reads that, see AddsItsColour
+	if(trim.bright ? !AddsItsColour(s) : !traceBlend(s)) return trim;
+	const SpriteShape *shapes = trim.bright ? info.bright : info.seen;
+	for(Word i = 0; i < SHAPES; ++i) if(shapes[i].right) trim.shapes = shapes;
+	trim.perWidth = ldexpf(1.0f, -int(info.logWidth)); trim.perHeight = ldexpf(1.0f, -int(info.logHeight));
+	return trim;
+}
+
+const float LEAST_TRIMMED = 512.0f; // pixels. For less it is not worth the work
+
+// A strip, a fan or the two triangles of DrawScreenVertices. to: room for eight.
+// How many corners it has now, as a fan; 0: it stays as it is
+inline Word trimQuad(const ScreenVertex *v, Word n, const SpriteTrim &trim, Primitive kind, ScreenVertex *to)
+{
+	const float area = fabsf((v[1].x-v[0].x) * (v[2].y-v[0].y) - (v[2].x-v[0].x) * (v[1].y-v[0].y));
+	if(!(area >= LEAST_TRIMMED)) return 0;
+	const Byte *c = v[0].colour;
+	const Word value = trim.bright ? (c[0] > c[1] ? c[0] > c[2] ? c[0] : c[2] : c[1] > c[2] ? c[1] : c[2]) : c[3];
+	if(!value) return 0;	// nothing at all, others look at that
+	const SpriteShape &shape = trim.shapes[shapeLevel(63 / value + 1) - 1];	// of the texels with texel * value >= 64
+	const float perTexel = trim.perWidth * trim.perHeight * area;
+	if(!shape.right || !(area - shapeTexels(shape) * perTexel >= LEAST_TRIMMED)) return 0;
 	const ScreenVertex *corners[4]{};
 	unsigned ids[6];
 	unsigned mask = 0;
 	for(unsigned i = 0; i < n; ++i){
-		if(v[i].q != 1 || v[i].z != v[0].z || memcmp(v[i].colour, v[0].colour, 4)) return false;
+		if(v[i].q != 1 || v[i].z != v[0].z || memcmp(v[i].colour, v[0].colour, 4)) return 0;
 		const float s = v[i].s, t = v[i].t;
-		if((s != 0 && s != 1) || (t != 0 && t != 1)) return false;
+		if((s != 0 && s != 1) || (t != 0 && t != 1)) return 0;
 		const unsigned id = ids[i] = (s == 1) + 2 * (t == 1);
-		if(corners[id] && (v[i].x != corners[id]->x || v[i].y != corners[id]->y)) return false;
+		if(corners[id] && (v[i].x != corners[id]->x || v[i].y != corners[id]->y)) return 0;
 		corners[id] = v + i;
 		mask |= 1u << id;
 	}
-	if(mask != 15) return false;
+	if(mask != 15) return 0;
 	if(n == 6){
 		const unsigned one = (1u << ids[0]) | (1u << ids[1]) | (1u << ids[2]);
 		const unsigned two = (1u << ids[3]) | (1u << ids[4]) | (1u << ids[5]);
-		if((one & two) != 9 && (one & two) != 6) return false; // shared diagonal
-	}else if((ids[kind == TRIANGLE_FAN ? 0 : 1] ^ ids[2]) != 3) return false;
+		if((one & two) != 9 && (one & two) != 6) return 0; // shared diagonal
+	}else if((ids[kind == TRIANGLE_FAN ? 0 : 1] ^ ids[2]) != 3) return 0;
 	const float x = corners[0]->x, y = corners[0]->y;
 	const float dx = corners[1]->x-x, dy = corners[1]->y-y, ex = corners[2]->x-x, ey = corners[2]->y-y;
-	if(fabsf(dx*ey - ex*dy) < 1024 || fabsf(x+dx+ex-corners[3]->x) > 0.01f ||
-	   fabsf(y+dy+ey-corners[3]->y) > 0.01f) return false;
-	const float iw = 1.f / (1u << info.logWidth), ih = 1.f / (1u << info.logHeight);
-	for(unsigned i = 0; i < n; ++i){
-		v[i].s = (ids[i] & 1 ? info.right : info.left) * iw;
-		v[i].t = (ids[i] & 2 ? info.bottom : info.top) * ih;
-		v[i].x = x + dx*v[i].s + ex*v[i].t;
-		v[i].y = y + dy*v[i].s + ey*v[i].t;
+	if(fabsf(x+dx+ex-corners[3]->x) > 0.01f || fabsf(y+dy+ey-corners[3]->y) > 0.01f) return 0;
+	const int l = shape.left, r = shape.right, u = shape.top, d = shape.bottom;
+	int at[8][2] = { { l, u }, { r, u }, { r, d }, { l, d } };
+	Word num = 4;
+	if(((r - l) * (d - u) - shapeTexels(shape)) * perTexel >= LEAST_TRIMMED){
+		const Byte *c = shape.cut;
+		const int all[8][2] = { { l, u+c[0] }, { l+c[0], u }, { r-c[1], u }, { r, u+c[1] }, { r, d-c[3] }, { r-c[3], d }, { l+c[2], d }, { l, d-c[2] } };
+		num = 0;
+		for(const int *p : all)
+			if(num == 0 || p[0] != at[num-1][0] || p[1] != at[num-1][1]){ at[num][0] = p[0]; at[num][1] = p[1]; ++num; }
+		if(at[num-1][0] == at[0][0] && at[num-1][1] == at[0][1]) --num;
 	}
-	return true;
+	const float iw = trim.perWidth, ih = trim.perHeight;
+	for(Word i = 0; i < num; ++i){
+		to[i] = v[0];
+		to[i].s = at[i][0] * iw;
+		to[i].t = at[i][1] * ih;
+		to[i].x = x + dx*to[i].s + ex*to[i].t;
+		to[i].y = y + dy*to[i].s + ey*to[i].t;
+	}
+	return num;
 }
 }

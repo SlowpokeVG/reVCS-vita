@@ -2928,6 +2928,8 @@ ShowInTime(sTick &t)
 	clock.deep = !t.single && revcs::trace::enabled(revcs::trace::DrawAhead);
 	if(clock.deep) revcs::trace::hit(revcs::trace::DrawAhead);
 	revcs::draw::ahead = clock.deep ? 2 : 1;
+	clock.nimble = revcs::trace::enabled(revcs::trace::NimbleClock);
+	if(clock.nimble) revcs::trace::hit(revcs::trace::NimbleClock);
 	double now = (double)WindowClock();
 	clock.Tick(now, t.length, t.lost);
 	bool last;
@@ -2964,7 +2966,7 @@ ShowInTime(sTick &t)
 		now = (double)WindowClock();
 		const double took = now - drawn - revcs::draw::waited * (CYCLES_PER_MS / 1000.0);
 		showing += (took - showing) / 16.0;
-		clock.Drew(drawn - from + took);
+		clock.Drew(drawn - from + took, kind);
 		t.drawing += drawn - from;
 		t.showing += now - drawn;
 		t.numPictures++;

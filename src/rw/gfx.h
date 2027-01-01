@@ -30,10 +30,14 @@ void DecodeTexture(const TextureData &data, Word level, Word *out);
 Texture *CreateTexture(const TextureData &data);
 Texture *CreateTexture(Word width, Word height, Word numLevels, const Word *const *levels);	// decoded already
 void DestroyTexture(Texture *texture);	// after ForgetLooks
+#ifdef REVCS_TRACE
+enum { SHAPES = 8 };
+struct SpriteShape { Byte left, right, top, bottom, cut[4]; };	// trace_sprites.h, in texels; right 0: there is no use in it; cut: the corners left top, right top, left bottom, right bottom
+#endif
 struct TextureInfo {
 	Byte logWidth, logHeight, depth, numLevels, wrapU, wrapV, minAlpha, soft;
 #ifdef REVCS_TRACE
-	Half left, right, top, bottom; // nontransparent texels, padded for filtering
+	SpriteShape seen[SHAPES], bright[SHAPES];	// around the texels with an alpha, with a colour of at least 1, 2, 3, 4, 6, 8, 12, 16
 #endif
 };	// as in C_Texture; wrap: 0 repeat, 1 clamp; soft: percent of the pixels that are neither solid nor empty. A plugin of rw::Raster
 TextureInfo *GetTextureInfo(Texture *texture);

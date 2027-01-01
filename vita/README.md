@@ -1,4 +1,4 @@
-# reVCS on the PS Vita (0.34-trace)
+# reVCS on the PS Vita (0.35-trace)
 
 Vita port of [Polarrrris/reVCS](https://github.com/Polarrrris/reVCS), based on the
 American PS2 release SLUS-21590. The Vita changes are applied directly to this
@@ -19,7 +19,7 @@ Original author credits and licensing notices remain in the [root README](../REA
 | `VERSION`, `APP_VERSION` | Release version and Vita package upgrade version |
 | `trace_report.py` | Offline analysis and comparisons of trace runs |
 
-## Diagnostic build 0.34-trace
+## Diagnostic build 0.35-trace
 
 The launcher opens on RUN. Playing and measuring need nothing but this page:
 
@@ -52,11 +52,12 @@ New in 0.30, on by default:
   less, L and R turn. A and B follow [RemasteredControls](https://github.com/TheOfficialFloW/RemasteredControls) by TheFloW
   for the PSP game: B its first layout, A its second. The four setups of the PS2 are still there with `VCS_LAYOUT=0`.
 
-New in 0.34, on by default. In the stress test of 0.33 each of the three cores and the GPU had time left on average, and still 7 pictures a second were missing:
+New in 0.35, on by default. 0.34 ran the stress test at 59, 57 and 59 pictures a second, with dips of some seconds, once down to 30:
 
-* Core 1 Goes on Drawing (page Pace): the first picture of a tick takes the drawing thread two or three times as long as the second, and after
-  the second it stood still for 12 to 18 ms until the GPU was through with the picture before. Now it begins the next tick at once.
-* Lean Game Tick: cars, people and things step over everybody they cannot touch in a short loop of their own.
+* Quick Again at Once (page Tick): after a heavy spell the clock that plans the pictures went on with the long times of that spell, for half a second or,
+  when it had dropped to one picture for each tick, for longer. Three quick pictures in a row are enough now.
+* Trim Sprites (page Graphics): smoke, fire and the lights on a wet road are spots in the middle of textures that are mostly empty. Only the spot is drawn. The smoke of a spinning
+  wheel, up to five screens full of it over each other, has less than half of the pixels.
 
 New in 0.33, on by default. 0.31 and 0.32 were slower on the console than they had to be: a test of the shaders at the start left
 nine of ten draws on the long way through vitaGL, and with them most of what 0.32 had added.

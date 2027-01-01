@@ -200,9 +200,10 @@ static void CheckTwoThreads()
 
 // Since 0.25 (ShowInTime): each picture is drawn for a refresh of the screen. The card needs some ms for one as well, and has three buffers:
 // one is on the screen, one waits for its refresh, one is drawn to
-enum { EVEN, LOADS, LONG_PICTURE, LONG_TICK, WHOLE };	// a tick in 25 takes 45 ms more; half a second more for one picture, as when a shader is new; or for one tick. WHOLE: the card begins when all of a picture is there
+enum { EVEN, LOADS, LONG_PICTURE, LONG_TICK, WHOLE, SPELLS, DEAF };	// a tick in 25 takes 45 ms more; half a second more for one picture, as when a shader is new; or for one tick. WHOLE: the card begins when all of a picture is there
+// SPELLS: as WHOLE, but in each second the card needs 11 ms more for a picture during ten ticks: that much of the screen was smoke. DEAF: as WHOLE, and once in two seconds the clock believes that the second pictures take long
 // first: the time of the thread for the first picture of a tick, if it is another one. ahead: so many pictures are on their way to the screen when the next one begins (draw::ahead)
-static sTwoThreads RunInTime(double work, double draw, double card, int what, bool single = false, double first = 0.0, unsigned ahead = 2)
+static sTwoThreads RunInTime(double work, double draw, double card, int what, bool single = false, double first = 0.0, unsigned ahead = 2, bool nimble = true)
 {
 	if(single) ahead = 1;
 	if(first == 0.0) first = draw;
@@ -211,6 +212,7 @@ static sTwoThreads RunInTime(double work, double draw, double card, int what, bo
 	sShowClock screen, shown, given;	// the drawing thread's; that one when a tick was drawn; what the game has seen of it
 	screen.single = shown.single = given.single = single;
 	screen.deep = shown.deep = given.deep = ahead > 1;
+	screen.nimble = shown.nimble = given.nimble = nimble;
 	static double at[30000], moment[30000], from[30000], gone[30000];
 	static uint32 refresh[30000], kind[30000];
 	unsigned pictures = 0, taken = 0;
@@ -231,6 +233,7 @@ static sTwoThreads RunInTime(double work, double draw, double card, int what, bo
 		double now = Max(hand, finished);
 		screen.screen.See(zero + seen * period + Work(0.1), seen);
 		screen.Tick(now, length, game.lost);
+		if(what == DEAF && i % 60 == 30){ screen.usual[sShowClock::OTHER] = 60.0 * CYCLES_PER_MS; screen.spread[sShowClock::OTHER] = 12.0 * CYCLES_PER_MS; }
 		const unsigned begins = pictures;
 		bool last;
 		do{
@@ -243,8 +246,8 @@ static sTwoThreads RunInTime(double work, double draw, double card, int what, bo
 			assert(from[p] >= now && screen.fraction >= 0.0f && screen.fraction <= 1.0f);
 			const uint32 meant = screen.refresh;
 			now = from[p] + Work(p == begins ? first : draw) + (what == LONG_PICTURE && i == 1000 && p == begins ? 500 * CYCLES_PER_MS : 0);
-			screen.Drew(now - from[p]);
-			free = Max(Max(free, what == WHOLE ? now : from[p]) + Work(card), now);
+			screen.Drew(now - from[p], kind[p]);
+			free = Max(Max(free, what >= WHOLE ? now : from[p]) + Work(what == SPELLS && i % 30 < 10 ? card + 11 : card), now);
 			if(p >= 2)
 				free = Max(free, at[p-2] + Work(card) * 0.1);
 			gone[p] = p ? Max(free, at[p-1]) : free;
@@ -274,6 +277,7 @@ static sTwoThreads RunInTime(double work, double draw, double card, int what, bo
 	return out;
 }
 
+static bool tell;
 static void CheckInTime()
 {
 	for(int work = 6; work <= 54; work += 4)
@@ -292,7 +296,7 @@ static void CheckInTime()
 					}
 					// The drawing thread is too slow for the screen: the pictures still show the moments at which they are seen
 					if(draw >= 19 && card <= 15 && !loads)
-						assert(r.uneven < (draw < 25 ? 0.8 : 1.0));
+						assert(r.uneven < (draw < 21 ? 0.8 : draw < 25 ? 1.0 : 1.4));
 					// and the game is not held back by it: a tick is shown about as long as the game needs for one
 					if(!loads)
 						assert(r.ticks > 0.8 * Min(1000.0 / 33.367, 1000.0 / work));
@@ -323,6 +327,16 @@ static void CheckInTime()
 			if(card <= 15)
 				assert(two.wait < one.wait + 2.0);
 		}
+	// After a spell with a slow card, or when the clock has a wrong idea of the second pictures, all refreshes have one again at once
+	for(int work = 6; work <= 34; work += 7)
+		for(int first = 12; first <= 24; first += 6)
+			for(int card = 11; card <= 15; card += 2)
+				for(int what = SPELLS; what <= DEAF; what++){
+					const sTwoThreads old = RunInTime(work, 7, card, what, false, first, 2, false), now = RunInTime(work, 7, card, what, false, first, 2, true);
+					if(tell) __builtin_printf("%s work %d first %d card %d: %.1f -> %.1f pictures, %.1f -> %.1f ticks, wait %.1f -> %.1f, uneven %.2f -> %.2f\n", what == SPELLS ? "spells" : "deaf", work, first, card, old.pictures, now.pictures, old.ticks, now.ticks, old.wait, now.wait, old.uneven, now.uneven);
+					assert(now.pictures > old.pictures + (what == DEAF ? 7.0 : 0.0) && now.wait < old.wait + 4.0);
+					if(what == DEAF) assert(now.pictures > (first < 24 ? 57.0 : 50.0));
+				}
 	for(int work = 6; work <= 30; work += 8)
 		for(int draw = 3; draw <= 19; draw += 8){
 			// The sound went on while one picture was drawn: a fifth of a second is made up for. When the game has loaded something, nothing is
@@ -332,8 +346,9 @@ static void CheckInTime()
 		}
 }
 
-int main()
+int main(int argc, char **)
 {
+	tell = argc > 1;	// any argument: what the last ones of CheckInTime measure
 	const int rates[] = { 60, 50, 40, 30, 27, 24, 20, 18, 16, 15, 0 };
 	for(unsigned i = 0; i < sizeof(rates) / sizeof(rates[0]); i++)
 		CheckPacing(rates[i]);

@@ -9,7 +9,7 @@ struct Options {
 	bool direct = true, timing = true, city = true, overlay = true, sample = true;
 	bool lazyBones = true, animCache = true;
 	bool randomRate = true, particleRate = true, pedPush = true, aiTicks = true;
-	bool softAlpha = false, trimSprites = false, scale75 = false, drawTimers = false;
+	bool trimSprites = true, softAlpha = false, scale75 = false, drawTimers = false;
 	bool audioFlex = false, traceFlex = false, syncDisc = false, audioOne = false;
 	bool scriptArgs = true, cityMerge = false, skipReplaySetup = true;
 	bool waveNoiseCache = true, uniformMatrixCache = true;
@@ -23,7 +23,7 @@ struct Options {
 	bool smallRain = true;
 	bool softenPicture = false, gpuTimers = true, pacing = true;
 	bool steadyThirty = true, lateJoin = true, screenPass = true;
-	bool warmQueue = true, keptPackets = true, keptGround = true, leanTick = true, keptFade = true, sharedJoin = true, sortedLight = true, sheetDepth = true, drawAhead = true;
+	bool warmQueue = true, keptPackets = true, keptGround = true, leanTick = true, keptFade = true, sharedJoin = true, sortedLight = true, sheetDepth = true, drawAhead = true, nimbleClock = true;
 	TestSetup test;
 };
 

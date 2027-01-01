@@ -102,13 +102,13 @@ int main()
 
 	const Options defaults{};
 	const char *expected = "direct:1 timing:1 city:1 overlay:1 scriptArgs:1 sample:1 lazyBones:1 animCache:1 "
-		"randomRate:1 particleRate:1 pedPush:1 aiTicks:1 softAlpha:0 trimSprites:0 scale75:0 "
+		"randomRate:1 particleRate:1 pedPush:1 aiTicks:1 softAlpha:0 trimSprites:1 scale75:0 "
 		"drawTimers:0 waterMeshes:1 cityMerge:0 skipReplaySetup:1 uniformMatrixCache:1 waveNoiseCache:1 "
 		"parallelWater:1 parallelCity:1 backgroundPrep:1 audioFlex:0 traceFlex:0 syncDisc:0 audioOne:0 renderWorker:1 drawThread:1 "
 		"meshPassCache:1 fastBoxCull:1 deepQueue:1 boneUploads:1 asyncSwap:1 asyncUploads:1 "
 		"precompiledMaterials:1 nativeCity:1 staticUniforms:1 gxmVariants:1 prebuiltCommands:1 sectorPrewarm:1 "
 		"leanEffects:1 glowInFilter:1 softGlow:1 leanDepth:1 tickMirror:1 ownMirror:1 leanWorld:1 thinMirror:1 leanSprites:1 smallRain:1 softenPicture:0 gpuTimers:1 pacing:1 steadyThirty:1 lateJoin:1 screenPass:1 cardVertices:1 drawAhead:1 "
-		"warmQueue:1 keptPackets:1 sortedLight:1 sheetDepth:1 keptGround:1 keptFade:1 leanTick:1 sharedJoin:1 unlock:0";
+		"warmQueue:1 keptPackets:1 sortedLight:1 sheetDepth:1 nimbleClock:1 keptGround:1 keptFade:1 leanTick:1 sharedJoin:1 unlock:0";
 	char text[1024], shortText[8];
 	const int size = describeOptions(text, sizeof(text), defaults);
 	assert(size == (int)strlen(expected) && !strcmp(text, expected));
@@ -148,7 +148,7 @@ int main()
 	const unsigned up = SCE_CTRL_UP, down = SCE_CTRL_DOWN, left = SCE_CTRL_LEFT, right = SCE_CTRL_RIGHT;
 	input = {0, R, 0, R, up, X, R, down, X, L, X, SCE_CTRL_START};
 	launchMenu(current);
-	assert(!current.timing && !current.aiTicks && current.trimSprites);
+	assert(!current.timing && !current.aiTicks && !current.trimSprites);
 	input = {0, R, down, X, R, up, X, up, X, up, X, up, X, SCE_CTRL_START};
 	launchMenu(current);
 	assert(current.timing && current.aiTicks && current.randomRate && current.particleRate && current.pedPush);
@@ -159,7 +159,7 @@ int main()
 	// Switching audio affinity in either direction clears the other choice.
 	input = {0, L, 0, L, 0, L, 0, L, 0, L, 0, L, 0, L, 0, L, 0, L, X, up, 0, up, 0, up, X, SCE_CTRL_START};
 	launchMenu(current);
-	assert(!current.audioFlex && current.audioOne && current.trimSprites);
+	assert(!current.audioFlex && current.audioOne && !current.trimSprites);
 	input = {0, L, 0, L, 0, L, 0, L, 0, L, 0, L, 0, L, 0, L, 0, L, X, SCE_CTRL_START};
 	launchMenu(current);
 	assert(current.audioFlex && !current.audioOne);
@@ -228,7 +228,7 @@ int main()
 	assert(modeOf(saved.test) == 2 && saved.test.series && triggers[saved.test.trigger].delayMs == 30000);
 	assert(saved.unlock && !strcmp(getenv(rateVariable), "0"));
 	describeOptions(text, sizeof(text), saved);
-	assert(strstr(text, " softenPicture:0 gpuTimers:1 pacing:1 steadyThirty:1 lateJoin:1 screenPass:1 cardVertices:1 drawAhead:1 warmQueue:1 keptPackets:1 sortedLight:1 sheetDepth:1 keptGround:1 keptFade:1 leanTick:1 sharedJoin:1 unlock:1 place:haiti heading:135 preset:noon trigger:30s series:1"));
+	assert(strstr(text, " softenPicture:0 gpuTimers:1 pacing:1 steadyThirty:1 lateJoin:1 screenPass:1 cardVertices:1 drawAhead:1 warmQueue:1 keptPackets:1 sortedLight:1 sheetDepth:1 nimbleClock:1 keptGround:1 keptFade:1 leanTick:1 sharedJoin:1 unlock:1 place:haiti heading:135 preset:noon trigger:30s series:1"));
 	// Changing the length on the tests page makes it a test of one's own.
 	// SETTINGS returns only the switches to the defaults.
 	input = {0, L, up, X, SCE_CTRL_START};
@@ -356,7 +356,7 @@ int main()
 	assert(!t.active());
 	FILE *f = fopen(path, "w");
 	assert(f);
-	fputs("settings=2\r\ndirect=0\r\nsample=1x\ncity=\nunknown=0\ntiming=0\naiTicks=1\naudioOne=1\naudioFlex=1\n"
+	fputs("settings=3\r\ndirect=0\r\nsample=1x\ncity=\nunknown=0\ntiming=0\naiTicks=1\naudioOne=1\naudioFlex=1\n"
 	      "animCache=0\nskipReplaySetup=0\n", f);
 	fputs("place=not_a_key\npreset=999\ntrigger=5s5\nheading=-45\n", f);
 	fclose(f);
@@ -368,6 +368,24 @@ int main()
 	assert(!current.aiTicks && current.audioOne && !current.audioFlex);
 	assert(current.lazyBones && current.scriptArgs && current.uniformMatrixCache && current.waveNoiseCache);
 	assert(!current.animCache && !current.skipReplaySetup);
+	// The settings before these have nothing to say about a row that was off by default then. What was chosen stays. From then on the row is his
+	for(int round = 0; round < 2; ++round){
+		f = fopen(path, "w");
+		assert(f);
+		fprintf(f, "%s\nunlock=1\nanimCache=0\ntrimSprites=0\nrun=stress\n", round ? profile : formerProfile);
+		fclose(f);
+		unsetenv("VCS_TRACE_SAMPLE");
+		input = {0, SCE_CTRL_START};
+		Options kept;
+		launchMenu(kept);
+		assert(kept.trimSprites == !round && !kept.animCache && kept.unlock && kept.test.kind == TestSetup::Stress);
+	}
+	for(const char *key : newSince){
+		bool known = false;
+		for(auto &section : sections) for(auto &row : section) known |= !strcmp(row.key, key);
+		assert(known);
+	}
+	setenv("VCS_TRACE_SAMPLE", "0", 1);
 	// A file of an older version must not bring its defaults back.
 	f = fopen(path, "w");
 	assert(f);

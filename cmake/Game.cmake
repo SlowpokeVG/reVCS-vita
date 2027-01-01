@@ -123,6 +123,9 @@ function(lcs_float_rules target rules)	# rules: ps2float.sed, ps2div.sed or OFF	
 			set(rules ps2div-arm64.sed)	# there are no exact additions for ARM
 		else()
 			target_sources(${target} PRIVATE pc/ps2float.S)
+			if(CMAKE_SIZEOF_VOID_P EQUAL 8)	# a function that calls nobody may keep its variables below the stack pointer, where these rules put a call
+				target_compile_options(${target} PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-mno-red-zone>)
+			endif()
 		endif()
 		set_target_properties(${target} PROPERTIES CXX_COMPILER_LAUNCHER "bash;${CMAKE_CURRENT_SOURCE_DIR}/cmake/exact_float.sh;${rules}")
 		set_property(SOURCE ${LCS_ORIGINAL} ${LCS_LIBM} APPEND PROPERTY OBJECT_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/pc/${rules})

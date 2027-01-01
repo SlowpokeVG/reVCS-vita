@@ -1340,3 +1340,97 @@ So a pile like that still costs the game a full tick. With the wait gone the mod
 * The race detector, 50 pictures in the pile of cars in Ocean Drive, 78 million accesses: only the list of free packets, which is an atomic.
 * All 42 tests of the tree. The test of the clock knows a card that begins when a picture is complete, and cards of 7 to 27 ms.
 * Not measured: anything on the console.
+
+## 0.35
+
+What is left are dips of some seconds. Each one in the log of 0.34 was looked up.
+
+### What 0.34 did on the console
+
+One run of the stress test, unlocked, 960×544:
+
+| Place | Pictures | in 0.33 | Picture, half / one in 20 / one in 100 longer, ms | Longest | Draws a picture |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Little Haiti | 59.1 | 52.6 | 17.6 / 24.6 / 26.2 | 33.2 | 963 |
+| Ocean Drive | 56.6 | 51.5 | 20.5 / 28.5 / 35.6 | 44.6 | 1257 |
+| Vice Beach | 59.1 | 55.3 | 17.6 / 23.2 / 25.0 | 37.8 | 1028 |
+
+(From one swap to the next, the swaps are not as even as what is on the screen:) 97 % of the pictures stayed for one refresh.
+
+| Seconds of the run | Pictures a second | Why |
+| --- | ---: | --- |
+| 61–66 Little Haiti, 143–151 Ocean Drive | 51–57 | the card: 17.5 to 18.6 ms of pixels a picture, 13.3 in a quiet place. The world with what lies over it takes 9.1 to 9.8 instead of 5.7 |
+| 151–154 Ocean Drive | 49 | everything at once: drawing thread 15 to 17 ms a picture, the game 31 to 33 ms a tick, the card at its limit |
+| 155–157 Ocean Drive | 30 | nothing was too slow any more, the clock had stuck to one picture for each tick |
+| 247.5–248.9, on a motorbike | 45–50 | first the card: smoke of the spinning wheel, 4.4 to 5.3 screens full of it, 17 ms. After 0.6 s that was over, and the clock went on planning with the times from before |
+
+### Quick Again at Once
+
+The clock of the pictures (`replayclock.h`) knows how long the first and the other pictures of a tick usually take from their beginning to the swap, and
+chooses the refresh that a picture can reach. Where the card is too slow for a while the pictures wait for each other, and these times grow. The queue is
+soon gone when the load is, but the average needed half a second to notice. So pictures went on being planned a refresh too late, and the game and the drawing thread waited for them.
+
+With one picture for each tick it was worse. Nothing was heard of the second pictures any more, their last time was a long one, and a second picture that is
+believed to be late is not drawn. The rule of 0.34 for that state (after eight ticks towards the time of the first ones) was too slow, and it aimed too high, because a first picture
+costs the drawing thread more.
+
+* (`nimbleClock`, page Tick) The usual time is never more than 2 ms above the longest of the last three pictures of its kind.
+* With one picture a tick the guess for the second ones goes by a quarter for each tick to what the first ones take, less what they cost the drawing thread more.
+
+The test of the clock (`tests/timing.cpp`) has both cases now: heavy spells of some hundred ms every few seconds, 48.3 pictures a second before and 51.4 now, and a second picture of which nothing is heard, 46.9 and 57.3. The
+price: with a steady load that is too much for 60, the pictures come 0.5 ms uneven on average instead of 0.35.
+
+The code of the port under the emulator of the processor, by the clock, with a card that needs more for a while again and again (`REVCS_GPU_US` of the stand has three more numbers for that). Pictures a second after the end of such a spell:
+
+| Load: first picture / other / card, ms | Spell | Clock | in the spell | 0–0.3 s after it | 0.3–0.6 s | later | all |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 14 / 7 / 14 | 0.7 s in 4 s, 11 ms more | old | 37.1 | 40.7 | 53.7 | 59.9 | 54.0 |
+| | | new | 37.7 | 54.3 | 60.0 | 59.8 | 55.5 |
+| 16.5 / 6.8 / 14.5 | 0.5 s in 3 s, 14 ms more | old | 35.9 | 32.0 | 54.4 | 59.9 | 52.4 |
+| | | new | 35.9 | 40.7 | 59.5 | 59.8 | 53.8 |
+
+When only the drawing thread is late, and the card is not, both clocks do the same: 56.2 and 56.3.
+
+### Sprites without their empty edges
+
+Smoke, fire and the reflections of lamps on a wet road are quads with a texture that is a spot in the middle and nothing around it. Nothing is alpha 0 for what is mixed by its
+alpha, and black for what is added. The card works as long on such a pixel as on any other, 4.4 ns, so a screen full of them are 2.3 ms. Near a fire that were more than two screens.
+
+There was a row for that since the first trace build, *Trim Sprites*, off and hardly ever of use: it cut a box around the alpha, only in textures whose alpha does not count in the picture, and only on the way for single draws. Now
+(`platform/trace_sprites.h`), on by default:
+
+* A texture gets its shapes when it is loaded: a box with its four corners cut off, in texels, with what the filter takes from the neighbours. Eight for its alpha and eight for its brightest
+  channel, for the texels of at least 1, 2, 3, 4, 6, 8, 12 and 16. A sprite that fades away has a weak alpha at its corners, and a faint texel under it does less than half a step of 255. So the smaller shapes are for the faint sprites.
+* A quad becomes this box or octagon, for a fan, a strip and two triangles, with the texture exactly where it was. Only where that saves 512 pixels or more.
+* What is mixed writes its alpha into the picture, and smoke leaves a 0 there. Nobody reads that, see Black Sprites in 0.33; until now it kept the smoke of wheels from being cut.
+* The launcher keeps the settings of the last start, and there this row was off. Files of older versions are still read, but not for this row.
+* In the sky black clouds are left out like other black sprites, 0.2 screens full in all places at night.
+
+Screens full of sprites per picture on the stand, without the sheets of the rain and the sky's colour, old / now:
+
+| Scene | all pictures | the tenth with most of them | the fiftieth |
+| --- | ---: | ---: | ---: |
+| Little Haiti, stress test | 2.10 / 1.68 | 4.14 / 3.59 | 5.65 / 4.75 |
+| Ocean Drive, stress test | 1.01 / 0.69 | 2.82 / 2.15 | 4.20 / 3.29 |
+| Vice Beach, stress test | 1.13 / 0.76 | 2.03 / 1.30 | 2.28 / 1.58 |
+| A motorbike with a spinning wheel | 2.11 / 1.11 | 4.54 / 2.09 | 5.21 / 2.28 |
+
+With 2.3 ms for a screen full that would be 1 to 2 ms in the heavy places and 5 to 6 on the bike; it is an estimate. What stays in Little Haiti is a big soft cloud whose texture is nowhere empty,
+2.3 of the 3.6. Nothing can be cut from it. Like the rain it could go into a small picture, but that would no longer be quite the same picture.
+
+### A mistake in the PC build
+
+The PC build replaces each division by a call of the PS2's, in the finished assembly (`pc/ps2div.sed`). On x86-64 a function that calls nobody may keep its variables below the stack pointer, where that call writes its
+return address. 15 of the 786 functions with such a division did, among them `CCollision::ProcessSphereSphere`, `LineSphere`, `LineBox`, `LineTriangle` and `CCarCtrl::TestCollisionBetween2MovingRects`.
+It was seen because the new code for the sprites was the sixteenth, and a fire became a wall of flames. `-mno-red-zone` forbids it. The Vita never had it, its rule moves the stack pointer.
+
+### Checks
+
+* The shapes: 400 textures at random against a search through all positions of the filter, every shape; the quads as fan, strip and triangles. Three mistakes made on purpose were found.
+* Pictures of the PC build with and without the trimming, 640×448: Little Haiti 34 and Ocean Drive 34, all the same. The bike, 32 pictures: 99.49 % of the pixels are the same, 73 of 9 million are off by more than 2 of 255, the worst by 5. The pile
+  of burning cars, 48 pictures: 99.04 %, 466 of 14 million by more than 2, the worst by 5. With a limit of a whole step instead of half a one it was 11: there up to ten flames lie over each other. With a mistake of five texels on one side the bike is off by up to 10 and the fire by 26 and more.
+* The stress test under the emulator with the settings of the console, Little Haiti and Ocean Drive, against 0.34, trimming and the lean sprites (with the black clouds) off in both: 4396 pictures, 2,691,052 draws, the same.
+  With all of it on the whole stress test runs through, 4898 pictures.
+* The race detector, 40 pictures of burning cars, 37 million accesses: only the list of free packets, which is an atomic.
+* All 42 tests of the tree.
+* Not measured: anything on the console.
