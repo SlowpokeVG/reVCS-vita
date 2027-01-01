@@ -68,7 +68,8 @@ bool CityPreparePlace(gfx::Mesh *mesh, const cVuMatrix &world, const CVuVector &
 gfx::Mesh *CityPage(int32 page, float *origin);
 int32 CityNumPages();
 void CityKeepModel(gfx::Mesh *mesh, struct sBuiltModel *built);
-void CityForgetModels(gfx::Mesh *const *meshes, uint32 num);	// before they are destroyed
+void CityForgetModels(gfx::Mesh *const *meshes, uint32 num, void (*destroy)(gfx::Mesh*));	// before they are destroyed. destroy: is told what has to go with them
+gfx::Mesh *CityLeafCores(gfx::Mesh *mesh, uint32 first, uint32 num, const gfx::LeafCores &cores, bool repeatU, bool repeatV);	// the solid middles of the leaves of a model, nil: none. Kept with it
 bool CityIsThere(uint32 slot, uint32 version);	// still at the place that was found before
 bool CityFindSlot(uint32 *slot, gfx::Mesh *mesh, const cVuMatrix &world, const CVuVector &offset);	// false: not in a page. Changes nothing
 uint32 CityTick();

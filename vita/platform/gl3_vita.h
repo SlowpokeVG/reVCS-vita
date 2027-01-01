@@ -53,6 +53,7 @@ Shader *VitaShortPicture(int kind);	// lean::Short: the same as the next one, on
 Shader *VitaPictureShader(bool inSpace);	// colour * texture, no fog, no test. inSpace: with a q that is not the same everywhere. nil: there is none
 void VitaOpenPictures(Shader *flat, Shader *inSpace, Shader *plain);
 void VitaShortWorld(Shader *known, const char *defines, const char *vertex, bool starting);	// a program with less work, used in the place of this one from now on
+Shader *VitaLeaves(Shader *known, int kind);	// the same for a texture with a test of the alpha. 1: what has at least that much stays, 2: what has at most that much
 bool VitaTakesSoftGlow();	// the glow in two passes: a small copy with VitaPictureLess, then VitaSoftGlow to the sides and to the corners. false: four with drawPS2Bloom
 Shader *VitaPictureLess(float limit, Raster *rain = 0, bool mixed = false);	// as VitaPictureShader(false), less a colour (0 to 1). rain: this picture is added first. mixed: as for VitaAddRain
 void VitaSoftGlow(Raster *source, bool corners, float brightness);	// two rounds of the blur at once, over the whole target; both are 256 x 256

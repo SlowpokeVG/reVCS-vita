@@ -123,8 +123,9 @@ struct sTickClock {	// of the game thread
 	double begun, work, spread;	// when the work on it began; how long that usually takes, and how far off that is
 	double ready, longest, needed, stood;	// with sShowClock: when the tick was ready, the longest work lately, when the other thread wants the tick, how
 						// long the game had stood still
+	double handing;		// what comes after Done and before Next, without waiting. Until 0.36 nobody knew of it
 
-	sTickClock() : running(false), haveLength(false), anew(false), ready(0.0) {}
+	sTickClock() : running(false), haveLength(false), anew(false), ready(0.0), handing(0.0) {}
 	void Stop() { running = haveLength = false; }
 	// A tick is ready. When and how long is it shown?
 	void Ready(double now, double *start, double *time)
@@ -185,6 +186,7 @@ struct sTickClock {	// of the game thread
 		longest = Max(took, longest - 0.4 * CYCLES_PER_MS);
 	}
 	void Give(double now, const struct sShowClock &shown);	// to the other thread, which waits for it
+	void Handed(double time) { handing += (time - handing) / 8.0; }
 	double BeginLate() const { return needed - Max(work + Max(2.0 * spread, 4.0 * CYCLES_PER_MS), Min(longest + 1.0 * CYCLES_PER_MS, work + 12.0 * CYCLES_PER_MS)); }
 	void Next(double now, const struct sShowClock &shown);
 };
@@ -265,8 +267,11 @@ struct sShowClock {	// of the drawing thread. The game thread looks at it only w
 	bool single;		// one picture for each tick, of its end (30 a second)
 	bool deep;		// a picture may begin while the card still has the two before it
 	bool nimble;		// it does not take long to see that pictures are fast again
+	bool roomy;		// a tick begins a little later when that is all its second picture needs
+	uint32 singles;		// so many ticks in a row had one picture
+	uint32 numRooms;	// so often was it done
 
-	sShowClock() : running(false), refresh(0), alone(0), longest(1.25 * sScreenClock::Period()), busy(0.5 * sScreenClock::Period()), interval(sScreenClock::Period()), apart(sScreenClock::Period()), stood(0.0), single(false), deep(false), nimble(false)
+	sShowClock() : running(false), refresh(0), alone(0), longest(1.25 * sScreenClock::Period()), busy(0.5 * sScreenClock::Period()), interval(sScreenClock::Period()), apart(sScreenClock::Period()), stood(0.0), single(false), deep(false), nimble(false), roomy(false), singles(0), numRooms(0)
 	{
 		usual[FIRST] = usual[OTHER] = sScreenClock::Period();
 		spread[FIRST] = spread[OTHER] = 0.0;
@@ -303,11 +308,29 @@ struct sShowClock {	// of the drawing thread. The game thread looks at it only w
 			end = screen.At(refresh);
 			stood += Clamp(end - before, 0.0, Most());
 		}
-		const double late = Late(lost);
+		const double late = Late(lost) + Room(now, length, Late(lost));
 		stood += late;
 		start = end + late;
 		end = start + length;
 	}
+	// A game that needs 35 ms for a tick, and a thread that needs 22 and 7 ms for two pictures of it: there is time for both. But when the first one is ready just for
+	// the end of the tick there is nothing left for a second one to show, so this thread waits for the next tick, which comes as late as this one did: it
+	// stayed at one picture a tick, 30 a second, for seconds (until 0.36). Two such ticks in a row, and the next one begins as much later as a second picture needs,
+	// a refresh at the most. That is made up for slowly, as what Late() says
+	double Room(double now, double length, double late)
+	{
+		if(!roomy || single || singles < 2 || own[FIRST] + own[OTHER] >= length)
+			return 0.0;
+		const double period = sScreenClock::Period();
+		const double first = screen.At(Reach(now, FIRST)), ready = now + own[FIRST] + usual[OTHER] + Max(Margin(), 1.5 * spread[OTHER]);
+		const double second = Max(first + period, screen.At(screen.After(ready)));
+		const double more = second - (end + late + length + 0.125 * period) + 0.02 * period;	// IsLast
+		if(more <= 0.0 || more > 1.05 * period)
+			return 0.0;
+		numRooms++;
+		return more;
+	}
+	void Ticked(uint32 pictures) { singles = pictures == 1 ? singles + 1 : 0; }	// it had so many
 	double Picture(double now, uint32 kind)	// the next one: for which refresh, what does it show? When does it begin?
 	{
 		const uint32 last = refresh;
@@ -394,7 +417,7 @@ sTickClock::Give(double now, const sShowClock &shown)
 inline void
 sTickClock::Next(double now, const sShowClock &shown)
 {
-	const double least = 2.0 * sScreenClock::Period(), want = Max(work + 0.5 * spread, shown.single ? Max(Max(shown.interval * 0.97, lost > sScreenClock::Period() ? shown.apart : 0.0), shown.busy) : shown.interval);
+	const double least = 2.0 * sScreenClock::Period(), want = Max(work + handing + 0.5 * spread, shown.single ? Max(Max(shown.interval * 0.97, lost > sScreenClock::Period() ? shown.apart : 0.0), shown.busy) : shown.interval);
 	begun = now;
 	if(want <= least)	// it ends with a refresh: its last picture shows all of it
 		length = shown.screen.At(shown.screen.After(end + least - 0.125 * sScreenClock::Period())) - end;

@@ -17,7 +17,8 @@ int32 CitySector();	// WorldModels.cpp
 
 enum { PAGE_VERTICES = 0xFFFF, MAX_PAGES = 6, VERTICES_PER_TICK = 6000, WAIT = 8, UNUSED = 15 };	// WAIT: ticks until the card has drawn the last picture with them
 
-struct sCityModel { std::vector<gfx::PlainVertex> vertices; std::vector<uint16> indices; bool layersKnown, hasLayers; };
+struct sLeafCores { uint32 first, num, texture; gfx::Mesh *mesh; };	// texture: the hash of its rectangles
+struct sCityModel { std::vector<gfx::PlainVertex> vertices; std::vector<uint16> indices; bool layersKnown, hasLayers; std::vector<sLeafCores> cores; };
 struct sHole { uint32 first, num, tick; };	// free from this tick on
 struct sPage { gfx::Mesh *mesh; float origin[3]; std::vector<sHole> holes; };
 struct sAtPlace { gfx::Mesh *mesh; cVuMatrix world; float offset[3]; int32 page; uint32 first, num, tick, seen, slot, prepared;
@@ -79,7 +80,7 @@ Leave(sAtPlace *p, uint32 wait)
 static std::vector<std::vector<uint16> > gGoneIndices[2];
 
 void
-CityForgetModels(gfx::Mesh *const *meshes, uint32 num)
+CityForgetModels(gfx::Mesh *const *meshes, uint32 num, void (*destroy)(gfx::Mesh*))
 {
 	static std::vector<gfx::Mesh*> gone;
 	gone.clear();
@@ -89,6 +90,8 @@ CityForgetModels(gfx::Mesh *const *meshes, uint32 num)
 			continue;
 		gGoneIndices[0].push_back(std::vector<uint16>());
 		gGoneIndices[0].back().swap(model->second.indices);
+		for(uint32 k = 0; k < model->second.cores.size(); k++)
+			if(model->second.cores[k].mesh) destroy(model->second.cores[k].mesh);
 		gModels.erase(model);
 		gone.push_back(meshes[i]);
 	}
@@ -101,6 +104,25 @@ CityForgetModels(gfx::Mesh *const *meshes, uint32 num)
 			it = gAtPlaces.erase(it);
 		}else
 			++it;
+}
+
+gfx::Mesh *
+CityLeafCores(gfx::Mesh *mesh, uint32 first, uint32 num, const gfx::LeafCores &cores, bool repeatU, bool repeatV)
+{
+	std::unordered_map<gfx::Mesh*, sCityModel>::iterator model = gModels.find(mesh);
+	if(model == gModels.end())
+		return nil;
+	sCityModel &m = model->second;
+	for(uint32 i = 0; i < m.cores.size(); i++)
+		if(m.cores[i].first == first && m.cores[i].num == num && m.cores[i].texture == cores.hash)
+			return m.cores[i].mesh;
+	sLeafCores c = { first, num, cores.hash, nil };
+	if(m.cores.size() < 16 && first + num <= m.indices.size())	// more: its parts are joined in another way each time
+		c.mesh = gfx::MakeLeafCores(cores, repeatU, repeatV, &m.vertices[0], &m.indices[first], num);
+	else
+		return nil;
+	m.cores.push_back(c);
+	return c.mesh;
 }
 
 static bool IsBefore(const sHole &a, const sHole &b) { return a.first < b.first; }

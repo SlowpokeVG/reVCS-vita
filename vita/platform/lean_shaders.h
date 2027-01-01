@@ -186,6 +186,30 @@ constexpr const char *cgFragment[] = {
 enum Picture { PictureFlat, PictureInSpace, PictureLess, PictureRainLess, PictureSmokeLess, NumPictures };
 constexpr const char *pictureNames[NumPictures] = {"picture", "picture in space", "picture - limit", "picture + rain - limit", "picture + smoke - limit"};
 constexpr const char *pictureDefines[NumPictures] = {"", "#define SPACE\n", "", "#define RAIN\n", "#define RAIN\n#define SMOKE\n"};
+// The pictures of their test: the two of the program, a white one, and one that shows the
+// alpha of the second one
+enum { NumTestPictures = 4 };
+constexpr int
+TestPixel(int picture, int x, int y, int k)
+{
+	const int c = picture == 3 ? 3 : k, v = (x * (c + 3 + 2 * (picture > 0)) + y * (6 - c)) & 511;
+	return picture == 2 ? 255 : v < 256 ? v : 511 - v;
+}
+constexpr unsigned char testCorners[4][4] = {{255, 128, 20, 128}, {40, 200, 90, 64}, {128, 128, 128, 0}, {70, 10, 250, 100}}; // their colours. 128: as the picture is
+// What the last three have to show, worked out from pictures of the program that is known
+// to be right: the first picture, the second one, a white one, all in the colours of the
+// corners, and the alpha of the second one as it is. All 0 to 255. tests/soft_glow.cpp
+// does by hand what the card does: in 0.36 the limit at white was missing here, and the
+// console threw out a program that was right.
+constexpr int
+ExpectedPicture(Picture which, int first, int second, int white, int alpha, int less)
+{
+	int sum = which == PictureSmokeLess ? (first * alpha + 127) / 255 : first;
+	if(which == PictureRainLess || which == PictureSmokeLess) sum += second;
+	if(which == PictureSmokeLess && sum > white) sum = white; // that one stops at white before the colour
+	sum -= less;
+	return sum < 0 ? 0 : sum > 255 ? 255 : sum;
+}
 constexpr const char *pictureWays[] = { // for the first two of the ways above
 	"#define READ_AT(texture_, at_) tex2Dproj<half4>(texture_, at_)\n",
 	"#define READ_AT(texture_, at_) half4(tex2Dproj(texture_, at_))\n",

@@ -110,6 +110,7 @@ constexpr Row pace[] = {
 };
 constexpr Row tick[] = {
 	{&Options::nimbleClock, "nimbleClock", nullptr, "QUICK AGAIN AT ONCE", "AFTER A HEAVY SPELL PICTURES ARE NOT PLANNED TOO LATE", &Options::pacing},
+	{&Options::roomyTicks, "roomyTicks", nullptr, "ROOM FOR TWO PICTURES", "A LATE TICK WAITS A MOMENT, SO THAT TWO ARE SEEN OF IT", &Options::pacing},
 	{&Options::keptGround, "keptGround", nullptr, "GROUND KEPT AS WELL", "THE FIRST MODELS OF A PASS ARE NOT TAKEN APART EACH TICK"},
 	{&Options::keptFade, "keptFade", nullptr, "FADING HOUSES KEPT", "WHEN THE SECTOR CHANGES ONLY THE ALPHA IS WORKED OUT ANEW", &Options::keptGround},
 	{&Options::leanTick, "leanTick", nullptr, "LEAN GAME TICK", "CARS, PEOPLE, RAYS AND SCRIPTS WITHOUT REPEATED WORK"},
@@ -121,6 +122,11 @@ constexpr Row packets[] = {
 	{&Options::sortedLight, "sortedLight", nullptr, "FIRE BY ITS TEXTURES", "LIGHT ADDS UP IN ANY ORDER: ONE DRAW FOR EACH TEXTURE"},
 	{&Options::sheetDepth, "sheetDepth", nullptr, "RAIN WITH A DEPTH TEST", "THE CARD LEAVES OUT WHAT IS COVERED, NOT A PROGRAM", &Options::smallRain},
 	{&Options::softSprites, "softSprites", nullptr, "FLAMES IN A SMALL PICTURE", "BIG SOFT FIRE, SMOKE AND DROPS COST THE CARD AN EIGHTH", &Options::sheetDepth},
+};
+
+constexpr Row leaves[] = {
+	{&Options::leafTest, "leafTest", nullptr, "SHORT LEAF SHADERS", "LEAVES AND FENCES WITH LESS WORK FOR EACH PIXEL", &Options::leanWorld},
+	{&Options::leafCores, "leafCores", nullptr, "LEAVES HIDE LEAVES", "THE SOLID MIDDLES FIRST: WHAT IS BEHIND COSTS NOTHING"},
 };
 
 struct Section {
@@ -138,7 +144,7 @@ struct Section {
 constexpr Section sections[] = {
 	{"CORE", core}, {"GAME", gameplay}, {"GRAPHICS", graphics},
 	{"CACHES", caches}, {"THREADS", threads}, {"RENDER", render}, {"PIPELINE", pipeline}, {"GPU", card},
-	{"SCREEN", screen}, {"PACE", pace}, {"PACKETS", packets}, {"TICK", tick}
+	{"SCREEN", screen}, {"PACE", pace}, {"PACKETS", packets}, {"TICK", tick}, {"LEAVES", leaves}
 };
 // The launcher opens on RUN: all that a normal run needs is on it.
 constexpr unsigned switchPages = sizeof(sections) / sizeof(sections[0]);

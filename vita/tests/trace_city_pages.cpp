@@ -32,7 +32,18 @@ void SetWorldVertices(Mesh *mesh, Word, const WorldVertex *vertices, Word count)
     memcpy(uploaded, vertices, sizeof(uploaded));
     ++uploads;
 }
+
+// The solid middles of leaves: of which triangles they were asked for, and that what was made goes with its model
+unsigned made, solid = 1;
+Mesh middles[4];
+Mesh *MakeLeafCores(const LeafCores &, bool repeatU, bool repeatV, const PlainVertex *, const uint16_t *indices, Word num)
+{
+    assert(repeatU && !repeatV && num == 3 && indices[0] < 3);
+    return ++made <= solid ? &middles[made - 1] : nullptr;
 }
+}
+static std::vector<gfx::Mesh*> destroyed;
+static void destroy(gfx::Mesh *mesh) { destroyed.push_back(mesh); }
 
 // The model as WorldBuild.cpp hands it over. layers: empty when nobody has looked for them
 static void keep(gfx::Mesh *mesh, const std::vector<gfx::PlainVertex> &vertices, const std::vector<uint16> &indices,
@@ -119,10 +130,10 @@ int main()
     assert(!CityFindDirectPlace(&at, &mesh, world, offset));
     gfx::Mesh stranger{};
     gfx::Mesh *others[] = {&stranger, nullptr};
-    CityForgetModels(others, 2); // nothing of this model
+    CityForgetModels(others, 2, destroy); // nothing of this model
     assert(CityIsThere(retained.slot, retained.version));
     gfx::Mesh *gone[] = {&stranger, &mesh};
-    CityForgetModels(gone, 2); // retire a resident placement and discard a pending request
+    CityForgetModels(gone, 2, destroy); // retire a resident placement and discard a pending request
     assert(!gDirectLastPlace);
     assert(!CityIsThere(retained.slot, retained.version));
     CityStartTick();
@@ -143,7 +154,7 @@ int main()
     // What the thread in the background has found is taken as it is, nobody looks again.
     const auto known = [&](const std::vector<uint8> &layers, bool decal) {
         gfx::Mesh *last = &mesh;
-        CityForgetModels(&last, 1);
+        CityForgetModels(&last, 1, destroy);
         parts[0].program = parts[1].program = 0;
         keep(&mesh, overlayVertices, overlayIndices, layers, decal);
         const unsigned before = uploads;
@@ -157,5 +168,21 @@ int main()
     assert(!known({0, 1}, false) && parts[1].program == 1 && !parts[0].program);
     assert(known({0, 0}, false) && !parts[1].program);
     assert(!known({0, 0}, true)); // a decal keeps the whole model out of the pages of the direct path
+
+    // The middles of leaves: made once for each part and texture, also when there is nothing solid, and destroyed with the model.
+    gfx::LeafCores oak{}, palm{};
+    oak.hash = 1, palm.hash = 2;
+    assert(!CityLeafCores(&stranger, 0, 3, oak, true, false) && !gfx::made);
+    assert(CityLeafCores(&mesh, 0, 3, oak, true, false) == &gfx::middles[0] && gfx::made == 1);
+    assert(CityLeafCores(&mesh, 0, 3, oak, true, false) == &gfx::middles[0] && gfx::made == 1);
+    assert(!CityLeafCores(&mesh, 3, 3, oak, true, false) && gfx::made == 2);
+    assert(!CityLeafCores(&mesh, 3, 3, oak, true, false) && gfx::made == 2);
+    gfx::solid = 3;
+    assert(CityLeafCores(&mesh, 0, 3, palm, true, false) == &gfx::middles[2] && gfx::made == 3);
+    assert(!CityLeafCores(&mesh, 6, 3, oak, true, false) && gfx::made == 3); // beyond the model
+    CityForgetModels(others, 2, destroy);
+    assert(destroyed.empty());
+    CityForgetModels(gone, 2, destroy);
+    assert(destroyed == (std::vector<gfx::Mesh*>{&gfx::middles[0], &gfx::middles[2]}));
     puts("Direct city pages: deferred uploads, transformed vertices, reuse, layers and retirement OK");
 }

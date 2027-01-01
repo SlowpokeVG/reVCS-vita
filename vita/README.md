@@ -1,4 +1,4 @@
-# reVCS on the PS Vita (0.36-trace)
+# reVCS on the PS Vita (0.37-trace)
 
 Vita port of [Polarrrris/reVCS](https://github.com/Polarrrris/reVCS), based on the
 American PS2 release SLUS-21590. The Vita changes are applied directly to this
@@ -19,7 +19,7 @@ Original author credits and licensing notices remain in the [root README](../REA
 | `VERSION`, `APP_VERSION` | Release version and Vita package upgrade version |
 | `trace_report.py` | Offline analysis and comparisons of trace runs |
 
-## Diagnostic build 0.36-trace
+## Diagnostic build 0.37-trace
 
 The launcher opens on RUN. Playing and measuring need nothing but this page:
 
@@ -51,6 +51,14 @@ New in 0.30, on by default:
   look back, or free aim while he aims. X runs, Square jumps, Triangle gets in and out. Helicopters and planes: X and Square for more and
   less, L and R turn. A and B follow [RemasteredControls](https://github.com/TheOfficialFloW/RemasteredControls) by TheFloW
   for the PSP game: B its first layout, A its second. The four setups of the PS2 are still there with `VCS_LAYOUT=0`.
+
+New in 0.37, on by default. 0.36 ran the stress test at 59.8, 57.6 and 59.4 pictures a second, with dips to 36 at a heap of wrecks and to 41 in a bush:
+
+* Room for Two Pictures (page Tick): when the game needs a little more than its 33 ms for a tick, the clock showed one picture of it instead of two and did not get out of that. Now the tick is shown
+  one refresh later, and both have their time. Buttons are 3 to 4 ms older while it lasts.
+* Leaves Hide Leaves (page Leaves): the graphics chip cannot know that a leaf hides another one, leaves have holes. Their solid middles are drawn first now, like a wall, and what is behind them costs nothing.
+* Short Leaf Shaders (page Leaves): leaves and fences with about a third less work for each pixel.
+* Smoke goes into the small picture of 0.36 now as well. The console's test at the start had refused the program for it, by a mistake in the test.
 
 New in 0.36, on by default:
 

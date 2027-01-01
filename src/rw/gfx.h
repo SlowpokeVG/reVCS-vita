@@ -34,8 +34,12 @@ void DestroyTexture(Texture *texture);	// after ForgetLooks
 enum { SHAPES = 8 };
 struct SpriteShape { Byte left, right, top, bottom, cut[4]; };	// trace_sprites.h, in texels; right 0: there is no use in it; cut: the corners left top, right top, left bottom, right bottom
 #endif
+enum { MAX_CORES = 24, CORE_GRID = 64 };
+struct LeafCores { unsigned hash; unsigned char num, rects[MAX_CORES][4]; };	// left, top, right, bottom in 64ths of the texture, right and bottom not included. hash: of all of them	// leafcores.h
 struct TextureInfo {
 	Byte logWidth, logHeight, depth, numLevels, wrapU, wrapV, minAlpha, soft;
+	LeafCores cores;	// of leaves: what hides those behind them
+	Byte *leaves;		// malloc, the alpha: nobody has looked for the cores yet, see GetLeafCores. nil: that is done, or these are no leaves
 #ifdef REVCS_TRACE
 	SpriteShape seen[SHAPES], bright[SHAPES];	// around the texels with an alpha, with a colour of at least 1, 2, 3, 4, 6, 8, 12, 16
 #endif
@@ -156,6 +160,10 @@ struct Range { Word firstIndex, numIndices, group; bool solid, full, layer; shor
 // layer: lies on another part of its mesh, at the same depth, so it has to come after that one
 // solid: hides what is behind it, so the order with others does not matter; full: no alpha from the vertices
 Range GetRange(State *state, Word stages, const Constants &constants, Mesh *mesh, Word part);	// state: what is not needed is switched off
+const LeafCores *GetLeafCores(int look, bool *repeatU, bool *repeatV);	// nil: no leaves, or nothing of them is solid. The first time it may take two milliseconds
+bool HasLeafCores(int look);	// it may, whether they are wanted now or not
+bool KnowsLeafCores(int look);	// GetLeafCores will not take long
+Mesh *MakeLeafCores(const LeafCores &cores, bool repeatU, bool repeatV, const PlainVertex *vertices, const Half *triangles, Word num);	// nil: nothing. See leafcores.h
 bool JoinRange(Range *range, const Range &next);	// false: not possible
 // The state of a draw of the city, worked out once and kept until its texture goes. -1: not possible, DrawMesh has to do it. The colour of the fog is not part of it
 int MakeLook(const State &state, Word stages, const Constants &constants, const Mesh *mesh, bool full);
@@ -215,6 +223,8 @@ bool IsSteadyBase(int base);	// it was there in the last tick, too
 enum { LOOK_ROWS = 10, CITY_ROWS = LOOK_ROWS + 1 };	// the last one: colour of the fog
 void GetLookConstants(float (*rows)[4], const State &state, const Constants &constants);	// CITY_ROWS: what of the constants counts there, without toScreen
 void DrawLook(int look, const float *toScreen, const float (*rows)[4], Mesh *mesh, const Range &range);
+void DrawLeafCores(int look, const float *toScreen, const float (*rows)[4], Mesh *cores);	// toScreen: LiftCores
+void LiftCores(float *out, const float *toScreen);	// a hair nearer, so that the leaves are not drawn over their own middles
 // Vertices of many meshes in one buffer, and their indices written new for each picture: DrawLook for all parts with one look
 Mesh *CreateWorldPage(Word numVertices);
 void SetWorldVertices(Mesh *page, Word first, const WorldVertex *vertices, Word num);

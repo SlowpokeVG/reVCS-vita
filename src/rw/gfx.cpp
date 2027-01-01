@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <unordered_map>
 #include "gfx.h"
+#include "leafcores.h"
 #include "shaders.h"
 #include "pipelines.inc"	// pipeShaders, pipeDefaults
 #ifdef __vita__
@@ -68,6 +69,7 @@ static bool gSimple;			// InitParams::simple
 enum { SIMPLE_TEXTURED = 1, SIMPLE_TEST = 2, SIMPLE_DIRECT = 4, NUM_SIMPLE = 8, SIMPLE_SHINE = 8, NUM_SIMPLE_MESH = 16 };
 static gl3::Shader *gFlatShader, *gSimpleScreenShaders[NUM_SIMPLE], *gSimpleMeshShaders[256][NUM_SIMPLE_MESH];
 static int32 gTextureInfoOffset;
+TextureInfo *GetTextureInfo(Texture *t) { return PLUGINOFFSET(TextureInfo, t, gTextureInfoOffset); }
 static int32 u_pixel, u_target, u_vertex, u_bones, u_copy, u_simple, u_place, u_shine;
 
 static void
@@ -84,6 +86,19 @@ NotSupported(const char *what, Word value)
 }
 
 // ----- textures
+enum { LEAF_SOFT = 25 };	// percent: leaves and fences have hardly anything but solid and empty pixels. See MakeLook
+
+static inline bool
+LeafCoresWanted()
+{
+#ifdef REVCS_TRACE
+	return revcs::trace::enabled(revcs::trace::LeafCores);
+#else
+	static const bool wanted = !getenv(GAME_ENV "LEAFCORES") || atoi(getenv(GAME_ENV "LEAFCORES"));
+	return wanted;
+#endif
+}
+
 static Word
 LeastAlpha(const Word *pixels, Word num, Word least, Word *soft)	// least: so far. soft: how many are neither solid nor empty, nil
 {
@@ -112,6 +127,9 @@ LeastAlpha(const Word *pixels, Word num, Word least, Word *soft)	// least: so fa
 	if(soft) *soft = count;
 	return least;
 }
+
+static inline bool IsLeaves(const TextureInfo &info) { return info.minAlpha < 8 && info.soft <= LEAF_SOFT; }
+enum { LEAF_LEAST = 68 };	// the test lets pass what has 63.75 and more
 
 static void
 MeasureTexture(TextureInfo *info, Word width, Word height, Word numLevels, Word full, const Word *const *levels)	// full: number of levels down to 1 x 1
@@ -142,6 +160,8 @@ CreateTexture(Word width, Word height, Word numLevels, const Word *const *levels
 	Raster *r = Raster::create(width, height, 32, Raster::TEXTURE | Raster::C8888 | (numLevels > 1 ? Raster::MIPMAP : 0));
 	const Word full = numLevels > 1 ? r->getNumLevels() : 1;
 	MeasureTexture(GetTextureInfo(r), width, height, numLevels, full, levels);
+	// Few leaves ever come near. So here only the alpha is kept, and GetLeafCores looks for their solid middles when they are wanted
+	if(IsLeaves(*GetTextureInfo(r)) && LeafCoresWanted()) GetTextureInfo(r)->leaves = LeafAlpha(levels[0], width, height);
 #ifdef __vita__
 	const Word *base = levels[0];
 	// rasterUnlock uploads only level zero and asks vitaGL to build the chain.
@@ -199,6 +219,7 @@ PrepareTexture(const TextureData &d, PreparedTexture *out)
 	out->width = 1 << d.logWidth; out->height = 1 << d.logHeight; out->numLevels = num;
 	out->pixels = levels[0];
 	MeasureTexture(&out->info, out->width, out->height, num, num > 1 ? Raster::calculateNumLevels(out->width, out->height) : 1, levels);
+	if(IsLeaves(out->info) && LeafCoresWanted()) FindLeafCores(&out->info.cores, levels[0], out->width, out->height, LEAF_LEAST);	// nobody waits for this thread
 	if(numPixels) free(levels[1]);
 	return true;
 }
@@ -227,9 +248,11 @@ DestroyTexture(Texture *t)
 #ifdef __vita__
 	DrawSoftNow();
 #endif
-	if(t) t->destroy();
+	if(t){
+		free(GetTextureInfo(t)->leaves);
+		t->destroy();
+	}
 }
-TextureInfo *GetTextureInfo(Texture *t) { return PLUGINOFFSET(TextureInfo, t, gTextureInfoOffset); }
 
 // ----- pictures
 static rw::Texture *gBeforeName;	// only names for rasters that belong to others, see Shutdown
@@ -3037,7 +3060,8 @@ struct Look {
 	bool full, solid, writeAlpha, blend, subtract, replaceAlpha, zTest;
 	float place[4];
 	int numPasses;
-	struct { gl3::Shader *shader, *world; bool depth; float simple[4][4]; } passes[2];
+	struct { gl3::Shader *shader, *world; bool depth; uint8_t leaf; float simple[4][4]; } passes[2];
+	gl3::Shader *core;	// of leaves that are drawn once: for their solid middles, without the test. nil: none
 	Word serial;	// 0: its texture is gone
 	int base;	// that it was made with, -1: none
 	Long key;
@@ -3422,20 +3446,26 @@ MakeLook(const State &given, Word stages, const Constants &c, const Mesh *mesh, 
 	l.full = full; l.solid = IsDepthSolid(st); l.writeAlpha = st.frame >> 56 != 0xFF; l.blend = p.blend; l.subtract = p.subtract; l.replaceAlpha = p.replaceAlpha; l.zTest = p.zTest;
 	memcpy(l.place, p.place, sizeof(l.place));
 	l.numPasses = p.numPasses;
+	int first = 0;
 	for(int i = 0; i < p.numPasses; i++){
 		p.pixel[5][2] = p.passes[i].test; p.pixel[5][3] = p.passes[i].split;
 		const int how = SimplePass(st, p, i, l.passes[i].simple);
 		if(how < 0 || !p.passes[i].colour) return -1;
+		if(i == 0) first = how;
 		l.passes[i].depth = p.passes[i].depth;
 		if((l.passes[i].shader = GetMeshShader(stages | STAGE_PLAIN, how)) == nil || (l.passes[i].world = GetMeshShader(stages | STAGE_WORLD, how)) == nil) return -1;
+#if defined(__vita__) && defined(REVCS_TRACE)
+		l.passes[i].leaf = (how & SIMPLE_TEXTURED) && (how & SIMPLE_TEST) && l.passes[i].simple[1][0] == 0.0f ? l.passes[i].simple[2][3] > 0.0f ? 1 : 2 : 0;	// leaves, fences
+#endif
 	}
 	// Leaves, fences: the game draws them twice, the solid pixels with depth and the edges without. If the texture has hardly anything but solid and empty pixels they
 	// are drawn once: from half of the alpha on solid (mixed edges with depth would show the sky around the leaves). Glass stays as it is
 	static const bool softEdges = getenv(GAME_ENV "SOFTEDGES") && atoi(getenv(GAME_ENV "SOFTEDGES"));	// 1: twice, as the game
-	if(!softEdges && l.numPasses == 2 && full && st.texture && GetTextureInfo(st.texture)->soft <= 25 && ((Word)st.alpha & 0xFF) == 0x44 && l.passes[0].depth && !l.passes[1].depth && p.passes[0].test == 1.0f && p.passes[1].test == 2.0f){
+	if(!softEdges && l.numPasses == 2 && full && st.texture && GetTextureInfo(st.texture)->soft <= LEAF_SOFT && ((Word)st.alpha & 0xFF) == 0x44 && l.passes[0].depth && !l.passes[1].depth && p.passes[0].test == 1.0f && p.passes[1].test == 2.0f){
 		l.numPasses = 1;
 		l.passes[0].simple[1][3] = 63.75f / 128.0f;
 		l.blend = false;
+		if((GetTextureInfo(st.texture)->cores.num || GetTextureInfo(st.texture)->leaves) && first & SIMPLE_TEST && !(first & SIMPLE_SHINE)) l.core = GetMeshShader(stages | STAGE_PLAIN, first & ~SIMPLE_TEST);
 	}
 	l.key = key; l.serial = ++gLookSerial; l.base = -1;
 	int number = gNumLooks;
@@ -3498,10 +3528,47 @@ GetLookConstants(float (*v)[4], const State &st, const Constants &c)	// rows 4 t
 	memcpy(v[7], c.ambient, 16); memcpy(v[8], c.diffuse, 16); memcpy(v[9], c.maximum, 16);
 }
 
-static void
-DrawLook(int number, const float *toScreen, const float (*rows)[4], Mesh *mesh, Word firstIndex, Word numIndices, bool page, bool fresh = false)
+bool HasLeafCores(int look) { return GetLook(look).core != nil; }
+bool KnowsLeafCores(int look) { return !GetTextureInfo(GetLook(look).state.texture)->leaves; }
+
+const LeafCores *
+GetLeafCores(int look, bool *repeatU, bool *repeatV)
 {
-	static bool lastPage;
+	const Look &l = GetLook(look);
+	if(!l.core || !LeafCoresWanted()) return nil;
+	*repeatU = l.wrapU == rw::Texture::WRAP; *repeatV = l.wrapV == rw::Texture::WRAP;
+	TextureInfo *info = GetTextureInfo(l.state.texture);
+	if(info->leaves){
+		FindLeafCores(&info->cores, info->leaves, 1 << info->logWidth, 1 << info->logHeight, LEAF_LEAST);
+		free(info->leaves);
+		info->leaves = nil;
+	}
+	return info->cores.num ? &info->cores : nil;
+}
+
+Mesh *
+MakeLeafCores(const LeafCores &cores, bool repeatU, bool repeatV, const PlainVertex *from, const Half *triangles, Word num)
+{
+	static std::vector<PlainVertex> vertices;	// of the game's thread
+	static std::vector<Half> indices;
+	vertices.clear(); indices.clear();
+	if(!CutLeafCores(&vertices, &indices, from, triangles, num, cores, repeatU, repeatV) || indices.empty()) return nil;
+	const Part all = { 0, (Word)indices.size(), nil, 0 };
+	return CreateMesh(&vertices[0], vertices.size(), &indices[0], indices.size(), &all, 1);
+}
+
+// By 1/2048 of the distance: a few millimetres. The corners of the middles do not lie on those of the leaves, so their depths differ a little where a leaf is seen from the side
+void
+LiftCores(float *out, const float *toScreen)
+{
+	memcpy(out, toScreen, 64);
+	for(int i = 2; i < 16; i += 4) out[i] *= 1.0f + 1.0f / 2048.0f;
+}
+
+static void
+DrawLook(int number, const float *toScreen, const float (*rows)[4], Mesh *mesh, Word firstIndex, Word numIndices, bool page, bool fresh = false, bool core = false)
+{
+	static bool lastPage, lastCore;
 	static float vertex[28][4];
 	static const float *lastToScreen, (*lastRows)[4];
 	static float one[4] = { 1.0f, 1.0f, 0.0f, 0.0f };
@@ -3539,8 +3606,8 @@ DrawLook(int number, const float *toScreen, const float (*rows)[4], Mesh *mesh, 
 			gl3::setUniform(u_place, one);
 		}
 	}
-	const bool newRows = fresh || gLastLook < 0 || rows != lastRows || page != lastPage;
-	lastPage = page;
+	const bool newRows = fresh || gLastLook < 0 || rows != lastRows || page != lastPage || core != lastCore;
+	lastPage = page; lastCore = core;
 	if(newRows || toScreen != lastToScreen){
 #if defined(__vita__) && defined(REVCS_TRACE)
 		if(gl3::VitaRefers()) gl3::VitaSetRows(u_vertex, toScreen, 0, rows[0], LOOK_ROWS, false);
@@ -3561,7 +3628,12 @@ DrawLook(int number, const float *toScreen, const float (*rows)[4], Mesh *mesh, 
 			memcpy(l.passes[i].simple[3], rows[LOOK_ROWS], 16);
 			SetRenderState(ZWRITEENABLE, l.passes[i].depth);
 			gl3::setUniform(u_simple, l.passes[i].simple);
-			(page ? l.passes[i].world : l.passes[i].shader)->use();
+#if defined(__vita__) && defined(REVCS_TRACE)
+			if(core) l.core->use();
+			else if(l.passes[i].leaf) gl3::VitaLeaves(page ? l.passes[i].world : l.passes[i].shader, l.passes[i].leaf)->use();
+			else
+#endif
+			(core ? l.core : page ? l.passes[i].world : l.passes[i].shader)->use();
 		}
 		ListDraw(l.solid ? "city" : "city-mixed", l.state, mesh, 1, 1, numIndices, i);
 		if(page) gl3::drawInstIndexedBy(mesh, gWorldIndices, gWorldFirstIndex + firstIndex, numIndices);
@@ -3602,6 +3674,14 @@ DrawPrebuiltCity()
 #endif
 
 void DrawLook(int look, const float *toScreen, const float (*rows)[4], Mesh *mesh, const Range &r) { DrawLook(look, toScreen, rows, mesh, r.firstIndex, r.numIndices, false); }
+void
+DrawLeafCores(int look, const float *toScreen, const float (*rows)[4], Mesh *cores)
+{
+#ifdef REVCS_TRACE
+	revcs::trace::hit(revcs::trace::LeafCores);
+#endif
+	DrawLook(look, toScreen, rows, cores, 0, cores->inst[0].numIndex, false, false, true);
+}
 void DrawLookOfPage(int look, const float *toScreen, const float (*rows)[4], Mesh *page, Word first, Word num) { DrawLook(look, toScreen, rows, page, first, num, true); }
 
 Mesh *

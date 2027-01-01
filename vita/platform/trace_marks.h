@@ -39,7 +39,7 @@
  X(BackgroundPrep, backgroundPrep) X(DrawThread, drawThread) \
  X(LeanEffects, leanEffects) X(GlowInFilter, glowInFilter) X(SoftGlow, softGlow) X(LeanDepth, leanDepth) X(OwnMirror, ownMirror) X(LeanWorld, leanWorld) X(LeanSprites, leanSprites) X(SmallRain, smallRain) \
  X(TickMirror, tickMirror) X(SoftenPicture, softenPicture) X(GpuTimers, gpuTimers) X(Pacing, pacing) X(SteadyThirty, steadyThirty) X(ThinMirror, thinMirror) X(CardVertices, cardVertices) \
- X(LateJoin, lateJoin) X(ScreenPass, screenPass) X(WarmQueue, warmQueue) X(KeptPackets, keptPackets) X(KeptGround, keptGround) X(LeanTick, leanTick) X(KeptFade, keptFade) X(SharedJoin, sharedJoin) X(SortedLight, sortedLight) X(SheetDepth, sheetDepth) X(SoftSprites, softSprites) X(DrawAhead, drawAhead) X(NimbleClock, nimbleClock)
+ X(LateJoin, lateJoin) X(ScreenPass, screenPass) X(WarmQueue, warmQueue) X(KeptPackets, keptPackets) X(KeptGround, keptGround) X(LeanTick, leanTick) X(KeptFade, keptFade) X(SharedJoin, sharedJoin) X(SortedLight, sortedLight) X(SheetDepth, sheetDepth) X(SoftSprites, softSprites) X(DrawAhead, drawAhead) X(NimbleClock, nimbleClock) X(LeafTest, leafTest) X(RoomyTicks, roomyTicks) X(LeafCores, leafCores)
 
 // Statistics share the per-frame hit array but have no launcher switch.
 #define REVCS_STATISTICS(X) \

@@ -308,6 +308,7 @@ struct VkShaderData {
 	uint32 epoch;		// of gEpoch: what is known of the program on the card is from then
 	uint32 mostWrites, mostBytes;	// when all of them change
 	Shader *lean;		// does the same with less work, see lean_world.h
+	Shader *leaves[2];	// and for one side of the test each (LEAF)
 };
 
 static GLuint gProgram;	// that is bound when the commands so far are done, 0: not known
@@ -435,6 +436,7 @@ Shader::destroy()
 	if(gProgram == program) gProgram = 0;
 	gpu::call([&]{ glDeleteProgram(program); });
 	if(vk->lean) vk->lean->destroy();
+	for(Shader *leaf : vk->leaves) if(leaf) leaf->destroy();
 	delete vk;
 	delete this;
 }
@@ -2500,26 +2502,24 @@ TestPicture(Shader *const (&shaders)[2], bool inSpace, uint8 less, const char *n
 	enum { N = 64 };
 	const sTesting testing;
 	struct sVertex { float32 pos[4], stq[3]; uint8 colour[4]; };
-	static uint8 seen[4][N * N * 4];	// by the known one, by the short one, by the known one of the second picture, and of the alpha of that
-	Raster *target = Raster::create(N, N, 32, Raster::CAMERATEXTURE | Raster::C8888), *pictures[3];
-	for(int i = 0; i < 3; i++){
+	static uint8 seen[5][N * N * 4];	// by the known one, by the short one, by the known one of the second picture, of a white one, and of the alpha of the second one
+	Raster *target = Raster::create(N, N, 32, Raster::CAMERATEXTURE | Raster::C8888), *pictures[lean::NumTestPictures];
+	for(int i = 0; i < lean::NumTestPictures; i++){
 		pictures[i] = Raster::create(N, N, 32, Raster::TEXTURE | Raster::C8888);
 		if(uint8 *pixels = pictures[i]->lock(0, Raster::LOCKWRITE | Raster::LOCKNOFETCH)){
-			for(int y = 0; y < N; y++) for(int x = 0; x < N; x++) for(int k = 0; k < 4; k++){
-				const int c = i == 2 ? 3 : k, v = (x * (c + 3 + 2 * std::min(i, 1)) + y * (6 - c)) & 511;	// the third one shows the alpha of the second one
-				pixels[(y * N + x) * 4 + k] = v < 256 ? v : 511 - v;
-			}
+			for(int y = 0; y < N; y++) for(int x = 0; x < N; x++) for(int k = 0; k < 4; k++)
+				pixels[(y * N + x) * 4 + k] = lean::TestPixel(i, x, y, k);
 			pictures[i]->unlock(0);
 		}
 	}
 	static const float32 corners[4][5] = { { 0, 0, 0.1f, 0.2f, 1.0f }, { N, 0, 1.4f, 0.1f, 0.5f }, { 0, N, 0.2f, 1.3f, 0.3f }, { N, N, 1.2f, 1.1f, 0.7f } };	// x, y, u, v, q
-	static const uint8 colours[4][4] = { { 255, 128, 20, 128 }, { 40, 200, 90, 64 }, { 128, 128, 128, 0 }, { 70, 10, 250, 100 } };
 	static uint16 indices[6] = { 0, 1, 2, 2, 1, 3 };
 	static const int32 states[] = { STENCILENABLE, ZTESTENABLE, ZWRITEENABLE };
 	sVertex vertices[4];
 	for(int i = 0; i < 4; i++){
+		const uint8 *colour = lean::testCorners[i];
 		const float32 *c = corners[i], q = inSpace ? c[4] : 1.0f;
-		vertices[i] = { { c[0], c[1], 4194304.0f, 255.0f }, { c[2] * q, c[3] * q, q }, { colours[i][0], colours[i][1], colours[i][2], colours[i][3] } };
+		vertices[i] = { { c[0], c[1], 4194304.0f, 255.0f }, { c[2] * q, c[3] * q, q }, { colour[0], colour[1], colour[2], colour[3] } };
 		// Not brighter than the picture, as in the game: the known one is cut off at 1 before the limit comes off here, the short one after that
 		if(less) for(int k = 0; k < 3; k++) vertices[i].colour[k] /= 2;
 		if(rain) vertices[i].stq[0] = c[0] / N, vertices[i].stq[1] = c[1] / N;	// it is not repeated
@@ -2533,8 +2533,8 @@ TestPicture(Shader *const (&shaders)[2], bool inSpace, uint8 less, const char *n
 	for(int i = 0; i < 3; i++){ before[i] = GetState(states[i]); SetState(states[i], nil); }
 	setAlphaBlend(0);
 	int result = 1, far = 0, most = 0;
-	for(int i = 0; i < (smoke ? 4 : rain ? 3 : 2) && result > 0; i++){
-		if(i == 3) for(sVertex &v : vertices) memset(v.colour, 128, 4);	// as it is
+	for(int i = 0; i < (smoke ? 5 : rain ? 3 : 2) && result > 0; i++){
+		if(i == 4) for(sVertex &v : vertices) memset(v.colour, 128, 4);	// as it is
 		SetTarget(target);
 		VitaScissor(0, 0, 0, 0);
 		setUniform(findUniform("u_place"), place);
@@ -2553,7 +2553,7 @@ TestPicture(Shader *const (&shaders)[2], bool inSpace, uint8 less, const char *n
 	}
 	for(int i = 0; i < N * N * 4 && result > 0; i++){
 		if(less && i % 4 == 3) continue;
-		const int first = smoke ? (seen[0][i] * seen[3][i] + 127) / 255 : seen[0][i], off = abs(std::clamp(first + (rain ? seen[2][i] : 0) - less, 0, 255) - seen[1][i]);
+		const int off = abs(lean::ExpectedPicture(smoke ? lean::PictureSmokeLess : rain ? lean::PictureRainLess : lean::PictureLess, seen[0][i], seen[2][i], seen[3][i], seen[4][i], less) - seen[1][i]);
 		far += off > 2;
 		most = std::max(most, off);
 	}
@@ -2663,7 +2663,7 @@ TestSheets(Shader *known, bool depth)	// depth: the known program draws the smal
 // A surface in space with both programs for the models. Each draws it over a black one of the other, which it covers only where both work out the same depth.
 // -1: the card's pictures cannot be read back, 0: they differ, 1: right
 static int
-TestWorld(Shader *known, Shader *lean, bool direct, int numbers, const char *name)	// numbers: of a position
+TestWorld(Shader *known, Shader *lean, bool direct, int numbers, const char *name, int leaf = 0)	// numbers: of a position. leaf: as LEAF
 {
 	enum { N = 64 };
 	const sTesting testing;
@@ -2702,6 +2702,7 @@ TestWorld(Shader *known, Shader *lean, bool direct, int numbers, const char *nam
 	float32 place[4] = { 1, 1, 0, 0 }, onto[4] = { 2.0f / N, 2.0f / N, 0, 0 };
 	float32 simple[4][4] = { { 1, 0, 0, 1 }, { 0.25f, 0.75f, 0, 0.4f }, { 0, 0, 0, 1 }, { 0.3f, 0.5f, 0.7f, 0 } };	// alpha: a quarter and three times that of the texture; the test; the colour of the fog
 	float32 shine[3][4] = { { 1, 1, 0, 0 }, { 0.6f, 0, 0, 0 }, { 0.25f, 0.75f, 0, 0 } };
+	if(leaf){ simple[1][0] = 0.0f; simple[1][1] = 0.9f; simple[2][3] = leaf == 1 ? 1.0f : -1.0f; }
 	if(!direct){ simple[0][0] = 0.6f; simple[0][1] = 0.3f; simple[0][2] = 0.1f; simple[0][3] = 0.8f; }
 	void *before[3];
 	for(int i = 0; i < 3; i++){ before[i] = GetState(states[i]); SetState(states[i], (void*)(uintptr)(i > 0)); }
@@ -2752,6 +2753,37 @@ TestWorld(Shader *known, Shader *lean, bool direct, int numbers, const char *nam
 	return result;
 }
 
+#ifdef REVCS_TRACE
+static void
+MakeLeaves(Shader *known, const std::string &head, const std::string &vertex, bool tested, bool direct, int numbers, const std::string &name)	// head: of the lean one
+{
+	static int shortest = -1;	// of the ways. The first time all are tried
+	static bool none;	// and no one was right
+	if(none || !revcs::trace::enabled(revcs::trace::LeafTest)) return;
+	const unsigned steps = known->vk->lean->vk->pixelSteps;
+	for(int kind = 1; kind <= 2; kind++){
+		Shader *best = nil;
+		int bestWay = -1;
+		for(int way = 0; way < lean::numLeafWays; way++){
+			if(shortest >= 0 && way != shortest) continue;
+			const std::string all = head + lean::leafKinds[kind - 1] + lean::leafWays[way].defines;
+			Shader *s = CreateShader("#define FARCUT\n" + all + vertex, all + lean::worldFragment, true);
+			const int result = !s ? 0 : tested ? TestWorld(known, s, direct, numbers, name.c_str(), kind) : -1;
+			printf("short shader (leaves %d, %s): %s: %s, %u a pixel instead of %u\n", kind, lean::leafWays[way].name, name.c_str(),
+				!s ? "does not compile" : result > 0 ? "right" : result < 0 ? "not tested" : "WRONG", s ? s->vk->pixelSteps : 0, steps);
+			if(result && (best ? s->vk->pixelSteps < best->vk->pixelSteps : steps == 0 || s->vk->pixelSteps < steps)){
+				std::swap(s, best);
+				bestWay = way;
+			}
+			if(s) s->destroy();
+		}
+		known->vk->leaves[kind - 1] = best;
+		if(shortest < 0) shortest = bestWay;
+		if(shortest < 0){ none = true; return; }
+	}
+}
+#endif
+
 // known: the long program with these defines, its texts begin with the same ones. starting: nothing is being drawn yet, there is time for a test
 void
 VitaShortWorld(Shader *known, const char *defines, const char *vertex, bool starting)
@@ -2773,10 +2805,29 @@ VitaShortWorld(Shader *known, const char *defines, const char *vertex, bool star
 		const bool tested = s && starting && !has("SKIN") && !has("WATER");
 		const int result = !s ? 0 : tested ? TestWorld(known, s, has("DIRECT"), has("WORLD") ? 3 : 4, name.c_str()) : -1;
 		if(!s || tested) printf("short shader (%s): %s: %s\n", lean::ways[way].name, name.c_str(), !s ? "does not compile" : result > 0 ? "right" : result < 0 ? "not tested" : "WRONG");
-		if(result){ known->vk->lean = s; first = way; return; }
-		if(s) s->destroy();
+		if(!result){
+			if(s) s->destroy();
+			continue;
+		}
+		known->vk->lean = s; first = way;
+#ifdef REVCS_TRACE
+		if(has("TEXTURED") && has("TEST") && has("PLAIN") && !has("SHINE"))
+			MakeLeaves(known, head, own, tested, has("DIRECT"), has("WORLD") ? 3 : 4, name);
+#endif
+		return;
 	}
 }
+
+#ifdef REVCS_TRACE
+Shader*
+VitaLeaves(Shader *known, int kind)	// the one for this side of the test
+{
+	Shader *const leaf = known->vk->leaves[kind - 1];
+	if(!leaf || !revcs::trace::enabled(revcs::trace::LeanWorld) || !revcs::trace::enabled(revcs::trace::LeafTest)) return known;
+	revcs::trace::hit(revcs::trace::LeafTest);
+	return leaf;
+}
+#endif
 
 // The two passes of the glow over noise, against the same sums here
 static int

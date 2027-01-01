@@ -32,16 +32,16 @@ extern uint32 gNumPictures;
 struct sMeshPlace { cVuMatrix world; float toScreen[16], pivot[3]; int32 view, from; uint32 worldSerial; sMeshPlace() {} };	// where a model stands, for all of its parts. from: of sTick::movers, -1. pivot: where the frame of the model lies in it, see SetDrawnThing
 struct sConstants : gfx::Constants { sConstants() {} sConstants(const gfx::Constants &c) : gfx::Constants(c) {} };	// not set to 0 first
 struct sMeshDraw { gfx::State state; gfx::Mesh *mesh; uint32 stages, part, key, place, constants; int32 bones; gfx::MeshKnown known; sMeshDraw() {} };
-struct sCityDraw { gfx::Mesh *mesh; gfx::Range range; int32 look, place, constants; sCityPlace at; float centre[3], half[3]; };	// a part of the world that does not move
+struct sCityDraw { gfx::Mesh *mesh; gfx::Range range; int32 look, place, constants; sCityPlace at; float centre[3], half[3]; gfx::Mesh *cores; };	// a part of the world that does not move. cores: the solid middles of its leaves, nil
 struct sPlace { cVuMatrix world; float toScreen[16]; int32 view; float width, height; };	// width, height: of the target
 struct sCityConstants { float rows[gfx::CITY_ROWS][4]; };
 struct sScreenDraw { gfx::State state; gfx::Primitive primitive; uint32 first, num, firstIndex, numIndices, key; int32 sprites; uint32 perSprite; bool indexed; };
 struct sWorldDraw { gfx::State state; gfx::Constants constants; cVuMatrix world; uint32 primitive, first, num, key; int32 view, before; bool moves; float position[3]; };	// before: the same vertices in the last tick, from this one of sTick::points on; -1: see the links
 struct sClearing { gfx::Surface *surface; bool colour, depth; };
 struct sSprite { float world[3], x, y, w, flare, visible; uintptr key; };	// a point of the world and where it lies on the screen; w 0: none, -1: none, it moves on the screen (drops on the glass). flare 1: the sprite goes with it. visible: see FadeCloud
-enum { DRAW_MESH, DRAW_CITY, DRAW_SCREEN, DRAW_WORLD, CLEAR, DRAW_JOINED, DRAW_KEPT };
+enum { DRAW_MESH, DRAW_CITY, DRAW_SCREEN, DRAW_WORLD, CLEAR, DRAW_JOINED, DRAW_KEPT, DRAW_LEAVES };
 struct sJoined { int32 look, place, constants, page; uint32 first, num, firstOfMirror, mirror; };	// many parts of the city that look the same; first, num: of the indices of the tick. The last two: for the reflection of the cars, the same ones or a list of its own without the specks
-struct sKeptDraw { int32 look; uint32 serial; const uint16 *indices; uint32 num; bool free, decal; float centre[3], half[3]; };	// free: may be drawn in any order. decal: see sKeptPart. The box lies in the coordinates of the page
+struct sKeptDraw { int32 look; uint32 serial; const uint16 *indices; uint32 num; bool free, decal, leaves; float centre[3], half[3]; };	// free: may be drawn in any order. decal: see sKeptPart. The box lies in the coordinates of the page
 struct sKeptModel {
 	int32 page; uint32 first;
 	std::vector<sKeptDraw> draws;		// empty: not kept. Joining (StartJoin) needs no more than these three
@@ -50,6 +50,7 @@ struct sKeptModel {
 	int32 base, decalBase;		// decalBase: of its decals, -1: it has none
 	uint32 slot, slotVersion, looksVersion, texturesVersion, tried;	// tried: tick. Another version: look whether something of this model has gone
 	bool used;			// it was good for a later tick at least once
+	bool leaves;			// one of its draws has solid middles, see AskForLeafCores
 	int32 firstPart, firstDecal;	// the strips that show the state of the others, see sKeptNeeds
 	const uint16 *indices;		// of the whole model
 	std::vector<sKeptPart> parts;
@@ -106,6 +107,7 @@ struct sKeys {
 	}
 };
 struct sCityPage { gfx::Mesh *mesh; float origin[3]; };
+struct sLeafDraw { bool kept; uint32 index, draw; int32 look, constants, view, joined; gfx::Mesh *cores; cVuMatrix world; };	// solid middles of something in a page: of sTick::kept or city. joined: they come before this one, -1: it is not in the picture
 struct sPictureViews {	// the camera of one picture
 	std::vector<sView> views;		// those of the tick, moved
 	std::vector<cVuMatrix> matrices;	// world -> screen
@@ -117,6 +119,8 @@ struct sTick {
 	std::vector<sConstants> constants;	// of the meshes, without the matrix. One after the other often has the same
 	std::vector<sCityDraw> city;
 	std::vector<sKeptUse> kept;
+	std::vector<uint32> keptLeaves;	// those of them that may have solid middles
+	std::vector<sLeafDraw> leaves;
 	std::vector<sKeptModel*> others;	// numOthers of them: kept models as they look in this tick only, see UseInBase
 	uint32 numOthers;
 	std::vector<cVuMatrix> movers;	// where models of the city that move were in the last tick, in the coordinates of this one
@@ -161,7 +165,7 @@ struct sTick {
 	uint32 numPictures;			// what became of it
 	double drawing, showing;
 #endif
-	void Clear() { commands.clear(); meshes.clear(); meshPlaces.clear(); constants.clear(); city.clear(); kept.clear(); movers.clear(); places.clear(); cityConstants.clear(); screens.clear(); worlds.clear(); clears.clear(); views.clear(); bones.clear(); vertices.clear(); indices.clear(); points.clear(); sprites.clear(); lastBones = lastBoneSerial = numOthers = viewSerial = 0; camera = lastView = -1; }
+	void Clear() { commands.clear(); meshes.clear(); meshPlaces.clear(); constants.clear(); city.clear(); kept.clear(); keptLeaves.clear(); leaves.clear(); movers.clear(); places.clear(); cityConstants.clear(); screens.clear(); worlds.clear(); clears.clear(); views.clear(); bones.clear(); vertices.clear(); indices.clear(); points.clear(); sprites.clear(); lastBones = lastBoneSerial = numOthers = viewSerial = 0; camera = lastView = -1; }
 };
 static sTick gTicks[3], *gNew = &gTicks[0], *gOld = &gTicks[1], *gSpare = &gTicks[2];	// gSpare: while another thread draws the last tick it needs the one before that as well
 static bool gRecording;
@@ -188,7 +192,7 @@ void LaterDestroyMesh(gfx::Mesh *mesh)
 #endif
 	if(gRecording) gOldMeshes.push_back(mesh);
 	else{
-		CityForgetModels(&mesh, 1);
+		CityForgetModels(&mesh, 1, gfx::DestroyMesh);
 		gfx::DestroyMesh(mesh);
 	}
 }
@@ -717,6 +721,7 @@ static void
 UseKept(const sKeptModel *m)
 {
 	const sKeptUse use = { m, { gRun.start.place, gRun.decal.place }, { gRun.start.constants, gRun.decal.constants } };
+	if(m->leaves) gNew->keptLeaves.push_back(gNew->kept.size());
 	gNew->kept.push_back(use);
 	AddCommand(DRAW_KEPT, gNew->kept.size() - 1);
 }
@@ -823,11 +828,19 @@ FindDraws(std::vector<sKeptDraw> *draws, const sKeptModel &m, int32 base, int32 
 	draws->clear();
 	for(uint32 i = 0; i < all.size(); i++){
 		const gfx::Range &r = all[i].range;
-		sKeptDraw d = { all[i].look, gfx::LookSerial(all[i].look), m.indices + r.firstIndex, r.numIndices, r.solid && !r.layer, all[i].decal };
+		sKeptDraw d = { all[i].look, gfx::LookSerial(all[i].look), m.indices + r.firstIndex, r.numIndices, r.solid && !r.layer, all[i].decal, gfx::HasLeafCores(all[i].look) };
 		GetPageBox(d.centre, d.half, r, m.world, m.offset, origin);
 		draws->push_back(d);
 	}
 	return true;
+}
+
+static bool
+HasLeaves(const sKeptModel &m)
+{
+	for(uint32 i = 0; i < m.draws.size(); i++)
+		if(m.draws[i].leaves) return true;
+	return false;
 }
 
 // A model that is kept for another state of the city than that of the run. What fades has another alpha in each tick: its parts and their place are the same, only the looks are others. Until 0.32
@@ -845,7 +858,7 @@ UseInBase(sKeptModel *m, const void *instance, bool mayMove, const CVuVector &of
 			m->draws.clear();
 			return false;
 		}
-		m->base = base; m->decalBase = decalBase;
+		m->base = base; m->decalBase = decalBase; m->leaves = HasLeaves(*m);
 		m->looksVersion = gfx::LooksVersion();
 		UseKeptModel(m, instance, mayMove, offset);
 		return true;
@@ -855,7 +868,7 @@ UseInBase(sKeptModel *m, const void *instance, bool mayMove, const CVuVector &of
 	sKeptModel *o = gNew->others[gNew->numOthers];
 	if(!FindDraws(&o->draws, *m, base, decalBase, true))
 		return false;
-	o->page = m->page; o->first = m->first;	// joining needs no more
+	o->page = m->page; o->first = m->first; o->leaves = false;	// joining needs no more
 	gNew->numOthers++;
 	UseKeptModel(m, instance, mayMove, offset, o);
 #ifdef REVCS_TRACE
@@ -959,7 +972,7 @@ KeepModel(const void *instance, uint32 resource, gfx::Mesh *mesh, const cVuMatri
 	ForgetEntry(instance);
 	WaitForJoin();
 	m.draws.clear();
-	m.tried = CityTick(); m.used = false;
+	m.tried = CityTick(); m.used = m.leaves = false;
 	m.mesh = mesh; m.resource = resource; m.world = world;
 	m.offset = gNew->views[gNew->places[gRun.start.place].view].offset;
 	m.base = gRun.start.base; m.decalBase = m.firstPart = m.firstDecal = -1;
@@ -985,6 +998,7 @@ KeepModel(const void *instance, uint32 resource, gfx::Mesh *mesh, const cVuMatri
 	m.parts.assign(parts, parts + num);
 	if(!FindDraws(&m.draws, m, m.base, m.decalBase, false))	// only what was drawn with just these states
 		return;
+	m.leaves = HasLeaves(m);
 	if(at.slot >= gKeptAt.size())
 		gKeptAt.resize(at.slot + 64);
 	gKeptAt[at.slot] = instance;
@@ -1833,17 +1847,22 @@ ReadAhead(const sTick &t, uint32 n, bool linked)
 // What the cars reflect is a picture of 128 * 128 pixels that has the whole city in it once more, and most of the city is far away.
 // What covers next to nothing there is left out
 static bool
-IsSpeck(const float *m, const float *centre, const float *half)		// m: to the pixels of the large picture, times w
+IsLarge(const float *m, const float *centre, const float *half, float pixels)		// m: to the pixels of the large picture, times w. Also true if it reaches behind the eye
 {
-	const float share = 4.0f * 128.0f * 128.0f / (FAKERSL_PICTURE_WIDTH * FAKERSL_PICTURE_HEIGHT);	// of the small ones in a large one. 4: half * half
 	const float w = m[3] * centre[0] + m[7] * centre[1] + m[11] * centre[2] + m[15];
 	const float close = w - fabsf(m[3]) * half[0] - fabsf(m[7]) * half[1] - fabsf(m[11]) * half[2];
 	if(!(close > 0.0f))
-		return false;
+		return true;
 	const float q = 1.0f / w, x = (m[0] * centre[0] + m[4] * centre[1] + m[8] * centre[2] + m[12]) * q, y = (m[1] * centre[0] + m[5] * centre[1] + m[9] * centre[2] + m[13]) * q;
 	const float width = fabsf(m[0] - x * m[3]) * half[0] + fabsf(m[4] - x * m[7]) * half[1] + fabsf(m[8] - x * m[11]) * half[2];
 	const float height = fabsf(m[1] - y * m[3]) * half[0] + fabsf(m[5] - y * m[7]) * half[1] + fabsf(m[9] - y * m[11]) * half[2];
-	return width * height * share < SPECK * close * close;
+	return 4.0f * width * height >= pixels * close * close;	// 4: half * half
+}
+
+static bool
+IsSpeck(const float *m, const float *centre, const float *half)
+{
+	return !IsLarge(m, centre, half, SPECK * (FAKERSL_PICTURE_WIDTH * FAKERSL_PICTURE_HEIGHT) / (128.0f * 128.0f));
 }
 
 static bool
@@ -2258,6 +2277,26 @@ StartJoin(sTick &t)		// false: nothing is joined
 	return true;
 }
 
+static void
+TellLeaves(sTick &t, bool kept, uint32 index, uint32 draw)	// that was it, the last item
+{
+	for(uint32 i = 0; i < t.leaves.size(); i++)
+		if(t.leaves[i].kept == kept && t.leaves[i].index == index && t.leaves[i].draw == draw)
+			t.leaves[i].joined = gItems.back().joined;
+}
+
+static void
+PlaceLeaves(sTick &t)	// right before what they belong to: then the order stays what it was
+{
+	for(uint32 i = 0; i < t.leaves.size(); i++)
+		for(uint32 k = 0; k < t.drawn.size() && t.leaves[i].joined >= 0; k++)
+			if(t.drawn[k].kind == DRAW_JOINED && t.drawn[k].index == (uint32)t.leaves[i].joined){
+				const sCommand c = { DRAW_LEAVES, i };
+				t.drawn.insert(t.drawn.begin() + k, c);
+				break;
+			}
+}
+
 static bool
 JoinCommands(sTick &t, uint32 most)	// false: that was the last one
 {
@@ -2292,6 +2331,7 @@ JoinCommands(sTick &t, uint32 most)	// false: that was the last one
 					continue;
 				const sItem item = { d.indices, d.num, m.first, 0, thin && IsSpeck(&pages[(view * numPages + m.page) * 16], d.centre, d.half) };
 				AddItem(t, d.look, use.place[d.decal], use.constants[d.decal], view, m.page, d.free, item);
+				if(d.leaves) TellLeaves(t, true, c.index, k);
 			}
 		}else if(c.kind == DRAW_CITY && t.city[c.index].at.page >= 0){
 			const sCityDraw &d = t.city[c.index];
@@ -2307,6 +2347,7 @@ JoinCommands(sTick &t, uint32 most)	// false: that was the last one
 				continue;
 			const sItem item = { d.at.indices + d.range.firstIndex, d.range.numIndices, d.at.first, 0, thin && IsSpeck(&pages[(view * numPages + d.at.page) * 16], centre, half) };
 			AddItem(t, d.look, d.place, d.constants, view, d.at.page, d.range.solid && !d.range.layer, item);
+			if(d.cores) TellLeaves(t, false, c.index, 0);
 		}else
 			t.drawn.push_back(c);
 	}
@@ -2599,7 +2640,21 @@ Replay(sTick &t, float a, int32 which = ALONE)
 					GetEdges(&edges, matrix, p.width, p.height);
 				}
 				if(IsOutside(edges, d.centre, d.half) || (thin && IsSpeck(matrix, d.centre, d.half))) break;
+				if(d.cores && !thin){
+					float *lifted = RoomInPicture(16);
+					gfx::LiftCores(lifted, matrix);
+					gfx::DrawLeafCores(d.look, lifted, t.cityConstants[d.constants].rows, d.cores);
+				}
 				gfx::DrawLook(d.look, matrix, t.cityConstants[d.constants].rows, d.mesh, d.range);
+				break;
+			}
+			case DRAW_LEAVES: {
+				if(thin) break;
+				const sLeafDraw &l = t.leaves[n];
+				float *at = RoomInPicture(16), *lifted = RoomInPicture(16);
+				MultiplyScreen(at, views.matrices[l.view], l.world);
+				gfx::LiftCores(lifted, at);
+				gfx::DrawLeafCores(l.look, lifted, t.cityConstants[l.constants].rows, l.cores);
 				break;
 			}
 			case DRAW_MESH: ReplayMesh(t, views, n, a, thin); break;
@@ -2656,7 +2711,10 @@ DestroyOld(std::vector<gfx::Mesh*> &meshes, std::vector<gfx::Texture*> &textures
 static void
 ForgetOld()	// the next tick has nothing to do with what was destroyed in this one
 {
-	CityForgetModels(gOldMeshes.data(), gOldMeshes.size());
+	static std::vector<gfx::Mesh*> cores;
+	CityForgetModels(gOldMeshes.data(), gOldMeshes.size(), [](gfx::Mesh *m){ cores.push_back(m); });
+	gOldMeshes.insert(gOldMeshes.end(), cores.begin(), cores.end());
+	cores.clear();
 	gfx::ForgetLooks(gOldTextures.data(), gOldTextures.size());
 	if(!gOldSurfaces.empty()) gfx::ForgetLooks();
 }
@@ -2745,6 +2803,70 @@ FindNeeds(sTick &t)
 
 enum eStep { LINK, START_JOIN, JOIN_COMMANDS, COUNT_JOINED, JOIN_INDICES, LAST_STEP };	// of CompleteStep
 
+// A bush that one stands in: four layers of leaves over the whole picture, and the card works out each of them. Those that are large on the screen get their solid middles drawn first, see
+// leafcores.h. What moves in the wind has its own matrix in each tick and is drawn alone. The rest lies in the pages, its middles have a mesh of their own there, too
+static bool
+IsLargeLeaf(const float *toScreen, const float *centre, const float *half, const sPlace &p)
+{
+	sEdges edges;
+	GetEdges(&edges, toScreen, p.width, p.height);
+	return !IsOutside(edges, centre, half) && IsLarge(toScreen, centre, half, 0.04f * FAKERSL_PICTURE_WIDTH * FAKERSL_PICTURE_HEIGHT);
+}
+
+static void
+AskForLeafCores(sTick &t)
+{
+	bool searched = false, repeatU, repeatV;
+	const auto get = [&](int32 look) -> const gfx::LeafCores* {	// one texture in a tick is searched, the others have time until the next one
+		if(!gfx::KnowsLeafCores(look) && searched) return nil;
+		searched |= !gfx::KnowsLeafCores(look);
+		return gfx::GetLeafCores(look, &repeatU, &repeatV);
+	};
+	for(uint32 i = 0; i < t.city.size(); i++){
+		sCityDraw &d = t.city[i];
+		d.cores = nil;
+		if(!gfx::HasLeafCores(d.look)) continue;
+		const float (*rows)[4] = t.cityConstants[d.constants].rows;	// scale, offset
+		float centre[3], half[3];
+		for(int32 k = 0; k < 3; k++){
+			centre[k] = (d.range.low[k] + d.range.high[k]) * 0.5f * rows[0][k] + rows[1][k];
+			half[k] = (d.range.high[k] - d.range.low[k]) * 0.5f * fabsf(rows[0][k]);
+		}
+		const sPlace &p = t.places[d.place];
+		const gfx::LeafCores *cores = IsLargeLeaf(p.toScreen, centre, half, p) ? get(d.look) : nil;
+		if(cores == nil) continue;
+		d.cores = CityLeafCores(d.mesh, d.range.firstIndex, d.range.numIndices, *cores, repeatU, repeatV);
+		if(d.cores == nil || d.at.page < 0) continue;
+		const sLeafDraw leaf = { false, i, 0, d.look, d.constants, p.view, -1, d.cores, p.world };
+		t.leaves.push_back(leaf);
+	}
+	for(uint32 i = 0; i < t.keptLeaves.size(); i++){
+		const uint32 index = t.keptLeaves[i];
+		const sKeptUse &use = t.kept[index];
+		const sKeptModel &m = *use.model;
+		for(uint32 k = 0; k < m.draws.size(); k++){
+			const sKeptDraw &d = m.draws[k];
+			if(!d.leaves) continue;
+			const sPlace &p = t.places[use.place[d.decal]];
+			const CVuVector &offset = t.views[p.view].offset;
+			const float *origin = t.pages[m.page].origin;
+			cVuMatrix view, world;
+			float toScreen[16];
+			GetScreenMatrix(&view, t.views[p.view]);
+			world.right = CVuVector(1.0f, 0.0f, 0.0f, 0.0f); world.up = CVuVector(0.0f, 1.0f, 0.0f, 0.0f); world.at = CVuVector(0.0f, 0.0f, 1.0f, 0.0f);
+			world.pos = CVuVector(origin[0] + offset.x, origin[1] + offset.y, origin[2] + offset.z, 1.0f);
+			MultiplyScreen(toScreen, view, world);
+			const gfx::LeafCores *cores = IsLargeLeaf(toScreen, d.centre, d.half, p) ? get(d.look) : nil;
+			if(cores == nil) continue;
+			gfx::Mesh *mesh = CityLeafCores(m.mesh, d.indices - m.indices, d.num, *cores, repeatU, repeatV);
+			if(mesh == nil) continue;
+			sLeafDraw leaf = { true, index, k, d.look, use.constants[d.decal], p.view, -1, mesh, m.world };
+			leaf.world.pos.x += offset.x - m.offset.x; leaf.world.pos.y += offset.y - m.offset.y; leaf.world.pos.z += offset.z - m.offset.z;
+			t.leaves.push_back(leaf);
+		}
+	}
+}
+
 static void
 AskGame(sTick &t)	// what all pictures of the tick have to know and only the game's thread can tell
 {
@@ -2756,6 +2878,7 @@ AskGame(sTick &t)	// what all pictures of the tick have to know and only the gam
 		t.pages[i].mesh = CityPage(i, t.pages[i].origin);
 	GetPointViewport(&t.pointViewport);
 	GetPictureSurfaces(&t.surfaces);
+	AskForLeafCores(t);
 }
 
 // The rest of it. The thread that draws does this, too, then the game is with the next tick already. Beside the two ticks it reads what kept models draw (sKeptModel::draws, page, first: see
@@ -2780,6 +2903,7 @@ CompleteStep(sTick &t, uint32 most)	// a part of a millisecond. most: commands o
 		break;
 	case COUNT_JOINED:
 		CountJoined(t);
+		PlaceLeaves(t);
 		t.joinStep = gJoining.num ? JOIN_INDICES : LAST_STEP;
 		break;
 	case JOIN_INDICES:
@@ -2930,8 +3054,11 @@ ShowInTime(sTick &t)
 	revcs::draw::ahead = clock.deep ? 2 : 1;
 	clock.nimble = revcs::trace::enabled(revcs::trace::NimbleClock);
 	if(clock.nimble) revcs::trace::hit(revcs::trace::NimbleClock);
+	clock.roomy = clock.deep && revcs::trace::enabled(revcs::trace::RoomyTicks);
+	const uint32 rooms = clock.numRooms;
 	double now = (double)WindowClock();
 	clock.Tick(now, t.length, t.lost);
+	if(clock.numRooms != rooms) revcs::trace::hit(revcs::trace::RoomyTicks);
 	bool last;
 	do{
 		revcs::draw::Seen seen;
@@ -2971,6 +3098,7 @@ ShowInTime(sTick &t)
 		t.showing += now - drawn;
 		t.numPictures++;
 	}while(!last);
+	clock.Ticked(t.numPictures);
 }
 
 static void
@@ -3108,13 +3236,17 @@ HandOver()
 	t.from = gGameTime;
 	t.step = gTickClock.step;
 	gGameTime += t.step;
+	double handing = (double)WindowClock() - ready;	// all but the waiting
 	ShareJoin(t);
+	double now = (double)WindowClock();
 	{
 		REVCS_PHASE(Limiter);
-		do
-			PlatformSpend(0);	// sound, disc and vertical blank go on
-		while(!revcs::draw::released(2000));
+		PlatformSpend(0);	// sound, disc and vertical blank go on
+		handing += (double)WindowClock() - now;
+		while(!revcs::draw::released(2000))
+			PlatformSpend(0);
 	}
+	now = (double)WindowClock();
 	gLookTaken = gLookShown;	// the thread waits
 	const double work = (ready - begun) / CYCLES_PER_MS;
 	if(running && gSpare->numPictures)	// that one is finished: the thread has begun another one since
@@ -3127,6 +3259,8 @@ HandOver()
 	}
 	revcs::draw::hand(DrawTick, &t);
 	begun = (double)WindowClock();
+	if(t.timed && revcs::trace::enabled(revcs::trace::RoomyTicks)) gTickClock.Handed(handing + begun - now);
+	else gTickClock.handing = 0.0;
 	const double begin = t.timed ? gTickClock.BeginLate() : gTickClock.Begin();
 	if(begun < begin){
 		REVCS_PHASE(Limiter);

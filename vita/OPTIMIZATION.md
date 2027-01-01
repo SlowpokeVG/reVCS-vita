@@ -1482,7 +1482,7 @@ pictures 3 ms instead of 23. It is an estimate. The heavy spells of 61–66 and 
 * The rule: 20,000 parallelograms at random in every form in which the game draws them, the area and the texels against a calculation of their own, and with one corner spoiled none is taken.
 * The programs in Mesa's software card, with the texts of the port (`stand/effects/rain.cpp` of the other repository): 24 clouds and flames over each other behind and before a road, a car and a post, the whole way through the copy for the glow and the filter.
   Off by 0.1 of 255 on average, by more than 5 at 0.7 % of the values, all at the edges of things. Four mistakes made on purpose were found, and one that was none: taking over the depth wrote an alpha of 0, and the scene would have been black behind smoke.
-* The console tests both programs at the start like the others; `log.txt` says `picture + smoke - limit: right`. If one is wrong, smoke stays in the scene.
+* The console tests both programs at the start like the others. If one is wrong, smoke stays in the scene. (On the console 0.36 called this program wrong, and smoke did stay. The test was at fault, see 0.37.)
 * The same calculated from pictures of the PC build, 640×448, from what lies behind, what is added and what shows through: the worst explosion in Little Haiti, 11 layers, is off by 2 of 255 at most; five pictures of explosions in Ocean Drive by 0.1
   on average and by 18 at most, by more than 8 at 0.01 % of the pixels. A person right before a wall of fire is worse: by more than 8 at 0.03 to 0.1 % of the pixels, up to 87, all along the outline. With two texels for a pixel it was 0.22 on average and up to 240, so the limit is one.
 * Held until the end of the scene against the order of the game, at full size in both: Little Haiti, 70 pictures, 99.9996 % of the pixels are the same, off by 2 at most; Ocean Drive, 64 pictures, 99.989 %, by 10 at most.
@@ -1490,4 +1490,72 @@ pictures 3 ms instead of 23. It is an estimate. The heavy spells of 61–66 and 
 * The stress test under the emulator, 2000 pictures in each place, and burning cars in the rain and in dry weather, 1500 each: all run through. With the switch off 101 pictures of the fire, 59,303 draws one by one, are those of 0.35; only the texts of the two filter programs are others.
 * The race detector, 20 pictures of burning cars in the rain, 21.8 million accesses: only the list of free packets, which is an atomic.
 * All 42 tests of the tree.
+* Not measured: anything on the console.
+
+## 0.37
+
+### What the run of 0.36 said
+
+The stress test on a console: 59.8 pictures a second in Little Haiti, 57.6 in Ocean Drive, 59.4 in Vice Beach. Seconds with less than 52 are left in two places, for two reasons that have nothing in common:
+
+| Where | Pictures in the seconds | What was late |
+| --- | --- | --- |
+| Ocean Drive, 139–141 s and 151–157 s | 44, 45; 44, 54, 49, 43, 36, 51 | A heap of wrecks that still pushes itself: 7.5 ms of collisions in a tick instead of 1 to 2, a tick of about 35 ms. And the clock showed one picture of many ticks, although there was time for two |
+| Vice Beach, 306–312 s and 316 s | 55, 41, 44, 50, 50, 48, 58 | The GPU alone: the camera stands in a bush |
+
+And `log.txt` said `picture + smoke - limit: WRONG`.
+
+### The test of the smoke program was wrong, not the program
+
+The test at the start draws with the short program and compares with what it should be, worked out from pictures of the long one. The short one stops at white after it has added the small picture, which is right, and the test had left that out. So 0.36 put flames and light into the small picture, but everything
+that mixes, smoke itself, was still drawn at full size. The test has the right formula now, and a test on the PC (`tests/start_pictures.cpp`) calculates what the program does with the numbers of the test at the start, for each
+of the programs of that kind. 0.36 would have failed it.
+
+### Room for two pictures
+
+A tick has 33.3 ms and is shown with two pictures. In the heap of wrecks the game needed 35 ms for one, and the drawing thread 22 ms for its first picture and 7 ms for the second: time enough for both.
+
+* But when the first picture is ready just for the end of its tick, nothing is left for a second one to show. So the drawing thread waited for the next tick, which came as late as this one, and so on for seconds: one picture a tick.
+  Now two such ticks in a row are enough, and the next one begins as much later as its second picture needs, one refresh at the most (`roomyTicks`, page Tick, *Room for Two Pictures*). That is made up for slowly afterwards.
+* The last millisecond of a tick, in which it is handed over, was in no number, so each tick looked quicker than it was. With the row on it is counted.
+* In the model with the times of the run: the heavy spells of Ocean Drive 46.3 → 56.8 pictures a second, the worst second 36 → 48–51. Everywhere else the same.
+* 500 random mixtures of tick, drawing and GPU times: 456 better, none worse by more than 0.3, at most 12 pictures a second more.
+* The price: buttons are 3 to 4 ms older while it lasts.
+
+### Leaves
+
+Near a bush the card works on several layers of leaves for each pixel, and a leaf is the worst case for it. For a wall the chip sorts out what is hidden before it runs a program. A leaf has holes, only its program knows where, and so the program
+runs for all of them, also for those behind other leaves. In the bush of the run 3.96 layers, 14 instructions each, 55 for every pixel.
+
+**A shorter program** (`leafTest`, *Short Leaf Shaders*, page Leaves). Of the short world program leaves need the texture, the light, the fog and the test. Three ways to write that are tested at the start with the picture of the long one,
+and the shortest that is right is taken: 9 to 10 instructions instead of 14 by the count of the compiler at home, the console's own may differ. `log.txt` says which.
+
+**Leaves hide leaves** (`leafCores`, page Leaves). Most of a leaf is solid. So:
+
+* In each texture of leaves up to 24 rectangles are looked for in which every texel is solid, on all levels of detail that are used near the camera (`src/rw/leafcores.h`).
+* The triangles of the plant are cut to those rectangles. What comes out has no holes: it is drawn like a wall, before the plant, with the same colours.
+* Now the chip throws away by itself what lies behind it, and the plant as well where the middles already are. Its program is only left with the edges.
+* Only for plants whose box covers 4 % of the picture or more. The others are small, there is nothing to win.
+* The middles lie 1/2048 of their distance nearer, some millimetres, or both would fight for the same depth.
+
+| Instructions for a pixel, with the 24 rectangles that were found | In the bush |
+| --- | ---: |
+| 0.36 | 18 to 55 |
+| With the middles | 10 to 11 |
+| With the middles and the short program | 8.5 to 9.3 |
+
+That is 9 ms of the card for this bush before, and 1.5 to 2 ms after it, by estimate. The model of the clock gives 52.5 → 59.7 pictures a second there when the card needs 30 % less.
+
+Two mistakes of the first version were found on the way. Plants that stand still are part of the shared pages of the city and are drawn together with their neighbours, but only plants that are drawn alone got middles. And on
+the Vita most textures of leaves are made by the thread of the game at the moment they are needed, where nobody had looked for rectangles. Now only the alpha of such a texture is kept, 16 KB, and the search runs when a plant with it is large on the screen
+for the first time, at most one in a tick: 1.03 million ARM instructions for 128×128, two to four milliseconds, once.
+
+### Checks
+
+* The middles against the plant, 400 textures at random: no texel in them below the limit of the test, and no corner outside of its triangle.
+* Pictures of the PC build with and without the middles, 640×448: in the bush, where they cover 73 % of the picture, 8 to 11 thousand of 286,720 points are off by 1 of 255, at most 5 by more than 2, by 26 at most, all at the edges of leaves. The same
+  bush drawn alone instead of from a page: at most 14 points by more than 2. Three other places, 56 pictures: at most 24 points by more than 2. Left out on purpose the plants change the whole picture, so the comparison does see them.
+* The emulator, one picture in the bush: 748 draws with the switch off, 752 with it. Without the three new switches the draws are those of 0.36, 748 in the bush and 766 in Ocean Drive, only the programs have other texts.
+* The stress test under the emulator, 2000 pictures in each of the three places, all switches on: all run through.
+* All 42 tests of the tree, three of them new or longer: leaves, the pictures of the start, and the pages of the city with their middles.
 * Not measured: anything on the console.

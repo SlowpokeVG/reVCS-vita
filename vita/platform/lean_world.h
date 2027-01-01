@@ -49,6 +49,9 @@ constexpr Exchange worldExchanges[] = {
 	 "#ifdef SHINE\n"
 	 "	own = max(seen, u_shineV[1].y);\n"
 	 "	v_shineFog = vec4(u_simpleV[3].xyz * (1.0 - own), own) * u_shineV[1].x;\n"
+	 "#endif\n"
+	 "#ifdef LEAF\n"
+	 "	v_colour.w *= u_simpleV[1].y;\n"
 	 "#endif\n"},
 };
 
@@ -63,8 +66,24 @@ inline std::string worldVertex(std::string text)
 	return worldTypes + text;
 }
 
+// Leaves and fences. Of the 14 instructions for a pixel 10 come before it is clear whether it stays, and in a bush that the camera stands in three of four do not. Where the
+// alpha is the texture's times a number (u_simple[1].x is 0) that number goes into the colours of the corners, and there is one program for each side of the test.
+// LEAF 1: what has at least that alpha stays, 2: what has at most that much. All ways are tried on the card, the shortest one that is right is taken
+struct LeafWay { const char *name, *defines; };
+constexpr LeafWay leafWays[] = {
+	{"compare", "#define BELOW(a_, b_) if (a_ < b_) discard\n"},
+	{"clip", "#define BELOW(a_, b_) clip(a_ - b_)\n"},
+	{"float", "#define LEAFLONG\n#define BELOW(a_, b_) if (float(a_) < float(b_)) discard\n"},
+};
+constexpr int numLeafWays = sizeof(leafWays) / sizeof(leafWays[0]);
+constexpr const char *leafKinds[] = { "#define LEAF 1\n", "#define LEAF 2\n" };
+
 constexpr const char *worldFragment =
+"#ifdef LEAFLONG\n"
+"uniform float4 u_simple[4];\n"
+"#else\n"
 "uniform half4 u_simple[4];\n"
+"#endif\n"
 "varying in half4 v_colour : TEXCOORD1;\n"
 "varying in half4 v_fog : TEXCOORD2;\n"
 "varying out half4 gl_FragColor : COLOR;\n"
@@ -80,6 +99,14 @@ constexpr const char *worldFragment =
 "#endif\n"
 "void main() {\n"
 "	half3 one = half3(1.0, 1.0, 1.0);\n"
+"#ifdef LEAF\n"
+"	half4 c = READ(tex0, v_uv) * v_colour;\n"
+"#if LEAF == 1\n"
+"	BELOW(c.w, u_simple[1].w);\n"
+"#else\n"
+"	BELOW(u_simple[1].w, c.w);\n"
+"#endif\n"
+"#else\n"
 "#ifdef TEXTURED\n"
 "	half4 c = READ(tex0, v_uv);\n"
 "	c.w = u_simple[1].x + u_simple[1].y * c.w;\n"
@@ -89,6 +116,7 @@ constexpr const char *worldFragment =
 "#endif\n"
 "#ifdef TEST\n"
 "	if ((c.w - u_simple[1].w) * u_simple[2].w < 0.0) discard;\n"
+"#endif\n"
 "#endif\n"
 "	c.xyz = min(c.xyz, one) * v_fog.w + v_fog.xyz;\n"
 "#ifdef SHINE\n"

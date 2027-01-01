@@ -203,7 +203,8 @@ static void CheckTwoThreads()
 enum { EVEN, LOADS, LONG_PICTURE, LONG_TICK, WHOLE, SPELLS, DEAF };	// a tick in 25 takes 45 ms more; half a second more for one picture, as when a shader is new; or for one tick. WHOLE: the card begins when all of a picture is there
 // SPELLS: as WHOLE, but in each second the card needs 11 ms more for a picture during ten ticks: that much of the screen was smoke. DEAF: as WHOLE, and once in two seconds the clock believes that the second pictures take long
 // first: the time of the thread for the first picture of a tick, if it is another one. ahead: so many pictures are on their way to the screen when the next one begins (draw::ahead)
-static sTwoThreads RunInTime(double work, double draw, double card, int what, bool single = false, double first = 0.0, unsigned ahead = 2, bool nimble = true)
+static double gHanding;	// ms, after a tick is ready: the clock sees it only as Handed
+static sTwoThreads RunInTime(double work, double draw, double card, int what, bool single = false, double first = 0.0, unsigned ahead = 2, bool nimble = true, bool roomy = true)
 {
 	if(single) ahead = 1;
 	if(first == 0.0) first = draw;
@@ -213,6 +214,7 @@ static sTwoThreads RunInTime(double work, double draw, double card, int what, bo
 	screen.single = shown.single = given.single = single;
 	screen.deep = shown.deep = given.deep = ahead > 1;
 	screen.nimble = shown.nimble = given.nimble = nimble;
+	screen.roomy = shown.roomy = given.roomy = roomy && ahead > 1;
 	static double at[30000], moment[30000], from[30000], gone[30000];
 	static uint32 refresh[30000], kind[30000];
 	unsigned pictures = 0, taken = 0;
@@ -225,7 +227,8 @@ static sTwoThreads RunInTime(double work, double draw, double card, int what, bo
 		const double pad = begun, more = what == LOADS && i % 25 == 24 ? 45 : what == LONG_TICK && i == 1000 ? 500 : 0;
 		const double ready = begun + Work(work) + more * CYCLES_PER_MS;
 		game.Done(ready);
-		const double length = game.length, hand = Max(ready, released);
+		const double length = game.length, hand = Max(ready + gHanding * CYCLES_PER_MS, released);
+		if(roomy) game.Handed(gHanding * CYCLES_PER_MS);
 		assert(length >= 1.85 * period && length <= MAX_TICK_CYCLES);
 		const uint32 seen = (uint32)((hand - zero) / period);
 		shown.screen.See(zero + seen * period + Work(0.1), seen);	// told a little late
@@ -265,6 +268,7 @@ static sTwoThreads RunInTime(double work, double draw, double card, int what, bo
 				now = Max(now, gone[p-ahead]);
 		}while(!last);
 		finished = now;
+		screen.Ticked(pictures - begins);
 		time += cycles;
 		begun = Max(hand, game.BeginLate());
 		game.Next(begun, given);
@@ -332,11 +336,23 @@ static void CheckInTime()
 		for(int first = 12; first <= 24; first += 6)
 			for(int card = 11; card <= 15; card += 2)
 				for(int what = SPELLS; what <= DEAF; what++){
-					const sTwoThreads old = RunInTime(work, 7, card, what, false, first, 2, false), now = RunInTime(work, 7, card, what, false, first, 2, true);
+					const sTwoThreads old = RunInTime(work, 7, card, what, false, first, 2, false, false), now = RunInTime(work, 7, card, what, false, first);
 					if(tell) __builtin_printf("%s work %d first %d card %d: %.1f -> %.1f pictures, %.1f -> %.1f ticks, wait %.1f -> %.1f, uneven %.2f -> %.2f\n", what == SPELLS ? "spells" : "deaf", work, first, card, old.pictures, now.pictures, old.ticks, now.ticks, old.wait, now.wait, old.uneven, now.uneven);
 					assert(now.pictures > old.pictures + (what == DEAF ? 7.0 : 0.0) && now.wait < old.wait + 4.0);
 					if(what == DEAF) assert(now.pictures > (first < 24 ? 57.0 : 50.0));
 				}
+	// A game that needs a little more than two refreshes for a tick, and a first picture that is ready just for its end: both pictures of a tick are seen all the same
+	for(int work = 30; work <= 39; work++)
+		for(int first = 16; first <= 24; first += 2)
+			for(int card = 11; card <= 19; card += 2)
+				for(int what = WHOLE; what <= SPELLS; what++){
+					gHanding = 1.0;
+					const sTwoThreads old = RunInTime(work, 7, card, what, false, first, 2, true, false), now = RunInTime(work, 7, card, what, false, first);
+					if(tell) __builtin_printf("room%s work %d first %d card %d: %.1f -> %.1f pictures, %.1f -> %.1f ticks, wait %.1f -> %.1f, uneven %.2f -> %.2f\n", what == SPELLS ? " spells" : "", work, first, card, old.pictures, now.pictures, old.ticks, now.ticks, old.wait, now.wait, old.uneven, now.uneven);
+					assert(now.pictures > old.pictures - 0.3);
+					if(what == WHOLE && first == 24 && work <= 32 && card <= 17) assert(old.pictures < 47.5 && now.pictures > 53.5 && now.wait < old.wait + 9.0);
+				}
+	gHanding = 0.0;
 	for(int work = 6; work <= 30; work += 8)
 		for(int draw = 3; draw <= 19; draw += 8){
 			// The sound went on while one picture was drawn: a fifth of a second is made up for. When the game has loaded something, nothing is
