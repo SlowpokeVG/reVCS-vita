@@ -125,7 +125,7 @@ Save(CPlayerInfo *info)
 	CardCatch(gData, SIZE);
 	const bool ok = GenericSave(CARD_MEMORY) && CardCaught() == SIZE;
 	CardCatch(nil, 0);
-	PlatformLog("auto save: made in %.1f ms\n", (StopClock() - start) / 1000.0);
+	printf("auto save: made in %.1f ms\n", (StopClock() - start) / 1000.0);
 	memcpy(&vars[FIRST_VAR], old, sizeof(old));
 	if(!ok){
 		free(gData);
@@ -188,8 +188,10 @@ Collect()	// what has become of the file
 	}
 	free(gData);
 	gData = nil;
-	PlatformLog("auto save: %s\n", state == OWNSAVE_DONE ? CardOwnSaveName() : "could not be written");
-	if(state != OWNSAVE_DONE){
+	if(state == OWNSAVE_DONE)
+		printf("auto save: %s\n", CardOwnSaveName());
+	else{
+		PlatformLog("auto save: could not be written\n");	// into errors.txt on the Vita, the others into log.txt
 		gDisk = 0;
 		Say("OWN_ASF");
 	}
