@@ -648,9 +648,8 @@ GetCopyShader(bool solid)	// without a test; nil: the usual one, which looks at 
 
 struct CopyVertex { float x, y, u, v; };
 static void
-DrawCopy(Raster *source, float mode, int filter, float x, float y, gl3::Shader *shader)	// into the target that is set; x, y: the part of it, around the centre
+DrawCopyPart(Raster *source, float mode, int filter, CopyVertex *vertices, gl3::Shader *shader)
 {
-	CopyVertex vertices[4] = { { -x, y, 0, 0 }, { x, y, 1, 0 }, { -x, -y, 0, 1 }, { x, -y, 1, 1 } };
 	static uint16 indices[6] = { 0, 1, 2, 2, 1, 3 };
 	gl3::AttribDesc a = { 0, gl3::ATTRIBTYPE_FLOAT, 0, 4, sizeof(CopyVertex), 0 };
 	float copy[4] = { mode, 0, 0, 0 };
@@ -661,6 +660,12 @@ DrawCopy(Raster *source, float mode, int filter, float x, float y, gl3::Shader *
 	gl3::im2dOverrideShader = shader ? shader : gCopyShader;
 	gl3::im2DRenderIndexedPrimitiveCustom(PRIMTYPETRILIST, &a, 1, vertices, 4, indices, 6);
 	gl3::im2dOverrideShader = nil;
+}
+static void
+DrawCopy(Raster *source, float mode, int filter, float x, float y, gl3::Shader *shader)	// into the target that is set; x, y: the part of it, around the centre
+{
+	CopyVertex vertices[4] = { { -x, y, 0, 0 }, { x, y, 1, 0 }, { -x, -y, 0, 1 }, { x, -y, 1, 1 } };
+	DrawCopyPart(source, mode, filter, vertices, shader);
 }
 
 // LCS_DRAWLIST=n: every draw of picture n in the log: what, shader (stages, short one), triangles, passes, and which part of the state is another one than before
@@ -4225,6 +4230,45 @@ EndFrame(Surface *picture, bool vsync)
 		gWindowCamera->frameBuffer = before;
 	}
 #endif
+}
+
+// ----- films (skel/film): pictures that the processor makes, straight to the window. place: where in it, part: of the picture; left, top, right, bottom from 0 to 1
+static Raster *gFilm;
+bool
+ShowPixels(const Word *pixels, Word width, Word height, const float *place, const float *part)
+{
+	Own();
+	if(gFilm == nil && (gFilm = Raster::create(width, height, 32, Raster::TEXTURE | Raster::C8888)) == nil) return false;
+	uint8 *to = gFilm->lock(0, Raster::LOCKWRITE | Raster::LOCKNOFETCH);
+	if(to == nil) return false;
+	memcpy(to, pixels, width * height * 4);
+	gFilm->unlock(0);
+	RGBA black = makeRGBA(0, 0, 0, 255);
+	CopyVertex vertices[4];
+	for(int i = 0; i < 4; i++){
+		const int x = i & 1 ? 2 : 0, y = i & 2 ? 3 : 1;
+		vertices[i] = { place[x] * 2.0f - 1.0f, 1.0f - place[y] * 2.0f, part[x], part[y] };
+	}
+	gWindowCamera->clear(&black, Camera::CLEARIMAGE | Camera::CLEARZ);
+	gWindowCamera->beginUpdate();
+	ResetState();
+	SetRenderStatePtr(TEXTURERASTER, gFilm);
+	SetBlend(false, 0, 0);
+	DrawCopyPart(gFilm, 2, rw::Texture::LINEAR, vertices, GetCopyShader(true));
+	gWindowCamera->endUpdate();
+	gWindowCamera->showRaster(Raster::FLIPWAITVSYNCH);
+	gPicture++;
+	return true;
+}
+
+void
+ForgetPixels()	// the last one goes, the window is black
+{
+	if(gFilm == nil) return;
+	EndFrame(nil, true);
+	SetRenderStatePtr(TEXTURERASTER, nil);
+	gFilm->destroy();
+	gFilm = nil;
 }
 
 void

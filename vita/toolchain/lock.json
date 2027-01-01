@@ -9,7 +9,7 @@
     "repository": "https://github.com/Rinnegatamante/vitaGL.git",
     "commit": "a226645aa83088ec6824b3e2c695c9bdf5b51217",
     "patches": ["vitagl-direct.patch", "vitagl-scenes.patch", "vitagl-refresh.patch", "vitagl-halves.patch", "vitagl-display.patch", "vitagl-safety.patch"],
-    "make_options": ["HAVE_SHADER_CACHE=1", "HAVE_SHARK_LOG=1"]
+    "make_options": ["HAVE_SHADER_CACHE=1", "HAVE_SHARK_LOG=1", "NO_SPLASHSCREEN=1"]
   },
   "zlib": {
     "repository": "https://github.com/madler/zlib.git",

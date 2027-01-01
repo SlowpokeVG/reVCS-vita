@@ -1655,3 +1655,37 @@ To cut the largest plant of the alley, 180 triangles, took 2.4 ms on a PC at fir
 * The emulator: 1500 pictures of the stress test in Little Haiti, 1000 in Ocean Drive, in Vice Beach, in the alley and in the bush run through, and the card refuses nothing.
 * All 42 tests of the tree.
 * Not measured: anything on the console.
+
+## 0.40
+
+### The films at the start
+
+reVCS has no films: `PlayMovie` of the game did nothing, its films are MPEG-2 for the decoder chip of the PS2. Here `src/skel/film` plays them, and it is small enough to have no library:
+
+| | |
+| --- | --- |
+| `Mpeg2.cpp` | The video of the PS2's `.PSS`: main profile, frame pictures, 4:2:0, I, P and B |
+| `H264.cpp` | That of the PSP's `.PMF`: CABAC, frame pictures, one slice, no B, intra 4 × 4 and 16 × 16, the filter |
+| `Units.cpp` | Cuts a stream into what the two take |
+| `Film.cpp` | The streams in the file, the sound, the clock, the place on the screen |
+
+One thread on core 1 decodes up to four pictures ahead and keeps half a second of sound; the thread of the sound device takes that; the thread of the game shows the picture whose time has come. The clock is that of the sound, followed slowly
+(1/256 of the difference with each piece): the device takes pieces of 1024 samples in uneven steps, and with its steps as they come 5 of the 321 pictures of the logos were late.
+
+**What of the titles on a wide screen.** The film of the PS2 is 512 × 448 for a 4:3 screen, that of the PSP 480 × 272 for a wide one. The one of the PS2 is not the worse of the two: no blocks, slightly more points, the same cut.
+Its background is black, and its scenes change through black, so each of the scenes has its own 16:9 window, found once from what is drawn in it (`gScenes`). Nothing that is drawn is cut off but the edges of a white flash in four
+pictures. The one of the PSP needs no such help, so it is taken when it is there. Its picture n is n × 1001 / 30000 s + 20 ms of the PS2's sound: the cuts of both films lie on each other then.
+
+### The pictures of loading
+
+They are 4:3. 117 of 960 points are free on either side now, for edges that anyone may draw (`src/fakersl/LoadingEdges.cpp`). The bar stays where it was in the picture.
+
+### Checks
+
+* Each of the disc's two films and that of the PSP against the pictures of ffmpeg: H.264 to the last bit, 2521 pictures; MPEG-2 within the rounding of its transform, 2848. The same on ARM.
+* Both played to the end in real time on a PC: 0 pictures left out, at most 55 ms between two, the sound never missing. What was recorded of it is that of the disc, sample for sample.
+* Films that are empty, cut short, missing or full of errors end early or not at all start, and the game goes on. 364 damaged streams with the sanitizers of GCC: one endless loop and one read beyond the data, both mended.
+  `vita/tests/film.py` does that with two small clips of ffmpeg's test picture.
+* The program for the Vita under the emulator plays both films.
+* The game behind them: in two scenes the state and all pictures are those of 0.39.
+* Not measured: what a picture costs on the console. From the instructions about 15 to 20 of the 33 ms on core 1. The line `film` in `errors.txt` of the run says it.

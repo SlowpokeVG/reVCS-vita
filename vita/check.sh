@@ -28,6 +28,7 @@ python3 vita/tests/mesh_pass_arm.py "$elf"
 python3 vita/tests/audio_arm.py "$elf"
 python3 vita/tests/game_cpu_arm.py "$elf"
 python3 vita/tests/events_arm.py "$elf"
+python3 vita/tests/film.py
 python3 vita/tests/trace_host.py
 python3 vita/tests/fps_experiments.py
 python3 vita/tests/animations_arm.py "$elf"

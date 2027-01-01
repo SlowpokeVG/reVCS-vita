@@ -80,11 +80,13 @@ void DoRslStuffEndFrame(bool flip);
 void DoRslRenderHorizon();
 void SetLightsWithTimeOfDayColour();
 void DoFade();
+REPLAY(static void DrawSplash(CSprite2d *splash, const CRGBA &colour); RslRaster *GetLoadingEdges(const char *name, float parts[2][5]);)
 void DrawLoadingText();
 void gpuFlush();
 void CameraSize(RslCamera *camera, void *rect, float viewWindow, float aspectRatio);
 RslCamera *RslCameraClear(RslCamera *camera, void *colour, int32 mode);	// 0x100740, empty; name after RenderWare
 RslCamera *RslCameraSetFogDistance(RslCamera *camera, float distance);	// 0x100748, empty
+REPLAY(void PlayWaitingMovies();)	// Kernel.cpp
 bool Initialise3D(void *param);	// 0x1F4D80, name after Vice City, the tables call it CColModel::CalculateTrianglePlanes
 bool AttachInput();	// ComponentAttach
 int32 GetScreenX();	// 0x2D9AB0
@@ -351,6 +353,7 @@ void GameInit(bool onlyRenderer)
 		CreateOffscreenTextures(3, 3, 640, 448, 0, 640, 448, 0, 49);
 		LoadResourceImage();
 	}
+	REPLAY(PlayWaitingMovies();)
 	LoadingScreen(nil, nil, "SCEALE", 0);
 	LoadingScreen(nil, nil, nil, 0);
 }
@@ -490,6 +493,7 @@ void DoFade()
 		colour.g = 255;
 		colour.b = 255;
 		colour.a = CDraw::FadeValue;
+		REPLAY(if(SettingWide()) DrawSplash(splash, CRGBA(255, 255, 255, CDraw::FadeValue)); else)
 		splash->Draw(CRect(0.0f, 0.0f, 480.0f, 272.0f), colour, colour, colour, colour);
 	}else
 		requestSplashScreen = false;
@@ -667,8 +671,42 @@ void UnloadSplash()	// name ours
 		gSplashSprite.m_pTexture = nil;
 		CTexListStore::RemoveTexList(slot);
 	}
+	REPLAY(float parts[2][5]; GetLoadingEdges("", parts);)
 }
 
+REPLAY(
+// The pictures of loading are 4:3. On a wide screen they stand in the middle and the edges of LoadingEdges.cpp beside them, black without those.
+static float SplashX(float x) { return x * (484.0f / 640.0f) + 58.5f + 0.02f; }	// from 117 to 843 of 960 pixels. Places are whole pixels of 640, cut: a little more, so that those stay
+static void DrawSplash(CSprite2d *splash, const CRGBA &colour)
+{
+	float parts[2][5];
+	RslRaster *edges = GetLoadingEdges(splash->m_pTexture ? splash->m_pTexture->name : "", parts);
+	for(int32 i = 0; i < 2; i++)
+		CSprite2d::DrawRect(CRect(i ? SplashX(480.0f) : 0.0f, 0.0f, i ? 480.0f : SplashX(0.0f), 272.0f), CRGBA(0, 0, 0, colour.a), true);
+	RslRenderStateSet(rslRENDERSTATEZWRITEENABLE, (void*)false);
+	RslRenderStateSet(rslRENDERSTATEZTESTENABLE, (void*)false);
+	RslRenderStateSet(rslRENDERSTATEVERTEXALPHAENABLE, (void*)true);
+	const float in = 0.5f / 512.0f, out = 1.0f - in;	// the filter would take the other border of the picture at its own. The original hides that outside of the screen
+	splash->Draw(CRect(SplashX(0.0f), 0.0f, SplashX(480.0f), 272.0f), colour, in, in, out, in, in, out, out, out);
+	for(int32 i = 0; i < 2 && edges; i++){
+		const float *p = parts[i];
+		CSprite2d::SetVertices(CRect(p[0] * 480.0f + 0.02f, 0.0f, p[1] * 480.0f + 0.02f, 272.0f), colour, colour, colour, colour, p[2], 0.0f, p[3], 0.0f, p[2], p[4], p[3], p[4]);
+		RslRenderStateSet(rslRENDERSTATETEXTURERASTER, edges);
+		Draw2DPrimitive(rslPRIMTYPETRIFAN, CSprite2d::maVertices, 4);
+	}
+	RslRenderStateSet(rslRENDERSTATEZWRITEENABLE, (void*)true);
+	RslRenderStateSet(rslRENDERSTATEZTESTENABLE, (void*)true);
+}
+static void DrawWideLoadingBar(float progress)	// in the same place of the picture
+{
+	gHalfColours2D = 0;
+	CSprite2d::DrawRect(CRect(SplashX(34.0f), 248.0f, SplashX(151.0f), 258.0f), CRGBA(0, 0, 0, 204), true);
+	CSprite2d::DrawRect(CRect(SplashX(31.0f), 245.0f, SplashX(148.0f), 255.0f), CRGBA(0, 0, 0, 255), true);
+	CSprite2d::DrawRect(CRect(SplashX(32.0f), 246.0f, SplashX(147.0f), 254.0f), CRGBA(255, 255, 255, 255), true);
+	CSprite2d::DrawRect(CRect(SplashX(32.0f), 246.0f, SplashX(32.0f + progress * 115.0f), 254.0f), CRGBA(237, 130, 180, 255), true);
+	gHalfColours2D = 1;
+}
+)
 const char *GetRandomSplashScreen()
 {
 	if(gNextSplashScreen == -1)
@@ -688,6 +726,7 @@ void ResetLoadingScreenBar() { if(gNumberOfChunksLoaded != 3.0f) gNumberOfChunks
 
 void DrawLoadingBar(float progress)
 {
+	REPLAY(if(SettingWide()){ DrawWideLoadingBar(progress); return; })
 	gHalfColours2D = 0;
 	CSprite2d::DrawRect(CRect(34.0f, 248.0f, 151.0f, 258.0f), CRGBA(0, 0, 0, 204), true);
 	CSprite2d::DrawRect(CRect(31.0f, 245.0f, 148.0f, 255.0f), CRGBA(0, 0, 0, 255), true);
@@ -735,6 +774,7 @@ void LoadingScreen(const char *text1, const char *text2, const char *splash, int
 	WaitForVU1();
 	RslRenderStateSet(rslRENDERSTATEZWRITEENABLE, (void*)false);
 	RslRenderStateSet(rslRENDERSTATEZTESTENABLE, (void*)false);
+	REPLAY(if(SettingWide() && !multiplayer) DrawSplash(splashSprite, white); else)
 	splashSprite->Draw(rect, white);
 	RslRenderStateSet(rslRENDERSTATEZWRITEENABLE, (void*)true);
 	RslRenderStateSet(rslRENDERSTATEZTESTENABLE, (void*)true);
@@ -784,6 +824,7 @@ void LoadingIslandScreen(const char *)
 	CRect rect(0.0f, 0.0f, 480.0f, 272.0f);
 	CRGBA white(255, 255, 255, 255);
 	CSprite2d::DrawRect(CRect(0.0f, 0.0f, 480.0f, 272.0f), CRGBA(0, 0, 0, 255), true);
+	REPLAY(if(SettingWide()) DrawSplash(splashSprite, white); else)
 	splashSprite->Draw(rect, white, white, white, white);
 	DoRslStuffEndFrame(false);
 	if(!DoRslStuffBeginFrame(0, 0, 0, 0, 0, 0, 255))

@@ -1867,7 +1867,7 @@ ShowRaster(Raster *, uint32 flags)
 	const unsigned first = gScreens.first;
 	gpu::post([=]{
 		if(tell){
-			sceGxmDisplayQueueFinish();	// the pictures of the splash screen
+			sceGxmDisplayQueueFinish();	// what was there before
 			vglSetSwapCallback(PictureGoes);
 		}
 		if(change >= 0) vglWaitVblankStart(change ? GL_TRUE : GL_FALSE);

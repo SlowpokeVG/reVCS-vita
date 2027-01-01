@@ -96,7 +96,7 @@ if [[ ! -f "$graphics/.ready" ]]; then
   git -C "$src" checkout -q -- .
   for patch in direct scenes refresh halves display safety; do git -C "$src" apply "$here/vitagl-$patch.patch"; done
   echo 'Building vitaGL a226645 + shader cache + direct, scenes, refresh, halves, display and safety patches'
-  if ! make -C "$src" -j"${JOBS:-4}" HAVE_SHADER_CACHE=1 HAVE_SHARK_LOG=1 > "$deps/vitagl-build.log" 2>&1; then
+  if ! make -C "$src" -j"${JOBS:-4}" HAVE_SHADER_CACHE=1 HAVE_SHARK_LOG=1 NO_SPLASHSCREEN=1 > "$deps/vitagl-build.log" 2>&1; then
     tail -60 "$deps/vitagl-build.log"
     exit 1
   fi

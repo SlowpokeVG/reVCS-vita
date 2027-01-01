@@ -120,7 +120,6 @@ def check(path):
     # Raster offsets from the Vita ABI; extension starts after its 64-byte body.
     write(symbols['_ZN2rw3gl318nativeRasterOffsetE'], 64)
     write(symbols['legacy_pool_size'], 0)
-    cpu.mem_write(symbols['is_splashscreen_active'], b'\0')
     rasters = [base, base + 256]
     for raster, width, height in ((rasters[0], 960, 544), (rasters[1], 480, 272)):
         write(raster + 4, 5)  # Raster::CAMERATEXTURE

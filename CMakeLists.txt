@@ -15,9 +15,11 @@ include(cmake/Game.cmake)
 set(LCS_VENDOR vendor CACHE STRING "folder with librw, SDL2 and glslang")
 add_subdirectory(${LCS_VENDOR} vendor EXCLUDE_FROM_ALL)
 
-# the sound of the PS2 (notes/audio.md): a library of its own, without the headers, the operator new and the float rules of the game
+# the sound of the PS2 (notes/audio.md): a library of its own, without the headers, the operator new and the float rules of the game. So are the films at the start
 file(GLOB sound CONFIGURE_DEPENDS src/skel/audio/*.cpp)
-add_library(sound STATIC EXCLUDE_FROM_ALL ${sound})
+file(GLOB film CONFIGURE_DEPENDS src/skel/film/*.cpp)
+add_library(sound STATIC EXCLUDE_FROM_ALL ${sound} ${film})
+set_source_files_properties(${film} PROPERTIES COMPILE_OPTIONS -O3)
 target_compile_options(sound PRIVATE -std=gnu++17 -Wall -fno-pie -fno-exceptions -fno-rtti -fwrapv -fno-strict-aliasing)
 
 set_source_files_properties(${LCS_ORIGINAL} pc/small.cpp pc/pending.cpp pc/vu0.cpp PROPERTIES COMPILE_OPTIONS "${LCS_GAME_FLAGS}")
@@ -57,7 +59,7 @@ if(LCS_FAKERSL)
 else()
 	message(FATAL_ERROR "src/fakersl is missing")
 endif()
-list(FILTER ours EXCLUDE REGEX "/(EmptyDevice|Crash)\\.cpp$|/skel/audio/")
+list(FILTER ours EXCLUDE REGEX "/(EmptyDevice|Crash)\\.cpp$|/skel/(audio|film)/")
 set_source_files_properties(${ours} PROPERTIES COMPILE_OPTIONS "${LCS_NEW_FLAGS}")
 set(render_files ${ours})
 list(FILTER render_files INCLUDE REGEX "/(fakersl|rw)/")

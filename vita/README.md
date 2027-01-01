@@ -1,4 +1,4 @@
-# reVCS on the PS Vita (0.39-trace)
+# reVCS on the PS Vita (0.40-trace)
 
 Vita port of [Polarrrris/reVCS](https://github.com/Polarrrris/reVCS), based on the
 American PS2 release SLUS-21590. The Vita changes are applied directly to this
@@ -19,7 +19,7 @@ Original author credits and licensing notices remain in the [root README](../REA
 | `VERSION`, `APP_VERSION` | Release version and Vita package upgrade version |
 | `trace_report.py` | Offline analysis and comparisons of trace runs |
 
-## Diagnostic build 0.39-trace
+## Diagnostic build 0.40-trace
 
 The launcher opens on RUN. Playing and measuring need nothing but this page:
 
@@ -27,6 +27,7 @@ The launcher opens on RUN. Playing and measuring need nothing but this page:
 |---|---|
 | Run | **Play**: a normal start. **Street Test**: Little Haiti at noon, 20 game seconds with one set of switches, about a minute in all. **Street Series**: the same place, every switch measured in one run, about four minutes. **Cutscene**: one of the 49, chosen in the row below. **All Cutscenes**: one after the other, about an hour. **Stress Test**: three places at night in the rain with crowds and explosions, four minutes |
 | Frame Rate | **30**: a picture for each tick, since 0.29 drawn on a core of its own too. **Unlocked** records the ticks and shows pictures between them, since 0.23 on a core of their own |
+| Intro Movies | The films before the game: the logos and the opening titles. X skips one. Never before a test |
 | Settings | **Fastest**: the defaults. **N changed**: something differs on another page, X puts the defaults back |
 
 For a log worth reading choose Run → Street Series, press START, leave the
@@ -51,6 +52,15 @@ New in 0.30, on by default:
   look back, or free aim while he aims. X runs, Square jumps, Triangle gets in and out. Helicopters and planes: X and Square for more and
   less, L and R turn. A and B follow [RemasteredControls](https://github.com/TheOfficialFloW/RemasteredControls) by TheFloW
   for the PSP game: B its first layout, A its second. The four setups of the PS2 are still there with `VCS_LAYOUT=0`.
+
+New in 0.40:
+
+* **The films at the start play.** reVCS left them out. The logos and the opening titles come from `MOVIES/` of the PS2 disc, decoded by the program itself on the second core. The titles fill a wide screen without losing anything:
+  they are drawings on black, so each of their scenes gets its own 16:9 window around what it shows. Who owns the PSP game as well can put its `TITLES.PMF` beside `INTRO.PSS`, into `ux0:data/reVCS/`, or leave it at
+  `ux0:data/VCS/PSP_GAME/USRDIR/RUNDATA/PSP/MOVIES/`: it was drawn for 16:9 and is taken then, with the sound of the PS2. X skips a film, the row Intro Movies leaves both out.
+* **Pictures of loading keep their shape.** They are 4:3 and were pulled to the whole width. Now they stand in the middle of a wide screen, and what is beside them can be drawn by anyone: `ux0:data/reVCS/loading/loadsc0.png`
+  to `loadsc11.png`, whole 16:9 pictures of any size of which only the sides are taken. Without them the sides are black.
+* The logo of vitaGL is gone.
 
 New in 0.39:
 

@@ -25,7 +25,7 @@ game = listed('cmake/game_files.txt')
 unwanted = {n + '.cpp' for n in listed('pc/not_linked.txt')} | {n + '.cpp' for n in 'VertexProgram RslLight RslSkin RslMaterial DmaController DrawingBuffers'.split()}
 replaced = {'SdlWindow.cpp', 'SdlInput.cpp', 'SdlSound.cpp', 'DeviceState.cpp', 'EmptyDevice.cpp', 'Crash.cpp', 'shaders.cpp'}	# by revcs-vita/vita
 own = [os.path.relpath(f, R + '/src') for d in ('fakersl', 'rw', 'skel', 'extras') for f in sorted(glob.glob(R + '/src/' + d + '/**/*.cpp', recursive=True))]
-own = [f for f in own if f not in game and '/test/' not in f and '/audio/' not in f and base(f) not in replaced and base(f) not in unwanted]
+own = [f for f in own if f not in game and '/test/' not in f and '/audio/' not in f and '/film/' not in f and base(f) not in replaced and base(f) not in unwanted]
 unwanted |= {base(f) for f in own if f.startswith('fakersl/')}	# those files of the original have a twin there
 original = [f for f in game if f.endswith('.cpp') and base(f) not in unwanted]
 order = {n: i for i, n in enumerate(listed('cmake/ctor_order.txt'))}	# constructors of global variables run in the order of the original
@@ -64,6 +64,7 @@ for f in sorted(glob.glob(R + '/src/libm/*.cpp')): add(f, abi + old + exact + na
 for f in own: add(R + '/src/' + f, abi + new + exact + names + forced + librw + vita + (system if f.startswith(('fakersl/', 'rw/')) else []) + quoted)
 sound = abi + ['-std=gnu++17', '-O3', '-DGAME_ENV="VCS_"', '-iquote', R + '/src/leeds', '-iquote', R + '/src/skel', '-iquote', R + '/src/skel/audio', '-I' + R + '/src/skel', '-DO_CLOEXEC=0', '-DLCS_PC', '-DGTA_VCS']
 for f in sorted(glob.glob(R + '/src/skel/audio/*.cpp')): add(f, sound)
+for f in sorted(glob.glob(R + '/src/skel/film/*.cpp')): add(f, sound + ['-ftree-vectorize', '-ftree-slp-vectorize'])
 V = HERE + '/platform/'
 revision = subprocess.check_output(['git', 'rev-parse', '--short=12', 'HEAD'], cwd=R, text=True).strip()
 for f in ('skel_vita', 'trace_menu', 'trace_series', 'trace_vita', 'program_log'):
@@ -175,7 +176,8 @@ art = HERE + '/sce_sys/'
 vpk = W + '/reVCS-vita-%s.vpk' % VERSION
 if os.path.exists(vpk): os.remove(vpk)
 pictures = ['icon0.png'] + ['livearea/contents/' + n for n in ('bg.png', 'startup.png', 'template.xml')]
-run('vita-pack-vpk', '-s', W + '/param.sfo', '-b', W + '/eboot.bin', *sum((['-a', art + n + '=sce_sys/' + n] for n in pictures), []), vpk)
+run('vita-pack-vpk', '-s', W + '/param.sfo', '-b', W + '/eboot.bin', *sum((['-a', art + n + '=sce_sys/' + n] for n in pictures), []),
+	*sum((['-a', f + '=loading/' + os.path.basename(f)] for f in sorted(glob.glob(HERE + '/loading/*.png'))), []), vpk)	# loading_edges.py
 
 # As in tools/quick_rebuild.sh, verify the version in the packed SELF itself.
 with zipfile.ZipFile(vpk) as package:

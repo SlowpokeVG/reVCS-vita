@@ -242,6 +242,7 @@ DeviceState()
 
 // ----- sound: as SdlSound.cpp, the device gives the time. The library knows no threads, so it stands under a lock
 enum { DEVICE_FRAMES = 1024, PIECE = 256 };
+namespace film { bool MixSound(short *out, int frames); }
 static int gPort = -1;
 static SceUID gLock = -1, gThread = -1;
 static volatile bool gQuit, gPaused;
@@ -259,6 +260,7 @@ SoundThread(SceSize, void *)
 		const SceUInt64 from = sceKernelGetProcessTimeWide();
 		if(gPaused) memset(out, 0, sizeof(blocks[n]));
 		else for(int i = 0; i < DEVICE_FRAMES; i += PIECE){
+			if(film::MixSound(out + 2 * i, PIECE)) continue;	// the game stands still meanwhile, and the time of its sound
 			sceKernelWaitSema(gLock, 1, nullptr);
 			gDeviceTime += PIECE;
 			SoundHostMix(gDeviceTime, out + 2 * i);
@@ -337,6 +339,7 @@ SkelAudioShutdown()
 }
 
 // ----- the thread of DiscFiles.cpp waits on these: the conditions of the Vita's pthread have lost a wake-up before (port of the PSP version, 0.31)
+void VitaNextVblank() { sceDisplayWaitVblankStart(); }
 int VitaSemaphore() { return sceKernelCreateSema("reVCS files", 0, 0, 1000, nullptr); }
 void VitaSignal(int s) { sceKernelSignalSema(s, 1); }
 void VitaDrain(int s) { sceKernelPollSema(s, 1); }

@@ -29,11 +29,13 @@ Log(const char *what, const char *why)
 }
 
 enum { PIECE = 256 };
+namespace film { bool MixSound(short *out, int frames); }
 static void
 MixPieces(int16 *out, int32 frames)	// the game never waits longer than one piece takes
 {
 	for(int32 n; frames > 0; frames -= n, out += 2 * n){
 		n = frames < PIECE ? frames : PIECE;
+		if(film::MixSound(out, n)) continue;	// the game stands still meanwhile, and the time of its sound
 		SDL_LockMutex(gLock);
 		gDeviceTime += n;
 		SoundHostMix(gDeviceTime, out);

@@ -108,7 +108,7 @@ int main()
 		"meshPassCache:1 fastBoxCull:1 deepQueue:1 boneUploads:1 asyncSwap:1 asyncUploads:1 "
 		"precompiledMaterials:1 nativeCity:1 staticUniforms:1 gxmVariants:1 prebuiltCommands:1 sectorPrewarm:1 "
 		"leanEffects:1 glowInFilter:1 softGlow:1 leanDepth:1 tickMirror:1 ownMirror:1 leanWorld:1 thinMirror:1 leanSprites:1 smallRain:1 softenPicture:0 gpuTimers:1 pacing:1 steadyThirty:1 lateJoin:1 screenPass:1 cardVertices:1 drawAhead:1 "
-		"warmQueue:1 keptPackets:1 sortedLight:1 sheetDepth:1 softSprites:1 nimbleClock:1 roomyTicks:1 keptGround:1 keptFade:1 leanTick:1 sharedJoin:1 leafTest:1 leafCores:1 cutLeaves:1 unlock:0";
+		"warmQueue:1 keptPackets:1 sortedLight:1 sheetDepth:1 softSprites:1 nimbleClock:1 roomyTicks:1 keptGround:1 keptFade:1 leanTick:1 sharedJoin:1 leafTest:1 leafCores:1 cutLeaves:1 unlock:0 films:1";
 	char text[1536], shortText[8];	// as large as in trace_vita.cpp
 	const int size = describeOptions(text, sizeof(text), defaults);
 	assert(size == (int)strlen(expected) && !strcmp(text, expected));
@@ -230,7 +230,7 @@ int main()
 	assert(modeOf(saved.test) == 2 && saved.test.series && triggers[saved.test.trigger].delayMs == 30000);
 	assert(saved.unlock && !strcmp(getenv(rateVariable), "0"));
 	describeOptions(text, sizeof(text), saved);
-	assert(strstr(text, " softenPicture:0 gpuTimers:1 pacing:1 steadyThirty:1 lateJoin:1 screenPass:1 cardVertices:1 drawAhead:1 warmQueue:1 keptPackets:1 sortedLight:1 sheetDepth:1 softSprites:1 nimbleClock:1 roomyTicks:1 keptGround:1 keptFade:1 leanTick:1 sharedJoin:1 leafTest:1 leafCores:1 cutLeaves:1 unlock:1 place:haiti heading:135 preset:noon trigger:30s series:1"));
+	assert(strstr(text, " softenPicture:0 gpuTimers:1 pacing:1 steadyThirty:1 lateJoin:1 screenPass:1 cardVertices:1 drawAhead:1 warmQueue:1 keptPackets:1 sortedLight:1 sheetDepth:1 softSprites:1 nimbleClock:1 roomyTicks:1 keptGround:1 keptFade:1 leanTick:1 sharedJoin:1 leafTest:1 leafCores:1 cutLeaves:1 unlock:1 films:1 place:haiti heading:135 preset:noon trigger:30s series:1"));
 	// Changing the length on the tests page makes it a test of one's own.
 	// SETTINGS returns only the switches to the defaults.
 	input = {0, L, up, X, SCE_CTRL_START};
@@ -245,16 +245,26 @@ int main()
 	input = {0, X, 0, down, 0, down, X, SCE_CTRL_START};
 	launchMenu(saved);
 	assert(modeOf(saved.test) == 0 && !saved.test.active() && !saved.unlock);
+	// The films of the start: a row of their own, kept, and never before a test
+	assert(saved.films && !strcmp(getenv("VCS_MOVIES"), "1"));
+	input = {0, down, 0, down, 0, down, X, SCE_CTRL_START};
+	launchMenu(saved);
+	assert(!saved.films && !strcmp(getenv("VCS_MOVIES"), "0") && !changes(saved));
+	{ Options again; input = {0, SCE_CTRL_START}; launchMenu(again); assert(!again.films); }
+	input = {0, down, 0, down, 0, down, X, SCE_CTRL_START};
+	launchMenu(saved);
+	assert(saved.films && !strcmp(getenv("VCS_MOVIES"), "1"));
 	input = {0, right, 0, right, 0, right, SCE_CTRL_START};
 	launchMenu(saved);
 	assert(saved.test.kind == TestSetup::Scene && saved.test.scene == 1 && !saved.test.street() && !saved.unlock);
+	assert(saved.films && !strcmp(getenv("VCS_MOVIES"), "0"));
 	// The row below chooses. In another mode its first press only turns to
 	// the cutscenes. The choice survives a relaunch and the other modes.
 	input = {0, down, right, 0, right, SCE_CTRL_START};
 	launchMenu(saved);
 	assert(saved.test.kind == TestSetup::Scene && saved.test.scene == 3);
 	describeOptions(text, sizeof(text), saved);
-	assert(strstr(text, " unlock:0 run:scene scene:JERA3") && !strstr(text, "place:"));
+	assert(strstr(text, " unlock:0 films:1 run:scene scene:JERA3") && !strstr(text, "place:"));
 	input = {0, right, SCE_CTRL_START};
 	launchMenu(saved);
 	assert(saved.test.kind == TestSetup::AllScenes && saved.test.scenes() && modeOf(saved.test) == 4);

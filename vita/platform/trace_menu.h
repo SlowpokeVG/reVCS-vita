@@ -24,6 +24,7 @@ struct Options {
 	bool softenPicture = false, gpuTimers = true, pacing = true;
 	bool steadyThirty = true, lateJoin = true, screenPass = true;
 	bool warmQueue = true, keptPackets = true, keptGround = true, leanTick = true, keptFade = true, sharedJoin = true, sortedLight = true, sheetDepth = true, softSprites = true, drawAhead = true, nimbleClock = true, leafTest = true, roomyTicks = true, leafCores = true, cutLeaves = true;
+	bool films = true; // those at the start, INTRO MOVIES on the RUN page
 	TestSetup test;
 };
 

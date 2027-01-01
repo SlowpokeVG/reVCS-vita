@@ -202,7 +202,7 @@ void readChoice(unsigned char &index, const T (&items)[N], const char *value)
 		if(!strcmp(value, items[i].key)) index = i;
 }
 
-enum RunRow { ModeRow, SceneRow, RateRow, SettingsRow, RunRows };
+enum RunRow { ModeRow, SceneRow, RateRow, FilmRow, SettingsRow, RunRows };
 constexpr const char *kinds[] = {"street", "scene", "scenes", "stress"}; // launch.txt, in the order of TestSetup::Kind
 enum TestRow { PresetRow, PlaceRow, HeadingRow, TriggerRow, LengthRow, TestRows };
 
@@ -273,10 +273,12 @@ void changeRun(Options &options, unsigned row, bool left)
 		break;
 	}
 	case RateRow: options.unlock = !options.unlock; break;
+	case FilmRow: options.films = !options.films; break;
 	case SettingsRow: {
 		Options defaults;
 		defaults.test = options.test;
 		defaults.unlock = options.unlock;
+		defaults.films = options.films;
 		options = defaults;
 		break;
 	}
@@ -365,6 +367,7 @@ void load(Options &options)
 		if(former && std::any_of(std::begin(newSince), std::end(newSince), [&](const char *key){ return !strcmp(key, line); })) continue;
 		if(!strcmp(line, "series")) options.test.series = *value == '1';
 		if(!strcmp(line, "unlock")) options.unlock = *value == '1';
+		if(!strcmp(line, "films")) options.films = *value == '1';
 		for(auto &section : sections) for(auto &row : section)
 			if(!strcmp(line, row.key)) options.*row.field = (*value == '1');
 	}
@@ -386,7 +389,7 @@ bool save(const Options &options)
 {
 	FILE *f = fopen(path, "w");
 	if(!f) return false;
-	fprintf(f, "%s\nunlock=%d\n", profile, options.unlock);
+	fprintf(f, "%s\nunlock=%d\nfilms=%d\n", profile, options.unlock, options.films);
 	for(auto &section : sections) for(auto &row : section)
 		fprintf(f, "%s=%d\n", row.key, options.*row.field);
 	const auto &t = options.test;
@@ -458,6 +461,8 @@ struct Canvas {
 			 "LEFT/RIGHT CHOOSES ONE OF THEM", true},
 			{"FRAME RATE", options.unlock ? "UNLOCKED" : "30", options.unlock ?
 			 "UP TO 60 PICTURES A SECOND: MORE THAN ONE FOR EACH TICK" : "ONE PICTURE FOR EACH TICK OF THE GAME, AS ON THE PS2", true},
+			{"INTRO MOVIES", options.films ? "ON" : "OFF", options.test.active() ? "NOT BEFORE A TEST" : options.films ?
+			 "X SKIPS ONE" : "STRAIGHT TO THE GAME", true},
 			{"SETTINGS", changed ? count : "FASTEST", changed ?
 			 "X PUTS THE FASTEST KNOWN SET BACK" : "THE FASTEST KNOWN SET. OTHER PAGES ARE FOR EXPERIMENTS", changed != 0},
 		};
@@ -707,7 +712,7 @@ int describeOptions(char *out, unsigned capacity, const Options &options)
 	}
 	const auto &t = options.test;
 	char last[160];
-	int n = snprintf(last, sizeof(last), " unlock:%d", options.unlock);
+	int n = snprintf(last, sizeof(last), " unlock:%d films:%d", options.unlock, options.films);
 	if(t.kind == TestSetup::Scene) n += snprintf(last + n, sizeof(last) - n, " run:scene scene:%s", cutscenes[t.scene].name);
 	else if(t.kind != TestSetup::Street) n += snprintf(last + n, sizeof(last) - n, " run:%s", kinds[t.kind]);
 	if(t.street())
@@ -738,6 +743,7 @@ void launchMenu(Options &options)
 		                            row.field == &Options::overlay ? strcmp(s, "0") != 0 : *s != '0');
 		fprintf(stderr, "trace: could not set %s, using %d\n", row.variable, options.*row.field);
 	}
+	setenv("VCS_MOVIES", options.films && !options.test.active() ? "1" : "0", 1);	// Kernel.cpp
 	if(setenv(rateVariable, options.unlock ? "0" : "30", 1)){
 		const char *s = getenv(rateVariable);
 		options.unlock = !s || atoi(s) != 30;

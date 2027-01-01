@@ -116,7 +116,6 @@ def check(path):
 
     m.put(sym['cur_program'], 'I', 1)
     m.put(sym['legacy_pool_size'], 'I', 0)
-    m.put(sym['is_splashscreen_active'], 'B', 0)
     m.put(sym['unif_pool'], 'I', pool)
     m.put(texunit + 12, 'BB', 1, 2)
     m.put(sym['texture_units'] + 2 * 172 + 160, 'I', 3)
