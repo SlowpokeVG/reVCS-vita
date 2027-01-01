@@ -1327,14 +1327,13 @@ ReplayScene()
 	if(gOld->camera >= 0){
 		const sView &from = gOld->views[gOld->camera], &to = gNew->views[gNew->camera];
 		if(gSingle){	// as the game saw it
-			if(!gCutTold && !IsCut(from, to) && gNew->look.epoch) turn = gNew->look.room - LOOK_ROOM_AT_REST * 0.01f + 0.03f;
+			if(!gCutTold && !IsCut(from, to) && gNew->look.epoch) turn = gNew->look.room;
 		}else if(!gCutTold && !IsCut(from, to)){
 			sPose a, b;
 			GetPose(&a, from);
 			GetPose(&b, to);
 			const float least = Min(Dot3(a.axes.at, b.axes.at), Dot3(a.axes.up, b.axes.up));
-			turn = acosf(Clamp(least, -1.0f, 1.0f)) + 0.03f;	// and a little for its way
-			if(gNew->look.epoch) turn += gNew->look.room - LOOK_ROOM_AT_REST * 0.01f;
+			turn = acosf(Clamp(least, -1.0f, 1.0f)) + (gNew->look.epoch ? gNew->look.room : 0.03f);	// and a little for its way
 		}
 	}
 	SetTurn(turn);
@@ -1433,7 +1432,7 @@ ReplayLookEnd(const float *target, float alpha, const float *reach)
 }
 
 // The side of the pictures
-static struct { uint32 epoch; sLookState state; float beta, alpha; } gLooking;	// beta, alpha: what the last picture added
+static struct { uint32 epoch; sLookState state; sLookLag lag; float beta, alpha; } gLooking;	// beta, alpha: what the last picture added
 
 static sLookTurn
 LookOn(const sTick &t, float a)
@@ -1452,11 +1451,12 @@ LookOn(const sTick &t, float a)
 	if(gLooking.epoch != k.epoch || !gRealTime){
 		gLooking.epoch = k.epoch;
 		gLooking.state = k.start;
+		gLooking.lag.beta = gLooking.lag.alpha = 0.0f;
 	}
 	float stick[2];
 	const bool fresh = gRealTime && FreshStick(stick);
-	turn = LookOn(&gLooking.state, k, fresh ? stick : k.stick, a);
-	if(t.cut) turn.beta = turn.alpha = 0.0f;
+	turn = LookOn(&gLooking.state, &gLooking.lag, k, fresh ? stick : k.stick, a);
+	if(t.cut) turn.beta = turn.alpha = gLooking.lag.beta = gLooking.lag.alpha = 0.0f;
 	gLooking.beta = turn.beta; gLooking.alpha = turn.alpha;
 	return turn;
 }
@@ -3055,13 +3055,28 @@ ReleaseTick(bool only)	// the game may begin the tick after the next one. only: 
 	revcs::draw::release();
 }
 
+// A line for every ten seconds in which the stick turned the camera for one of them
+static void
+WatchLook(uint32 epoch, double turned, float lag, uint32 refresh, double now)
+{
+	static sLookWatch watch;
+	static double start;
+	watch.See(epoch, turned, lag, refresh);
+	if(now - start < 10000.0 * (double)CYCLES_PER_MS) return;
+	if(watch.turning >= 60)
+		PlatformLog("camera: the stick turned it in %u pictures, by %.1f degrees a refresh at most, %u jumps (worst %.1f), held back %.1f at most\n",
+			watch.turning, watch.most, watch.jumps, watch.worst, watch.held);
+	watch.Begin();
+	start = now;
+}
+
 // Each picture is made for a certain refresh of the screen (replayclock.h)
 static void
 ShowInTime(sTick &t)
 {
 	enum { NUM_LAST = 8 };
 	static sShowClock clock;
-	static struct { uint32 picture, time, kind; } begun[NUM_LAST];	// microseconds
+	static struct { uint32 picture, time, kind, look; double turned; float lag; } begun[NUM_LAST];	// microseconds. look: the epoch of its camera, which the stick had turned so far
 	static double showing;	// how long the end of a picture takes
 	FollowScreen(&clock.screen);
 	clock.single = t.single;
@@ -3083,8 +3098,10 @@ ShowInTime(sTick &t)
 		uint32 number = revcs::draw::aim(0) - 1;	// of the last one
 		while(revcs::draw::seen(&seen)){
 			const uint32 of = seen.picture % NUM_LAST;
-			if(begun[of].picture == seen.picture)
-				clock.Took((seen.ready - begun[of].time) * (CYCLES_PER_MS / 1000.0), begun[of].kind, seen.waited, seen.refresh, number - seen.picture);
+			if(begun[of].picture != seen.picture)
+				continue;
+			WatchLook(begun[of].look, begun[of].turned, begun[of].lag, seen.refresh, now);
+			clock.Took((seen.ready - begun[of].time) * (CYCLES_PER_MS / 1000.0), begun[of].kind, seen.waited, seen.refresh, number - seen.picture);
 		}
 		const uint32 kind = t.numPictures == 0 ? sShowClock::FIRST : sShowClock::OTHER;
 		const double from = clock.Picture(now, kind);
@@ -3100,6 +3117,9 @@ ShowInTime(sTick &t)
 		revcs::trace::shows(Microseconds(t.from + clock.fraction * t.step), Microseconds(t.begun), Microseconds(clock.lead));
 		gfx::StartPicture(t.numPictures == 0, &t.needs);
 		Replay(t, clock.fraction, t.numPictures == 0 ? FIRST_OF_TICK : NEXT_OF_TICK);
+		begun[number % NUM_LAST].look = gLooking.epoch;
+		begun[number % NUM_LAST].turned = gLooking.state.beta - gLooking.lag.beta;
+		begun[number % NUM_LAST].lag = gLooking.lag.beta;
 		const double drawn = (double)WindowClock();
 		last = clock.IsLast(drawn + showing);
 		if(last){

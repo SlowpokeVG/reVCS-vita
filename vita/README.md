@@ -1,4 +1,4 @@
-# reVCS on the PS Vita (0.40-trace)
+# reVCS on the PS Vita (0.41-trace)
 
 Vita port of [Polarrrris/reVCS](https://github.com/Polarrrris/reVCS), based on the
 American PS2 release SLUS-21590. The Vita changes are applied directly to this
@@ -19,7 +19,7 @@ Original author credits and licensing notices remain in the [root README](../REA
 | `VERSION`, `APP_VERSION` | Release version and Vita package upgrade version |
 | `trace_report.py` | Offline analysis and comparisons of trace runs |
 
-## Diagnostic build 0.40-trace
+## Diagnostic build 0.41-trace
 
 The launcher opens on RUN. Playing and measuring need nothing but this page:
 
@@ -52,6 +52,13 @@ New in 0.30, on by default:
   look back, or free aim while he aims. X runs, Square jumps, Triangle gets in and out. Helicopters and planes: X and Square for more and
   less, L and R turn. A and B follow [RemasteredControls](https://github.com/TheOfficialFloW/RemasteredControls) by TheFloW
   for the PSP game: B its first layout, A its second. The four setups of the PS2 are still there with `VCS_LAYOUT=0`.
+
+New in 0.41:
+
+* **The camera NEW, FAST turns evenly.** A picture may turn beyond the camera of its tick only so far, and the quick camera needed more than it got: one picture stood still and the next one jumped by up to 6 degrees, at 60 pictures a second. The
+  room is four times as large now, and what does not fit into it comes back over 40 ms. `log.txt` tells every ten seconds how evenly the stick turned the camera (`camera:`).
+* `TITLES.PMF` of the PSP game is found anywhere it is likely to be under `ux0:data/reVCS/`: on its own, in `MOVIES/`, `PSP/MOVIES/`, or in the whole `PSP_GAME/` copied there.
+* Missions that count time, heat and damage were gone through: the unlocked frame rate does not change them, they count ticks and those stay 30 a second (`FPS_FIXES.md`).
 
 New in 0.40:
 

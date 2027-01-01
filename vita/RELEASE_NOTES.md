@@ -1,9 +1,15 @@
-Diagnostic build 0.40-trace of the reVCS port for PlayStation Vita, based on
+Diagnostic build 0.41-trace of the reVCS port for PlayStation Vita, based on
 the American PS2 release (SLUS-21590). Requires your own extracted game files
 in `ux0:data/reVCS/disc/` and an installed `libshacccg.suprx`. It installs
 beside the ordinary build as `REVCS0002`.
 
 New in this build:
+
+* The camera *NEW, FAST* turns evenly. It used to stand still for one picture and jump in the next when the stick changed its mind, which looked like lost frames at 60 pictures a second.
+* `TITLES.PMF` of the PSP game may lie in `ux0:data/reVCS/` itself, in `MOVIES/` or `PSP/MOVIES/` there, or in a whole `PSP_GAME/` copied there.
+* Missions on a timer, fires and damage were checked against the frame rate: 30 and unlocked play the same.
+
+From 0.40:
 
 * The films at the start play: the logos and the opening titles of the PS2 disc, the titles over the whole wide screen with nothing cut off. With `TITLES.PMF` of the PSP game in `ux0:data/reVCS/` (or the whole game in
   `ux0:data/VCS/PSP_GAME`) that version is taken, it was drawn for 16:9. X skips a film. The row *Intro Movies* on the page RUN leaves them out.

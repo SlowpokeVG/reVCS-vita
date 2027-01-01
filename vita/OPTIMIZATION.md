@@ -1689,3 +1689,41 @@ They are 4:3. 117 of 960 points are free on either side now, for edges that anyo
 * The program for the Vita under the emulator plays both films.
 * The game behind them: in two scenes the state and all pictures are those of 0.39.
 * Not measured: what a picture costs on the console. From the instructions about 15 to 20 of the 33 ms on core 1. The line `film` in `errors.txt` of the run says it.
+
+## 0.41
+
+### The quick camera
+
+Found by eye on the console: NEW, FAST feels like lost frames while the overlay stays at 60. It was right. A picture reads the stick itself and turns beyond the camera of its tick (0.26), but not without limit: the game has left out what its own
+camera does not see, and only a margin of that angle is there. The margin was 0.03 rad at rest and 0.06 while the camera turns, enough for NEW. NEW, FAST has filters of twice the rate, and when the stick goes to the other side a picture wants up to
+0.1. Then it stood still at the limit, and when its next tick came, it was at the right place again, in one step. Turns of pictures one after the other in such a place, in degrees: 0.86, 0.00, 5.89, 2.25.
+
+* **More room**: 0.12 rad at rest and 0.24 while it turns. What the margin costs, in draws of a picture on the stand:
+
+  | Margin | 0.03 | 0.06 | 0.09 | 0.12 | 0.20 |
+  | --- | --- | --- | --- | --- | --- |
+  | Ocean Drive, stress test | 422.2 | 422.7 | 424.5 | 424.5 | 424.6 |
+  | Little Haiti | 104.3 | 104.3 | 104.3 | 104.3 | |
+
+* **No step back**: what a picture could not show is kept and goes away over 40 ms (`sLookLag`), instead of at once with the next tick.
+* The distance to a wall behind the player is looked for at 0.06 rad to either side and goes on from there the way a wall is met by a turning line, but not below half of the way: a post there is no wall.
+
+On the stand in real time with a hand on the stick, 64 s each, before and after. *Uneven* is the difference between a step and the mean of its two neighbours, in degrees.
+
+| | most in a refresh | uneven, mean | uneven, 1 of 20 | uneven, most | held back at the limit |
+| --- | --- | --- | --- | --- | --- |
+| NEW, FAST on foot | 5.89 → 5.28 | 0.067 → 0.055 | 0.25 → 0.22 | 4.77 → 3.33 | 0.7% → 0.4% |
+| NEW, FAST running | 5.70 → 4.53 | 0.069 → 0.050 | 0.26 → 0.20 | 2.91 → 2.84 | 0.5% → 0.2% |
+| NEW, FAST in a car | 4.40 → 6.90 | 0.060 → 0.055 | 0.17 → 0.19 | 1.67 → 4.35 | 0.1% → 0.2% |
+| NEW on foot | 5.19 → 4.72 | 0.053 → 0.032 | 0.23 → 0.10 | 3.31 → 2.36 | 0.2% → 0 |
+
+The limit makes none of the worst steps any more. They are pictures that reached the screen one refresh late (4 to 8% on the stand, which shares its cores with its own model of the console): half a step, then a double one. The 6.90 of the car is one of them.
+
+`log.txt` has a line `camera:` for that now, every ten seconds in which the stick turned the camera.
+
+### Checks
+
+* `late_camera`: the quick and the normal camera, on foot and in a car, pictures 39, 62 and 85 ms after their tick, a stick torn from one side to the other at any moment: no step is more than 1.1 of the steady ones, and what is shown, plus what is kept, is what the game will do.
+* Little Haiti by the virtual clock against 0.40: with the original camera all pictures and states are the same. With NEW all pictures are the same, and the state differs in one model that was asked for a second earlier.
+* Missions, fire and damage in 30 and unlocked: `FPS_FIXES.md`.
+* Not seen on a console yet.

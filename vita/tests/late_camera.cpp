@@ -67,7 +67,8 @@ turning()
 	}
 }
 
-// ----- the game and its pictures: ticks of 1.667 units, two pictures for each, drawn when the game is already busy with the next ticks
+// ----- the game and its pictures: ticks of 1.667 units, two pictures for each, drawn when the game is already busy with the next ticks. quick: the camera "NEW, FAST".
+// late: when the first picture of a tick begins, in ms after it. 39 on the stand; the console was at 38 on average and at 85 in the worst case
 static double stickAt(int kind, double ms)
 {
 	if(kind == 0) return ms > 500 && ms < 1300 ? 127 : 0;
@@ -82,7 +83,7 @@ struct sGame {
 };
 
 static void
-together(int kind, bool car)
+together(int kind, bool car, float quick, double late)
 {
 	static sGame g;
 	memset(&g, 0, sizeof(g));
@@ -91,8 +92,9 @@ together(int kind, bool car)
 	const double gain = 0.007 * 0.007 / 14 / 80 * 70 * (car ? 0.8 : 1);
 	sLookState own, shown, looking;
 	own.Begin(0); looking.Begin(0); shown.Begin(0);
+	sLookLag lag = { 0, 0 };
 	double old = 0, oldSpeed = 0, oldAlpha = 0, oldTarget = 0, oldRise = 0;	// the filter of the game as it was
-	double lastBeta = 0, lastStep = 0, most = 0, roughest = 0, moved = 0, worstEnd = 0;
+	double lastBeta = 0, lastStep = 0, most = 0, roughest = 0, moved = 0, worstEnd = 0, longest = 0, lagged = 0;
 	double target = 0, alpha = 0, beta = 0;
 	bool haveShown = false;
 	for(int n = 1; n < sGame::TICKS; n++){
@@ -100,14 +102,15 @@ together(int kind, bool car)
 		const double begin = n * TICK;
 		sLookTick &k = g.ticks[n];
 		k.epoch = 1;
-		k.filter = { (float)((1 - keep) / keep / DT), (float)((1 - kept) / kept / DT), (float)(follow / DT) };
+		k.filter = { (float)((1 - keep) / keep / DT) * quick, (float)((1 - kept) / kept / DT) * quick, (float)(follow / DT) * quick };
 		k.length = DT; k.end = n * DT;
 		k.sideGain = -gain; k.upGain = 0.6 * gain; k.upMore = car ? 0.5f : 1.0f;
 		k.stick[0] = stickAt(kind, begin); k.stick[1] = -k.stick[0] * 0.8;
-		k.low = -10; k.high = 10; k.room = LOOK_ROOM * 0.01f;
+		k.low = -10; k.high = 10;
 		for(int i = 0; i < 4; i++) k.reach[0][i] = k.reach[1][i] = 1;
 		k.beta[0] = g.ticks[n - 1].beta[1]; k.alpha[0] = g.ticks[n - 1].alpha[1];
 		sLookState s = haveShown ? shown : own;
+		k.room = (!s.Rests() || k.stick[0] != 0 ? LOOK_ROOM : LOOK_ROOM_AT_REST) * 0.01f;
 		s.Advance(k.filter, k.Side(k.stick), k.Up(k.stick), k.end);
 		k.beta[1] = s.beta; k.alpha[1] = s.alpha;
 		beta += s.beta - own.beta; alpha += s.alpha - own.alpha; target += s.Target() - own.Target();
@@ -123,14 +126,16 @@ together(int kind, bool car)
 		if(n > 1){
 			const sLookTick &p = g.ticks[n - 1];
 			for(int i = 1; i <= 2; i++){
-				const double when = begin - TICK + 39 + (i - 1) * TICK / 2;
+				const double when = begin - TICK + late + (i - 1) * TICK / 2;
 				const float stick[2] = { (float)stickAt(kind, when), (float)(-stickAt(kind, when) * 0.8) };
-				const sLookTurn t = LookOn(&looking, p, stick, i * 0.5f);
+				const sLookTurn t = LookOn(&looking, &lag, p, stick, i * 0.5f);
 				const double view = g.beta[n - 2] + (g.beta[n - 1] - g.beta[n - 2]) * i * 0.5 + t.beta;
-				assert(fabs(view - looking.beta) < 1e-5 || fabs(t.beta) >= LOOK_ROOM * 0.01f - 1e-6);	// one turn
+				assert(fabs(view + lag.beta - looking.beta) < 1e-5 && fabs(t.beta) <= p.room);	// one turn
+				lagged = fmax(lagged, fabs(lag.beta));
 				most = fmax(most, fabs(t.beta));
 				const double step = view - lastBeta;
 				roughest = fmax(roughest, fabs(step - lastStep));
+				longest = fmax(longest, fabs(step));
 				lastBeta = view; lastStep = step;
 				moved += fabs(step);
 				if(when > 4000) worstEnd = fmax(worstEnd, fabs(t.beta) + fabs(t.alpha));
@@ -140,13 +145,16 @@ together(int kind, bool car)
 		}
 	}
 	// at rest again: nothing remains, and the stick has turned the camera as far as it always did (it was read at other times: one tick's worth of turning)
-	assert(worstEnd == 0 && looking.Rests() && own.Rests());
+	assert(worstEnd == 0 && looking.Rests() && own.Rests() && lag.beta == 0 && lag.alpha == 0);
 	assert(fabs(own.beta - beta) < 1e-6 && fabs(own.alpha - alpha) < 1e-6);
-	const double allowed = gain * 127 * 127 * DT * (kind == 1 ? 12 : 1.5);
+	const double allowed = gain * 127 * 127 * DT * (kind == 1 ? 12 : 1.5) * (quick > 1 ? 2 : 1);
 	assert(fabs(beta - old) < allowed && fabs(alpha - oldAlpha) < allowed);
 	assert(most < LOOK_ROOM * 0.01 + 1e-6 && moved > 0.3);
-	printf("late camera, %s, stick %d: turned %.1f degrees (as it was: %.1f), at most %.2f beside the game's camera, steps change by up to %.2f\n",
-		car ? "car" : "on foot", kind, degrees(beta), degrees(old), degrees(most), degrees(roughest));
+	// no picture makes up for the ones before it in a jump
+	const double steady = gain * 127 * 127 * DT / 2;
+	assert(longest < steady * 1.1 && roughest < steady * (quick > 1 ? 0.6 : 0.37));
+	printf("late camera, %s%s, stick %d, %.0f ms: turned %.1f degrees (as it was: %.1f), at most %.2f beside the game's camera, steps up to %.2f (steady %.2f), change by up to %.2f, held back %.2f\n",
+		car ? "car" : "on foot", quick > 1 ? ", fast" : "", kind, late, degrees(beta), degrees(old), degrees(most), degrees(longest), degrees(steady), degrees(roughest), degrees(lagged));
 }
 
 // The camera cannot rise above its limit, and leaves it at once when the stick says so
@@ -160,23 +168,79 @@ limits()
 	for(int i = 0; i < 4; i++){ k.reach[0][i] = 1; k.reach[1][i] = 0.5f; }
 	sLookState s;
 	s.Begin(0);
+	sLookLag lag = { 0, 0 };
 	const float up[2] = { 0, 127 }, down[2] = { 0, -127 };
 	for(int i = 1; i <= 60; i++){
-		const sLookTurn t = LookOn(&s, k, up, 1.0f);
+		const sLookTurn t = LookOn(&s, &lag, k, up, 1.0f);
 		assert(k.angle[1] + t.alpha <= 0.51f + 1e-6);
 		k.end += k.length / 2;
 	}
 	assert(fabs(s.alpha - 0.01) < 1e-6 && s.Rests());
-	const sLookTurn t = LookOn(&s, k, down, 1.0f);
-	assert(t.alpha < 0.0099f && t.distance < 1.0f && t.distance > 0.9f);
+	const sLookTurn t = LookOn(&s, &lag, k, down, 1.0f);
+	assert(t.alpha < 0.0099f && t.distance < 1.0f && t.distance > 0.85f);
+}
+
+// A wall beside the camera: met by a turning line, and never nearer than half of the way for a post
+static void
+walls()
+{
+	sLookTick k;
+	memset(&k, 0, sizeof(k));
+	k.epoch = 1; k.filter = { 0.27f, 1.33f, 0.187f }; k.length = 5 / 3.0f; k.end = k.length; k.room = 0.24f; k.low = -1; k.high = 1;
+	const float still[2] = { 0, 0 };
+	const double AT = 0.3;	// the angle between the line to the camera and the wall, 1 along it is where the camera stands
+	for(int kind = 0; kind < 3; kind++){
+		for(int i = 0; i < 4; i++) k.reach[0][i] = k.reach[1][i] = kind == 0 ? sin(AT) / sin(AT + 0.06) : kind == 1 ? 0.3f : 0.0f;
+		float last = 1.0f;
+		for(int i = 0; i <= 24; i++){
+			sLookState s;
+			s.Begin(k.end);
+			s.beta = i * 0.01;
+			sLookLag lag = { 0, 0 };
+			const sLookTurn t = LookOn(&s, &lag, k, still, 1.0f);
+			assert(t.distance <= last && (i || t.distance == 1.0f));
+			if(kind == 0) assert(fabs(t.distance - fmax(sin(AT) / sin(AT + t.beta), 0.5)) < 0.04);
+			else assert(t.distance >= k.reach[0][0]);
+			last = t.distance;
+		}
+		if(kind == 1) assert(last == 0.3f);
+	}
+}
+
+// The line of the log: an even turn has no jumps, neither have a lost refresh and the pictures around a pause, when they are where they belong
+static void
+watching()
+{
+	sLookWatch w;
+	memset(&w, 0, sizeof(w));
+	unsigned at = 100;
+	double turned = 0;
+	for(int i = 0; i < 50; i++) w.See(1, turned += 0.04, 0, ++at);
+	assert(w.turning == 49 && w.jumps == 0 && fabs(w.most - degrees(0.04)) < 1e-3);
+	w.See(1, turned += 0.08, 0, at += 2);
+	w.See(1, turned += 0.04, 0, ++at);
+	assert(w.jumps == 0);
+	w.See(1, turned, 0.04f, ++at);		// stands still, then twice as far
+	w.See(1, turned += 0.08, 0, ++at);
+	w.See(1, turned += 0.04, 0, ++at);
+	assert(w.jumps == 3 && fabs(w.worst - degrees(0.08)) < 1e-3 && fabs(w.held - degrees(0.04)) < 1e-3);
+	w.Begin();
+	w.See(1, turned += 1, 0, at += 100);	// a pause, another camera, a camera that the stick does not turn
+	w.See(2, 0, 0, ++at);
+	w.See(0, 5, 0, ++at);
+	w.See(2, 0, 0, ++at);
+	assert(w.turning == 0 && w.jumps == 0);
 }
 
 int
 main()
 {
+	watching();
+	walls();
 	formulas();
 	turning();
 	limits();
-	for(int car = 0; car < 2; car++) for(int kind = 0; kind < 3; kind++) together(kind, car);
+	for(int car = 0; car < 2; car++) for(int kind = 0; kind < 3; kind++)
+		for(int quick = 1; quick <= 2; quick++) for(int late = 39; late <= 85; late += 23) together(kind, car, quick, late);
 	return 0;
 }

@@ -57,22 +57,52 @@ struct sLookTick {
 	float beta[2], alpha[2];	// how far the stick has turned the camera of the game
 	float target[2][3];		// the camera turns around this point
 	float angle[2], low, high;	// alpha of the camera and what it may be
-	float reach[2][NUM_SIDES];	// so much of the distance is free when it stands ROOM further to this side
+	float reach[2][NUM_SIDES];	// so much of the distance is free when it stands LOOK_PROBE further to this side
 	float room;			// no picture may turn it further than that: nothing else has been drawn
 
 	float Side(const float *s) const { return sideGain * fabsf(s[0]) * s[0]; }
 	float Up(const float *s) const { const float v = upGain * fabsf(s[1]) * s[1]; return v > 0.0f ? v * upMore : v; }
 };
-enum { LOOK_ROOM = 6, LOOK_ROOM_AT_REST = 3 };		// 1/100
+// 1/100. The stick is a tick and a half older for the game than for the picture, and half as much again when the console is busy. A push from rest turns the
+// camera by 0.07 to 0.13 in that time when it follows quickly, a stick that is torn to the other side by twice as much. What is drawn for the wider view is
+// next to nothing: 2 draws of 420 in Ocean Drive, and none in Little Haiti. LOOK_PROBE: there the game looks for walls, LOOK_SIDE in platform.h
+enum { LOOK_PROBE = 6, LOOK_ROOM = 24, LOOK_ROOM_AT_REST = 12 };
+
+// What the stick has done and the pictures do not show yet, as there was no room for it. It fades away instead of coming back in one jump with the next tick
+struct sLookLag {
+	float beta, alpha;
+	static constexpr float TIME = 2.0f;	// 40 ms
+
+	// More than half of the room is given less and less willingly, so that no picture stands still at its end
+	static float
+	Within(float turn, float room)
+	{
+		const float half = room * 0.5f, much = fabsf(turn);
+		if(much <= half) return turn;
+		const float given = half + half * (1.0f - expf(-(much - half) / half));
+		return turn < 0.0f ? -given : given;
+	}
+	static float
+	Give(float *lag, float turn, float room, float kept)
+	{
+		const float LEAST = 1e-5f;
+		*lag *= kept;
+		if(fabsf(*lag) < LEAST) *lag = 0.0f;
+		const float given = Within(turn - *lag, room);
+		*lag = turn - given;
+		return given;
+	}
+};
 
 struct sLookTurn { float beta, alpha, target[3], distance; bool Any() const { return beta != 0.0f || alpha != 0.0f; } };	// distance: factor
 
 // What a picture adds to the camera of its tick. part: where it lies in the tick, 0 to 1
 inline sLookTurn
-LookOn(sLookState *s, const sLookTick &k, const float *stick, float part)
+LookOn(sLookState *s, sLookLag *lag, const sLookTick &k, const float *stick, float part)
 {
 	const float LEAST = 1e-5f;
 	sLookTurn t;
+	const double last = s->at;
 	#define MIX(v) (v[0] + (v[1] - v[0]) * part)
 	s->Advance(k.filter, k.Side(stick), k.Up(stick), k.end - (1.0 - part) * k.length);
 	const double alpha = k.alpha[0] + ((double)k.alpha[1] - k.alpha[0]) * part;
@@ -85,8 +115,11 @@ LookOn(sLookState *s, const sLookTick &k, const float *stick, float part)
 		s->alpha = alpha + t.alpha;
 		if(above ? s->rising + s->behind > 0.0f : s->rising + s->behind < 0.0f) s->Stop();
 	}
-	t.beta = t.beta > k.room ? k.room : t.beta < -k.room ? -k.room : t.beta;
-	t.alpha = t.alpha > k.room ? k.room : t.alpha < -k.room ? -k.room : t.alpha;
+	const float kept = s->at > last ? expf((float)(last - s->at) / sLookLag::TIME) : 1.0f;
+	t.beta = sLookLag::Give(&lag->beta, t.beta, k.room, kept);
+	t.alpha = sLookLag::Give(&lag->alpha, t.alpha, k.room, kept);
+	if(angle + t.alpha > high) t.alpha = high - angle;
+	if(angle + t.alpha < low) t.alpha = low - angle;
 	if(fabsf(t.beta) < LEAST) t.beta = 0.0f;
 	if(fabsf(t.alpha) < LEAST) t.alpha = 0.0f;
 	for(int i = 0; i < 3; i++) t.target[i] = k.target[0][i] + (k.target[1][i] - k.target[0][i]) * part;
@@ -94,8 +127,13 @@ LookOn(sLookState *s, const sLookTick &k, const float *stick, float part)
 	const float turns[2] = { t.beta, t.alpha };
 	for(int i = 0; i < 2; i++){
 		const int side = 2 * i + (turns[i] > 0.0f);
-		const float reach = k.reach[0][side] + (k.reach[1][side] - k.reach[0][side]) * part, much = fabsf(turns[i]) / (LOOK_ROOM * 0.01f);
-		t.distance *= 1.0f - (1.0f - reach) * (much < 1.0f ? much : 1.0f);
+		const float reach = k.reach[0][side] + (k.reach[1][side] - k.reach[0][side]) * part;
+		// Along a wall that is a straight line, also beyond the place where the game has looked. But a post there is no wall, so it does not bring the camera to
+		// the player's neck: less than half of the way is free only where the game has seen that
+		const float much = fabsf(turns[i]) / (LOOK_PROBE * 0.01f), least = reach < 0.5f ? reach : 0.5f;
+		if(much == 0.0f || reach >= 1.0f) continue;
+		const float free = reach / (reach + (1.0f - reach) * much);
+		t.distance *= free > least ? free : least;
 	}
 	#undef MIX
 	return t;
@@ -120,3 +158,34 @@ TurnPose(const sLookTurn &t, float *position, float *const axes[3])
 	}
 	for(int i = 0; i < 3; i++) position[i] = t.target[i] + away[i] * t.distance;
 }
+
+// For the log: does the camera turn evenly on the screen? Of each picture how far the stick had turned it and the refresh it was shown at. The count of pictures
+// a second says nothing about that: a picture that stands still and one that makes up for it are two pictures as well
+struct sLookWatch {
+	unsigned epoch, refresh, turning, jumps;
+	double angle;
+	float step, most, worst, held;
+	bool have;
+	void Begin() { turning = jumps = 0; most = worst = held = 0.0f; }
+	void
+	See(unsigned of, double turned, float lag, unsigned at)
+	{
+		enum { PAUSE = 4 };
+		const float DEGREES = 57.29578f, JUMP = 1.5f;	// a stick that is torn to the other side changes the turn by 1.4 degrees from one refresh to the next
+		const unsigned gap = at - refresh;
+		if(of == 0 || of != epoch || gap == 0 || gap > PAUSE) have = false;
+		else{
+			const float now = (float)((turned - angle) / gap) * DEGREES, change = fabsf(now - step);
+			if(now != 0.0f) turning++;
+			if(fabsf(now) > most) most = fabsf(now);
+			if(have){
+				if(change > worst) worst = change;
+				if(change > JUMP) jumps++;
+			}
+			if(fabsf(lag) * DEGREES > held) held = fabsf(lag) * DEGREES;
+			step = now;
+			have = true;
+		}
+		epoch = of; angle = turned; refresh = at;
+	}
+};
