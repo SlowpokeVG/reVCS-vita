@@ -1332,7 +1332,11 @@ So a pile like that still costs the game a full tick. With the wait gone the mod
 | | Pictures | longer than a refresh | pad to screen, ms | Pictures | longer than a refresh | pad to screen, ms |
 | as at 61 to 73 s in Little Haiti: 16.8 / 6.8 / 13 | 49.4 | 21 % | 80.6 | 59.9 | none | 78.2 |
 | Ocean Drive: 17.7 / 6.6 / 13 | 48.6 | 23 % | 80.5 | 59.8 | none | 79.1 |
+| Vice Beach: 14.1 / 6.0 / 14.5 | 50.0 | 20 % | 80.5 | 59.8 | none | 79.6 |
 
+  The middle of each place, each picture up to 2 to 3 ms more or less. What the run has besides, ticks over 33 ms and pictures of the card of 20 ms and more, is not in it.
+
+* The stress test under the emulator with the settings of the console, all three places with crowds, rain and explosions: 10,094 pictures, 8,141,423 draws, with and without the changes, the same.
 * The race detector, 50 pictures in the pile of cars in Ocean Drive, 78 million accesses: only the list of free packets, which is an atomic.
 * All 42 tests of the tree. The test of the clock knows a card that begins when a picture is complete, and cards of 7 to 27 ms.
 * Not measured: anything on the console.
