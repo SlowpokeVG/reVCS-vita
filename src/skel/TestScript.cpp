@@ -35,6 +35,8 @@
 //   N tail D L         the player's vehicle follows the first vehicle with a marker for L pictures on the same way, D metres behind it
 //   N hover M L        the helicopter of the player follows the vehicle of model M (0: the first object with a marker) for L pictures, with its speed and always lower, until the hook on its rope holds it
 //   N speed V         gives the player's vehicle the speed V (m/s) forward
+//   N page NAME         the open menu goes to that page (CONTROLS_PAGE)
+//   N person R F H      somebody from the street stands R m to the right of the player and F m before him, with health H
 //   N face X Y        turns the player (with the car) to that point
 //   N mission M       starts mission script M as the command of the scripts does (tmp/missions.py lists them)
 //   N auto S          plays the running mission without art: every S pictures one step towards the target on the radar (placed there, enemies killed); cutscenes are skipped; 0: off; auto S 1: from the first mission on
@@ -67,6 +69,7 @@
 #include "object.h"
 #include "ped.h"
 #include "pools.h"
+#include "population.h"
 #include "radar.h"
 #include "script.h"
 #include "timer.h"
@@ -107,7 +110,7 @@ TestScriptInit()
 		t.a[0] = t.a[1] = t.a[2] = 0.0f;
 		if(sscanf(line, "%u %11s %f %f %f %f %f %f %f", &t.picture, t.name, &t.a[0], &t.a[1], &t.a[2], &t.a[3], &t.a[4], &t.a[5], &t.a[6]) < 2) continue;
 		t.text[0] = 0;
-		if(strcmp(t.name, "text") == 0) sscanf(line, "%*u %*s %47[^\n]", t.text);
+		if(strcmp(t.name, "text") == 0 || strcmp(t.name, "page") == 0) sscanf(line, "%*u %*s %47[^\n]", t.text);
 		if(strcmp(t.name, "pad") == 0) sscanf(line, "%*u %*s %f %47s %f %f %f %f", &t.a[0], t.text, &t.a[1], &t.a[2], &t.a[3], &t.a[4]);
 		if(strcmp(t.name, "cutscene") == 0){
 			t.swap = 0; t.a[4] = 0.0f;
@@ -771,6 +774,7 @@ Run(const sTest &t)
 	else if(Is(t, "kill") && t.a[0] == 0.0f && t.a[1] == 0.0f) CWorld::Players[0].KillPlayer();
 	else if(Is(t, "panel")) SetSettingForNow(SETTING_PANEL, (int)t.a[0]);
 	else if(Is(t, "camera")) SetSettingForNow(SETTING_NEWCAMERA, (int)t.a[0]);
+	else if(Is(t, "aiming")) SetSettingForNow(SETTING_AIMING, (int)t.a[0]);
 	else if(Is(t, "language")) cPreferences::Instance()->Set(PREF_LANGUAGE, (int32)t.a[0]);
 	else if(Is(t, "exit")) exit(1);
 	else if(Is(t, "arrest")) CWorld::Players[0].ArrestPlayer();
@@ -807,6 +811,14 @@ Run(const sTest &t)
 	else if(Is(t, "tail")){ gTailDistance = t.a[0]; gTailLeft = (int32)t.a[1]; gNumTrail = 0; }
 	else if(Is(t, "hover")){ gHoverModel = (int32)t.a[0]; gHoverFor = gHoverLeft = (int32)t.a[1]; }
 	else if(Is(t, "speed")){ CPhysical *e = player->InVehicle() ? (CPhysical*)player->m_pMyVehicle : (CPhysical*)player; e->SetMoveSpeed(e->GetForward() * (t.a[0] / 50.0f)); }
+	else if(Is(t, "page")) cMenuAction(ACTION_SET_ACTIVE_PAGE, t.text, "").Execute();
+	else if(Is(t, "person")){
+		CPed *p = nil;
+		for(int32 model = 0; model < 200 && p == nil; model++) if(CModelInfo::GetModelInfo(model) && CModelInfo::GetModelInfo(model)->GetModelType() == MITYPE_PED && CStreaming::HasModelLoaded(model) && ((CPedModelInfo*)CModelInfo::GetModelInfo(model))->m_pedType == PEDTYPE_CIVMALE)
+			p = CPopulation::AddPed(PEDTYPE_CIVMALE, model, player->GetPosition() + player->GetMatrix().GetRight() * t.a[0] + player->GetForward() * t.a[1], 0, true);
+		if(p){ p->CharCreatedBy = MISSION_CHAR; p->bRespondsToThreats = false; p->m_fHealth = p->m_fMaxHealth = t.a[2]; p->SetObjective(OBJECTIVE_WAIT_ON_FOOT); p->SetHeading(player->m_fRotationCur); p->m_fRotationCur = p->m_fRotationDest = player->m_fRotationCur; }
+		else printf("test: picture %u nobody\n", gNumPictures);
+	}
 	else if(Is(t, "face")){
 		CPhysical *e = player->InVehicle() ? (CPhysical*)player->m_pMyVehicle : (CPhysical*)player;
 		float h = atan2f(-(t.a[0] - e->GetPosition().x), t.a[1] - e->GetPosition().y); e->SetHeading(h);

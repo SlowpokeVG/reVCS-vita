@@ -1,9 +1,14 @@
-Diagnostic build 0.41-trace of the reVCS port for PlayStation Vita, based on
+Diagnostic build 0.42-trace of the reVCS port for PlayStation Vita, based on
 the American PS2 release (SLUS-21590). Requires your own extracted game files
 in `ux0:data/reVCS/disc/` and an installed `libshacccg.suprx`. It installs
 beside the ordinary build as `REVCS0002`.
 
 New in this build:
+
+* Aiming as in GTA IV and V, as an option in the pause menu: CONTROLS, AIMING. *FREE, ASSISTED*: the camera goes over the shoulder, the sight is brought to whoever it looks at, and then it is yours: turn it with the right stick, walk with the left one,
+  shoot wherever you like. D-pad left and right take the next target. *FREE*: the same without any help. *ORIGINAL* is the lock of the PS2 and the default.
+
+From 0.41:
 
 * The camera *NEW, FAST* turns evenly. It used to stand still for one picture and jump in the next when the stick changed its mind, which looked like lost frames at 60 pictures a second.
 * `TITLES.PMF` of the PSP game may lie in `ux0:data/reVCS/` itself, in `MOVIES/` or `PSP/MOVIES/` there, or in a whole `PSP_GAME/` copied there.
@@ -102,6 +107,6 @@ Keep the matching ELF when reporting a crash. Include the whole folder of the
 run from `ux0:data/reVCS/logs/` and screenshots for rendering issues.
 
 0.26 showed 55 pictures a second on average in a drive of 15 minutes at 960 × 544.
-0.34 ran the stress test on a console with the numbers above. 0.36 ran it at 59.8, 57.6 and 59.4. 0.38 ran it at 57.5, 59.8 and 59.4. 0.39 and 0.40 have not run on one yet, only on a PC, with host and
+0.34 ran the stress test on a console with the numbers above. 0.36 ran it at 59.8, 57.6 and 59.4. 0.38 ran it at 57.5, 59.8 and 59.4. 0.39 to 0.42 have not run on one yet, only on a PC, with host and
 ARM tests and the whole program under an emulator of the processor. If it is too slow, take
 640 × 448 in DISPLAY. No original game assets are included.

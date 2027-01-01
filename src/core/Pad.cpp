@@ -34,6 +34,7 @@
 #include "damagemanager.h"
 #ifdef LCS_LIBRW
 #include "../extras/padlayouts.h"
+#include "../extras/modernaim.h"
 #endif
 
 #define CHEATED CStats::CheatedCount += 1000; CPad::bHasPlayerCheated = true
@@ -924,6 +925,7 @@ void CPad::Update(int16 pad)
 						NewState.LeftStickY = rdata[7];
 						unk_16f7e8(&NewState.RightStickX);
 						unk_16f7e8(&NewState.RightStickY);
+						REPLAY(if(pad == 0){ NewState.RightStickX = ModernAimStick(rdata[4], NewState.RightStickX); NewState.RightStickY = ModernAimStick(rdata[5], NewState.RightStickY); })
 						unk_16f7e8(&NewState.LeftStickX);
 						unk_16f7e8(&NewState.LeftStickY);
 						}else{
@@ -949,6 +951,7 @@ void CPad::Update(int16 pad)
 						NewState.LeftStickY = rdata[7];
 						unk_16f7e8(&NewState.RightStickX);
 						unk_16f7e8(&NewState.RightStickY);
+						REPLAY(if(pad == 0){ NewState.RightStickX = ModernAimStick(rdata[4], NewState.RightStickX); NewState.RightStickY = ModernAimStick(rdata[5], NewState.RightStickY); })
 						unk_16f7e8(&NewState.LeftStickX);
 						unk_16f7e8(&NewState.LeftStickY);
 						}

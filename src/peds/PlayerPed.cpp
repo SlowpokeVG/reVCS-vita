@@ -52,6 +52,10 @@
 #include "zones.h"
 #include "garages.h"
 #include "game.h"
+#ifdef LCS_LIBRW
+#include "../extras/modernaim.h"
+#include "../extras/aimpose.h"
+#endif
 bool CPlayerPed::bDontAllowWeaponChange = false;	// 0x3D9034
 static uint8 playerWeaponAccuracy = 95;	// 0x3D904C, name ours
 static float attackButtonDecay = 0.94f;	// 0x3D9050, name ours
@@ -550,7 +554,7 @@ CPlayerPed::ProcessControl()
 						else
 							PlayerControlZelda(padUsed);
 					}
-				} else if (m_bFreeAim && (GetPedState() == PED_AIM_GUN || GetPedState() == PED_ATTACK || GetPedState() == PED_PASSENGER || GetPedState() == PED_UNK_50
+				} REPLAY(else if (padUsed && ModernAiming(this)) ModernAimControl(this, padUsed);) else if (m_bFreeAim && (GetPedState() == PED_AIM_GUN || GetPedState() == PED_ATTACK || GetPedState() == PED_PASSENGER || GetPedState() == PED_UNK_50
 				  || GetPedState() == PED_IDLE && bUnkCCE_5 && m_attachedTo && (GetWeapon()->m_eWeaponState == WEAPONSTATE_RELOADING || GetWeapon()->m_eWeaponState == WEAPONSTATE_READY))) {
 					if (padUsed)
 						PlayerControlFreeAim(padUsed);
@@ -1650,6 +1654,7 @@ CPlayerPed::ProcessPlayerWeapon(CPad *padUsed)
 	if(m_pPointGunAt && GetWeapon()->m_eWeaponType == WEAPONTYPE_CHAINSAW && m_pPointGunAt->IsPed() && ((CPed*)m_pPointGunAt)->m_fHealth <= 0.0f && !bUnkCCE_5)
 		ClearWeaponTarget();
 
+	REPLAY(if(ModernAimWeapon(this, padUsed)){ m_bHasLockOnTarget = m_pPointGunAt != nil; return; })
 	if((padUsed->GetTarget() || GetPedState() == PED_UNK_50 || bUnkCCE_5 && m_attachedTo) && m_nSelectedWepSlot == m_currentWeapon &&
 	   (GetMoveState() != PEDMOVE_SPRINT || weaponInfo->m_eWeaponFire == WEAPON_FIRE_MELEE) && !TheCamera.Using1stPersonWeaponMode() && weaponInfo->IsFlagSet(WEAPONFLAG_CANAIM)){
 		if(bUnkCCE_5 && !m_attachedTo)
@@ -1939,6 +1944,7 @@ CPlayerPed::ProcessAnimGroups()
 {
 	atan2f(-TheCamera.GetForward().x, TheCamera.GetForward().y);
 	float padHeading = atan2f(-CPad::GetPad(0)->GetAnalogueLeftRight(), -(float)CPad::GetPad(0)->GetAnalogueUpDown());
+	REPLAY(const int32 walk = ModernAimWalk(this), before = m_animGroup; if(walk >= 0){ if(m_animGroup != walk){ m_animGroup = (AssocGroupId)walk; ReApplyMoveAnims(); } } else)
 	if (GetWeapon()->m_eWeaponType == WEAPONTYPE_ROCKETLAUNCHER) {
 		if (m_animGroup != ASSOCGRP_PLAYERROCKET) {
 			m_animGroup = ASSOCGRP_PLAYERROCKET;
@@ -1968,6 +1974,7 @@ CPlayerPed::ProcessAnimGroups()
 			ReApplyMoveAnims();
 		}
 	}
+	REPLAY(if(m_animGroup != before) AimPoseChange();)
 }
 
 void

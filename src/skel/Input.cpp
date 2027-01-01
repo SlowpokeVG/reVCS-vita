@@ -2,6 +2,7 @@
 // Script (environment variable LCS_PAD): lines "PICTURE LENGTH BUTTON[+BUTTON...] [LEFTX LEFTY [RIGHTX RIGHTY]]", # for remarks.
 // PICTURE counts from the start of the program; sticks 0 to 255. 
 #include "skel.h"
+#include "../extras/modernaim.h"
 struct sEvent { int32 from, to; sPadState state; };
 static sEvent gEvents[8192];
 static int32 gNumEvents;
@@ -110,7 +111,7 @@ FreshStick(float *stick)
 #endif
 	for(int32 i = 0; i < 2; i++){
 		const int32 v = raw[i] - 128;
-		stick[i] = v < 43 && v >= -42 ? 0 : v > 0 ? (v - 42) * 127 / 85 : (v + 42) * 127 / 85;
+		stick[i] = ModernAimStick(raw[i], v < 43 && v >= -42 ? 0 : v > 0 ? (v - 42) * 127 / 85 : (v + 42) * 127 / 85);
 	}
 	return true;
 }

@@ -1727,3 +1727,19 @@ The limit makes none of the worst steps any more. They are pictures that reached
 * Little Haiti by the virtual clock against 0.40: with the original camera all pictures and states are the same. With NEW all pictures are the same, and the state differs in one model that was asked for a second earlier.
 * Missions, fire and damage in 30 and unlocked: `FPS_FIXES.md`.
 * Not seen on a console yet.
+
+## 0.42
+
+### Aiming over the shoulder
+
+An option (SETTING_AIMING, `VCS_AIMING`, pause menu: CONTROLS, AIMING), off by default: with 0 nothing of it runs and the game is the same, pictures and states. `src/extras/ModernAim.cpp` has the sight and the way he walks, `aimassist.h` the help, `AimPose.cpp` the body.
+
+* **The view is the sight.** Beta and alpha belong to the aiming, the camera of the PS2 for its free sight (`Process_AimWeapon`) only follows them, and the point he aims at is where the line through the middle of the picture ends, 60 m away at most.
+  Bullets, pellets and the flame go to that point, as they go to the lock otherwise. The pictures between two ticks turn the view themselves, like the new camera (0.26): `ReplayLook`. The stick rests in 24 of 127 and not in 42 meanwhile, and its
+  speed is that of the camera behind him times the angle of view.
+* **The help** follows what the later games of the series do, and what has been written about such helps: the sight is brought to him with a time constant of 60 ms, 0.4 s at most; on him it takes over his whole motion; near him the stick has 55% of its speed;
+  after he was reached a stick that is still pushed towards him has a tenth of it for 0.16 s, so that nobody runs past him. It lets go as soon as the stick has left him, and there is nothing that pulls back. Whoever is seen first is the one the lock of
+  the PS2 would rank first among those within reach of the view, an attacker before others, and only if no wall is between them.
+* **The legs.** With a gun in two hands the animations for shooting are for the whole body, and his feet stand still, which is why he cannot walk while he aims on the PS2. The bones below the chest (the root, the hips and the spine, on which the legs hang, too) now take
+  the walk, the chest and the arms the shot. What the hips turn is taken off the chest again, so the gun does not sway. To the side and backwards he walks with animations the game has for him, for the rocket launcher; between the four directions the legs
+  turn by up to 70 degrees against the chest. Where one walk takes the place of another, the difference of the two poses goes away within 0.2 s instead of at once. Only his body goes this way, and only while he aims.

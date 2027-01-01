@@ -12,6 +12,7 @@
 #include "general.h"
 #include "text.h"
 #include "padlayouts.h"
+#include "modernaim.h"
 
 enum { L = 1, R = 2, UP = 4, DOWN = 8, LEFT = 0x10, RIGHT = 0x20, CROSS = 0x40, CIRCLE = 0x80, SQUARE = 0x100 };
 
@@ -130,7 +131,7 @@ SideOfStick(const CPad *pad)
 bool
 FlickJustDown(const CPad *pad, int32 side)
 {
-	return pad->NewState.RightStickX * side > STICK_PUSHED && pad->OldState.RightStickX * side <= STICK_PUSHED;
+	return !ModernAiming(FindPlayerPed()) && pad->NewState.RightStickX * side > STICK_PUSHED && pad->OldState.RightStickX * side <= STICK_PUSHED;
 }
 
 bool

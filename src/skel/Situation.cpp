@@ -11,6 +11,7 @@
 #include "vehicle.h"
 #include "weather.h"
 #include "situation.h"
+#include "../extras/modernaim.h"
 
 enum { SITUATION_FOOT, SITUATION_FIRSTPERSON, SITUATION_CAR, SITUATION_FLY, SITUATION_SCENE, SITUATION_MENU };	// as in sdlinput.h
 
@@ -43,7 +44,7 @@ GameSituation()
 		return SITUATION_CAR;
 	return player->m_bFreeAim ? SITUATION_FIRSTPERSON : SITUATION_FOOT;
 #else /* GTA_VCS */
-	if(player->m_bFreeAim)	// with L3 while aiming, or as a passenger with a small machine gun: the left stick moves the sight
+	if(player->m_bFreeAim && !ModernAiming(player))	// with L3 while aiming, or as a passenger with a small machine gun: the left stick moves the sight
 		return SITUATION_FIRSTPERSON;
 	CVehicle *vehicle = FindPlayerVehicle();
 	if(vehicle == nil)

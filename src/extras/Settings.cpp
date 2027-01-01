@@ -44,6 +44,7 @@ static struct sSetting {
 	{ "invertlook", GAME_ENV "INVERTLOOK", 0, 1, 1 },
 	{ "newrain", GAME_ENV "NEWRAIN", 0, 0, 1 },
 	{ "layout", GAME_ENV "LAYOUT", LAYOUT_AT_FIRST, 0, 3 },
+	{ "aiming", GAME_ENV "AIMING", 0, 0, 2 },
 };
 static char gPath[600];
 static bool gRealTime;

@@ -2,6 +2,9 @@
 // Shape after animation/FrameUpdate.cpp and RpAnimBlend.cpp of reVC, code from LCS
 #include "animblend.h"
 #include "../skel/phase.h"
+#ifdef LCS_LIBRW
+#include "../extras/aimpose.h"
+#endif
 
 CAnimBlendElementGroupData *gpAnimBlendElementGroup = nil;	// 0x3CF930
 
@@ -97,6 +100,7 @@ RslAnimBlendElementGroupUpdateAnimations(RslElementGroup *group, float timeDelta
 	if(update){
 		if(offscreen)
 			RslAnimBlendNodeUpdateKeyframes(nodes, &updateData, numNodes);
+		REPLAY(if(AimPose(data, &updateData, timeDelta, true)); else)
 		if(IsElementGroupSkinned(group)){
 			REVCS_PHASE(SkinBlend);
 #ifdef REVCS_TRACE
@@ -110,6 +114,7 @@ RslAnimBlendElementGroupUpdateAnimations(RslElementGroup *group, float timeDelta
 		data->nodes->flag &= ~AnimBlendNodeData::OFFSCREEN;
 	}else{
 		REVCS_PHASE(Offscreen);
+		REPLAY(if(AimPose(data, &updateData, timeDelta, false)); else)
 #ifdef REVCS_TRACE
 		if(revcs::trace::enabled(revcs::trace::AnimCache)){
 			// No cursor advancement for skipped bones. Some rigs have more than one root.

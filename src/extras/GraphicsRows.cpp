@@ -43,6 +43,7 @@ const sGraphicsRow gDisplayRows[NUM_DISPLAY_ROWS] = {
 	{ OWN_CAMERA, "OWN_CAM", { "OWN_CM0", "OWN_CM1", "OWN_CM2" }, SETTING_NEWCAMERA, false },
 	{ OWN_RAIN, "OWN_RAI", { "OWN_CM0", "OWN_CM1" }, SETTING_NEWRAIN, false },
 };
+const sGraphicsRow gAimingRow = { OWN_AIMING, "OWN_AIM", { "OWN_CM0", "OWN_AI1", "OWN_AI2" }, SETTING_AIMING, false };
 #endif
 
 const sGraphicsRow *
@@ -52,6 +53,8 @@ FindGraphicsRow(int32 id)
 	for(const sGraphicsRow &r : gDisplayRows)
 		if(r.option == id)
 			return &r;
+	if(id == OWN_AIMING)
+		return &gAimingRow;
 #endif
 	for(const sGraphicsPage &p : gGraphicsPages)
 		for(int32 i = 0; i < p.num; i++)
@@ -142,6 +145,7 @@ FindOwnText(const char *key)
 		{ "OWN_CAM", "CAMERA", "CAMERA", "KAMERA", "VISUALE", "C\301MARA" },
 		{ "OWN_CM0", "ORIGINAL", "ORIGINALE", "ORIGINAL", "ORIGINALE", "ORIGINAL" }, { "OWN_CM1", "NEW", "NOUVELLE", "NEU", "NUOVA", "NUEVA" }, { "OWN_CM2", "NEW, FAST", "NOUVELLE, RAPIDE", "NEU, SCHNELL", "NUOVA, VELOCE", "NUEVA, R\301PIDA" },
 		{ "OWN_RAI", "RAIN", "PLUIE", "REGEN", "PIOGGIA", "LLUVIA" },
+		{ "OWN_AIM", "AIMING", "VISEE", "ZIELEN", "MIRA", "PUNTER\315A" }, { "OWN_AI1", "FREE, ASSISTED", "LIBRE, ASSISTEE", "FREI, MIT HILFE", "LIBERA, ASSISTITA", "LIBRE, CON AYUDA" }, { "OWN_AI2", "FREE", "LIBRE", "FREI", "LIBERA", "LIBRE" },
 		{ "OWN_LA", "SETUP A", "CONFIG. A", "KONFIG. A", "CONFIGURAZIONE A", "CONFIGURACI\323N A" }, { "OWN_LB", "SETUP B", "CONFIG. B", "KONFIG. B", "CONFIGURAZIONE B", "CONFIGURACI\323N B" },
 		{ "OWN_LC", "SETUP C", "CONFIG. C", "KONFIG. C", "CONFIGURAZIONE C", "CONFIGURACI\323N C" },
 		{ "OWN_KLE", " left", " \340 gauche", " links", " a sinistra", " a la izquierda" }, { "OWN_KRI", " right", " \340 droite", " rechts", " a destra", " a la derecha" },	// behind the name of a stick

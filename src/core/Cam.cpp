@@ -20,6 +20,7 @@
 #include "preferences.h"
 #ifdef LCS_LIBRW
 #include "../extras/padlayouts.h"
+#include "../extras/modernaim.h"
 #endif
 #ifdef REVCS_TRACE
 #include "../skel/window.h"
@@ -1802,6 +1803,7 @@ void CCam::Process_AimWeapon(const CVector &cameraTarget, float, float, float)
 	float TargetFOV = DEFAULT_FOV;
 	if(player->GetWeapon()->m_eWeaponType == WEAPONTYPE_RUGER || player->GetWeapon()->m_eWeaponType == WEAPONTYPE_M4)
 		TargetFOV = 50.0f;
+	REPLAY(if(TargetFOV == 50.0f && ModernAiming(player)) TargetFOV = 58.0f;)	// he walks meanwhile
 
 	if(TheCamera.m_uiTransitionState == 0){
 		if(ResetStatics)
@@ -1853,6 +1855,7 @@ void CCam::Process_AimWeapon(const CVector &cameraTarget, float, float, float)
 	CVector unused2(0.0f, 0.0f, 0.0f);
 	float HeightDiff = cameraTarget.z;
 	TargetCoors = GetFreeAimPositionAbovePlayer(player);
+	REPLAY(const bool modern = ModernAiming(player); if(modern){ ModernAimView(this, (CPlayerPed*)player, &TargetCoors); m_bResetAimTarget = true; }else ModernAimCameraGone();)	// SETTING_AIMING: beta and alpha as well
 	if(m_bResetAimTarget){
 		m_vecAimTarget = TargetCoors;
 		m_bResetAimTarget = false;
@@ -1864,6 +1867,7 @@ void CCam::Process_AimWeapon(const CVector &cameraTarget, float, float, float)
 	m_vecAimTarget = TargetCoors;
 	HeightDiff = TargetCoors.z - HeightDiff;
 
+	REPLAY(if(modern) AlphaSpeed = BetaSpeed = 0.0f; else)
 	if(player->m_pPointGunAt){
 		CVector AimPos(0.0f, 0.0f, 0.0f);
 		if(player->m_pPointGunAt->IsPed() && weaponInfo->m_eWeaponFire != 0)
@@ -2121,6 +2125,11 @@ float gFollowCarSpeed = 0.0f;			// 3d6ee8
 static const float FOLLOWCAR_HELI_HEIGHT = 0.6f;		// 3d6d48
 static const float FOLLOWCAR_VIEWPLANE_MULT = 1.1f;		// 3d6dd0
 
+#ifdef LCS_LIBRW
+static float gFollowPedPitch;
+float FollowPedPitch() { return gFollowPedPitch; }
+#endif
+
 // 281e90
 void CCam::Process_FollowPed_SA(const CVector &cameraTarget, float, float, float)
 {
@@ -2242,13 +2251,16 @@ void CCam::Process_FollowPed_SA(const CVector &cameraTarget, float, float, float
 		Distance = 1000.0f;
 		if(!TheCamera.m_bJustCameOutOfGarage)
 			Alpha = 0.0f;
+		REPLAY(const bool aimed = !TheCamera.m_bCamDirectlyBehind && !TheCamera.m_bCamDirectlyInFront && ModernAimLeft(&Beta, &Alpha);)	// he looks on to where he aimed
 		Front = CVector(-Cos(Beta) * Cos(Alpha), -Sin(Beta) * Cos(Alpha), Sin(Alpha));
 		unk_220[0] = TargetCoors - DistMax * Front;
 		unk_260[0] = CTimer::GetTimeInMilliseconds();
 		unk_220[1] = TargetCoors - BaseDist * Front;
+		REPLAY(if(aimed) Alpha -= AlphaOver; else)
 		if(!TheCamera.m_bJustCameOutOfGarage)
 			Alpha = -AlphaOver;
 	}
+	REPLAY(ModernAimCameraGone(); gFollowPedPitch = AlphaOver;)
 
 	Front = TargetCoors - unk_220[0];
 	Front.Normalise();

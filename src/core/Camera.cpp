@@ -24,6 +24,9 @@
 #include "ZoneCull.h"
 #include "particle.h"
 #include "timecycle.h"
+#ifdef LCS_LIBRW
+#include "../extras/modernaim.h"
+#endif
 extern bool gbModelViewer;	// 48A658
 extern bool gbWantToRestart;	// 48A654 (Frontend)
 // TransformPointBreak of vu0.h without the break instruction
@@ -864,7 +867,8 @@ static void
 FinishLook(const CCamera &camera)
 {
 	const CCam &cam = camera.Cams[camera.ActiveCam];
-	const bool follows = cam.Mode == CCam::MODE_FOLLOWPED || cam.Mode == CCam::MODE_CAM_ON_A_STRING || cam.Mode == CCam::MODE_BEHINDBOAT;
+	const bool follows = cam.Mode == CCam::MODE_FOLLOWPED || cam.Mode == CCam::MODE_CAM_ON_A_STRING || cam.Mode == CCam::MODE_BEHINDBOAT ||
+		cam.Mode == CCam::MODE_SYPHON && ModernAiming(camera.pTargetEntity);
 	if(!follows || camera.m_uiTransitionState != 0 || cam.DirectionWasLooking != LOOKING_FORWARD || cam.LookingBehind || cam.LookingLeft || cam.LookingRight || camera.m_bJust_Switched){
 		ReplayLookEnd(nil, 0.0f, nil);
 		return;
@@ -1922,6 +1926,7 @@ void CCamera::StartTransition(int16 newMode)
 		m_fFractionInterToStopMoving = SyphonStopMoving;
 		m_fFractionInterToStopCatchUp = SyphonStopCatchUp;
 		m_uiTransitionDuration = SyphonDuration;
+		REPLAY(if(ModernAiming(pTargetEntity)) m_uiTransitionDuration = 250;)
 		switchPedMode = true;
 	}else if((newMode == CCam::MODE_FOLLOWPED ||
 	          newMode == CCam::MODE_SYPHON_CRIM_IN_FRONT ||
@@ -1977,6 +1982,7 @@ void CCamera::StartTransition(int16 newMode)
 		m_fFractionInterToStopMovingTarget = m_fFractionInterToStopMoving;
 		m_fFractionInterToStopCatchUpTarget = m_fFractionInterToStopCatchUp;
 	}else{
+		REPLAY(if(switchPedMode && m_uiTransitionDuration == 250) m_uiTransitionDurationTargetCoors = 250; else)
 		if(switchPedMode)
 			m_uiTransitionDurationTargetCoors = 350;
 		else
@@ -3570,6 +3576,7 @@ void CCamera::CamControl()
 		}
 
 		// Going into Syphon mode
+		REPLAY(if(ReqMode == CCam::MODE_SYPHON && Cams[ActiveCam].Mode == CCam::MODE_FOLLOWPED && ModernAiming(pTargetEntity)); else)	// it looks there already
 		if((ReqMode == CCam::MODE_SYPHON || ReqMode == CCam::MODE_SYPHON_CRIM_IN_FRONT) && pTargetEntity && pTargetEntity->IsPed()){
 			if(ReqMode == CCam::MODE_SYPHON && Cams[ActiveCam].Mode == CCam::MODE_FOLLOWPED){
 				CPed *ped = (CPed*)pTargetEntity;
@@ -3629,6 +3636,7 @@ void CCamera::CamControl()
 		}else if(ReqMode == CCam::MODE_FOLLOWPED){
 			bool syphonJumpCut = false;
 			if(Cams[ActiveCam].Mode == CCam::MODE_SYPHON || Cams[ActiveCam].Mode == CCam::MODE_SYPHON_CRIM_IN_FRONT)
+				REPLAY(if(!ModernAimCamera()))
 				if(!((CPed*)pTargetEntity)->CanWeRunAndFireWithWeapon())
 					syphonJumpCut = true;
 			if(Cams[ActiveCam].Mode == CCam::MODE_1STPERSON ||

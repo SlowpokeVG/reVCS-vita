@@ -1,4 +1,4 @@
-# reVCS on the PS Vita (0.41-trace)
+# reVCS on the PS Vita (0.42-trace)
 
 Vita port of [Polarrrris/reVCS](https://github.com/Polarrrris/reVCS), based on the
 American PS2 release SLUS-21590. The Vita changes are applied directly to this
@@ -19,7 +19,7 @@ Original author credits and licensing notices remain in the [root README](../REA
 | `VERSION`, `APP_VERSION` | Release version and Vita package upgrade version |
 | `trace_report.py` | Offline analysis and comparisons of trace runs |
 
-## Diagnostic build 0.41-trace
+## Diagnostic build 0.42-trace
 
 The launcher opens on RUN. Playing and measuring need nothing but this page:
 
@@ -52,6 +52,13 @@ New in 0.30, on by default:
   look back, or free aim while he aims. X runs, Square jumps, Triangle gets in and out. Helicopters and planes: X and Square for more and
   less, L and R turn. A and B follow [RemasteredControls](https://github.com/TheOfficialFloW/RemasteredControls) by TheFloW
   for the PSP game: B its first layout, A its second. The four setups of the PS2 are still there with `VCS_LAYOUT=0`.
+
+New in 0.42:
+
+* **Aiming as in the later games of the series**, as an option: pause menu, CONTROLS, **AIMING**. The camera stands over the shoulder and is the sight, the right stick turns it, the left one walks to all sides meanwhile, also while he shoots.
+  *FREE, ASSISTED* brings the sight to whoever the camera looks at when the aiming begins, in a fifth of a second. From then on it goes where the stick wants: it follows him only while it stays on him, turns a little more slowly there, and lets go without
+  a pull back. D-pad left and right take the next one on that side. *FREE* does none of that. *ORIGINAL*, the lock of the PS2, stays the default. The ring is white, and over somebody it has the colour of his health.
+  Fists, blades, cars, the sniper rifles and the rocket launcher aim as they did.
 
 New in 0.41:
 

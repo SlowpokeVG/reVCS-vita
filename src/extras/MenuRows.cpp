@@ -122,6 +122,35 @@ MakeRow(const sGraphicsRow &r, const char *name, const cMultiStateMenuItem *like
 	return row;
 }
 
+#ifdef VITA_ROWS
+// The page for the controls: our setups instead of those of the PS2, which need L2 and R2 (padlayouts.h), and below that the aiming
+static void
+AddControlRows(cMenuPage *page)
+{
+	enum { ROW = 13, NUM = 5 };
+	static const char *const rows[NUM] = { "Config_MI", "own_aiming", "Controller_Display_MI", "Invert_MI", "VibrationMode" };
+	cMultiStateMenuItem *setup = FindRow(page, rows[0]);
+	if(setup == nil)
+		return;
+	setup->m_option = OWN_LAYOUT;
+	setup->m_choices.erase_elements();
+	setup->m_choices.push_back(_STL::string("OWN_LA"));
+	setup->m_choices.push_back(_STL::string("OWN_LB"));
+	setup->m_choices.push_back(_STL::string("OWN_LC"));
+	setup->m_numChoices = 3;
+	for(int32 i = 2; i < NUM; i++)
+		if(page->FindItem(_STL::string(rows[i])) == nil)
+			return;
+	cOwnMenuItem *aiming = MakeRow(gAimingRow, rows[1], setup);
+	aiming->m_width = setup->m_width;
+	Go(aiming, TRIGGER_CANCEL_PRESSED, ACTION_FOCUS_TO_MASTER_PAGE, "");
+	page->AddItem(aiming);
+	setup->m_y -= ROW;	// the title stands beside
+	for(int32 i = 0; i < NUM; i++)
+		GoUpAndDown(MenuCast<cMenuItem>(page->FindItem(_STL::string(rows[i]))), rows[(i + NUM - 1) % NUM], rows[(i + 1) % NUM]);
+}
+#endif
+
 // Rows that lead to our pages. Those of the game for the wide screen and the trails are in these pages, so they go. The first and the last row stay where they were.
 // The Vita: what it has of the page "GRAPHICS" stands here itself
 void
@@ -137,14 +166,7 @@ AddOwnRows(cMenuPage *page)
 	enum { NUM_KEPT = 4, NUM = ARRAY_SIZE(rows) };
 #ifdef VITA_ROWS
 	if(strncmp(page->m_name.c_str(), "CONTROLS_PAGE", 13) == 0)
-		if(cMultiStateMenuItem *setup = FindRow(page, "Config_MI")){	// the setups of the PS2 need L2 and R2 (padlayouts.h)
-			setup->m_option = OWN_LAYOUT;
-			setup->m_choices.erase_elements();
-			setup->m_choices.push_back(_STL::string("OWN_LA"));
-			setup->m_choices.push_back(_STL::string("OWN_LB"));
-			setup->m_choices.push_back(_STL::string("OWN_LC"));
-			setup->m_numChoices = 3;
-		}
+		AddControlRows(page);
 #endif
 	if(strcmp(page->m_name.c_str(), DISPLAY) != 0)
 		return;

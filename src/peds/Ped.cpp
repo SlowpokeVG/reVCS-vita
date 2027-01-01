@@ -48,6 +48,9 @@ extern "C" void FlushCache(int32 mode);
 #include "particleobject.h"
 #include "glass.h"
 #include "carai.h"
+#ifdef LCS_LIBRW
+#include "../extras/modernaim.h"
+#endif
 #include "collision.h"
 #include "coronas.h"
 #include "shadows.h"
@@ -1515,6 +1518,7 @@ CPed::CalculateNewVelocity()
 		GetFight(this)->LimitSpeed(this, m_vecAnimMoveDelta);
 	m_moved.x = -Sin(m_fRotationCur) * m_vecAnimMoveDelta.y + Cos(m_fRotationCur) * m_vecAnimMoveDelta.x;
 	m_moved.y = Cos(m_fRotationCur) * m_vecAnimMoveDelta.y + Sin(m_fRotationCur) * m_vecAnimMoveDelta.x;
+	REPLAY(ModernAimMoved(this, &m_moved);)
 	if(bUnk1D0_62){	// stays in the area of the script
 		const CVector &pos = GetPosition();
 		bool outside = pos.x > m_areaMax.x || pos.x < m_areaMin.x || pos.y > m_areaMax.y || pos.y < m_areaMin.y;
@@ -2963,6 +2967,7 @@ CPed::ProcessControl()
 		case PED_UNK_50:
 			if (m_pPointGunAt && m_pPointGunAt->IsPed() && ((CPed*)m_pPointGunAt)->CanSeeEntity(this, DEGTORAD(120.0f)))
 				((CPed*)m_pPointGunAt)->ReactToPointGun(this);
+			REPLAY(if(ModernAiming(this)) if(CEntity *seen = ModernAimTarget(this)) if(seen->IsPed() && ((CPed*)seen)->CanSeeEntity(this, DEGTORAD(120.0f))) ((CPed*)seen)->ReactToPointGun(this);)
 			PointGunAt();
 			break;
 		case PED_CHAT:
