@@ -20,7 +20,7 @@ static std::string text(const char *path)
 static int screenFile;
 static std::string name(const char *end) { return "/tmp/program_log_" + std::to_string(getpid()) + end; }
 // As in the program: before the constructors of everything else, those of the log itself too
-struct Early { Early() { screenFile = dup(1); revcs::log::open(name("_out").c_str(), name("_errors").c_str()); } } early __attribute__((init_priority(101)));
+struct Early { Early() { screenFile = dup(1); std::ofstream(name("_all")) << "an older run\n"; revcs::log::open(name("_out").c_str(), name("_errors").c_str(), name("_all").c_str(), "0002_now"); } } early __attribute__((init_priority(101)));
 
 int main()
 {
@@ -86,8 +86,10 @@ int main()
 	assert(text(errors.c_str()).find("the last words") == std::string::npos);
 	revcs::log::now();
 	assert(text(errors.c_str()).find("the last words") != std::string::npos);
+	assert(text(name("_all").c_str()) == "an older run\n\n==== 0002_now\n" + text(errors.c_str())); // the older ones stay, and nothing is missing
+	unlink(name("_all").c_str());
 	unlink(out.c_str());
 	unlink(errors.c_str());
-	fprintf(screen, "Program log: 12000 lines of three threads in order, %.0f ms; nothing lost at the end OK\n", ms);
+	fprintf(screen, "Program log: 12000 lines of three threads in order, %.0f ms; nothing lost at the end, the file of all runs has them too OK\n", ms);
 	return 0;
 }

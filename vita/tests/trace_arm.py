@@ -67,7 +67,13 @@ def check(elf):
         data.extend(cpu.mem_read(src, n))
         return n
 
+    def all_runs(p, mode):
+        assert bytes(cpu.mem_read(mode, 2)) == b'a\0'  # behind what the runs before have left
+        open_file(p)
+        return 0x10018000  # a FILE of zeros
+
     hook('sceIoDread', 2, read_entry)
+    hook('fopen', 2, all_runs)
     hook('freopen', 1, open_file)
     hook('sceIoOpen', 1, open_file)
     hook('sceIoWrite', 3, write)
@@ -101,7 +107,7 @@ def check(elf):
     cpu.mem_write(args, bytes([key not in off for key in SWITCHES] + [2, 0, 0, 0, 1]))
     call('8openLogsEv')
     call('5startERKNS0_7OptionsE', args)
-    assert files == [folder + '/' + name for name in ('log.txt', 'errors.txt', 'trace.bin')], files
+    assert files == ['ux0:data/reVCS/errors.txt'] + [folder + '/' + name for name in ('log.txt', 'errors.txt', 'trace.bin')], files
     assert data.endswith(b'\n\n')
     header_size = len(data)
     metrics = data.decode().split('metrics=', 1)[1].splitlines()[0].split(',')

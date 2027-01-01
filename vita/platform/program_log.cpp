@@ -19,13 +19,19 @@ std::atomic_flag taking = ATOMIC_FLAG_INIT; // one at a time takes text out: the
 // One thread puts text in, the one that has the lock of the FILE. All zeros at the start and no constructor: open() is called before those of the program
 struct Text {
 	int file;
+	int all; // the file of all runs, 0: none
 	std::atomic<unsigned> put{}, taken{};
 	char bytes[32768];
 
 	void toCard(const char *data, unsigned n)
 	{
+		toFile(file, data, n);
+		if(all) toFile(all, data, n);
+	}
+	static void toFile(int to, const char *data, unsigned n)
+	{
 		while(n){
-			const ssize_t written = ::write(file, data, n);
+			const ssize_t written = ::write(to, data, n);
 			if(written <= 0) return; // the card is full or gone: the game goes on
 			data += written;
 			n -= written;
@@ -98,8 +104,13 @@ void take(FILE *&stream, Text &text)
 #endif
 }
 
-void open(const char *out, const char *errors)
+void open(const char *out, const char *errors, const char *all, const char *run)
 {
+	if(FILE *every = all ? fopen(all, "a") : nullptr){
+		fprintf(every, "\n==== %s\n", run ? run : "");
+		fflush(every);
+		texts[1].all = fileno(every); // stays open to the end
+	}
 	if(freopen(out, "w", stdout)) take(stdout, texts[0]);
 	setvbuf(stdout, nullptr, _IOFBF, 16384);
 	if(freopen(errors, "w", stderr)) take(stderr, texts[1]);

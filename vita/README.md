@@ -54,6 +54,7 @@ New in 0.30, on by default:
 
 New in 0.38: it starts. 0.37 died behind the vitaGL logo with a black screen. Its tests of the shaders at the start used up the 48 render targets that a program can have, and none was left for the
 first picture of the game. All tests share three now. vitaGL also survives a refusal of the graphics chip: that pass is missing in the picture and `errors.txt` has a line with `vita: the card:`.
+`ux0:data/reVCS/errors.txt` collects the errors of all runs, each under the name of its folder. Nothing empties it.
 
 New in 0.37, on by default. 0.36 ran the stress test at 59.8, 57.6 and 59.4 pictures a second, with dips to 36 at a heap of wrecks and to 41 in a bush:
 

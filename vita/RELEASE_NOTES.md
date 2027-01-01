@@ -5,6 +5,7 @@ beside the ordinary build as `REVCS0002`.
 
 New in this build: it starts. 0.37 ended behind the vitaGL logo with a black screen, because its tests of the shaders at the start left no render target for the game. They share
 theirs now, and when the graphics chip refuses something, that pass is missing in one picture instead of the program ending. Otherwise it is 0.37.
+`ux0:data/reVCS/errors.txt` collects the errors of all runs and is never emptied: after some hours of play it is the one file to send.
 
 New in 0.37, after a run of 0.36 with 59.8, 57.6 and 59.4 pictures a second in the three places of the stress test and dips to 36 and 41:
 

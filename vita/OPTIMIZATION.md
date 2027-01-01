@@ -1591,5 +1591,6 @@ The refusal is seen on the stand, the last step of the crash in the dumps. That 
 * vitaGL has a patch for what GXM refuses ([patch](toolchain/vitagl-safety.patch)), see the [list of the patches](toolchain/README.md). With it even the tests of 0.37 get through the start: one refusal, then the old
   render targets go, and there is room.
 * `errors.txt` has the first 16 refusals, as `vita: the card: no render target … (0x805B0002)`.
+* `ux0:data/reVCS/errors.txt` is one file for all runs. It has what the `errors.txt` of each run has, and the next run writes behind it. A refusal is on the memory card before the program goes on.
 
 On the stand the game goes on when every fortieth scene fails, those of the display among them, and when there are six render targets for everything. What is missing then is a pass in a picture.

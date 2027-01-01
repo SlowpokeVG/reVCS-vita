@@ -26,6 +26,7 @@
 #include <algorithm>
 #include <string.h>
 #include <stdlib.h>
+#include <stdarg.h>
 #include <arm_neon.h>
 #include "gl3_vita.h"
 #include "paths.h"
@@ -35,6 +36,7 @@
 #include "lean_shaders.h"
 #include "lean_world.h"
 #include "pass_timers.h"
+#include "program_log.h"
 #include <psp2/display.h>
 
 namespace rw {
@@ -1840,6 +1842,7 @@ CardRefuses(const char *what, int error)
 	if(told == 16) return;
 	fprintf(stderr, "vita: the card: %s (0x%08X)%s\n", what, (unsigned)error, ++told == 16 ? ", and no more of these" : "");
 	fflush(stderr);
+	revcs::log::write();	// at once: if the program ends over it, this is what one needs to read
 }
 static void PictureGoes(GLuint picture, GLboolean shown) { shown ? gpu::shows(picture) : gpu::goes(picture); }	// the display's thread
 
@@ -2367,6 +2370,19 @@ drawPS2Final(Raster *picture, Raster *before, const PS2Final *f)
 	gGlow.raster = gRain = nil;
 }
 
+// What became of a program: into log.txt, and into errors.txt too if it is not used
+__attribute__((format(printf, 2, 3))) static void
+Verdict(bool bad, const char *format, ...)
+{
+	char text[256];
+	va_list args;
+	va_start(args, format);
+	vsnprintf(text, sizeof(text), format, args);
+	va_end(args);
+	fputs(text, stdout);
+	if(bad) fputs(text, stderr);
+}
+
 // The pictures that the tests at the start draw into: these, for all of them. Each test had its own until 0.37. vitaGL keeps the render target of a deleted one
 // for some swaps, there is no swap before the tests are over, and the card has 48 for a program. The tests of 0.37 alone wanted more, and the game's first picture
 // had nowhere to go: a black screen and the end
@@ -2526,7 +2542,7 @@ OpenLean()
 			made = gLean[i] != nil || i == lean::FinalSmoke;	// the rain does without it
 		}
 		const int result = made ? TestLean() : 0;
-		printf("short shaders (%s): %s\n", way.name, !made ? "do not compile" : result > 0 ? "right" : result < 0 ? "not tested, the card's pictures cannot be read back" : "WRONG");
+		Verdict(result == 0, "short shaders (%s): %s\n", way.name, !made ? "do not compile" : result > 0 ? "right" : result < 0 ? "not tested, the card's pictures cannot be read back" : "WRONG");
 		if(made && result) return;
 		for(Shader *&s : gLean) if(s){ s->destroy(); s = nil; }
 	}
@@ -2805,7 +2821,7 @@ MakeLeaves(Shader *known, const std::string &head, const std::string &vertex, bo
 			const std::string all = head + lean::leafKinds[kind - 1] + lean::leafWays[way].defines;
 			Shader *s = CreateShader("#define FARCUT\n" + all + vertex, all + lean::worldFragment, true);
 			const int result = !s ? 0 : tested ? TestWorld(known, s, direct, numbers, name.c_str(), kind) : -1;
-			printf("short shader (leaves %d, %s): %s: %s, %u a pixel instead of %u\n", kind, lean::leafWays[way].name, name.c_str(),
+			Verdict(result == 0, "short shader (leaves %d, %s): %s: %s, %u a pixel instead of %u\n", kind, lean::leafWays[way].name, name.c_str(),
 				!s ? "does not compile" : result > 0 ? "right" : result < 0 ? "not tested" : "WRONG", s ? s->vk->pixelSteps : 0, steps);
 			if(result && (best ? s->vk->pixelSteps < best->vk->pixelSteps : steps == 0 || s->vk->pixelSteps < steps)){
 				std::swap(s, best);
@@ -2840,7 +2856,7 @@ VitaShortWorld(Shader *known, const char *defines, const char *vertex, bool star
 		Shader *s = CreateShader("#define FARCUT\n" + head + own, head + lean::worldFragment, true);
 		const bool tested = s && starting && !has("SKIN") && !has("WATER");
 		const int result = !s ? 0 : tested ? TestWorld(known, s, has("DIRECT"), has("WORLD") ? 3 : 4, name.c_str()) : -1;
-		if(!s || tested) printf("short shader (%s): %s: %s\n", lean::ways[way].name, name.c_str(), !s ? "does not compile" : result > 0 ? "right" : result < 0 ? "not tested" : "WRONG");
+		if(!s || tested) Verdict(result == 0, "short shader (%s): %s: %s\n", lean::ways[way].name, name.c_str(), !s ? "does not compile" : result > 0 ? "right" : result < 0 ? "not tested" : "WRONG");
 		if(!result){
 			if(s) s->destroy();
 			continue;
@@ -2929,7 +2945,7 @@ VitaOpenPictures(Shader *flat, Shader *inSpace, Shader *plain)	// the long ones,
 			const std::string head = std::string(lean::ways[way].defines) + lean::pictureWays[way] + lean::pictureDefines[i];
 			Shader *const both[2] = { known[i], CreateShader(head + lean::pictureVertex, head + (i >= lean::PictureLess ? lean::lessFragment : lean::pictureFragment), true, lean::pictureNames[i]) };
 			const int result = both[1] ? TestPicture(both, i == lean::PictureInSpace, i >= lean::PictureLess ? 60 : 0, lean::pictureNames[i], 0.25f, i >= lean::PictureRainLess, i == lean::PictureSmokeLess) : 0;
-			printf("short shader (%s): %s: %s\n", lean::ways[way].name, lean::pictureNames[i], !both[1] ? "does not compile" : result > 0 ? "right" : result < 0 ? "not tested" : "WRONG");
+			Verdict(result == 0, "short shader (%s): %s: %s\n", lean::ways[way].name, lean::pictureNames[i], !both[1] ? "does not compile" : result > 0 ? "right" : result < 0 ? "not tested" : "WRONG");
 			gPictures[i] = result ? both[1] : nil;
 			if(!result && both[1]) both[1]->destroy();
 		}
@@ -2941,7 +2957,7 @@ VitaOpenPictures(Shader *flat, Shader *inSpace, Shader *plain)	// the long ones,
 			Shader *made = CreateShader(head + lean::shortVertex, head + lean::shortFragment, true, name.c_str());
 			Shader *const both[2] = { knownShort[i], made };
 			const int result = made ? TestPicture(both, i == lean::ShortInSpace, 0, name.c_str(), 0.0f) : 0;
-			printf("short shader: %s: %s\n", name.c_str(), !made ? "does not compile" : result > 0 ? "right" : result < 0 ? "not tested" : "WRONG");
+			Verdict(result == 0, "short shader: %s: %s\n", name.c_str(), !made ? "does not compile" : result > 0 ? "right" : result < 0 ? "not tested" : "WRONG");
 			if(result && (gShort[i] == nil || made->vk->pixelSteps < gShort[i]->vk->pixelSteps)) std::swap(gShort[i], made);
 			if(made) made->destroy();
 		}
@@ -2949,21 +2965,21 @@ VitaOpenPictures(Shader *flat, Shader *inSpace, Shader *plain)	// the long ones,
 		const std::string head = lean::ways[way].defines;
 		gSoft = CreateShader(head + lean::softVertex, head + lean::softFragment, true, "glow in two");
 		const int result = gSoft ? TestSoft() : 0;
-		printf("short shader (%s): glow in two: %s\n", lean::ways[way].name, !gSoft ? "does not compile" : result > 0 ? "right" : result < 0 ? "not tested" : "WRONG");
+		Verdict(result == 0, "short shader (%s): glow in two: %s\n", lean::ways[way].name, !gSoft ? "does not compile" : result > 0 ? "right" : result < 0 ? "not tested" : "WRONG");
 		if(result == 0 && gSoft){ gSoft->destroy(); gSoft = nil; }
 	}
 	for(unsigned way = 0; way < std::size(lean::sheetsWays) && !gSheets && inSpace; way++){
 		const std::string head = lean::sheetsWays[way];
 		gSheets = CreateShader(lean::sheetsVertex, head + lean::sheetsFragment, true, "rain");
 		const int result = gSheets ? TestSheets(inSpace, false) : 0;
-		printf("short shader (%s): rain: %s\n", lean::ways[way].name, !gSheets ? "does not compile" : result > 0 ? "right" : result < 0 ? "not tested" : "WRONG");
+		Verdict(result == 0, "short shader (%s): rain: %s\n", lean::ways[way].name, !gSheets ? "does not compile" : result > 0 ? "right" : result < 0 ? "not tested" : "WRONG");
 		if(result == 0 && gSheets){ gSheets->destroy(); gSheets = nil; }
 	}
 	for(unsigned way = 0; way < std::size(lean::sheetsWays) && !gSheetDepth && gSheets; way++){
 		const std::string head = lean::sheetsWays[way];
 		gSheetDepth = CreateShader(lean::cgVertex[2], head + lean::depthFragment, true, "depth for the rain");
 		const int result = gSheetDepth ? TestSheets(inSpace, true) : 0;
-		printf("short shader (%s): depth for the rain: %s\n", lean::ways[way].name, !gSheetDepth ? "does not compile" : result > 0 ? "right" : result < 0 ? "not tested" : "WRONG");
+		Verdict(result == 0, "short shader (%s): depth for the rain: %s\n", lean::ways[way].name, !gSheetDepth ? "does not compile" : result > 0 ? "right" : result < 0 ? "not tested" : "WRONG");
 		if(result == 0 && gSheetDepth){ gSheetDepth->destroy(); gSheetDepth = nil; }
 	}
 }

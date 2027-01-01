@@ -352,7 +352,7 @@ void openLogs()
 	char errors[176];
 	snprintf(path, sizeof(path), "%s/log.txt", folder);
 	snprintf(errors, sizeof(errors), "%s/errors.txt", folder);
-	log::open(ok ? path : REVCS_ROOT "/trace-log.txt", ok ? errors : REVCS_ROOT "/trace-errors.txt");
+	log::open(ok ? path : REVCS_ROOT "/trace-log.txt", ok ? errors : REVCS_ROOT "/trace-errors.txt", REVCS_ROOT "/errors.txt", ok ? strrchr(folder, '/') + 1 : "a run without a folder");
 	if(!ok){
 		folder[0] = 0;
 		fprintf(stderr, "trace: cannot create run folder, binary logging disabled\n");
