@@ -226,7 +226,7 @@ int main(int argc,char **argv){
   assert(probes==(int)enabled);
   gNew->pages.clear(); // of AskGame: there are none
   GetBoxes(*gNew);
-  JoinCity(*gNew);
+  assert(!StartJoin(*gNew)); // no pages: the commands stay as they are
   assert(revcs::trace::phase()==revcs::trace::Game);
   assert(gNew->drawn.size()==2);
   for(int i=0;i<2;i++){

@@ -364,6 +364,19 @@ constexpr const char *sheetsFragment =
 "	float seen = v_at.z <= abs(READ_DEPTH(tex1, v_at.xy)) ? 1.0 : 0.0;\n"
 "	gl_FragColor = READ_AT(tex0, v_stq) * v_colour * half(seen);\n"
 "}\n";
+// That is 9 instructions for each pixel of a sheet, and up to 20 of them are over each
+// other while they pass the camera. So first one draw (cgVertex[2] goes with it) takes the
+// depth of the scene over into the depth buffer of the small picture: then a sheet is a
+// sprite in space like any other, with 4 instructions, and what is covered costs nothing.
+constexpr const char *depthFragment =
+"varying in float2 v_uv : TEXCOORD0;\n"
+"uniform sampler2D tex1;\n"
+"varying out half4 gl_FragColor : COLOR;\n"
+"varying out float gl_FragDepth : DEPTH;\n"
+"void main() {\n"
+"	gl_FragColor = half4(0.0, 0.0, 0.0, 0.0);\n"
+"	gl_FragDepth = abs(READ_DEPTH(tex1, v_uv));\n"
+"}\n";
 
 // The glow in two passes. The game blurs its small copy in four rounds of seven
 // layers: moved to the sides, to the corners, and both once more. In any other order

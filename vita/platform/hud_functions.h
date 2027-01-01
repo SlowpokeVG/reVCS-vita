@@ -28,7 +28,7 @@ inline constexpr const char *phaseFunctions[] = {
 	"RenderWater",              // Water
 	"Render2dStuff / menus",    // Hud
 	"ReplayTick / Link",        // ReplayLink
-	"JoinCity",                 // CityJoin
+	"JoinCommands",             // CityJoin
 	"Replay / city draws",      // ReplayDraw
 	"ShowPicture",              // Present
 	"Frame cap / VBlank",       // Limiter

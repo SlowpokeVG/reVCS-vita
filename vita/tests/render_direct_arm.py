@@ -241,8 +241,14 @@ def packets(path):
     states.clear()
     m.call(page, mesh, index, 13, 60)
     assert not states and calls[-1] == ('direct', 42, 43, 13, 60), calls
-    m.put(mesh + 48, 'I', layout + 256)  # changed layout must fall back
-    m.call(simple, mesh, part)
+    notes = []
+    hook('fprintf', 4, lambda *args: notes.append(args))
+    m.put(mesh + 48, 'I', layout + 256)  # changed layout must fall back, and say so once
+    m.put(layout + 256, 'I16xI', 3, 32)
+    for _ in range(3):
+        m.call(simple, mesh, part)
+    assert len(notes) == 1 and notes[0][2:] == (7, 32), notes
+    del calls[4:]
     m.put(mesh + 48, 'I', layout)
     m.put(data + 64 * 24 + 28, 'B', 1)  # tex1
     m.call(page, mesh, index, 13, 60)

@@ -90,3 +90,4 @@ void KeepModel(const void *instance, uint32 resource, gfx::Mesh *mesh, const cVu
 bool IsKeepingModel(const void *instance, bool before = false);	// is it time to try that? before: nothing of it is drawn yet
 void CityTexturesGone();	// a native object of the level is destroyed
 bool IsWorldTexture(uint32 resource, const gfx::Texture *texture);	// WorldModels.cpp
+bool IsWorldInstance(const void *instance, const gfx::Mesh *mesh, const cVuMatrix &world);	// this one too

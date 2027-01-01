@@ -98,6 +98,8 @@ void ReplayOnGlass();	// the same, but it moves there by itself, under its Repla
 void ReplayProjected(const float *world, const float *screen);	// CSprite: this point lies there (x, y, distance)
 void ReplaySprite(float x, float y, int32 index);	// CSprite: number index of the buffer has its centre there; -1: is drawn at once
 void ReplayFlush(int32 num);	// CSprite: so many are drawn now
+void ReplayFlushSome(const uint8 *which, int32 num);	// the same, but these of the buffer and not the first ones
+bool ReplaySortsLight();	// what only adds to the picture may be drawn in any order, see CSprite::TurnTo
 void ReplayFrameTime(uint32 *cycles);	// CTimer: how long the tick is shown
 float ReplayWiden(float window);	// tangent of the half angle of view, with room for the camera of the last tick
 extern bool gReplaying;		// pictures between the ticks are made: nothing may be cut off at the edge

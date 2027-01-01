@@ -1,5 +1,8 @@
 #include "netmessages.h"
 #include "../skel/phase.h"
+#if defined(__ARM_NEON) && defined(REVCS_TRACE)
+#include <arm_neon.h>
+#endif
 #include "../core/fps_experiments.h"
 #include "effects.h"
 #include "particle.h"
@@ -1487,6 +1490,41 @@ void CPhysical::SendMuliVehicleCollision(CEntity *ent, CColPoint *colpoints, flo
 	}
 }
 
+#ifdef LCS_LIBRW
+// IsNear for the walk over everybody around: 7000 of them in a tick where thirty cars and forty people are in one place, and nine of ten are not near. In four lanes, which round otherwise
+// than the game does; within MARGIN it is asked itself
+struct sAround {
+#if defined(__ARM_NEON) && defined(REVCS_TRACE)
+	float32x4_t centre;
+	float32x2_t radii;
+	bool lean;
+	sAround(const CVector &c) : centre(vld1q_f32(&c.x)), radii(vdup_n_f32(c.w)), lean(revcs::trace::enabled(revcs::trace::LeanTick))
+	{
+		const float MARGIN = 0.0625f;
+		radii = vset_lane_f32(c.w + MARGIN, radii, 0); radii = vset_lane_f32(c.w - MARGIN, radii, 1);
+	}
+	bool IsNear(CEntity *entity, const CVector &c) const
+	{
+		if(lean){
+			const CMatrix &m = entity->GetMatrix();
+			const float32x4_t s = vld1q_f32(&entity->GetColModel()->boundingSphere.center.x);	// and the radius
+			const float32x4_t d = vsubq_f32(vmlaq_lane_f32(vmlaq_lane_f32(vmlaq_lane_f32(vld1q_f32(m.f[3]), vld1q_f32(m.f[0]), vget_low_f32(s), 0), vld1q_f32(m.f[1]), vget_low_f32(s), 1), vld1q_f32(m.f[2]), vget_high_f32(s), 0), centre);
+			const float32x4_t squares = vmulq_f32(d, d);
+			const float32x2_t dist = vadd_f32(vpadd_f32(vget_low_f32(squares), vget_low_f32(squares)), vdup_lane_f32(vget_high_f32(squares), 0));
+			const float32x2_t reach = vmax_f32(vadd_f32(radii, vdup_lane_f32(vget_high_f32(s), 1)), vdup_n_f32(0.0f));
+			const uint64 beyond = vget_lane_u64(vreinterpret_u64_f32(vsub_f32(dist, vmul_f32(reach, reach))), 0);	// farther than with the margin, and than without
+			if((int32)beyond > 0) return false;
+			if((int32)(beyond >> 32) < 0) return true;
+		}
+		return ::IsNear(entity, c, c.w);
+	}
+#else
+	sAround(const CVector&) {}
+	bool IsNear(CEntity *entity, const CVector &c) const { return ::IsNear(entity, c, c.w); }
+#endif
+};
+#endif
+
 bool CPhysical::ProcessCollisionSectorList(CPtrList *lists)
 {
 	static CColPoint aColPoints[MAX_COLLISION_POINTS];
@@ -1502,6 +1540,7 @@ bool CPhysical::ProcessCollisionSectorList(CPtrList *lists)
 
 	center = A->GetMatrix() * CVector(A->GetColModel()->boundingSphere.center);
 	center.w = A->GetBoundRadius() + 1.0f;
+	REPLAY(const sAround around(center);)
 	if(A->Is7()){
 		numLists = ENTITYLIST_PEDS_OVERLAP;
 		lists++;
@@ -1521,7 +1560,7 @@ bool CPhysical::ProcessCollisionSectorList(CPtrList *lists)
 
 			bool isTouching = true;
 #ifdef LCS_LIBRW
-			if(B->bUsesCollision && B->m_scanCode != CWorld::GetCurrentScanCode() && B != A && (isTouching = IsNear(B, center, center.w))){
+			if(B->bUsesCollision && B->m_scanCode != CWorld::GetCurrentScanCode() && B != A && (isTouching = around.IsNear(B, center))){
 #else
 			if(B->bUsesCollision && B->m_scanCode != CWorld::GetCurrentScanCode() && B != A && (isTouching = B->GetIsTouching(center, center.w))){
 #endif

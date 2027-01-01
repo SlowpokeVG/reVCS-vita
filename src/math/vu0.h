@@ -76,7 +76,7 @@ bool Vu0LineToModelTriangle(const CVuVector &p0, const CVuVector &p1, const Comp
 bool Vu0SphereToModelTriangle(const CVuVector &sphere, const CompressedVector *verts, const CColTriangle &tri, const CColTrianglePlane &plane, bool contact);
 // Many spheres and lines against the same triangles, those that the sphere around all of them touches: the same answers as from one test after the other (pc/vu0.cpp)
 void ForgetReadyTriangles();
-int32 FindReadyTriangles(const CVuVector &sphere, const CompressedVector *verts, const CColTriangle *tris, const CColTrianglePlane *planes, int32 first, int32 last);
+int32 FindReadyTriangles(const CVuVector &sphere, const CompressedVector *verts, const CColTriangle *tris, const CColTrianglePlane *planes, const CColTriangleBox *boxes, int32 first, int32 last);
 bool SphereToReadyTriangles(const CVuVector &sphere, const CColSphere &original, CColPoint &contact);
 bool LineToReadyTriangles(const CVuVector &p0, const CVuVector &p1, CColPoint &contact, float &nearest);
 #endif

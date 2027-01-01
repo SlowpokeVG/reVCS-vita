@@ -218,6 +218,9 @@ def frame_report(run, first, last, verbose):
                  for key in ('draws', 'direct', 'indices', 'targets', 'reads')}
         print('  mean per present   ' + '  '.join(f'{key} {avg:.1f}' for key, avg in means.items())
               + f'   new shaders (total) {sum(f.shaders for f in measured)}')
+        if means['draws'] > 100 and means['direct'] < 0.7 * means['draws'] and 'direct:1' in run.header.get('options', '').split():
+            print(f'  WARNING   {means["direct"] / means["draws"]:.0%} of the draws go the short way, nine of ten should: who has taken the vertex layout of the programs? '
+                  '(DirectLayout in gl3_vita.cpp, and errors.txt)')
         stats['draws/present'] = means['draws']
     if rows and (durations or verbose):
         print('  ' + ('all' if verbose else 'slowest') + ' presents (times in ms)')
@@ -350,6 +353,10 @@ def card_report(run, start, stop, stats):
     stats['card/present'] = work
     print(f'  Card, ms per picture ({count} pictures)   passes {work:.2f}   to the screen, waits for it included {last:.2f}'
           f'   nothing to draw yet {idle:.2f}')
+    # The last pass is work too, and only its wait for the display is not. A picture over a refresh all the same is one that the card alone makes late
+    whole = sorted(sum(r.pixels for r in rows) for rows in pictures.values())
+    print('    all passes   ' + '   '.join(f'p{p} {whole[min(count - 1, count * p // 100)]:.1f}' for p in (50, 90, 99))
+          + f'   longer than a refresh {sum(w > 1000 / 59.94 for w in whole) / count:.0%}')
     kinds = {}
     for rows in pictures.values():
         for r in rows:

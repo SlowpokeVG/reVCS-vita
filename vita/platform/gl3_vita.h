@@ -59,6 +59,7 @@ void VitaSoftGlow(Raster *source, bool corners, float brightness);	// two rounds
 bool VitaTakesGlow();		// can drawPS2Final add the blurred copy too?
 void VitaAddGlow(Raster *glow, float factor, float x, float y);	// for the next drawPS2Final; x, y: so far it reads beside its place
 bool VitaTakesRain();		// can VitaSheets, VitaPictureLess and drawPS2Final do the rain in a small picture?
+bool VitaTakeDepth(Raster *scene);	// its depth goes into the depth buffer of the target, for the depth test of the sheets. false: VitaSheets does without
 Shader *VitaSheets(Raster *scene);	// for its sheets, into a small picture without depth: what covers them is in the depth buffer of the scene
 void VitaAddRain(Raster *rain);	// for the next drawPS2Final, only together with VitaAddGlow
 void VitaAddPicture(Raster *picture);	// over the whole target, with the blending that is set

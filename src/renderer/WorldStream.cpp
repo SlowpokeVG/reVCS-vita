@@ -937,7 +937,8 @@ void AlphaFuncReset()	// 0x23E498
 
 void PS2SetDecal(bool on) {}	// 0x2006D8, empty in this version; name ours
 
-void PS2SetDepthOffset(float offset)	// name ours
+// Not for the compiler to work out: it rounds to the nearest and the game's floats towards zero, and one offset would be two that differ in their last bit (two views for Replay.cpp)
+REPLAY(__attribute__((noinline, noclone))) void PS2SetDepthOffset(float offset)	// name ours
 {
 	if(offset == 0.0f)
 		EnableDepthOffset(false);

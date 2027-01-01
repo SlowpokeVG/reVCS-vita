@@ -109,11 +109,15 @@ constexpr Row pace[] = {
 };
 constexpr Row tick[] = {
 	{&Options::keptGround, "keptGround", nullptr, "GROUND KEPT AS WELL", "THE FIRST MODELS OF A PASS ARE NOT TAKEN APART EACH TICK"},
+	{&Options::keptFade, "keptFade", nullptr, "FADING HOUSES KEPT", "WHEN THE SECTOR CHANGES ONLY THE ALPHA IS WORKED OUT ANEW", &Options::keptGround},
 	{&Options::leanTick, "leanTick", nullptr, "LEAN GAME TICK", "CARS, PEOPLE, RAYS AND SCRIPTS WITHOUT REPEATED WORK"},
+	{&Options::sharedJoin, "sharedJoin", nullptr, "WAITING CORE 0 HELPS", "IT JOINS THE CITY OF ITS TICK UNTIL CORE 1 IS READY", &Options::lateJoin},
 };
 constexpr Row packets[] = {
 	{&Options::warmQueue, "warmQueue", nullptr, "WARM PACKETS", "THE NEXT PACKET GOES WHERE CORE 2 HAS JUST READ ONE", &Options::renderWorker},
 	{&Options::keptPackets, "keptPackets", nullptr, "PACKETS ONCE PER TICK", "THE SECOND PICTURE SENDS THOSE OF THE FIRST AGAIN", &Options::drawThread},
+	{&Options::sortedLight, "sortedLight", nullptr, "FIRE BY ITS TEXTURES", "LIGHT ADDS UP IN ANY ORDER: ONE DRAW FOR EACH TEXTURE"},
+	{&Options::sheetDepth, "sheetDepth", nullptr, "RAIN WITH A DEPTH TEST", "THE CARD LEAVES OUT WHAT IS COVERED, NOT A PROGRAM", &Options::smallRain},
 };
 
 struct Section {

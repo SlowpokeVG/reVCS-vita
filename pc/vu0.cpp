@@ -161,10 +161,41 @@ struct sReadyTriangle {
 	int32 normal[3];	// only for the signs
 	uint8 sphereAxes, lineAxes, surface;	// axes: 1 x, 2 y, 4 z
 };
-enum { MOST_READY_TRIANGLES = 616 };	// the original has room for so many and writes over other things if there are more
+enum { MOST_READY_TRIANGLES = 1024 };	// the original has room for 616 and writes over other things if there are more
 static CVuVector gReadyPlanes[MOST_READY_TRIANGLES];
 static sReadyTriangle gReadyTriangles[MOST_READY_TRIANGLES];
 static int32 gNumReady;
+
+// With leanTick nothing of that is worked out before somebody asks for it. Of the triangles there is a box each at first, made once with the planes of the model (ColModel.cpp): that of the
+// corners in steps of 1/128. What has contact with a triangle touches its box as well: the nearest point lies on the triangle, or on its plane between the edges, and that is off by a hundredth
+// of a metre at most (the normals are rounded). So a sphere or a line whose own box, ROOM wider on each side, does not reach the one of the triangle needs no other test. Most do not
+enum { ONLY_BOX, ONLY_PLANE, IS_READY, NOT_TOUCHED };	// what is known of a triangle. The last two: whether the sphere around all touches it, the rest is made with that
+static CColTriangleBox gReadyBoxes[MOST_READY_TRIANGLES + 3];	// the last three: see WhichReach
+static uint16 gReadyIndices[MOST_READY_TRIANGLES];
+static uint8 gReadyStates[MOST_READY_TRIANGLES];
+static struct { CVuVector sphere; const CompressedVector *verts; const CColTriangle *tris; const CColTrianglePlane *planes; } gReadyFrom;
+static const float ROOM = 0.125f;
+
+static inline int16x8_t
+BoxOf(float32x4_t low, float32x4_t high)	// of a sphere or a line, to be compared with those of the triangles
+{
+	const float32x4_t room = vdupq_n_f32(ROOM);
+	const int16x4_t from = vqmovn_s32(vcvtq_n_s32_f32(vsubq_f32(low, room), 7)), to = vqmovn_s32(vcvtq_n_s32_f32(vaddq_f32(high, room), 7));
+	return vcombine_s16(vset_lane_s16(32767, to, 3), vset_lane_s16(32767, vmvn_s16(from), 3));
+}
+
+static inline uint16x4_t
+Apart(const CColTriangleBox &triangle, int16x8_t other)
+{
+	const uint16x8_t apart = vcgtq_s16(vld1q_s16(triangle.low), other);
+	return vorr_u16(vget_low_u16(apart), vget_high_u16(apart));
+}
+static inline uint32
+WhichReach(const CColTriangleBox *four, int16x8_t other)	// bits 0, 8, 16, 24. The way from the vectors to the processor is long: one for four
+{
+	const uint16x4_t apart = vpmax_u16(vpmax_u16(Apart(four[0], other), Apart(four[1], other)), vpmax_u16(Apart(four[2], other), Apart(four[3], other)));
+	return ~vget_lane_u32(vreinterpret_u32_u8(vmovn_u16(vcombine_u16(apart, apart))), 0) & 0x01010101;
+}
 
 static inline int32 FloatBits(float f) { int32 i; __builtin_memcpy(&i, &f, 4); return i; }
 static inline int32 AxesOf(const int16 *n, int32 least) { return (n[0] >= least || n[0] <= -least) | (n[1] >= least || n[1] <= -least) << 1 | (n[2] >= least || n[2] <= -least) << 2; }
@@ -266,37 +297,153 @@ ForgetReadyTriangles()
 	gNumReady = 0;
 }
 
-int32
-FindReadyTriangles(const CVuVector &sphere, const CompressedVector *verts, const CColTriangle *tris, const CColTrianglePlane *planes, int32 first, int32 last)	// those of first..last - 1 that the sphere touches; how many there are in all
+static inline void
+SetPlane(CVuVector &plane, const CColTrianglePlane &from)
 {
-	const float x = sphere.x, y = sphere.y, z = sphere.z, reach = Abs(sphere.w);
-	int32 num = gNumReady;
-	for(int32 i = first; i < last && num < MOST_READY_TRIANGLES; i++){
-		const CColTrianglePlane &from = planes[i];
-		CVuVector &plane = gReadyPlanes[num];
-		const float a = (int32)from.normal.x * 0.00024414f, b = (int32)from.normal.y * 0.00024414f, c = (int32)from.normal.z * 0.00024414f, w = (int32)from.dist * (1.0f / 128);
-		const float s = x * a + y * b + z * c - w;
-		if(!(reach > Abs(s)))
-			continue;
-		plane.x = a; plane.y = b; plane.z = c; plane.w = w;
-		MakeReady(gReadyTriangles[num], verts, tris[i], from);
-		if(SphereToReadyTriangle(sphere, s, plane, gReadyTriangles[num], nil, nil))
-			num++;
+	plane.x = (int32)from.normal.x * 0.00024414f; plane.y = (int32)from.normal.y * 0.00024414f; plane.z = (int32)from.normal.z * 0.00024414f; plane.w = (int32)from.dist * (1.0f / 128);
+}
+
+static inline float DistanceTo(const CVuVector &plane, float x, float y, float z) { return x * plane.x + y * plane.y + z * plane.z - plane.w; }
+
+void
+MakeTriangleBoxes(CColTriangleBox *boxes, const CompressedVector *verts, const CColTriangle *tris, const CColTrianglePlane *planes, int32 num)
+{
+	for(int32 i = 0; i < num; i++){
+		const int16x4_t a = vld1_s16(&GetVertex(verts, tris[i].a).x), b = vld1_s16(&GetVertex(verts, tris[i].b).x), c = vld1_s16(&GetVertex(verts, tris[i].c).x);	// the fourth is not looked at
+		// One without a normal has contact with everything that its plane, which is none, lets through
+		vst1q_s16(boxes[i].low, AxesOf(&planes[i].normal.x, 2049) ? vcombine_s16(vmin_s16(vmin_s16(a, b), c), vmvn_s16(vmax_s16(vmax_s16(a, b), c))) : vdupq_n_s16(-32768));
 	}
+	for(int32 i = num; i < num + 3; i++)
+		vst1q_s16(boxes[i].low, vdupq_n_s16(32767));	// far from everything
+}
+
+static bool
+MakeWhole(int32 i)	// true: the sphere around all touches it
+{
+	const CVuVector &sphere = gReadyFrom.sphere, &plane = gReadyPlanes[i];
+	const int32 index = gReadyIndices[i];
+	const float s = DistanceTo(plane, sphere.x, sphere.y, sphere.z);
+	bool touches = false;
+	if(Abs(sphere.w) > Abs(s)){
+		MakeReady(gReadyTriangles[i], gReadyFrom.verts, gReadyFrom.tris[index], gReadyFrom.planes[index]);
+		touches = SphereToReadyTriangle(sphere, s, plane, gReadyTriangles[i], nil, nil);
+	}
+	gReadyStates[i] = touches ? IS_READY : NOT_TOUCHED;
+	return touches;
+}
+
+static __attribute__((noinline)) void
+MakePlane(int32 i)
+{
+	SetPlane(gReadyPlanes[i], gReadyFrom.planes[gReadyIndices[i]]);
+	gReadyStates[i] = ONLY_PLANE;
+}
+
+static __attribute__((noinline)) int32
+KeepTouching(int32 num)	// the list is full of those that may touch: only those that do stay
+{
+	int32 kept = 0;
+	for(int32 i = 0; i < num; i++){
+		if(gReadyStates[i] == ONLY_BOX)
+			MakePlane(i);
+		if(gReadyStates[i] == ONLY_PLANE)
+			MakeWhole(i);
+		if(gReadyStates[i] == NOT_TOUCHED)
+			continue;
+		if(kept != i){
+			gReadyPlanes[kept] = gReadyPlanes[i]; gReadyTriangles[kept] = gReadyTriangles[i]; gReadyBoxes[kept] = gReadyBoxes[i];
+			gReadyIndices[kept] = gReadyIndices[i]; gReadyStates[kept] = IS_READY;
+		}
+		kept++;
+	}
+	return kept;
+}
+
+static inline bool
+AddReaching(int32 &num, const CColTriangleBox *boxes, int32 i, uint32 reach)	// false: no room for four
+{
+	if(num + 4 > MOST_READY_TRIANGLES && (num = KeepTouching(num)) + 4 > MOST_READY_TRIANGLES)
+		return false;
+	for(; reach; reach >>= 8, i++)
+		if(reach & 1){
+			vst1q_s16(gReadyBoxes[num].low, vld1q_s16(boxes[i].low));
+			gReadyIndices[num] = i;
+			gReadyStates[num++] = ONLY_BOX;
+		}
+	return true;
+}
+
+// Those of first..last - 1 that the sphere touches; with boxes (nil: none) all that may do so: only the number 0 has a meaning
+int32
+FindReadyTriangles(const CVuVector &sphere, const CompressedVector *verts, const CColTriangle *tris, const CColTrianglePlane *planes, const CColTriangleBox *boxes, int32 first, int32 last)
+{
+	int32 num = gNumReady, i = first;
+	gReadyFrom.sphere = sphere; gReadyFrom.verts = verts; gReadyFrom.tris = tris; gReadyFrom.planes = planes;
+	if(boxes){
+		const float32x4_t centre = vld1q_f32(&sphere.x), radius = vabsq_f32(vdupq_lane_f32(vget_high_f32(centre), 1));
+		const int16x8_t box = BoxOf(vsubq_f32(centre, radius), vaddq_f32(centre, radius));
+		bool room = true;
+		for(; i + 4 <= last && room; i += 4){
+			const uint32 reach = WhichReach(&boxes[i], box);
+			if(reach)
+				room = AddReaching(num, boxes, i, reach);
+		}
+		if(i < last && room)
+			AddReaching(num, boxes, i, WhichReach(&boxes[i], box) & 0xFFFFFFFFu >> (4 - (last - i)) * 8);
+	}else{
+		const float x = sphere.x, y = sphere.y, z = sphere.z, reach = Abs(sphere.w);
+		for(; i < last && num < MOST_READY_TRIANGLES; i++){
+			CVuVector &plane = gReadyPlanes[num];
+			SetPlane(plane, planes[i]);
+			const float s = DistanceTo(plane, x, y, z);
+			if(!(reach > Abs(s)))
+				continue;
+			MakeReady(gReadyTriangles[num], verts, tris[i], planes[i]);
+			if(SphereToReadyTriangle(sphere, s, plane, gReadyTriangles[num], nil, nil)){
+				vst1q_s16(gReadyBoxes[num].low, vdupq_n_s16(-32768));
+				gReadyStates[num++] = IS_READY;
+			}
+		}
+	}
+	for(i = 0; i < 3; i++)
+		vst1q_s16(gReadyBoxes[num + i].low, vdupq_n_s16(32767));
 	return gNumReady = num;
+}
+
+// The next one that has not been ruled out: its plane is there. reach: see WhichReach
+static inline bool
+TakeReady(uint32 *reach, int32 first, int32 *i)
+{
+	while(*reach){
+		const int32 k = first + (__builtin_ctz(*reach) >> 3);
+		*reach &= *reach - 1;
+		if(gReadyStates[k] == NOT_TOUCHED)
+			continue;
+		if(gReadyStates[k] == ONLY_BOX)
+			MakePlane(k);
+		*i = k;
+		return true;
+	}
+	return false;
 }
 
 bool
 SphereToReadyTriangles(const CVuVector &sphere, const CColSphere &original, CColPoint &contact)	// the deepest contact is kept; true: there was a deeper one
 {
-	const float x = sphere.x, y = sphere.y, z = sphere.z, reach = Abs(sphere.w);
+	const float32x4_t centre = vld1q_f32(&sphere.x), radius = vabsq_f32(vdupq_lane_f32(vget_high_f32(centre), 1));
+	const int16x8_t box = BoxOf(vsubq_f32(centre, radius), vaddq_f32(centre, radius));
 	const int32 num = gNumReady;
 	bool found = false;
-	for(int32 i = 0; i < num; i++){
-		const CVuVector &plane = gReadyPlanes[i];
-		const float s = x * plane.x + y * plane.y + z * plane.z - plane.w;
-		if(reach > Abs(s) && SphereToReadyTriangle(sphere, s, plane, gReadyTriangles[i], &original, &contact))
-			found = true;
+	for(int32 first = 0; first < num; first += 4){
+		uint32 reach = WhichReach(&gReadyBoxes[first], box);
+		for(int32 i; TakeReady(&reach, first, &i); ){
+			const CVuVector &plane = gReadyPlanes[i];
+			const float s = DistanceTo(plane, sphere.x, sphere.y, sphere.z);
+			if(!(Abs(sphere.w) > Abs(s)) || (gReadyStates[i] == ONLY_PLANE && !MakeWhole(i)))
+				continue;
+			if(SphereToReadyTriangle(sphere, s, plane, gReadyTriangles[i], &original, &contact))
+				found = true;
+		}
 	}
 	return found;
 }
@@ -305,26 +452,32 @@ bool
 LineToReadyTriangles(const CVuVector &p0, const CVuVector &p1, CColPoint &contact, float &nearest)	// the nearest contact is kept, 0..1 along the line; true: there was a nearer one
 {
 	const RslV3 from = p0, to = p1;
+	const float32x4_t start = vld1q_f32(&p0.x), end = vld1q_f32(&p1.x);
+	const int16x8_t box = BoxOf(vminq_f32(start, end), vmaxq_f32(start, end));
+	const int32 num = gNumReady;
 	bool found = false;
-	for(int32 i = 0; i < gNumReady; i++){
-		const CVuVector &plane = gReadyPlanes[i];
-		const float d0 = Dot(plane, from), d1 = Dot(plane, to);
-		if((FloatBits(plane.w - d0) ^ FloatBits(plane.w - d1)) >= 0)	// both ends on the same side
-			continue;
-		const float along = VuDiv(plane.w - d0, d1 - d0);
-		if(!(along < nearest))
-			continue;
-		const sReadyTriangle &t = gReadyTriangles[i];
-		const RslV3 dir = Sub(to, from);
-		const RslV3 p = { from.x + dir.x * along, from.y + dir.y * along, from.z + dir.z * along };
-		if(!FOR_AXES(t.lineAxes, IsBetweenEdges, p, t))
-			continue;
-		contact.point.x = p.x; contact.point.y = p.y; contact.point.z = p.z; contact.point.w = 0.0f;
-		contact.normal.x = plane.x; contact.normal.y = plane.y; contact.normal.z = plane.z; contact.normal.w = 0.0f;
-		nearest = along;
-		contact.surfaceA.type = 0; contact.surfaceA.piece = 0;
-		contact.surfaceB.type = t.surface; contact.surfaceB.piece = 0;
-		found = true;
+	for(int32 first = 0; first < num; first += 4){
+		uint32 reach = WhichReach(&gReadyBoxes[first], box);
+		for(int32 i; TakeReady(&reach, first, &i); ){
+			const CVuVector &plane = gReadyPlanes[i];
+			const float d0 = Dot(plane, from), d1 = Dot(plane, to);
+			if((FloatBits(plane.w - d0) ^ FloatBits(plane.w - d1)) >= 0)	// both ends on the same side
+				continue;
+			const float along = VuDiv(plane.w - d0, d1 - d0);
+			if(!(along < nearest) || (gReadyStates[i] == ONLY_PLANE && !MakeWhole(i)))
+				continue;
+			const sReadyTriangle &t = gReadyTriangles[i];
+			const RslV3 dir = Sub(to, from);
+			const RslV3 p = { from.x + dir.x * along, from.y + dir.y * along, from.z + dir.z * along };
+			if(!FOR_AXES(t.lineAxes, IsBetweenEdges, p, t))
+				continue;
+			contact.point.x = p.x; contact.point.y = p.y; contact.point.z = p.z; contact.point.w = 0.0f;
+			contact.normal.x = plane.x; contact.normal.y = plane.y; contact.normal.z = plane.z; contact.normal.w = 0.0f;
+			nearest = along;
+			contact.surfaceA.type = 0; contact.surfaceA.piece = 0;
+			contact.surfaceB.type = t.surface; contact.surfaceB.piece = 0;
+			found = true;
+		}
 	}
 	return found;
 }

@@ -1164,3 +1164,114 @@ Vice Beach in the stress test, per picture's time, with the work that the consol
 * The race detector, 100 pictures in Little Haiti and in Vice Beach at 960×544, 86 and 118 million accesses: the only word that two threads touch at the same time is the list
   of free packets, which is an atomic.
 * Not measured: anything on the console.
+
+## 0.33
+
+What dropped pictures in the run of 0.32, and a mistake that had been there since 0.31.
+
+### What 0.32 did on the console
+
+One run of the stress test, unlocked, 960×544. CPU time of the threads themselves, without waiting:
+
+| Place | Pictures | in 0.31 | Ticks | Card, ms a picture | Drawing thread, ms a picture | GL thread, ms a picture | Game thread, ms a tick | Draws a picture | of them direct |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Little Haiti | 55.1 | 55.9 | 30.0 | 10.8 | 11.7 | 10.0 | 17.4 | 878 | 106 |
+| Ocean Drive | 43.0 | 53.8 | 29.7 | 10.7 | 18.1 | 13.6 | 25.4 | 1294 | 63 |
+| Vice Beach | 49.2 | 41.0 | 30.0 | 12.6 | 14.0 | 11.1 | 21.8 | 1032 | 101 |
+
+The crowd is another one in each run, so the places cannot be compared one by one. But the drawing thread was to do about a fourth less in 0.32, and did not.
+
+### Direct draws: a test took the place of the game
+
+A direct draw gives GXM the vertices, the indices and the constants without vitaGL's way through `glDrawElements`. Each program has one layout of its vertices for
+that, the first one it is drawn with (`vglDirectLayout`), because GXM patches the program for it. Since 0.31 the vertices that the game makes itself are drawn
+like that too, from a layout of their own, and so were the tests of the short programs at the start. They come before everything else. So the programs of
+the cars, people and houses had the layout of a test, every draw of the game was refused and went the long way:
+
+| | Draws a picture | of them direct |
+| --- | ---: | ---: |
+| 0.30 on the console | 1180 | 1091 |
+| 0.31 | 983 | 91 |
+| 0.32 | 957 | 80 |
+
+(Average of a whole run.) The commands that 0.32 keeps for the second picture of a tick are direct ones, and 16 to 35 a picture were left of them. The emulator did not show it: its card has no pixels
+to read back, so the tests stopped there before they had drawn anything. The reports of both runs did show it, in the line with the draws.
+
+* The tests draw the long way now, whatever the program. On the emulator they run to the comparison too, so it starts like the console.
+* A program that refuses a layout says so once in `errors.txt`.
+* `trace_report.py` warns when less than 70 % of the draws are direct. With the run of 0.32 it does, with the one of 0.30 it does not.
+* `tests/start_tests.py` looks at every test that draws. With the source of 0.32 it fails.
+
+### What else is new
+
+* **Fire by Its Textures.** A particle system changes its texture from one sprite to the next, and each change ended the draw. What is added to the picture (source times alpha or a constant, plus
+  what was there, no depth written) gives the same in any order, the cut at 255 included: everything is positive. So the sprites of one buffer are drawn by their
+  texture, and draws of this kind wait for each other, up to six textures at a time. Smoke and everything else that covers what is behind it stays in its order.
+  In the pile of burning cars in Ocean Drive 1503 → 1353 draws a picture.
+* **Fading Houses Kept.** For some sixty ticks after a change of the sector each tick has another alpha, and with it another state for every house. What a kept model draws was looked up by that state, so
+  nothing was found and the whole quarter was taken apart sixty times. Now the parts, their places and textures stay, only the looks are made for the alpha of the tick. A
+  state that was there in the tick before, too, is kept for good.
+  One thing is different while they appear. The game leaves out the strips of a house beyond the far plane, kept models only what is beside the view, and so it was for every house that does not fade. So 1 to 7 draws more in a
+  picture, two thirds of them beyond the far plane, where everything has the colour of the fog, the others outside the picture.
+* **Waiting Core 0 Helps.** Joining the city of a tick goes in steps of a fraction of a millisecond. The game's thread takes as many of them as it can while the drawing thread is busy with the tick
+  before, and the drawing thread does the rest. The links between two ticks come from a table with the key of each draw instead of four sorted lists.
+* **Collisions** (Lean Game Tick). Two models near each other were tested with all triangles of the one against the spheres and lines of the other. Every triangle has a box of 16-bit numbers now, made
+  with its plane, and four boxes are compared at once. The triangles in reach go the way of the game, in its order. Spheres that are more than 6 cm away from the box of
+  the other model are ruled out with four at once as well, in between the game's own matrix decides.
+* Without a switch: each camera and depth offset is a view of its own only once in a tick (some eighty changes, ten different ones), vertices of the world with a moved texture go to the card like the others, a
+  sprite is written once instead of through four corners, and the corners of a fan are converted four at a time.
+
+### The card: the rain comes in waves
+
+With the draws on the short way the card is the next limit. Its time in the run of 0.32, with the last pass, which the report left out of its sum (now it has a line of its own, **all passes**):
+
+| | Middle | One in ten | One in a hundred | Over a refresh of the screen |
+| --- | ---: | ---: | ---: | ---: |
+| Little Haiti | 13.7 ms | 17.3 | 19.1 | 15 % |
+| Ocean Drive | 13.6 | 16.4 | 18.5 | 7 % |
+| Vice Beach | 15.6 | 18.1 | 20.2 | 30 % |
+
+Of the passes the world needs most, 5 to 7 ms, and grows with the crowd. What swings is the rain: 1.1 to 6.7 ms, up and down every four seconds. The original has 35 sheets of 18 × 22 metres; each one lives four
+seconds and falls from above the camera past a point six metres in front of it. They are not spread over that time. In a scripted scene, pictures 950 to 1450, the sheets that lie over a pixel were 0, 7, 15, 12, 6, 0,
+1, 10, 14, 8 and 3 on average, 21 at most. (0.28 counted 2.4 of them, in a single moment.) 1 ms of the pass is there without any sheet, the rest is 4 to 4.6 ns for a pixel of each.
+
+The program of a sheet has 9 instructions a pixel by the console's own listing. Four of them draw it, the others read the depth of the scene, compare and multiply. **Rain with a Depth Test** draws one rectangle first, whose
+program writes the depth of the scene to the depth buffer of the small picture (`depthFragment` in `platform/lean_shaders.h`, `VitaTakeDepth`). Then a sheet is a sprite in space like any other: 4 instructions, and what stands in front of it is
+left out by the card before any program runs. The depth of the small picture is neither loaded nor stored, as before.
+
+In Mesa's software renderer (`stand/effects/rain.cpp`), eleven moments of that scene against the program that reads the depth: 17 of 255 at most, more than 5 at 0.02 % of the pixels of the small picture, all of them at the edges
+of what stands in front. Against the rain of the original both are equally far off. It is tested at the start like the others, and if it is wrong the program of 0.28 stays. What it is worth
+on the console is not known yet: if the instructions are the limit, a layer costs about half, and the peaks go from 5.5 to about 3.5 ms.
+
+### Numbers of the emulator
+
+The pile of burning cars in Ocean Drive, pictures 4850 to 4880 of the stress test with the settings of the console (960×544, wide, new camera), million instructions. The left side is 0.32 with
+its draws on the long way, as the console ran it:
+
+| | 0.32 on the console | 0.33 |
+| --- | ---: | ---: |
+| Drawing thread, a picture | 4.37 | 2.70 |
+| GL thread, a picture | 2.61 | 1.08 |
+| Game thread, a tick | 9.46 | 7.71 |
+| of it collisions between models | 3.30 | 2.23 |
+
+### Checks
+
+* The whole stress test under the emulator of the processor with the settings of the console, all three places with crowds, rain and explosions, against 0.32, with what changes draws on purpose
+  switched off: 14,698 pictures, 15,347,814 draws, the same. The only other picture is the first one, the tests at the start, which draw more now. Scripted scenes at 960×544 against 0.31: Haiti 1198 pictures (293,855 draws), Vice Beach 1198
+  (441,315), a drive of 1898 pictures (705,786): the same.
+* One thing had to be put back for that: the depth offsets of the world are worked out by the game at run time now, and the compiler had rounded one of them the other way. In pictures of the PC build with the
+  offsets of 0.33, 13 to 181 single pixels on the horizon of Vice Beach differ from 0.32; with the old constant 22 of 22 pictures of Vice Beach and 22 of 22 of Little Haiti are the same.
+* **Fire by Its Textures**: the emulated card adds up the triangles of the draws that only add light, each with its vertices, texture, program and state, and does so between every two other draws
+  (`VCS_GXM_LIGHT=2`). The pile of burning cars, 4898 pictures with and without the switch: the same sums in all of them, and at most 195 such draws in a picture without it, 143 with it. What the
+  light leaves in the alpha of the picture does depend on the order. Only the water asks for it, and the game sets all of it just before. Pictures of the PC build, a
+  street at night in the rain with an explosion every quarter of a second: 100 of 100 the same with and without the sorting, and 100 of 100 in another scene when the light leaves another alpha on purpose.
+* The moved texture on vertices of the world is the headlights on the road. A drive at night on the PC build, 62 pictures: in most of them no pixel differs from the way through
+  the processor by more than 2 of 255, in the worst one 693 do, scattered over the spots, at most by 25. Side by side one cannot tell them apart.
+* **Rain with a Depth Test**: see above. The start of the game on the emulated card draws the test, the filling of the depth and the sheets with the short program; nothing else in a picture changes (738 pictures, one draw more in
+  each).
+* Tests: 96 random models against spheres and lines, the new loop against the single tests of the game one after the other: the 1905 triangles in reach are found (2190 looked at), 488 contacts with spheres and 416 with lines the same to
+  the bit, and a model with 1400 triangles in the box of the sphere: the list gets full, those that do not touch go, none that does is missing. All 42 tests of the tree.
+* The race detector at 960×544, 60 pictures around a change of the sector and 50 in the pile of cars, 114 and 120 million accesses: the only word that two threads touch at the same time is the list of free
+  packets, which is an atomic.
+* Not measured: anything on the console.

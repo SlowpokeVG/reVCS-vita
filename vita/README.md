@@ -1,4 +1,4 @@
-# reVCS on the PS Vita (0.32-trace)
+# reVCS on the PS Vita (0.33-trace)
 
 Vita port of [Polarrrris/reVCS](https://github.com/Polarrrris/reVCS), based on the
 American PS2 release SLUS-21590. The Vita changes are applied directly to this
@@ -19,7 +19,7 @@ Original author credits and licensing notices remain in the [root README](../REA
 | `VERSION`, `APP_VERSION` | Release version and Vita package upgrade version |
 | `trace_report.py` | Offline analysis and comparisons of trace runs |
 
-## Diagnostic build 0.32-trace
+## Diagnostic build 0.33-trace
 
 The launcher opens on RUN. Playing and measuring need nothing but this page:
 
@@ -51,6 +51,20 @@ New in 0.30, on by default:
   look back, or free aim while he aims. X runs, Square jumps, Triangle gets in and out. Helicopters and planes: X and Square for more and
   less, L and R turn. A and B follow [RemasteredControls](https://github.com/TheOfficialFloW/RemasteredControls) by TheFloW
   for the PSP game: B its first layout, A its second. The four setups of the PS2 are still there with `VCS_LAYOUT=0`.
+
+New in 0.33, on by default. 0.31 and 0.32 were slower on the console than they had to be: a test of the shaders at the start left
+nine of ten draws on the long way through vitaGL, and with them most of what 0.32 had added.
+
+* The tests at the start leave nothing behind for the game. `trace_report.py` warns when draws go the long way, and a test of the build looks at the source.
+* Fire by Its Textures (page Packets): sparks, fire and spots of light only add to the picture, so their order does not matter.
+  One draw for each texture, not for each change of it.
+* Fading Houses Kept (page Tick): while the houses of a new quarter appear, only their alpha is worked out anew.
+* Waiting Core 0 Helps (page Tick): when the game is through with a tick and core 1 still draws the last one, core 0 puts the
+  city of its tick together instead of waiting.
+* Lean Game Tick also covers collisions now: each triangle has a box, and only those that are in reach are looked at.
+* Rain with a Depth Test (page Packets): the GPU itself leaves out what stands in front of a sheet of the old rain. A point of a
+  sheet costs 4 instructions instead of 9, and every four seconds up to twenty sheets lie over each other.
+* Without a switch: particles, the links between two ticks and views that come back, with less work and the same result.
 
 New in 0.32, on by default. In 0.31 the two cores of the game and of the drawing were late in the last minute of the stress test, not the GPU:
 

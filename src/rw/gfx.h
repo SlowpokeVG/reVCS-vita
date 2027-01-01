@@ -73,6 +73,7 @@ enum Primitive { LINES, LINE_STRIP, TRIANGLES, TRIANGLE_STRIP, TRIANGLE_FAN,
 	BLUR };	// one round of the bloom in one draw: the whole target becomes the sum of seven layers of state.textureSurface. Four vertices, one for each move: s, t: the move in pixels; colour[0]: brightness of a layer; z: what is taken off the source first (0 to 255)
 struct ScreenVertex { float x, y, z, fog; float s, t, q; Byte colour[4]; };	// x, y in pixels of the target, z of the GS: 0 far, 0xFFFFFF near; fog 255: none
 void DrawScreen(const State &state, Primitive primitive, const ScreenVertex *vertices, Word numVertices, const Half *indices, Word numIndices);
+bool SortsLight();	// draws that only add to the picture are put together by their state, whatever comes between them
 struct Constants; struct WorldVertex;
 bool DrawInSpace(const State &state, const Constants &constants, Primitive primitive, const WorldVertex *vertices, Word num);	// triangles that the game makes for one draw. false: nothing was drawn, the caller has to bring them to the screen
 
@@ -205,6 +206,8 @@ void StartPicture(bool first, const TickNeeds *needs);	// of those that a record
 int FindBase(const State &state, Word stages, const Constants &constants);
 bool FindPart(Mesh *mesh, Word part, int base, Texture *texture, int *look, Range *range);
 void KeepPart(Mesh *mesh, Word part, int base, Texture *texture, int look, const Range &range);
+bool MakePart(Mesh *mesh, Word part, int base, Texture *texture, int *look, Range *range);	// what was drawn with another base; false: it was not
+bool IsSteadyBase(int base);	// it was there in the last tick, too
 enum { LOOK_ROWS = 10, CITY_ROWS = LOOK_ROWS + 1 };	// the last one: colour of the fog
 void GetLookConstants(float (*rows)[4], const State &state, const Constants &constants);	// CITY_ROWS: what of the constants counts there, without toScreen
 void DrawLook(int look, const float *toScreen, const float (*rows)[4], Mesh *mesh, const Range &range);

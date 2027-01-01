@@ -300,7 +300,7 @@ struct VkShaderData {
 	GLint flip;
 	float flipNow;
 	uint32 attributes;	// mask of the locations that the vertex program reads
-	bool layoutTried;
+	bool layoutTried, layoutRefused;
 	VkGeoBuffers *layout;
 	bool second, third, fourth;	// it has tex1, tex2, tex3
 	uint16 vertexSteps, pixelSteps, pixelRegisters;	// instructions, and registers for values in between
@@ -1104,6 +1104,11 @@ MeshLayout(const AttribDesc *a, int32 n)
 	return &layout;
 }
 
+// A program keeps the first layout that it is drawn from at once, so that has to be one of the game. The tests at the start draw the long way: from 0.31 to 0.32 each
+// program for the models had been tested before, with corners of a layout of their own, and nine of ten draws went the long way on the console
+static bool gTesting;
+struct sTesting { sTesting() { gTesting = true; } ~sTesting() { gTesting = false; } };
+
 static bool
 DirectLayout(VkGeoBuffers *layout)
 {
@@ -1114,7 +1119,12 @@ DirectLayout(VkGeoBuffers *layout)
 		if(gpu::call([&]{ return vglDirectLayout(currentShader->program, layout->direct, layout->count, layout->desc[0].stride); }))
 			d->layout = layout;
 	}
-	return d->layout == layout;
+	if(d->layout == layout) return true;
+	if(!d->layoutRefused){
+		d->layoutRefused = true;
+		fprintf(stderr, "vita: program %u is drawn from vertices of %u bytes, %s: the long way\n", currentShader->program, layout->desc[0].stride, d->layout ? "but was from others before" : "which it does not take");
+	}
+	return false;
 }
 
 // The draw of a mesh with all that it changes, in one command: handing one over costs as much as filling it, and a draw had four or five of them.
@@ -1653,7 +1663,7 @@ AddBase(uint16 *to, const uint16 *from, unsigned num, unsigned base, unsigned nu
 static bool
 DrawStreamed(const AttribDesc *attribs, int32 numAttribs, const void *vertices, int32 numVertices, const uint16 *indices, int32 numIndices)	// false: nothing is done
 {
-	if(!gpu::active() || !revcs::trace::enabled(revcs::trace::CardVertices) || gStreamFailed || numVertices <= 0 || numIndices <= 0) return false;
+	if(gTesting || !gpu::active() || !revcs::trace::enabled(revcs::trace::CardVertices) || gStreamFailed || numVertices <= 0 || numIndices <= 0) return false;
 	VkGeoBuffers *layout = MeshLayout(attribs, numAttribs);
 	if(!DirectLayout(layout)) return false;
 	const unsigned stride = layout->desc[0].stride, first = (gStreamUsed + stride - 1) / stride, bytes = stride * unsigned(numVertices);
@@ -2095,6 +2105,7 @@ static float32 gLeanLift;	// for a card that cuts off what it writes to 8 bits
 static struct { Raster *raster; float32 factor, x, y; } gGlow;	// for the next drawPS2Final
 static Raster *gRain;		// the same
 static Shader *gSheets;		// the sheets of the rain in a small picture. nil: in the large one
+static Shader *gSheetDepth;	// takes the depth of the scene there. nil: the program of the sheets looks at it
 
 static Shader *
 Lean(lean::Program which)
@@ -2135,11 +2146,11 @@ void closePS2Effects()
 	gBloomShader = gFinalShader = gAddedShader = nil;
 	for(Shader *&s : gLean) s = nil;
 	for(Shader *&s : gPictures) s = nil;
-	gSoft = gSheets = nil;
+	gSoft = gSheets = gSheetDepth = nil;
 }
 
 template<class F> static void
-DrawParts(Raster *source, uint8 filter, Shader *shader, int32 num, F next, bool add = false)	// next(i, vertices): sets the constants of a part and gives where its left and right edge are
+DrawParts(Raster *source, uint8 filter, Shader *shader, int32 num, F next, bool add = false, bool depth = false)	// next(i, vertices): sets the constants of a part and gives where its left and right edge are. depth: the program makes that, too
 {
 	static float32 vertices[4][4] = { { -1, 1, 0, 0 }, { 1, 1, 1, 0 }, { -1, -1, 0, 1 }, { 1, -1, 1, 1 } };
 	static uint16 indices[6] = { 0, 1, 2, 2, 1, 3 };
@@ -2150,6 +2161,7 @@ DrawParts(Raster *source, uint8 filter, Shader *shader, int32 num, F next, bool 
 	const sTextureState wanted = gWanted[0];
 	Shader *shaderBefore = im2dOverrideShader;
 	for(int i = 0; i < 3; i++){ before[i] = GetState(states[i]); SetState(states[i], nil); }
+	if(depth) SetState(ZWRITEENABLE, (void*)1);
 	gCurrent[0] = source;
 	gWanted[0].filter = filter; gWanted[0].u = gWanted[0].v = Texture::CLAMP;
 	setAlphaBlend(add);
@@ -2243,6 +2255,23 @@ VitaSheets(Raster *scene)
 	gCurrent[1] = depth;
 	gWanted[1].filter = Texture::NEAREST; gWanted[1].u = gWanted[1].v = Texture::CLAMP;
 	return gSheets;
+}
+
+static void
+TakeDepth(Raster *scene)
+{
+	VitaSheets(scene);
+	DrawParts(scene, Texture::NEAREST, gSheetDepth, 1, [](int32, float32*){}, false, true);
+	gCurrent[1] = nil;
+}
+
+bool
+VitaTakeDepth(Raster *scene)
+{
+	if(gSheetDepth == nil || !revcs::trace::enabled(revcs::trace::SheetDepth)) return false;
+	TakeDepth(scene);
+	revcs::trace::hit(revcs::trace::SheetDepth);
+	return true;
 }
 
 void
@@ -2457,6 +2486,7 @@ static int
 TestPicture(Shader *const (&shaders)[2], bool inSpace, uint8 less, const char *name, float32 alpha = 0.25f, bool rain = false)	// less: what the short one takes off; alpha: what is added to three quarters of the texture's; rain: the short one adds a second picture first
 {
 	enum { N = 64 };
+	const sTesting testing;
 	struct sVertex { float32 pos[4], stq[3]; uint8 colour[4]; };
 	static uint8 seen[3][N * N * 4];	// by the known one, by the short one, by the known one of the second picture
 	Raster *target = Raster::create(N, N, 32, Raster::CAMERATEXTURE | Raster::C8888), *pictures[2];
@@ -2506,7 +2536,7 @@ TestPicture(Shader *const (&shaders)[2], bool inSpace, uint8 less, const char *n
 		const uint8 *got = target->lock(0, Raster::LOCKREAD);
 		if(got) memcpy(seen[i], got, sizeof(seen[i]));
 		if(got) target->unlock(0);
-		if(!got || (i == 0 && std::all_of(seen[0], seen[0] + sizeof(seen[0]), [](uint8 v){ return v == seen[0][0]; }))) result = -1;
+		if(!got || !gCanRead || (i == 0 && std::all_of(seen[0], seen[0] + sizeof(seen[0]), [](uint8 v){ return v == seen[0][0]; }))) result = -1;
 	}
 	for(int i = 0; i < N * N * 4 && result > 0; i++){
 		if(less && i % 4 == 3) continue;
@@ -2538,10 +2568,10 @@ InView(float32 z)
 // The sheets of the rain: a sheet in space that goes through a surface. With the program that is known to be right it is drawn in front of the surface and is covered
 // by it, with the one for the small picture it goes to a picture of its own, and the depth comes out of the buffer of the first one
 static int
-TestSheets(Shader *known)
+TestSheets(Shader *known, bool depth)	// depth: the known program draws the small picture, too, and its depth buffer has been filled with TakeDepth
 {
 	enum { N = 64 };
-	if(!gCanRead) return -1;
+	const sTesting testing;
 	struct sVertex { float32 pos[4], stq[3]; uint8 colour[4]; };
 	static uint8 seen[2][N * N * 4];
 	Raster *targets[2], *picture = Raster::create(N, N, 32, Raster::TEXTURE | Raster::C8888);
@@ -2585,18 +2615,19 @@ TestSheets(Shader *known)
 		setUniform(findUniform("u_place"), place);
 		setUniform(findUniform("u_target"), onto);
 		setUniform(findUniform("u_simple"), simple);
+		if(i && depth) TakeDepth(targets[0]);
 		for(int sheet = i; sheet < 2; sheet++){
-			SetState(ZTESTENABLE, (void*)(uintptr)(i == 0)); SetState(ZWRITEENABLE, (void*)(uintptr)(sheet == 0));
+			SetState(ZTESTENABLE, (void*)(uintptr)(i == 0 || depth)); SetState(ZWRITEENABLE, (void*)(uintptr)(sheet == 0));
 			gCurrent[0] = picture;
 			gWanted[0].filter = Texture::LINEAR; gWanted[0].u = gWanted[0].v = Texture::WRAP;
-			im2dOverrideShader = i ? VitaSheets(targets[0]) : known;
+			im2dOverrideShader = i && !depth ? VitaSheets(targets[0]) : known;
 			im2DRenderIndexedPrimitiveCustom(PRIMTYPETRILIST, a, 3, vertices[sheet], 4, indices, 6);
 			im2dOverrideShader = nil;
 		}
 		const uint8 *got = targets[i]->lock(0, Raster::LOCKREAD);
 		if(got) memcpy(seen[i], got, sizeof(seen[i]));
 		if(got) targets[i]->unlock(0);
-		if(!got || (i == 0 && std::all_of(seen[0], seen[0] + sizeof(seen[0]), [](uint8 v){ return v == seen[0][0]; }))) result = -1;
+		if(!got || !gCanRead || (i == 0 && std::all_of(seen[0], seen[0] + sizeof(seen[0]), [](uint8 v){ return v == seen[0][0]; }))) result = -1;
 	}
 	for(int i = 0; i < N * N * 4 && result > 0; i++){
 		if(i % 4 == 3) continue;	// nobody asks for the alpha
@@ -2605,7 +2636,7 @@ TestSheets(Shader *known)
 		most = std::max(most, off);
 	}
 	if(result > 0){
-		printf("shader test: rain: off by %d at most, by more than 2 at %d of %d, %d covered\n", most, far, N * N * 3, covered);
+		printf("shader test: rain%s: off by %d at most, by more than 2 at %d of %d, %d covered\n", depth ? " with a depth test" : "", most, far, N * N * 3, covered);
 		if(far > N * N * 3 / 64 || covered < N * N / 4 || covered > N * N * 11 / 4) result = 0;	// single ones: the edge may go through the middle of a pixel
 	}
 	gCurrent[0] = gCurrent[1] = nil;
@@ -2622,7 +2653,7 @@ static int
 TestWorld(Shader *known, Shader *lean, bool direct, int numbers, const char *name)	// numbers: of a position
 {
 	enum { N = 64 };
-	if(!gCanRead) return -1;
+	const sTesting testing;
 	struct sVertex { float32 pos[4], uv[2], normal[4]; uint8 colour[4]; };
 	static uint8 seen[2][N * N * 4];
 	Raster *target = Raster::create(N, N, 32, Raster::CAMERATEXTURE | Raster::C8888), *picture = Raster::create(N, N, 32, Raster::TEXTURE | Raster::C8888);
@@ -2690,7 +2721,7 @@ TestWorld(Shader *known, Shader *lean, bool direct, int numbers, const char *nam
 		const uint8 *got = target->lock(0, Raster::LOCKREAD);
 		if(got) memcpy(seen[i], got, sizeof(seen[i]));
 		if(got) target->unlock(0);
-		if(!got || (i == 0 && std::all_of(seen[0], seen[0] + sizeof(seen[0]), [](uint8 v){ return v == seen[0][0]; }))) result = -1;
+		if(!got || !gCanRead || (i == 0 && std::all_of(seen[0], seen[0] + sizeof(seen[0]), [](uint8 v){ return v == seen[0][0]; }))) result = -1;
 	}
 	for(int i = 0; i < N * N * 4 && result > 0; i++){
 		const int off = abs(seen[0][i] - seen[1][i]);
@@ -2823,9 +2854,16 @@ VitaOpenPictures(Shader *flat, Shader *inSpace, Shader *plain)	// the long ones,
 	for(unsigned way = 0; way < std::size(lean::sheetsWays) && !gSheets && inSpace; way++){
 		const std::string head = lean::sheetsWays[way];
 		gSheets = CreateShader(lean::sheetsVertex, head + lean::sheetsFragment, true, "rain");
-		const int result = gSheets ? TestSheets(inSpace) : 0;
+		const int result = gSheets ? TestSheets(inSpace, false) : 0;
 		printf("short shader (%s): rain: %s\n", lean::ways[way].name, !gSheets ? "does not compile" : result > 0 ? "right" : result < 0 ? "not tested" : "WRONG");
 		if(result == 0 && gSheets){ gSheets->destroy(); gSheets = nil; }
+	}
+	for(unsigned way = 0; way < std::size(lean::sheetsWays) && !gSheetDepth && gSheets; way++){
+		const std::string head = lean::sheetsWays[way];
+		gSheetDepth = CreateShader(lean::cgVertex[2], head + lean::depthFragment, true, "depth for the rain");
+		const int result = gSheetDepth ? TestSheets(inSpace, true) : 0;
+		printf("short shader (%s): depth for the rain: %s\n", lean::ways[way].name, !gSheetDepth ? "does not compile" : result > 0 ? "right" : result < 0 ? "not tested" : "WRONG");
+		if(result == 0 && gSheetDepth){ gSheetDepth->destroy(); gSheetDepth = nil; }
 	}
 }
 

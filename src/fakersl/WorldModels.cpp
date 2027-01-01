@@ -957,6 +957,14 @@ IsWorldTexture(uint32 resource, const gfx::Texture *texture)	// still that one? 
 	return r->data && GetWorldTexture(r) == texture;
 }
 
+bool
+IsWorldInstance(const void *instance, const gfx::Mesh *mesh, const cVuMatrix &world)	// is it still this model at this place?
+{
+	const sInstance *i = (const sInstance*)instance;
+	const sResource *r = cWorldStream::Instance()->m_level->GetResource(i->resource);
+	return i->matrix == nil && r->allocation && ((const sWorldObject*)r->allocation)->object->mesh == mesh && memcmp((const void*)&world, i->ownMatrix, 64) == 0;
+}
+
 sWorldInstance::sWorldInstance(sInstance *i, sResource *resource) : instance(nil), mover(false), drawn(false), kept(false)
 {
 	needs.part = needs.decal = -1;

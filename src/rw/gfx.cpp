@@ -240,6 +240,7 @@ static struct {
 	State state; std::vector<ScreenVertex> vertices;
 	Surface *scene, *small;
 	bool stored;	// the depth of what is drawn to now will be in the memory
+	bool depth;	// the small picture has the depth of the scene: the card itself tests the sheets
 	bool over;	// in this picture nothing asks for the depth of the scene any more
 	Word effects;	// number of the last picture whose effects could add it
 } gSheets;
@@ -1037,7 +1038,7 @@ static bool
 IsFlat(int how, const ScreenVertex *vertices, Word numVertices)
 {
 	const float (*s)[4] = gSimpleNow;
-	if(how != (SIMPLE_TEXTURED | SIMPLE_DIRECT) || s[1][2] == 0.0f || fminf(s[2][0], s[2][2]) > 0.0f) return false;
+	if(how != (SIMPLE_TEXTURED | SIMPLE_DIRECT) || s[1][2] == 0.0f || (s[2][0] > 0.0f && s[2][2] > 0.0f)) return false;
 	for(Word i = 0; i < numVertices; i++)
 		if(vertices[i].q != 1.0f) return false;
 	return true;
@@ -1054,10 +1055,15 @@ GetPictureShader(int how, const ScreenVertex *vertices, Word numVertices)
 	if(how == SIMPLE_DIRECT && gSimpleNow[1][2] != 0.0f)
 		if(gl3::Shader *s = gl3::VitaShortPicture(2)) return s;
 	if(how == (SIMPLE_TEXTURED | SIMPLE_DIRECT) && gSimpleNow[1][2] != 0.0f && gSimpleNow[1][0] == 0.0f && gTakeOff == 0.0f){	// no fog, the alpha is a multiple of the one of the texture
-		float least = 1.0f, most = 1.0f;
-		for(Word i = 0; i < numVertices; i++){ least = fminf(least, vertices[i].q); most = fmaxf(most, vertices[i].q); }
-		if(least > 0.0f)
-			if(gl3::Shader *s = gl3::VitaShortPicture(least != 1.0f || most != 1.0f ? 1 : 0)) return s;
+		Word other = 0, i = 0;
+		for(; i < numVertices; i++){	// the numbers of the floats: an explosion has thousands of corners
+			Word q;
+			memcpy(&q, &vertices[i].q, 4);
+			if((int)q < 0x00800000) break;	// not above 0
+			other |= q ^ 0x3F800000;
+		}
+		if(i == numVertices)
+			if(gl3::Shader *s = gl3::VitaShortPicture(other ? 1 : 0)) return s;
 	}
 	if(flat && gTakeOff > 0.0f){
 		gl3::Shader *s = gl3::VitaPictureLess(gTakeOff, gSheets.now == SHEETS_DRAWN ? gSheets.small->raster : nil);
@@ -1185,7 +1191,7 @@ DrawScreenNow(const State &given, Primitive primitive, const ScreenVertex *verti
 			if(gSheets.now == SHEETS_DRAWN && state.target == gSheets.small){
 				const float place[4] = { p.place[0], p.place[1], 0.5f / gSheets.scene->scaleX, 0.5f / gSheets.scene->scaleY };	// where they are in the scene, and not half of a large pixel beside
 				gl3::setUniform(u_target, place);
-				gl3::im2dOverrideShader = gl3::VitaSheets(gSheets.scene->raster);
+				if(!gSheets.depth) gl3::im2dOverrideShader = gl3::VitaSheets(gSheets.scene->raster);
 			}
 #endif
 			ListDraw("screen", state, nil, 0, how, numIndices, i);
@@ -1550,7 +1556,10 @@ DrawSheets()	// into the small picture: the scene is done
 	gFresh = nil;
 	State st = gSheets.state;
 	st.target = gSheets.small;
-	st.test = (st.test & ~(7ull << 16)) | 1 << 16 | 1 << 17;	// their program looks at the depth
+	SetTarget(gSheets.small);
+	ResetState();
+	gSheets.depth = gl3::VitaTakeDepth(s->raster);
+	if(!gSheets.depth) st.test = (st.test & ~(7ull << 16)) | 1 << 16 | 1 << 17;	// their program looks at the depth
 	DrawScreenNow(st, TRIANGLES, gSheets.vertices.data(), gSheets.vertices.size(), nil, 0);
 	revcs::trace::hit(revcs::trace::SmallRain);
 }
@@ -1656,7 +1665,30 @@ template<class T> struct Room {	// a vector that does not fill what is written n
 		return data + num - n;
 	}
 };
-static struct { bool any, lines; State state; Room<ScreenVertex> vertices; Room<Half> indices; } gJoined;
+struct Joined { bool lines; State state; Room<ScreenVertex> vertices; Room<Half> indices; };
+enum { MOST_JOINED = 6 };
+static Joined gAllJoined[MOST_JOINED], *gJoined = gAllJoined;	// gJoined: the one that is added to. More than one wait only if all of them add up, see AddsUp
+static int gNumJoined;
+
+// (colour - 0) * alpha or a constant + what was there, cut off at 255, and no depth: several of them give the same in any order. The sparks and the fire of a few burning cars have one of
+// two textures in turn, and that were more than a hundred draws. So there is one draw for each texture, whatever comes between them
+bool
+SortsLight()
+{
+#ifdef REVCS_TRACE
+	return revcs::trace::enabled(revcs::trace::SortedLight);
+#else
+	static const bool on = getenv(GAME_ENV "SORTEDLIGHT") != nil;
+	return on;
+#endif
+}
+
+static bool
+AddsUp(const State &st)
+{
+	const Word a = (Word)st.alpha;
+	return (st.prim & 0x40) && (a & 0xCF) == 0x48 && BITS(a, 4, 2) != 1 && BITS(st.zbuf, 32, 1);
+}
 
 static bool
 CanJoinState(const State &st)
@@ -1674,10 +1706,27 @@ CanJoin(const State &st, const ScreenVertex *v, Word numVertices, const Half *in
 static void
 JoinNext(const State &state, bool lines, Word numVertices)	// what comes now goes to what waits, or begins the next one
 {
-	if(gJoined.any && gJoined.lines == lines && gJoined.vertices.num + numVertices <= MAX_JOINED && IsSameState(gJoined.state, state)) return;
-	DrawWaiting();
-	gJoined.any = true; gJoined.lines = lines; gJoined.state = state;
-	gJoined.vertices.num = gJoined.indices.num = 0;
+	auto fits = [&](const Joined &j){ return j.lines == lines && j.vertices.num + numVertices <= MAX_JOINED && IsSameState(j.state, state); };
+	if(gNumJoined && fits(*gJoined)) return;
+	bool another = false;	// beside those that wait
+	if(gNumJoined && AddsUp(state) && AddsUp(gJoined->state) && state.target == gJoined->state.target && SortsLight()){	// then the others do so, too
+		for(int i = gNumJoined; --i >= 0; )
+			if(fits(gAllJoined[i])){
+				gJoined = &gAllJoined[i];
+#ifdef REVCS_TRACE
+				revcs::trace::hit(revcs::trace::SortedLight);
+#endif
+				return;
+			}
+		another = gNumJoined < MOST_JOINED;
+	}
+	if(!another){
+		DrawWaiting();
+		gNumJoined = 0;
+	}
+	gJoined = &gAllJoined[gNumJoined++];
+	gJoined->lines = lines; gJoined->state = state;
+	gJoined->vertices.num = gJoined->indices.num = 0;
 }
 
 static void
@@ -1686,9 +1735,9 @@ Join(const State &given, Primitive primitive, const ScreenVertex *vertices, Word
 	State state = given;
 	if(BITS(state.tex0, 35, 2) == 1 && IsAllOne(vertices, numVertices)) state.tex0 &= ~(3ull << 35);	// as DrawScreenNow
 	JoinNext(state, primitive == LINES || primitive == LINE_STRIP, numVertices);
-	const Word first = gJoined.vertices.num, n = indices ? numIndices : numVertices;
-	memcpy(gJoined.vertices.Add(numVertices), vertices, numVertices * sizeof(ScreenVertex));
-	Half *to = gJoined.indices.Add(3 * n), *const begin = to;	// not more than that
+	const Word first = gJoined->vertices.num, n = indices ? numIndices : numVertices;
+	memcpy(gJoined->vertices.Add(numVertices), vertices, numVertices * sizeof(ScreenVertex));
+	Half *to = gJoined->indices.Add(3 * n), *const begin = to;	// not more than that
 	auto add = [&](Word i){ *to++ = first + (indices ? indices[i] : i); };
 	switch(primitive){
 	case LINES: for(Word i = 0; i + 1 < n; i += 2){ add(i); add(i + 1); } break;
@@ -1697,7 +1746,7 @@ Join(const State &given, Primitive primitive, const ScreenVertex *vertices, Word
 	case TRIANGLE_STRIP: for(Word i = 0; i + 2 < n; i++){ add(i); add(i + 1); add(i + 2); } break;
 	case TRIANGLE_FAN: for(Word i = 1; i + 1 < n; i++){ add(0); add(i); add(i + 1); } break;
 	}
-	gJoined.indices.num -= 3 * n - (to - begin);
+	gJoined->indices.num -= 3 * n - (to - begin);
 }
 
 // VCS adds a blurred copy to the picture just before the effects: one more layer over the whole screen, for which a card reads and writes all of it again. The
@@ -1708,7 +1757,7 @@ TakeGlow(const Surface *picture)
 #ifdef __vita__
 	const State &st = gLayers.state;
 	const Surface *from = st.textureSurface, *t = st.target;
-	if(!gLayers.any || gLayers.num != 1 || gJoined.any || gWaiting.any || gSky.size() || !gl3::VitaTakesGlow()) return false;
+	if(!gLayers.any || gLayers.num != 1 || gNumJoined || gWaiting.any || gSky.size() || !gl3::VitaTakesGlow()) return false;
 	if(t != picture || ((Word)st.alpha & 0xFF) != 0x68 || !CoversTarget(st, gLayers.vertices, 4, nil)) return false;
 	if(from->rasterWidth != 1u << BITS(st.tex0, 26, 4) || from->rasterHeight != 1u << BITS(st.tex0, 30, 4)) return false;
 	if(gLayers.a[0] != gLayers.a[1] || gLayers.a[0] != gLayers.a[2]) return false;
@@ -1731,9 +1780,12 @@ TakeGlow(const Surface *picture)
 static void
 DrawJoined()
 {
-	gJoined.any = false;	// first: drawing comes back here
-	if(gJoined.indices.num)
-		DrawScreenNow(gJoined.state, gJoined.lines ? LINES : TRIANGLES, gJoined.vertices.data, gJoined.vertices.num, gJoined.indices.data, gJoined.indices.num);
+	const int num = gNumJoined;
+	gNumJoined = 0;	// first: drawing comes back here
+	for(int i = 0; i < num; i++){
+		const Joined &j = gAllJoined[i];
+		if(j.indices.num) DrawScreenNow(j.state, j.lines ? LINES : TRIANGLES, j.vertices.data, j.vertices.num, j.indices.data, j.indices.num);
+	}
 }
 
 static void
@@ -1754,7 +1806,7 @@ DrawSky()
 			DrawScreenNow(d.state, d.primitive, d.vertices.data(), d.vertices.size(), indices, d.indices.size());
 		}
 	}
-	if(gJoined.any) DrawJoined();
+	if(gNumJoined) DrawJoined();
 	target->alphaVersion++;		// not one alpha everywhere. But for the game this was before all of them were set: otherwise the water, which is drawn only where the alpha is
 	if(same){ target->sameVersion = target->alphaVersion; target->allOne = one; }	// still that one, had holes where the sky has another
 }
@@ -1840,7 +1892,7 @@ DrawFans(const State &state, const ScreenVertex *vertices, Word num)
 #endif
 				if(canCover && CoversTarget(state, v, 4, nil)) break;
 				const int which = hasFunction && IsAllOne(v, 4);
-				if(waits != which || gJoined.vertices.num + 4 > MAX_JOINED){
+				if(waits != which || gJoined->vertices.num + 4 > MAX_JOINED){
 					if(waits < 0){
 						gFresh = nil;
 						if(gLayers.any || gWaiting.any) DrawWaiting();
@@ -1848,10 +1900,10 @@ DrawFans(const State &state, const ScreenVertex *vertices, Word num)
 					JoinNext(states[which], false, 4);
 					waits = which;
 				}
-				const Half first = gJoined.vertices.num;
-				ScreenVertex *to = gJoined.vertices.Add(4);
+				const Half first = gJoined->vertices.num;
+				ScreenVertex *to = gJoined->vertices.Add(4);
 				for(int k = 0; k < 4; k++) to[k] = v[k];
-				Half *index = gJoined.indices.Add(6);
+				Half *index = gJoined->indices.Add(6);
 				index[0] = first; index[1] = first + 1; index[2] = first + 2;
 				index[3] = first; index[4] = first + 2; index[5] = first + 3;
 			}
@@ -2587,8 +2639,9 @@ DrawInSpace(const State &state, const Constants &c, Primitive primitive, const W
 {
 	static const float one[3][4] = { { 1.0f, 0.0f }, { 0.0f, 1.0f }, { 0.0f, 0.0f } };
 	if(!CardTakesVertices() || num < 3 || num > 0xFFFF || state.prim & PRIM_SHEETS) return false;
+	bool moved = false;	// the texture on them
 	for(int i = 0; i < 3; i++)
-		if(c.uv[i][0] != one[i][0] || c.uv[i][1] != one[i][1]) return false;
+		if(c.uv[i][0] != one[i][0] || c.uv[i][1] != one[i][1]) moved = true;
 	if(state.target == nil || state.target == gFresh || gSky.size() || state.textureSurface || BITS(state.test, 14, 1) || BITS(state.tex0, 35, 2) == 1) return false;	// see IsSky; a copy of the target; the texture alone
 	Own();
 #ifdef __vita__
@@ -2618,6 +2671,19 @@ DrawInSpace(const State &state, const Constants &c, Primitive primitive, const W
 	v[9][0] = c.fogScale; v[9][1] = c.fogOffset; v[9][2] = c.nearZ;
 	for(int i = 0; i < 4; i++){ v[11][i] = 1.0f; v[13][i] = 255.0f; }	// the colour as it is
 	gl3::setUniform(u_vertex, v);
+	if(moved){	// the program for these vertices cannot do it, and they are few
+		static std::vector<WorldVertex> places;
+		if(places.size() < num) places.resize(num);
+		const float (*const uv)[4] = c.uv;
+		for(Word i = 0; i < num; i++){
+			WorldVertex &to = places[i];
+			to = vertices[i];
+			const float s = vertices[i].uv[0], t = vertices[i].uv[1];
+			to.uv[0] = uv[0][0] * s + uv[1][0] * t + uv[2][0];
+			to.uv[1] = uv[0][1] * s + uv[1][1] * t + uv[2][1];
+		}
+		vertices = places.data();
+	}
 	static gl3::AttribDesc a[3] = {
 		{ 0, gl3::ATTRIBTYPE_FLOAT, 0, 3, sizeof(WorldVertex), 0 },
 		{ 1, gl3::ATTRIBTYPE_FLOAT, 0, 2, sizeof(WorldVertex), offsetof(WorldVertex, uv) },
@@ -2656,7 +2722,7 @@ DrawWaiting()
 #endif
 	if(gEffect.shrunk) DrawEffect();
 	if(gLayers.any) DrawLayers(gLayerPrimitive);
-	if(gJoined.any) DrawJoined();
+	if(gNumJoined) DrawJoined();
 	DrawWaitingMesh();
 	if(gSky.size()) DrawSky();
 }
@@ -2793,7 +2859,7 @@ static Word gWorldFirstIndex;
 // The state that the parts of a model share. A new one gets a number that never comes again, because the parts of the meshes remember it (KeepPart). A model that fades has
 // another one in each tick: those that nobody has asked for lately are given up with their looks, and nothing else. Until 0.24 the 65th made all of them go, and all
 // looks: then the whole district was worked out again in a single tick, every few seconds of a ride
-struct Base { State state; float alphas[4]; Word stages, hash, tick; int number; };
+struct Base { State state; float alphas[4]; Word stages, hash, tick, ticks; int number; };	// tick: the last one that asked for it; ticks: in how many before that one, without a gap
 enum { FEW_BASES = 64, MOST_BASES = 1024, BASE_TICKS = 60 };
 static std::vector<Base> gBases;
 static int gLastBase, gNumBases;
@@ -3054,8 +3120,26 @@ FindBase(const State &st, Word stages, const Constants &c)
 			gBases.push_back(b);
 		}
 	}
-	gBases[gLastBase].tick = gTick;
-	return gBases[gLastBase].number;
+	Base &found = gBases[gLastBase];
+	if(found.tick != gTick) found.ticks = found.tick + 1 == gTick ? found.ticks + 1 : 0;
+	found.tick = gTick;
+	return found.number;
+}
+
+static const Base *
+GetBase(int number)
+{
+	if(gLastBase < (int)gBases.size() && gBases[gLastBase].number == number) return &gBases[gLastBase];
+	for(const Base &b : gBases)
+		if(b.number == number) return &b;
+	return nil;
+}
+
+bool
+IsSteadyBase(int number)	// was there in the last tick, too. Not so while something fades
+{
+	const Base *b = GetBase(number);
+	return b && b->ticks > 0;
 }
 
 bool
@@ -3083,6 +3167,32 @@ KeepPart(Mesh *mesh, Word part, int base, Texture *texture, int look, const Rang
 	box.kept[1] = box.kept[0];
 	auto &k = box.kept[0];
 	k.base = base; k.look = look; k.serial = GetLook(look).serial; k.texture = texture; k.solid = r.solid; k.full = r.full;
+}
+
+// The same for a base with which the part was not drawn yet: what fades has another one in each tick. The base has all of the state but the texture, and that is found with what was drawn last.
+// false: nothing was, or it is gone
+bool
+MakePart(Mesh *mesh, Word part, int base, Texture *texture, int *look, Range *r)
+{
+	const Base *b = GetBase(base);
+	if(b == nil) return false;
+	const Box &box = Boxes(mesh)[part];
+	for(const auto &k : box.kept){
+		if(k.serial == 0 || k.texture != texture || GetLook(k.look).serial != k.serial) continue;
+		const State &last = GetLook(k.look).state;
+		State st = b->state;	// see FindBase
+		st.texture = last.texture; st.clamp = last.clamp;
+		st.tex0 |= last.tex0 & 0x7FFFFFFFFull; st.tex1 |= last.tex1 & ~(Long)0x1E0;
+		Constants c;	// only what is asked for here
+		c.colour[3] = b->alphas[0]; c.ambient[3] = b->alphas[1]; c.diffuse[3] = b->alphas[2]; c.maximum[3] = b->alphas[3];
+		c.nearZ = c.farZ = 1.0f;
+		*r = GetRange(&st, b->stages, c, mesh, part);
+		*look = MakeLook(st, b->stages, c, mesh, r->full);
+		if(*look < 0) return false;
+		KeepPart(mesh, part, base, texture, *look, *r);
+		return true;
+	}
+	return false;
 }
 
 int
@@ -3195,7 +3305,7 @@ DrawLook(int number, const float *toScreen, const float (*rows)[4], Mesh *mesh, 
 	static float one[4] = { 1.0f, 1.0f, 0.0f, 0.0f };
 	Look &l = GetLook(number);
 	gFresh = nil;
-	if(GlowWaits() || gLayers.any || gEffect.shrunk || gJoined.any || (gSky.size() && !(l.solid && l.state.target == gSky[0].state.target))) DrawWaiting();
+	if(GlowWaits() || gLayers.any || gEffect.shrunk || gNumJoined || (gSky.size() && !(l.solid && l.state.target == gSky[0].state.target))) DrawWaiting();
 	DrawWaitingMesh();
 	if(l.writeAlpha) l.state.target->alphaVersion++;
 	if(gTarget != l.state.target || gStale == l.state.target){
@@ -3390,7 +3500,7 @@ AddMesh(const MeshDraw &draw, gl3::InstanceData *inst, Word part, bool stays)	//
 		if(!stays){ gWaiting.own[1] = *draw.state; gWaiting.shine = &gWaiting.own[1]; }
 		return;
 	}
-	if(GlowWaits() || gLayers.any || gEffect.shrunk || gJoined.any || (gSky.size() && !IsSolid(*draw.state))) DrawWaiting();
+	if(GlowWaits() || gLayers.any || gEffect.shrunk || gNumJoined || (gSky.size() && !IsSolid(*draw.state))) DrawWaiting();
 	if(!gSimple || draw.stages & STAGE_SKIN){	// the bones belong to the caller
 		DrawWaiting();
 		DrawMeshNow(draw, inst);
@@ -3485,7 +3595,7 @@ KeepPicture(const void *memory, Word size, bool first, bool keeps)
 void KeptNeeds(Word num) { gl3::VitaTapeNeeds(num); }
 void AwaitPictures() { gl3::VitaAwaitPictures(); }
 
-static bool NothingWaits() { return !gHold && !gWaiting.any && !GlowWaits() && !gLayers.any && !gEffect.shrunk && !gJoined.any; }	// but the sky may
+static bool NothingWaits() { return !gHold && !gWaiting.any && !GlowWaits() && !gLayers.any && !gEffect.shrunk && !gNumJoined; }	// but the sky may
 
 static KeptPart
 WhereKept()

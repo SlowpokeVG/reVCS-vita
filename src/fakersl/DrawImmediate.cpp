@@ -192,6 +192,36 @@ AddVertices2D(int32 primitive, uint32 num, const cVertex2D *vertices, const uint
 
 // Quads of six indices or vertices each, the first four of them are the corners. For the original every one is a draw, and the state that all of them have was asked for
 // again each time: with 570 particles (a few cars that ram each other) that was a tenth of all the work for a picture, and as much again when it was drawn
+#if defined(REVCS_TRACE) && defined(__ARM_NEON)
+// The four corners of one at once, with the same bits: all of it is exact, however it is rounded, but the sum with the origin, and that is made as before
+static inline void
+AddFan2D(gfx::ScreenVertex *out, const cVertex2D *corners, float originX, float originY, uint32x4_t textured, int8x16_t half)
+{
+	const uint32x4x4_t v = vld4q_u32((const uint32_t*)corners);	// u and v, the colour, x and y, z with the sixteenths of x and y
+	const int32x4_t place = vreinterpretq_s32_u32(v.val[2]), sixteen = vdupq_n_s32(15), parts = vreinterpretq_s32_u32(vshrq_n_u32(v.val[3], 24));
+	const float32x4_t x = vcvtq_n_f32_s32(vorrq_s32(vshrq_n_s32(vshlq_n_s32(place, 16), 12), vandq_s32(parts, sixteen)), 4);
+	const float32x4_t y = vcvtq_n_f32_s32(vorrq_s32(vbicq_s32(vshrq_n_s32(place, 12), sixteen), vshrq_n_s32(parts, 4)), 4);
+	const float32x4x2_t deep = vzipq_f32(vcvtq_f32_u32(vandq_u32(v.val[3], vdupq_n_u32(0xFFFFFF))), vdupq_n_f32(255.0f));
+	const float32x4x2_t texture = vzipq_f32(vcvtq_n_f32_u32(vandq_u32(vandq_u32(v.val[0], vdupq_n_u32(0xFFFF)), textured), 15), vcvtq_n_f32_u32(vandq_u32(vshrq_n_u32(v.val[0], 16), textured), 15));
+	const float32x4x2_t colour = vzipq_f32(vdupq_n_f32(1.0f), vreinterpretq_f32_u8(vshlq_u8(vreinterpretq_u8_u32(v.val[1]), half)));
+	out[0].x = vgetq_lane_f32(x, 0) + originX; out[1].x = vgetq_lane_f32(x, 1) + originX; out[2].x = vgetq_lane_f32(x, 2) + originX; out[3].x = vgetq_lane_f32(x, 3) + originX;
+	out[0].y = vgetq_lane_f32(y, 0) + originY; out[1].y = vgetq_lane_f32(y, 1) + originY; out[2].y = vgetq_lane_f32(y, 2) + originY; out[3].y = vgetq_lane_f32(y, 3) + originY;
+	for(uint32 k = 0; k < 2; k++){
+		vst1_f32(&out[2 * k].z, vget_low_f32(deep.val[k])); vst1_f32(&out[2 * k + 1].z, vget_high_f32(deep.val[k]));
+		vst1_f32(&out[2 * k].s, vget_low_f32(texture.val[k])); vst1_f32(&out[2 * k + 1].s, vget_high_f32(texture.val[k]));
+		vst1_f32(&out[2 * k].q, vget_low_f32(colour.val[k])); vst1_f32(&out[2 * k + 1].q, vget_high_f32(colour.val[k]));
+	}
+}
+
+static inline bool
+OneAfterTheOther(const uint16 *indices)	// these four
+{
+	uint32 a, b;
+	memcpy(&a, indices, 4); memcpy(&b, indices + 2, 4);
+	return b - a == 0x00020002 && (a >> 16) - (a & 0xFFFF) == 1;
+}
+#endif
+
 static void
 AddFans2D(uint32 num, const cVertex2D *vertices, const uint16 *indices)
 {
@@ -201,7 +231,15 @@ AddFans2D(uint32 num, const cVertex2D *vertices, const uint16 *indices)
 	float originX, originY;
 	GetOrigin2D(&originX, &originY, 0, false);
 	gfx::ScreenVertex *out = GetFanVertices(num * 4);
-	for(uint32 i = 0; i != num * 6; i += 6)
+#if defined(REVCS_TRACE) && defined(__ARM_NEON)
+	const uint32x4_t all = vdupq_n_u32(textured ? 0xFFFFFFFF : 0);
+	const int8x16_t down = vreinterpretq_s8_u32(vdupq_n_u32(half ? 0xFFFFFFFF : 0xFF000000));	// shifts to the left: -1 or 0
+	#define ADD_FAN if(!indices || OneAfterTheOther(&indices[i])){ AddFan2D(out, &vertices[indices ? indices[i] : i], originX, originY, all, down); out += 4; continue; }
+#else
+	#define ADD_FAN
+#endif
+	for(uint32 i = 0; i != num * 6; i += 6){
+		ADD_FAN
 		for(uint32 k = 0; k != 4; k++, out++){
 			const cVertex2D &v = vertices[GetIndex(indices, i + k)];
 			out->x = v.x + v.partX * (1.0f / 16.0f) + originX;
@@ -216,6 +254,8 @@ AddFans2D(uint32 num, const cVertex2D *vertices, const uint16 *indices)
 			out->colour[2] = v.b >> half;
 			out->colour[3] = v.a >> 1;
 		}
+	}
+	#undef ADD_FAN
 	DrawFanVertices(0, PRIM_IIP | (textured ? PRIM_TME : 0) | PRIM_ABE, num * 4);
 }
 

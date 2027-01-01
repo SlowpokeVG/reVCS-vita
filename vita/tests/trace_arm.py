@@ -97,7 +97,7 @@ def check(elf):
     # Enable the core switches, drawTimers, traceFlex and the draw/cache experiments.
     off = {'unlock', 'lazyBones', 'animCache', 'randomRate', 'particleRate', 'pedPush', 'aiTicks', 'softAlpha',
            'trimSprites', 'scale75', 'audioFlex', 'syncDisc', 'audioOne', 'scriptArgs'}
-    assert off < set(SWITCHES) and SWITCHES[-1] == 'leanTick'
+    assert off < set(SWITCHES) and SWITCHES[-1] == 'sheetDepth'
     cpu.mem_write(args, bytes([key not in off for key in SWITCHES] + [2, 0, 0, 0, 1]))
     call('8openLogsEv')
     call('5startERKNS0_7OptionsE', args)

@@ -1447,8 +1447,11 @@ void CParticle::Render()
 				RslRaster *curFrame = frames[particle->m_nCurrentFrame];
 				if ( prevFrame != curFrame )
 				{
+					REPLAY(if((psystem->Flags & DRAW_OPAQUE) || !CSprite::TurnTo(prevFrame, curFrame)))	// the others are added to the picture
+					{
 					CSprite::FlushSpriteBuffer();
 					RslRenderStateSet(rslRENDERSTATETEXTURERASTER, (void*)curFrame);
+					}
 					prevFrame = curFrame;
 				}
 			}

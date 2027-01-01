@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The short programs are tried at the start with sheets at depths that are written in numbers. Those numbers are checked by the compiler (InView in gl3_vita.cpp),
-with the same two constants that the vertex programs have: here that nobody changes them in one place only."""
+with the same two constants that the vertex programs have: here that nobody changes them in one place only. And that the tests leave nothing behind for the game."""
 import re
 from pathlib import Path
 
@@ -19,4 +19,13 @@ for test in ('TestSheets', 'TestWorld'):
     body = text[text.index(f'\n{test}('):]
     body = body[:body.index('\n}\n')]
     assert 'static_assert(InView(' in body, f'{test}: the depths of its corners are not checked'
-print('start tests: ok')
+# A program keeps one layout of vertices for the short way (vglDirectLayout), the first one that it is drawn with. In 0.31 and 0.32 a test at the start was the first, with
+# a layout of its own: on the console nine of ten draws of the game went the long way after that. So a test must not be seen by it
+tests = re.findall(r'\n(Test[A-Z]\w*)\([^;]*?\)\s*?(?://[^\n]*)?\n\{(.*?)\n\}\n', text, re.S)
+drawing = [name for name, body in tests if 'glDraw' in body or 'im2DRender' in body]
+assert {'TestSheets', 'TestWorld'} <= set(drawing), f'not found any more: {drawing}'
+for name, body in tests:
+    assert name not in drawing or 'const sTesting testing;' in body, f'{name} draws, and takes the layout of a program from the game'
+body = text[text.index('\nDrawStreamed('):]
+assert re.search(r'if\(gTesting\b[^\n]*return false;', body[:body.index('\n}\n')]), 'DrawStreamed does not ask whether a test draws'
+print(f'start tests: ok ({", ".join(drawing)} keep to themselves)')
