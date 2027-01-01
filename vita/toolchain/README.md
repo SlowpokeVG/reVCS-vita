@@ -21,7 +21,7 @@ data. Runtime `libshacccg.suprx` must already be installed on the user's console
 
 vitaGL is rebuilt from `a226645aa83088ec6824b3e2c695c9bdf5b51217` with
 `HAVE_SHADER_CACHE=1`, `HAVE_SHARK_LOG=1` (messages of the shader compiler go
-to the log) and five patches, one on top of the other:
+to the log) and six patches, one on top of the other:
 
 * `vitagl-direct.patch`, the reVCS variant: packed signed attributes, U16 mesh
   indices, GL-managed uniforms in both stages, and a call back when a picture is
@@ -41,6 +41,11 @@ to the log) and five patches, one on top of the other:
   of the display (`vglFramebufferDisplay`), with the depth buffer and the sync object that vitaGL's own
   scene for it has, and `vglGetBackBufferIndex` says which picture is the next one. Without these calls
   vitaGL behaves as before.
+* `vitagl-safety.patch`, since 0.38: what happens when the graphics chip refuses something. Without a render target those of
+  deleted frame buffer objects are destroyed at once, not some swaps later, and it is tried again. A scene that cannot begin stays empty:
+  uniforms for it go to a place of their own instead of through an address that nobody has written, and its fence is
+  still set, so that nobody waits for it for ever. `vglSetRefusedCallback` tells the program. Without an error it
+  does what it did before.
 
 The build ignores the older library in the SDK. zlib is built from its pinned 1.3.1 source.
 The ARM tests depend on this vitaGL layout, so update and rerun them if changing

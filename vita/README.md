@@ -1,4 +1,4 @@
-# reVCS on the PS Vita (0.37-trace)
+# reVCS on the PS Vita (0.38-trace)
 
 Vita port of [Polarrrris/reVCS](https://github.com/Polarrrris/reVCS), based on the
 American PS2 release SLUS-21590. The Vita changes are applied directly to this
@@ -19,7 +19,7 @@ Original author credits and licensing notices remain in the [root README](../REA
 | `VERSION`, `APP_VERSION` | Release version and Vita package upgrade version |
 | `trace_report.py` | Offline analysis and comparisons of trace runs |
 
-## Diagnostic build 0.37-trace
+## Diagnostic build 0.38-trace
 
 The launcher opens on RUN. Playing and measuring need nothing but this page:
 
@@ -51,6 +51,9 @@ New in 0.30, on by default:
   look back, or free aim while he aims. X runs, Square jumps, Triangle gets in and out. Helicopters and planes: X and Square for more and
   less, L and R turn. A and B follow [RemasteredControls](https://github.com/TheOfficialFloW/RemasteredControls) by TheFloW
   for the PSP game: B its first layout, A its second. The four setups of the PS2 are still there with `VCS_LAYOUT=0`.
+
+New in 0.38: it starts. 0.37 died behind the vitaGL logo with a black screen. Its tests of the shaders at the start used up the 48 render targets that a program can have, and none was left for the
+first picture of the game. All tests share three now. vitaGL also survives a refusal of the graphics chip: that pass is missing in the picture and `errors.txt` has a line with `vita: the card:`.
 
 New in 0.37, on by default. 0.36 ran the stress test at 59.8, 57.6 and 59.4 pictures a second, with dips to 36 at a heap of wrecks and to 41 in a bush:
 

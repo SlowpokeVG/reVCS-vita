@@ -1,9 +1,12 @@
-Diagnostic build 0.37-trace of the reVCS port for PlayStation Vita, based on
+Diagnostic build 0.38-trace of the reVCS port for PlayStation Vita, based on
 the American PS2 release (SLUS-21590). Requires your own extracted game files
 in `ux0:data/reVCS/disc/` and an installed `libshacccg.suprx`. It installs
 beside the ordinary build as `REVCS0002`.
 
-New in this build, after a run of 0.36 with 59.8, 57.6 and 59.4 pictures a second in the three places of the stress test and dips to 36 and 41:
+New in this build: it starts. 0.37 ended behind the vitaGL logo with a black screen, because its tests of the shaders at the start left no render target for the game. They share
+theirs now, and when the graphics chip refuses something, that pass is missing in one picture instead of the program ending. Otherwise it is 0.37.
+
+New in 0.37, after a run of 0.36 with 59.8, 57.6 and 59.4 pictures a second in the three places of the stress test and dips to 36 and 41:
 
 * A heap of crashed cars: when the game needs a little more than its 33 ms for a tick, the pictures fell back to one for each tick and stayed there. Now the tick is shown one refresh later with both of its pictures.
 * A bush right before the camera: leaves have holes, so the graphics chip worked on all of them, also behind each other. Their solid middles are drawn first now, and what they hide costs nothing. Leaves and fences
@@ -79,6 +82,6 @@ Keep the matching ELF when reporting a crash. Include the whole folder of the
 run from `ux0:data/reVCS/logs/` and screenshots for rendering issues.
 
 0.26 showed 55 pictures a second on average in a drive of 15 minutes at 960 × 544.
-0.34 ran the stress test on a console with the numbers above. 0.36 ran it at 59.8, 57.6 and 59.4. 0.37 has not run on one yet, only on a PC, with host and
+0.34 ran the stress test on a console with the numbers above. 0.36 ran it at 59.8, 57.6 and 59.4. 0.38 has not run on one yet, only on a PC, with host and
 ARM tests and the whole program under an emulator of the processor. If it is too slow, take
 640 × 448 in DISPLAY. No original game assets are included.

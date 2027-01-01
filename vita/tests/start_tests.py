@@ -26,6 +26,15 @@ drawing = [name for name, body in tests if 'glDraw' in body or 'im2DRender' in b
 assert {'TestSheets', 'TestWorld'} <= set(drawing), f'not found any more: {drawing}'
 for name, body in tests:
     assert name not in drawing or 'const sTesting testing;' in body, f'{name} draws, and takes the layout of a program from the game'
+# The card has 48 render targets for a program, and vitaGL gives that of a deleted picture back only some swaps later. There is no swap between the tests. Those of 0.37 had a
+# picture of their own each, and none was left for the game: it died at its first one
+for name, body in tests:
+    own = 'Raster::CAMERATEXTURE' in body
+    assert not own or name == 'TestTarget', f'{name} makes a picture of its own to draw into, see TestTarget'
+    assert name not in drawing or 'TestTarget(' in body, f'{name} does not draw into the pictures of the tests'
+targets = [name for name, body in tests if 'TestTarget(' in body]
+assert {'TestLean', 'TestPicture', 'TestSheets', 'TestWorld', 'TestSoft'} <= set(targets), f'not found any more: {targets}'
+assert 'const sEndOfTests afterAll;' in text[text.index('\nVitaOpenPictures('):], 'the pictures of the tests stay'
 body = text[text.index('\nDrawStreamed('):]
 assert re.search(r'if\(gTesting\b[^\n]*return false;', body[:body.index('\n}\n')]), 'DrawStreamed does not ask whether a test draws'
 print(f'start tests: ok ({", ".join(drawing)} keep to themselves)')

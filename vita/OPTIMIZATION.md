@@ -1560,3 +1560,36 @@ for the first time, at most one in a tick: 1.03 million ARM instructions for 128
 * The race detector, 20 pictures in the bush, 17.0 million accesses: only the list of free packets, which is an atomic.
 * All 42 tests of the tree, three of them new or longer: leaves, the pictures of the start, and the pages of the city with their middles.
 * Not measured: anything on the console.
+
+## 0.38
+
+0.37 showed the vitaGL logo, then a black screen, and died. Two core dumps of a console say the same, but for the clocks in them:
+
+* The thread that owns vitaGL stops in `sceGxmDrawPrecomputed`, called by `glClear` for a picture of 640 × 448. That is the first one of the game after the tests at the start.
+* Its first argument, the GXM context, is `0xBF800000`, which is -1.0: the first corner of a clear. vitaGL asks GXM for room for the uniforms, does not look at the answer, and writes to where the
+  pointer shows. GXM had refused, and the pointer still had an old value from the stack: the address of vitaGL's variable with the context.
+* GXM refuses that outside of a scene, and no scene begins without a render target.
+
+### Who took the render targets
+
+Each test at the start made a picture of its own to draw into. vitaGL keeps the render target of a deleted one for some swaps, and there is no swap before the tests are over.
+A program has room for 48 (vitaGL's own list has 47 and the display's). The short programs for leaves of 0.37 brought more tests with them.
+
+The emulated GXM of the stand never counted render targets, so all of this ran there. It counts them now:
+
+| | Render targets at once at the start |
+| --- | --- |
+| 0.36, or 0.37 without *Short Leaf Shaders* | 36 to 39 |
+| 0.37 | 48, then refused |
+| 0.38 | 8 to 11 |
+
+The refusal is seen on the stand, the last step of the crash in the dumps. That the one is the cause of the other is a conclusion, no log of such a start was there to read.
+
+### What is different
+
+* All tests draw into the same three pictures, which are cleared for each of them and gone after the last one. `tests/start_tests.py` refuses a test that makes its own.
+* vitaGL has a patch for what GXM refuses ([patch](toolchain/vitagl-safety.patch)), see the [list of the patches](toolchain/README.md). With it even the tests of 0.37 get through the start: one refusal, then the old
+  render targets go, and there is room.
+* `errors.txt` has the first 16 refusals, as `vita: the card: no render target … (0x805B0002)`.
+
+On the stand the game goes on when every fortieth scene fails, those of the display among them, and when there are six render targets for everything. What is missing then is a pass in a picture.

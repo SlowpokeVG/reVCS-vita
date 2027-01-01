@@ -1832,6 +1832,15 @@ struct sSwapped {
 };
 static sSwapped gSwapped[2];
 
+// An error of the card: the pass stays empty, the game goes on. On the thread that owns vitaGL
+static void
+CardRefuses(const char *what, int error)
+{
+	static unsigned told;
+	if(told == 16) return;
+	fprintf(stderr, "vita: the card: %s (0x%08X)%s\n", what, (unsigned)error, ++told == 16 ? ", and no more of these" : "");
+	fflush(stderr);
+}
 static void PictureGoes(GLuint picture, GLboolean shown) { shown ? gpu::shows(picture) : gpu::goes(picture); }	// the display's thread
 
 static void
@@ -1959,6 +1968,7 @@ OpenVitaGL()
 		vglSetFragmentBufferSize(2 * MB);
 		vglSetVDMBufferSize(1 * MB);	// a picture of 1400 draws may take 200 KB, and three of them are under way to the screen
 		vglSetShaderCachePath(REVCS_ROOT "/shaders");
+		vglSetRefusedCallback(CardRefuses);
 		const GLboolean simple = vglInitWithCustomSizes(0, SCREEN_WIDTH, SCREEN_HEIGHT, ram, cdram, phycont, 0, SCE_GXM_MULTISAMPLE_NONE);
 #ifdef REVCS_TRACE
 		vglSetFragmentVariants(revcs::trace::enabled(revcs::trace::GxmVariants));
@@ -2357,6 +2367,36 @@ drawPS2Final(Raster *picture, Raster *before, const PS2Final *f)
 	gGlow.raster = gRain = nil;
 }
 
+// The pictures that the tests at the start draw into: these, for all of them. Each test had its own until 0.37. vitaGL keeps the render target of a deleted one
+// for some swaps, there is no swap before the tests are over, and the card has 48 for a program. The tests of 0.37 alone wanted more, and the game's first picture
+// had nowhere to go: a black screen and the end
+enum { TestPixels, TestNoDepth, TestLarge, NumTestTargets };	// 64 x 64, the same without a depth, 256 x 256
+static Raster *gTestTargets[NumTestTargets];
+
+static Raster*
+TestTarget(int which, int size)
+{
+	Raster *&r = gTestTargets[which];
+	if(r == nil){
+		r = Raster::create(size, size, 32, Raster::CAMERATEXTURE | Raster::C8888);
+		if(which == TestNoDepth) VitaNoDepth(r);
+	}
+	// What the test before has left must not pass for what this one draws
+	SetTarget(r);
+	VitaScissor(0, 0, 0, 0);
+	gpu::call([]{ glDepthMask(GL_TRUE); glClearDepthf(1.0f); glClearColor(1.0f, 0.0f, 1.0f, 1.0f); glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT); });
+	gDirty |= DEPTH;
+	return r;
+}
+
+struct sEndOfTests {
+	~sEndOfTests()
+	{
+		SetTarget(nil);
+		for(Raster *&r : gTestTargets) if(r){ r->destroy(); r = nil; }
+	}
+};
+
 // Draws with each of the short programs over small patterns and does the same sums here. What the compiler of the
 // console makes of a text cannot be seen anywhere else. -1: the card's pictures cannot be read back, 0: wrong, 1: right
 static bool gCanRead = true;	// the card's pictures, as TestLean has found out
@@ -2365,7 +2405,7 @@ TestLean()
 {
 	enum { N = 64 };
 	static uint8 pattern[3][N][N][4];
-	Raster *target = Raster::create(N, N, 32, Raster::CAMERATEXTURE | Raster::C8888), *pictures[3];
+	Raster *const target = TestTarget(TestPixels, N), *pictures[3];
 	uint32 seed = 1;
 	for(int i = 0; i < 3; i++){
 		for(int j = 0; j < N * N * 4; j++){
@@ -2464,7 +2504,6 @@ TestLean()
 	gGlow.raster = nil;
 	SetTarget(nil);
 	for(Raster *r : pictures) r->destroy();
-	target->destroy();
 	if(result > 0){
 		if(average < -0.25f) gLeanLift = 0.5f / 255.0f;
 		printf("shader test: this card %s\n", gLeanLift > 0.0f ? "cuts off what it writes" : "rounds what it writes");
@@ -2503,7 +2542,7 @@ TestPicture(Shader *const (&shaders)[2], bool inSpace, uint8 less, const char *n
 	const sTesting testing;
 	struct sVertex { float32 pos[4], stq[3]; uint8 colour[4]; };
 	static uint8 seen[5][N * N * 4];	// by the known one, by the short one, by the known one of the second picture, of a white one, and of the alpha of the second one
-	Raster *target = Raster::create(N, N, 32, Raster::CAMERATEXTURE | Raster::C8888), *pictures[lean::NumTestPictures];
+	Raster *const target = TestTarget(TestPixels, N), *pictures[lean::NumTestPictures];
 	for(int i = 0; i < lean::NumTestPictures; i++){
 		pictures[i] = Raster::create(N, N, 32, Raster::TEXTURE | Raster::C8888);
 		if(uint8 *pixels = pictures[i]->lock(0, Raster::LOCKWRITE | Raster::LOCKNOFETCH)){
@@ -2564,7 +2603,6 @@ TestPicture(Shader *const (&shaders)[2], bool inSpace, uint8 less, const char *n
 	gCurrent[0] = gCurrent[1] = nil;
 	SetTarget(nil);
 	for(int i = 0; i < 3; i++) SetState(states[i], before[i]);
-	target->destroy();
 	for(Raster *r : pictures) r->destroy();
 	return result;
 }
@@ -2588,8 +2626,7 @@ TestSheets(Shader *known, bool depth)	// depth: the known program draws the smal
 	struct sVertex { float32 pos[4], stq[3]; uint8 colour[4]; };
 	static uint8 seen[2][N * N * 4];
 	Raster *targets[2], *picture = Raster::create(N, N, 32, Raster::TEXTURE | Raster::C8888);
-	for(Raster *&r : targets) r = Raster::create(N, N, 32, Raster::CAMERATEXTURE | Raster::C8888);
-	VitaNoDepth(targets[1]);
+	for(int i = 0; i < 2; i++) targets[i] = TestTarget(i ? TestNoDepth : TestPixels, N);
 	if(uint8 *pixels = picture->lock(0, Raster::LOCKWRITE | Raster::LOCKNOFETCH)){
 		for(int y = 0; y < N; y++) for(int x = 0; x < N; x++) for(int k = 0; k < 4; k++){
 			const int v = (x * (k + 3) + y * (6 - k)) & 511;
@@ -2655,7 +2692,6 @@ TestSheets(Shader *known, bool depth)	// depth: the known program draws the smal
 	gCurrent[0] = gCurrent[1] = nil;
 	SetTarget(nil);
 	for(int i = 0; i < 3; i++) SetState(states[i], before[i]);
-	for(Raster *r : targets) r->destroy();
 	picture->destroy();
 	return result;
 }
@@ -2669,7 +2705,7 @@ TestWorld(Shader *known, Shader *lean, bool direct, int numbers, const char *nam
 	const sTesting testing;
 	struct sVertex { float32 pos[4], uv[2], normal[4]; uint8 colour[4]; };
 	static uint8 seen[2][N * N * 4];
-	Raster *target = Raster::create(N, N, 32, Raster::CAMERATEXTURE | Raster::C8888), *picture = Raster::create(N, N, 32, Raster::TEXTURE | Raster::C8888);
+	Raster *const target = TestTarget(N == 64 ? TestPixels : TestLarge, N), *picture = Raster::create(N, N, 32, Raster::TEXTURE | Raster::C8888);
 	if(uint8 *pixels = picture->lock(0, Raster::LOCKWRITE | Raster::LOCKNOFETCH)){
 		for(int y = 0; y < N; y++) for(int x = 0; x < N; x++) for(int k = 0; k < 4; k++){
 			const int v = (x * (k + 3) + y * (6 - k)) & 511;
@@ -2749,7 +2785,7 @@ TestWorld(Shader *known, Shader *lean, bool direct, int numbers, const char *nam
 	gCurrent[0] = gCurrent[1] = nil;
 	SetTarget(nil);
 	for(int i = 0; i < 3; i++) SetState(states[i], before[i]);
-	target->destroy(); picture->destroy();
+	picture->destroy();
 	return result;
 }
 
@@ -2835,7 +2871,7 @@ TestSoft()
 {
 	enum { N = 256 };
 	if(!gCanRead) return -1;
-	Raster *target = Raster::create(N, N, 32, Raster::CAMERATEXTURE | Raster::C8888), *picture = Raster::create(N, N, 32, Raster::TEXTURE | Raster::C8888);
+	Raster *const target = TestTarget(N == 64 ? TestPixels : TestLarge, N), *picture = Raster::create(N, N, 32, Raster::TEXTURE | Raster::C8888);
 	std::vector<uint8> pattern(N * N * 4);
 	uint32 seed = 1;
 	for(uint8 &v : pattern){ seed = seed * 1664525 + 1013904223; v = seed >> 24; }
@@ -2875,7 +2911,7 @@ TestSoft()
 		if(far > compared / 32) result = 0;
 	}
 	SetTarget(nil);
-	target->destroy(); picture->destroy();
+	picture->destroy();
 	return result;
 }
 
@@ -2883,6 +2919,7 @@ void
 VitaOpenPictures(Shader *flat, Shader *inSpace, Shader *plain)	// the long ones, which know their uniforms already
 {
 	Shader *const known[lean::NumPictures] = { flat, inSpace, flat, flat, flat };
+	const sEndOfTests afterAll;	// the last ones of the start are here
 	if(!revcs::trace::enabled(revcs::trace::LeanEffects)) return;
 	u_leanLess = registerUniform("u_leanLess", UNIFORM_VEC4, 1);
 	u_softMoves = registerUniform("u_softMoves", UNIFORM_VEC4, lean::SoftMoves);

@@ -85,7 +85,7 @@ import hashlib, pathlib, sys
 root = pathlib.Path(sys.argv[1])
 print(hashlib.sha256(b''.join((root / name).read_bytes() for name in
       ('bootstrap.sh', 'lock.json', 'vitagl-direct.patch', 'vitagl-scenes.patch', 'vitagl-refresh.patch',
-       'vitagl-halves.patch', 'vitagl-display.patch'))).hexdigest()[:16])
+       'vitagl-halves.patch', 'vitagl-display.patch', 'vitagl-safety.patch'))).hexdigest()[:16])
 PY
 )
 graphics="$deps/graphics-$signature"
@@ -94,8 +94,8 @@ if [[ ! -f "$graphics/.ready" ]]; then
   src="$deps/vitagl-$signature"
   # Always from the pinned files: each patch is made on top of the ones before
   git -C "$src" checkout -q -- .
-  for patch in direct scenes refresh halves display; do git -C "$src" apply "$here/vitagl-$patch.patch"; done
-  echo 'Building vitaGL a226645 + shader cache + direct, scenes, refresh, halves and display patches'
+  for patch in direct scenes refresh halves display safety; do git -C "$src" apply "$here/vitagl-$patch.patch"; done
+  echo 'Building vitaGL a226645 + shader cache + direct, scenes, refresh, halves, display and safety patches'
   if ! make -C "$src" -j"${JOBS:-4}" HAVE_SHADER_CACHE=1 HAVE_SHARK_LOG=1 > "$deps/vitagl-build.log" 2>&1; then
     tail -60 "$deps/vitagl-build.log"
     exit 1
