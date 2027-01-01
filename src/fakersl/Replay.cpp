@@ -1986,9 +1986,11 @@ MoveSprite(gfx::ScreenVertex *v, uint32 num, const sSprite &s, const sSprite *be
 	const float oldX = centreX + (s.x - centreX) * s.flare, oldY = centreY + (s.y - centreY) * s.flare;
 	const float newX = centreX + (x - centreX) * s.flare, newY = centreY + (y - centreY) * s.flare;
 	float from = -1.0f, to = -1.0f;	// all corners have the same depth
+	const bool lies = num > 2 && (v[0].z != v[1].z || v[1].z != v[2].z);	// on the ground: that does not come closer with its light
 	for(uint32 i = 0; i < num; i++){
 		v[i].x = newX + (v[i].x - oldX) * size;
 		v[i].y = newY + (v[i].y - oldY) * size;
+		if(lies) continue;
 		if(v[i].z != from){
 			from = to = v[i].z;
 			const float inverse = (from * 16.0f - limit) / factor;	// 1 / distance that the depth was made from: not always that of the point
@@ -2065,6 +2067,7 @@ ReplayScreen(const sTick &t, uint32 n, float a, const cVuMatrix &toScreen, float
 			for(uint32 i = 0; i < d.num; i++){
 				moved[i].x = Mix(from[i].x, vertices[i].x, a);
 				moved[i].y = Mix(from[i].y, vertices[i].y, a);
+				moved[i].z = Mix(from[i].z, vertices[i].z, a);
 				for(int32 k = 0; k < 4; k++)
 					moved[i].colour[k] = (gfx::Byte)(Mix(from[i].colour[k], vertices[i].colour[k], a) + 0.5f);
 			}

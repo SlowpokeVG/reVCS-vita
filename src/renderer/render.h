@@ -62,6 +62,9 @@ class CSprite { public:
 	static bool CalcScreenCoors(const CVector &in, CVector *out, float *outw, float *outh, bool farclip); static float CalcHorizonCoors();
 	static void InitSpriteBuffer(); static void InitSpriteBuffer2D(); static void FlushSpriteBuffer();
 #ifdef LCS_LIBRW
+	static int32 DepthBefore(float distance, float room);	// ours, for SetZ: of what is so much nearer than distance
+	static void LookAtGround();	// ours, for what comes next: where the camera is, and how it looks at the ground
+	static void RenderBufferedOnGround(float ground, float x, float y, float w, float h, uint8 r, uint8 g, uint8 b);	// ours. As RenderBufferedOneXLUSprite, with the depth of the ground at this height
 	static bool TurnTo(RslRaster *from, RslRaster *to);	// ours. The sprites that follow have the texture to, those in the buffer so far from, and all of them only add light: the draw can wait. false: it has to be made
 #endif
 	static void RenderOneXLUSprite(float x, float y, float z, float w, float h, uint8 r, uint8 g, uint8 b, int16 intens, float recipz, uint8 a);

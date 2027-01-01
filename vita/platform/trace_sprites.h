@@ -126,18 +126,18 @@ inline SpriteTrim spriteTrim(const State &s, const TextureInfo &info)
 const float LEAST_TRIMMED = 512.0f; // pixels. For less it is not worth the work
 
 // A strip, a fan or the two triangles of DrawScreenVertices that show the whole of their texture: its corners in the order of the texture, the second one is the
-// right one and the third one the lower one. Only flat ones of one colour
+// right one and the third one the lower one. Only flat ones of one colour: the depth is the same everywhere, or goes evenly over it, as in the lights on a wet road
 inline bool spriteCorners(const ScreenVertex *v, Word n, Primitive kind, const ScreenVertex *corners[4])
 {
 	unsigned ids[6];
 	unsigned mask = 0;
 	corners[0] = corners[1] = corners[2] = corners[3] = nullptr;
 	for(unsigned i = 0; i < n; ++i){
-		if(v[i].q != 1 || v[i].z != v[0].z || memcmp(v[i].colour, v[0].colour, 4)) return false;
+		if(v[i].q != 1 || memcmp(v[i].colour, v[0].colour, 4)) return false;
 		const float s = v[i].s, t = v[i].t;
 		if((s != 0 && s != 1) || (t != 0 && t != 1)) return false;
 		const unsigned id = ids[i] = (s == 1) + 2 * (t == 1);
-		if(corners[id] && (v[i].x != corners[id]->x || v[i].y != corners[id]->y)) return false;
+		if(corners[id] && (v[i].x != corners[id]->x || v[i].y != corners[id]->y || v[i].z != corners[id]->z)) return false;
 		corners[id] = v + i;
 		mask |= 1u << id;
 	}
@@ -149,7 +149,8 @@ inline bool spriteCorners(const ScreenVertex *v, Word n, Primitive kind, const S
 	}else if((ids[kind == TRIANGLE_FAN ? 0 : 1] ^ ids[2]) != 3) return false;
 	const float x = corners[0]->x, y = corners[0]->y;
 	const float dx = corners[1]->x-x, dy = corners[1]->y-y, ex = corners[2]->x-x, ey = corners[2]->y-y;
-	return !(fabsf(x+dx+ex-corners[3]->x) > 0.01f || fabsf(y+dy+ey-corners[3]->y) > 0.01f);
+	// z has 24 bits, and each corner was rounded
+	return !(fabsf(x+dx+ex-corners[3]->x) > 0.01f || fabsf(y+dy+ey-corners[3]->y) > 0.01f || fabsf(corners[1]->z + corners[2]->z - corners[0]->z - corners[3]->z) > 8.0f);
 }
 
 // to: room for eight. How many corners it has now, as a fan; 0: it stays as it is
@@ -167,6 +168,7 @@ inline Word trimQuad(const ScreenVertex *v, Word n, const SpriteTrim &trim, Prim
 	if(!spriteCorners(v, n, kind, corners)) return 0;
 	const float x = corners[0]->x, y = corners[0]->y;
 	const float dx = corners[1]->x-x, dy = corners[1]->y-y, ex = corners[2]->x-x, ey = corners[2]->y-y;
+	const float z = corners[0]->z, dz = corners[1]->z-z, ez = corners[2]->z-z;
 	const int l = shape.left, r = shape.right, u = shape.top, d = shape.bottom;
 	int at[8][2] = { { l, u }, { r, u }, { r, d }, { l, d } };
 	Word num = 4;
@@ -185,6 +187,7 @@ inline Word trimQuad(const ScreenVertex *v, Word n, const SpriteTrim &trim, Prim
 		to[i].t = at[i][1] * ih;
 		to[i].x = x + dx*to[i].s + ex*to[i].t;
 		to[i].y = y + dy*to[i].s + ey*to[i].t;
+		to[i].z = z + dz*to[i].s + ez*to[i].t;
 	}
 	return num;
 }

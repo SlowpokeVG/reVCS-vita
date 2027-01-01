@@ -255,6 +255,62 @@ CSprite::RenderBufferedOneXLUSprite(float x, float y, float z, float w, float h,
 		FlushSpriteBuffer();
 }
 
+#ifdef LCS_LIBRW
+const float FARTHEST_GROUND = 200.0f, NEAREST_GROUND = 0.5f;	// no light is so far away, no road so close
+
+int32 CSprite::DepthBefore(float distance, float room) { return (int32)CalcScreenZ(Max(distance - room, NEAREST_GROUND)); }
+
+// How much the direction through a place on the screen goes down or up, for a way of one unit forward: one + perX * x + perY * y
+static struct { float one, perX, perY, height; } gGround;
+
+void
+CSprite::LookAtGround()
+{
+	const CVector forward = TheCamera.GetForward(), right = TheCamera.GetRight(), up = TheCamera.GetUp(), at = TheCamera.GetPosition() + forward * 10.0f;
+	const CVector points[3] = { at, at + right, at + up };
+	float x[3], y[3], z, w;
+	for(int32 i = 0; i < 3; i++)
+		RslCameraProjectPoint(points[i].x + gCurrentViewOffs.x, points[i].y + gCurrentViewOffs.y, points[i].z + gCurrentViewOffs.z, &x[i], &y[i], &z, &w);
+	gGround.perX = right.z / ((x[1] - x[0]) * 10.0f);
+	gGround.perY = up.z / ((y[2] - y[0]) * 10.0f);
+	gGround.one = forward.z - gGround.perX * x[0] - gGround.perY * y[0];
+	gGround.height = TheCamera.GetPosition().z;
+}
+
+void
+CSprite::RenderBufferedOnGround(float ground, float x, float y, float w, float h, uint8 r, uint8 g, uint8 b)
+{
+	m_bFlushSpriteBufferSwitchZTest = 0;
+	// 1 / distance of a flat ground goes evenly over the screen, and so does the depth. A little higher, for a kerb and for a road that is not quite flat
+	const float above = Max(gGround.height - ground, 0.1f), factor = -1.0f / (above - Min(0.25f, above * 0.5f));
+	const float perX = gGround.perX * factor, perY = gGround.perY * factor, one = gGround.one * factor;
+	const float left = x - w, right = x + w;
+	float top = y - h, bottom = y + h;
+	// Without the part above the horizon and that in front of the glass: the depth has no numbers for them
+	const float least = one + Min(perX * left, perX * right), most = one + Max(perX * left, perX * right);
+	if(perY > 1e-6f){
+		top = Max(top, (1.0f / FARTHEST_GROUND - least) / perY);
+		bottom = Min(bottom, (1.0f / NEAREST_GROUND - most) / perY);
+	}else if(least + perY * bottom < 1.0f / FARTHEST_GROUND || most + perY * top > 1.0f / NEAREST_GROUND)	// the camera looks straight down or lies on its side
+		return;
+	if(top >= bottom) return;
+	const float xs[4] = { left, left, right, right }, ys[4] = { top, bottom, bottom, top };
+	cVertex2D *verts = &SpriteBufferVerts[nSpriteBufferIndex * 4];
+	for(int32 i = 0; i < 4; i++){
+		verts[i].SetX(xs[i]);
+		verts[i].SetY(ys[i]);
+		verts[i].SetZ((int32)CalcScreenZ(1.0f / (one + perX * xs[i] + perY * ys[i])));
+		verts[i].SetRGBA(r * 255 >> 8, g * 255 >> 8, b * 255 >> 8, 255);	// as there with an intensity of 255
+		verts[i].SetU(i < 2 ? 0.0f : 1.0f);
+		verts[i].SetV((ys[i] - (y - h)) / (2.0f * h));
+	}
+	SetQuadIndices(&TempBufferRenderIndexList[nSpriteBufferIndex * 6], nSpriteBufferIndex * 4);
+	ReplaySprite(x, y, nSpriteBufferIndex);
+	if(++nSpriteBufferIndex >= SPRITEBUFFERSIZE)
+		FlushSpriteBuffer();
+}
+#endif
+
 void
 CSprite::RenderOneXLUSprite(float x, float y, float z, float w, float h, uint8 r, uint8 g, uint8 b, int16 intens, float recipz, uint8 a)
 {

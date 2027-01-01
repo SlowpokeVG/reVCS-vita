@@ -122,7 +122,9 @@ int main()
 	assert(shapes > 2000);
 
 	// Rotated affine quads. What is drawn has the texture where the whole quad had it, for triangles, a strip and a fan, and all of the shape is there
-	for(unsigned round = 0; round < 2; ++round){
+	for(unsigned turn = 0; turn < 4; ++turn){
+		const unsigned round = turn & 1;
+		const float slopeX = turn & 2 ? 4000 : 0, slopeY = turn & 2 ? -90000 : 0;	// of the depth
 		SpriteShape all[SHAPES]{}, &a = all[1];
 		const SpriteTrim trim = { all, 1.0f/64, 1.0f/32, round == 1 };
 		a.left = 7; a.right = 57; a.top = 4; a.bottom = 28;
@@ -138,10 +140,10 @@ int main()
 				v[i].t = c >> 1;
 				v[i].x = 24 + v[i].s * 128 + v[i].t * 48;
 				v[i].y = 52 - v[i].s * 48 + v[i].t * 64;
-				v[i].z = 7; v[i].colour[2] = round ? 40 : 9; v[i].colour[3] = round ? 9 : 40;	// 63 / 40 + 1: the second shape
+				v[i].z = 700000 + v[i].s * slopeX + v[i].t * slopeY; v[i].colour[2] = round ? 40 : 9; v[i].colour[3] = round ? 9 : 40;	// 63 / 40 + 1: the second shape
 			}
 			v[1].colour[3] ^= 1; assert(!trimQuad(v, n, trim, kind, to)); v[1].colour[3] ^= 1;	// not one colour
-			v[2].z = 8; assert(!trimQuad(v, n, trim, kind, to)); v[2].z = 7;
+			v[2].z += 9; assert(!trimQuad(v, n, trim, kind, to)); v[2].z -= 9;	// not flat
 			v[2].q = 2; assert(!trimQuad(v, n, trim, kind, to)); v[2].q = 1;
 			v[2].x += 1; assert(!trimQuad(v, n, trim, kind, to)); v[2].x -= 1;		// no parallelogram
 			const Word num = trimQuad(v, n, trim, kind, to);
@@ -151,7 +153,8 @@ int main()
 				assert(fabsf(Inside(a, to[i].s * 64, to[i].t * 32)) < 0.001f);	// on its edge
 				assert(fabsf(to[i].x - (24 + to[i].s*128 + to[i].t*48)) < 0.001f);
 				assert(fabsf(to[i].y - (52 - to[i].s*48 + to[i].t*64)) < 0.001f);
-				assert(to[i].z == 7 && to[i].q == 1 && !memcmp(to[i].colour, v[0].colour, 4));
+				assert(fabsf(to[i].z - (700000 + to[i].s*slopeX + to[i].t*slopeY)) < 0.2f);
+				assert(to[i].q == 1 && !memcmp(to[i].colour, v[0].colour, 4));
 				const ScreenVertex &b = to[(i + 1) % num];
 				area += (to[i].x * b.y - b.x * to[i].y) / 2;
 			}
@@ -228,7 +231,7 @@ int main()
 		else if(perX < most * 0.999f && perY < most * 0.999f && part > (dim ? LEAST_DIM : LEAST_SOFT) * 1.001f) assert(fabsf(area - part) < 0.001f);
 		cut += !within && area > 0.0f;
 		if(area > 0.0f && i % 16 == 0){	// what is no whole flat sprite is not held
-			v[1].z = 1; assert(softArea(v, n, form, one, limits, kind, corners) == 0.0f); v[1].z = 0;
+			v[1].z = 9; assert(softArea(v, n, form, one, limits, kind, corners) == 0.0f); v[1].z = 0;
 			v[2].q = 2; assert(softArea(v, n, form, one, limits, kind, corners) == 0.0f); v[2].q = 1;
 			v[0].s += 0.5f; assert(softArea(v, n, form, one, limits, kind, corners) == 0.0f); v[0].s -= 0.5f;
 			v[1].colour[3]--; assert(softArea(v, n, form, one, limits, kind, corners) == 0.0f); v[1].colour[3]++;
