@@ -31,6 +31,7 @@
 #include "vcsmodels.h"
 #include "newvehicles.h"
 #include "heap.h"
+#include "../extras/gamefixes.h"
 
 #define DISTANCE_TO_SPAWN_ROADBLOCK_PEDS (51.0f)
 #define DISTANCE_TO_SCAN_FOR_DANGER (16.0f)
@@ -106,8 +107,10 @@ void CCarCtrl::GenerateRandomCars()
 		}
 	}
 	// about once in four seconds
-	if((CTimer::GetTimeInMilliseconds() & 0xFFFFF000) != (CTimer::GetPreviousTimeInMilliseconds() & 0xFFFFF000))
+	if((CTimer::GetTimeInMilliseconds() & 0xFFFFF000) != (CTimer::GetPreviousTimeInMilliseconds() & 0xFFFFF000)){
+		REPLAY(CheckTraffic();)
 		GenerateEmergencyServicesCar();
+	}
 }
 
 static inline float GetPositionAlongCurrentCurve(CVehicle *pVehicle)
@@ -190,7 +193,7 @@ void CCarCtrl::GenerateOneRandomCar(uint32 tick)
 	}
 	if(carModel >= 0 && CStreaming::IsMissionModel(carModel))
 		return;
-	if(TheCamera.GetForward().z < -0.9f){
+	if(TheCamera.GetForward().z < -0.9f REPLAY(&& !OnlyLooksDown())){
 		// looking down: anywhere around the player
 		bTopDownCamera = true;
 		frontX = frontY = 0.707f;
@@ -926,7 +929,7 @@ void CCarCtrl::PossiblyRemoveVehicle(CVehicle *pVehicle)
 			threshold = ONSCREEN_DESPAWN_RANGE * TheCamera.GenerationDistMultiplier;
 		else
 			threshold = OFFSCREEN_DESPAWN_RANGE;
-		if(TheCamera.GetForward().z < -0.9f)
+		if(TheCamera.GetForward().z < -0.9f REPLAY(&& !OnlyLooksDown()))
 			threshold = 70.0f;
 		if(pVehicle->bExtendedRange)
 			threshold *= EXTENDED_RANGE_DESPAWN_MULTIPLIER;

@@ -14,6 +14,7 @@
 #include "pad.h"
 #include "dmaudio.h"
 #include "world.h"
+#include "../extras/gamefixes.h"
 
 static bool startStreamAfterRain = false;
 
@@ -99,6 +100,7 @@ void CWeather::Update()
 		if(ForcedWeatherType < 0){
 			WeatherTypeInList = (WeatherTypeInList + 1) % 256;
 			NewWeatherType = TypesList[WeatherTypeInList];
+			REPLAY(NewWeatherType = WeatherOfHour(WeatherTypeInList, NewWeatherType);)
 			if(CStats::NoMoreHurricanes && NewWeatherType == WEATHER_HURRICANE)
 				NewWeatherType = WEATHER_RAINY;
 		}else
@@ -185,7 +187,7 @@ void CWeather::Update()
 		Foggyness = 0.0f;
 	else
 		Foggyness = 1.0f - InterpolationValue;
-	if(OldWeatherType == WEATHER_FOGGY)	// not NewWeatherType: an error of the original
+	if(OldWeatherType == WEATHER_FOGGY REPLAY(&& !EngineFixes() || NewWeatherType == WEATHER_FOGGY && EngineFixes()))	// not NewWeatherType: an error of the original, the fog came and went at once
 		Foggyness += InterpolationValue;
 
 	// Extra sunnyness

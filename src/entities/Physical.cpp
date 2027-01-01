@@ -19,6 +19,7 @@
 #include "surface.h"
 #include "pedfight.h"
 #include "script.h"
+#include "../extras/gamefixes.h"
 
 class CCarCtrl { public: static void JoinCarWithRoadSystem(CVehicle *vehicle); static void SwitchVehicleToRealPhysics(CVehicle *vehicle); };
 
@@ -1093,8 +1094,10 @@ bool CPhysical::ApplyCollision(CPhysical *B, CColPoint &colpoint, float &impulse
 					pointposB *= 0.8f;
 				if(CWorld::bNoMoreCollisionTorque){	// applied to A in the original too, not to B
 					speedVecB = forceB * -0.3f;
-					A->ApplyFrictionMoveForce(speedVecB);
-					A->ApplyFrictionTurnForce(speedVecB, pointposB);
+					CPhysical *C = A;
+					REPLAY(if(EngineFixes()) C = B;)
+					C->ApplyFrictionMoveForce(speedVecB);
+					C->ApplyFrictionTurnForce(speedVecB, pointposB);
 				}
 			}
 			if(!A->bInfiniteMass){

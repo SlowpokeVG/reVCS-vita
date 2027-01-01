@@ -1775,3 +1775,40 @@ An option (SETTING_AIMING, `VCS_AIMING`, pause menu: CONTROLS, AIMING), off by d
 * **Checks.** `vita/tests/auto_save.cpp`: 400 random sets of saves, a full card, each moment at which the power can go. In the game on the PC: two missions passed, on foot and on a bike, saved and loaded: place, weapon, 99 rounds, money and the next
   contact are right; eight saves of the player stay as they were, the ninth is loaded and deleted in the menu; on a card that never had a save the directory is made; nothing is saved while the next mission runs. With the switch off the states of the game are those of 0.43.
 * Not seen on a console yet. `log.txt` says how long the save took (`auto save: made in ... ms`; 0.1 on the PC).
+
+## 0.45
+
+### What the PS2 version got wrong
+
+Both versions were laid side by side: the tables of the resource image of both discs (vehicles, weapons, people, traffic, weather), the samples, and the code of the PSP's sound functions against the source here. The code is `src/extras/GameFixes.cpp`.
+
+* **Same.** Handling, bikes, boats, planes and their damage, weapons with their ranges, damage and rates, statistics of people, lists of the traffic, sounds of horns and sirens. That planes blow up more easily on the PS2 is not in the numbers and not in
+  `CAirplane::VehicleDamage`, which has the same limits on both.
+* **Sample rates.** 21 samples in the banks 13, 14, 16, 17, 20, 25, 30 and 35 last as long as on the PSP but have fewer values a second (18000 and not 22050, 16000 and not 22050, 22050 and not 31988 ...). The code gives every channel its speed in values a
+  second, and those numbers were not changed: the chain saw is played at 27000, exactly the rate of its sample on the PSP, while that of the PS2 has 22050. `FixedRate` corrects it in `cSampleManager::SetChannelFrequency`.
+* **Sample numbers.** The PS2 dropped 56 samples and counted anew. Five places got the neighbour of the right one: the idling engine of bank 14 (55, 78: those of the Blista; 56, 79), the plane of the player (81, a car; 77), the stubby shotgun (263, the
+  SPAS 12; 256), grenades and rockets (137, a car that blows up; 138), thunder far away (the same two). The right samples are on the disc.
+* **Not on the disc**, so silent here: planes that fly over the city, the horn of the bicycle, some machines at fixed places.
+
+| Started in the same test | PS2 | Corrected |
+|---|---|---|
+| Taxi, its loud sample | 28367 | 23156 |
+| Angel | 28133 | 22965 |
+| Hunter | 19501 | 13442 |
+| Perennial, idling | sample 55 | sample 56 |
+
+### Mistakes of the game itself (`enginefixes`)
+
+* `CCarCtrl`: the camera's forward vector below -0.9 stood for the camera above the street of GTA III. Who looked down lost all cars beyond 70 m, and new ones came at the rim. Only the two modes of that camera count now.
+* `CheckTraffic`: every four seconds the counters of cars against the cars in the pool. `log.txt` says when they differ, and once a minute how many cars of each kind there are and how much memory the game has left: below 100 KB neither cars nor people are made.
+* `CWeather::Update`: the fog asked the old weather twice. `CTheZones`: the number of cars went the wrong way between day and night. `CPathFind::GenerateCarCreationCoors`: a distance stayed a root for the next link. `CPlayerTargets`: the farthest target came one
+  place too early. `CPhysical::ApplyCollision`: the friction of B was given to A.
+* Left as they are: police that never takes roads closed for traffic, and the models of the empire's sites that are not asked for in order. The first would change how hard a chase is, the second does nothing here.
+
+### Checks
+
+* With the three new settings off the states of the game are those of 0.44, byte for byte, over 1500 pictures.
+* Looking straight down in the same test: of five cars beyond 70 m the PS2's rule takes two away within half a second, now all five stay until they are as far as any other car that goes.
+* *LESS RAIN* turns 13 hours of rain and 23 of clouds into 2 and 9, the numbers of the list of the PSP. The list itself stays the one of the disc.
+* Four runs with all corrections, two fights in a street and two rides, 2500 to 4300 pictures each: no difference between the counters and the cars, 21 MB of the game's memory free all the time.
+* Not heard on a console yet.

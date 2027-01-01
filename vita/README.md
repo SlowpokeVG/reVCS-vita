@@ -1,4 +1,4 @@
-# reVCS on the PS Vita (0.44-trace)
+# reVCS on the PS Vita (0.45-trace)
 
 Vita port of [Polarrrris/reVCS](https://github.com/Polarrrris/reVCS), based on the
 American PS2 release SLUS-21590. The Vita changes are applied directly to this
@@ -19,7 +19,7 @@ Original author credits and licensing notices remain in the [root README](../REA
 | `VERSION`, `APP_VERSION` | Release version and Vita package upgrade version |
 | `trace_report.py` | Offline analysis and comparisons of trace runs |
 
-## Diagnostic build 0.44-trace
+## Diagnostic build 0.45-trace
 
 The launcher opens on RUN. Playing and measuring need nothing but this page:
 
@@ -52,6 +52,17 @@ New in 0.30, on by default:
   look back, or free aim while he aims. X runs, Square jumps, Triangle gets in and out. Helicopters and planes: X and Square for more and
   less, L and R turn. A and B follow [RemasteredControls](https://github.com/TheOfficialFloW/RemasteredControls) by TheFloW
   for the PSP game: B its first layout, A its second. The four setups of the PS2 are still there with `VCS_LAYOUT=0`.
+
+New in 0.45: what the PS2 version got wrong, compared with the PSP version (`src/extras/GameFixes.cpp`).
+
+* **Engines and guns.** The PS2 disc holds the sounds of the PSP with new numbers and, for eight groups of engines, with fewer values a second. Its code missed some of that. 23 cars, five bikes, the Hunter, the Skimmer, the chain saw and the remote
+  controlled models played 22 to 67 % too fast and too high; 18 cars had the idling engine of the Blista; planes had the engine of a car; the stubby shotgun sounded like the SPAS 12; grenades, rockets and the far thunder like a car that blows up. All of it is
+  as on the PSP now. The row *ENGINES, GUNS* on the page AUDIO of the pause menu goes back to the PS2.
+* **Traffic.** Cars more than 70 m away vanished when the player looked steeply down, a rule left over from the camera of GTA III that hangs above the street. The counters of the cars, which decide whether new ones come, are compared with the cars that are
+  there every four seconds and put right.
+* Fog comes and goes within an hour and not at once; the traffic changes evenly between day and night; cars come at the right distance; the list of targets is in the order of their distance; in a pile-up each car gets its own friction. `enginefixes 0` in
+  `settings.txt` switches these off.
+* **Weather**, a row on the page DISPLAY: *ORIGINAL*, or *LESS RAIN*, about as in the PSP version, which has 2 hours of rain in its list of 256 where the PS2 has 13.
 
 New in 0.44: the game saves by itself after each mission that was passed.
 

@@ -12,6 +12,7 @@
 #include "game.h"
 #include "stl.h"
 #include "math_vu.h"
+#include "../extras/gamefixes.h"
 
 #ifndef HALFPI
 #define HALFPI (PI / 2.0f)
@@ -303,6 +304,7 @@ bool CPathFind::GenerateCarCreationCoors(float x, float y, float dirX, float dir
 				}
 				if(d1 * d2 < 0.0f){
 					// The nodes are on different sides of the spawn distance
+					REPLAY(const float distSq1 = dist1;)
 					dist1 = sqrtf(dist1);	// the next link then compares a root with squares (as in the original)
 					dist2 = sqrtf(dist2);
 					if(m_pathNodes[node1].bWaterPath){
@@ -327,6 +329,7 @@ bool CPathFind::GenerateCarCreationCoors(float x, float y, float dirX, float dir
 						*pPosition = pos;
 						return true;
 					}
+					REPLAY(if(EngineFixes()) dist1 = distSq1;)
 				}
 			}
 		}

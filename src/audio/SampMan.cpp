@@ -8,6 +8,7 @@
 #include "frontend.h"
 #include "menu.h"
 #include "cdfile.h"
+#include "../extras/gamefixes.h"
 
 extern "C" {	// Sony's SIF RPC library
 	void sceSifInitRpc(uint32 mode);
@@ -313,6 +314,7 @@ void cSampleManager::SetChannelPan(uint32 nChannel, uint32 nPan)
 }
 void cSampleManager::SetChannelFrequency(uint32 nChannel, uint32 nFreq)
 {
+	REPLAY(nFreq = FixedRate(gChannels.m_anSample[nChannel], nFreq);)
 	if(nFreq > 44000)
 		nFreq = 44000;
 	gChannels.m_anFrequency[nChannel] = nFreq;

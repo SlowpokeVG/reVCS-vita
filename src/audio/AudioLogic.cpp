@@ -27,6 +27,7 @@
 #include "text.h"
 #include "pools.h"
 #include "preferences.h"
+#include "../extras/gamefixes.h"
 class CGame { public: static int32 currArea; };	// see MusicManager.cpp
 
 void cAudioManager::PostInitialiseGameSpecificSetup()
@@ -243,7 +244,8 @@ void cAudioManager::ProcessExplosions(int32)
 			case EXPLOSION_GRENADE: case EXPLOSION_ROCKET: case 9: case 10:
 				m_sQueueSample.m_MaxDistance = 200.0f;
 				maxDistSquared = 200.0f * 200.0f;
-				m_sQueueSample.m_nSampleIndex = 137;
+				m_sQueueSample.m_nSampleIndex = 137;	// that of a car
+				REPLAY(m_sQueueSample.m_nSampleIndex = FixedSample(137, 138);)
 				m_sQueueSample.m_nFrequency = RandomDisplacement(1000) + 19000;
 				m_sQueueSample.m_nPriority = 0;
 				m_sQueueSample.m_nBankIndex = SFX_BANK_0;
@@ -717,6 +719,7 @@ void cAudioManager::ProcessWeather(int32 id)
 	if(m_asAudioEntities[id].m_AudioEvents > 0 && m_asAudioEntities[id].m_awAudioEvent[0] == SOUND_LIGHTNING){
 		if(m_asAudioEntities[id].m_afVolume[0] < 10.0f){
 			m_sQueueSample.m_nSampleIndex = 137;
+			REPLAY(m_sQueueSample.m_nSampleIndex = FixedSample(137, 138);)
 			m_sQueueSample.m_nBankIndex = SFX_BANK_0;
 			m_sQueueSample.m_nFrequency = RandomDisplacement(700) + 3500;
 			m_sQueueSample.m_nVolume = (int32)(m_asAudioEntities[id].m_afVolume[0] * 2.0f) + 65;

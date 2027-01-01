@@ -1,9 +1,17 @@
-Diagnostic build 0.44-trace of the reVCS port for PlayStation Vita, based on
+Diagnostic build 0.45-trace of the reVCS port for PlayStation Vita, based on
 the American PS2 release (SLUS-21590). Requires your own extracted game files
 in `ux0:data/reVCS/disc/` and an installed `libshacccg.suprx`. It installs
 beside the ordinary build as `REVCS0002`.
 
 New in this build:
+
+* Engines, guns and explosions sound as on the PSP. The PS2 version played the engines of some thirty vehicles 22 to 67 % too fast, gave 18 cars the idling engine of another one and planes that of a car, and mixed up the sounds of the stubby shotgun,
+  grenades and thunder. The row *ENGINES, GUNS* on the page AUDIO goes back.
+* Cars no longer vanish when you look steeply down, and the counters that decide whether new traffic comes are checked every four seconds.
+* *WEATHER* on the page DISPLAY: *ORIGINAL* or *LESS RAIN*, about as often as on the PSP.
+* Small mistakes of the original: fog comes and goes slowly, traffic changes evenly between day and night.
+
+From 0.44:
 
 * The game saves by itself after each mission that was passed, a few seconds later, when the story has moved on and nothing is going on; a floppy disk shows up in the lower right corner. The save is called like `9 AUTO Soldier` and has a slot of its own, the ninth:
   each one takes the place of the last, and the eight slots for saving are all yours. It is loaded at the next start like any other if it is the newest, with Vic where he stood, his weapons, armour and money. It stands in the lists for loading and deleting.

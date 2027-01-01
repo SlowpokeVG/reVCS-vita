@@ -5,6 +5,7 @@
 #include "timer.h"
 #include "modelinfo.h"
 #include "collision.h"
+#include "../extras/gamefixes.h"
 
 CPlayerTargets::CPlayerTargets()
 {
@@ -112,13 +113,16 @@ CPlayerTargets::Update(int32 kind)
 				while(low != high){
 					int32 mid = (low + high) / 2;
 					if(m_lists[kind].m_targets[mid].m_distance < distance){
-						if(low == high - 1)
+						if(low == high - 1 REPLAY(&& EngineFixes()))
+							low = high;
+						else if(low == high - 1)
 							high = low;
 						else
 							low = mid;
 					}else
 						high = mid;
 				}
+				REPLAY(if(low == tPlayerTargetList::NUM_TARGETS) continue;)	// behind the last one of a full list
 				int32 last = m_lists[kind].m_count - 1;
 				if(m_lists[kind].m_count == tPlayerTargetList::NUM_TARGETS){
 					last = tPlayerTargetList::NUM_TARGETS - 2;

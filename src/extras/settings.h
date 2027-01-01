@@ -22,6 +22,9 @@ enum eSetting {
 	SETTING_LAYOUT,		// the buttons: 0: the setups of the PS2, 1 to 3: A, B, C (padlayouts.h)
 	SETTING_AIMING,		// 0: as on the PS2, 1: over the shoulder with some help, 2: without it (modernaim.h)
 	SETTING_AUTOSAVE,	// after each mission that was passed (AutoSave.cpp)
+	SETTING_SOUNDFIXES,	// the samples and the speeds that the PS2 version got wrong (GameFixes.cpp)
+	SETTING_ENGINEFIXES,	// small mistakes in the code of the game itself (GameFixes.cpp)
+	SETTING_LESSRAIN,	// about as often as in the PSP version
 	NUM_SETTINGS
 };
 enum { SCALE_HALF, SCALE_THREE_QUARTERS, SCALE_FULL, NUM_SCALES };	// full: as many pixels as are shown

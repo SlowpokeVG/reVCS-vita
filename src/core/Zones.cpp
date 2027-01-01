@@ -3,6 +3,7 @@
 #include "text.h"
 #include "clock.h"
 #include "world.h"
+#include "../extras/gamefixes.h"
 #ifdef __vita__
 #include "ZoneGrid.h"
 
@@ -362,6 +363,7 @@ CTheZones::GetZoneInfoForTimeOfDay(const CVector *pos, CZoneInfo *info)
 		// Only the first line blends day and night (and does it the wrong way round); the rest uses the night values twice.
 		// This is how the game does it, Vice City has the same mistake.
 		info->carDensity = day->carDensity * n + night->carDensity * d;
+		REPLAY(if(EngineFixes()) info->carDensity = day->carDensity * d + night->carDensity * n;)
 		for(i = 0; i < NUM_CAR_CLASSES; i++)
 			info->carThreshold[i] = night->carThreshold[i] * n + night->carThreshold[i] * d;
 		for(i = 0; i < NUM_GANGS; i++)

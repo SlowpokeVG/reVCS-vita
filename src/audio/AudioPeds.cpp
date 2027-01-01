@@ -11,6 +11,7 @@
 #include "timer.h"
 #include "vehicle.h"
 #include "world.h"
+#include "../extras/gamefixes.h"
 extern "C" void *memmove(void *dst, const void *src, size_t n);
 extern int32 gMissionAudioKeep[];	// AudioLogic.cpp
 inline bool IsInWater(CPed *ped) { return ped->bIsInWater; }	// probably an accessor of CPhysical
@@ -1297,10 +1298,11 @@ void cAudioManager::ProcessPedOneShots(cPedParams &params)
 				break;
 			case WEAPONTYPE_SPAS12_SHOTGUN: case WEAPONTYPE_STUBBY_SHOTGUN:
 				m_sQueueSample.m_nSampleIndex = 263;
+				REPLAY(if(weapon->m_eWeaponType == WEAPONTYPE_STUBBY_SHOTGUN) m_sQueueSample.m_nSampleIndex = FixedSample(263, 256);)	// the PSP plays that of the shotgun
 				m_sQueueSample.m_nBankIndex = SFX_BANK_0;
 				m_sQueueSample.m_nCounter = iSound++;
 				narrowSoundRange = TRUE;
-				m_sQueueSample.m_nFrequency = SampleManager.GetSampleBaseFrequency(263);
+				m_sQueueSample.m_nFrequency = SampleManager.GetSampleBaseFrequency(m_sQueueSample.m_nSampleIndex);
 				m_sQueueSample.m_nFrequency += RandomDisplacement(m_sQueueSample.m_nFrequency >> 5);
 				m_sQueueSample.m_nPriority = 3;
 				m_sQueueSample.m_fSpeedMultiplier = 0.0f;
@@ -1312,6 +1314,7 @@ void cAudioManager::ProcessPedOneShots(cPedParams &params)
 				m_sQueueSample.m_bStatic = TRUE;
 				m_sQueueSample.m_bReflections = TRUE;
 				stereo = true;
+				REPLAY(stereo = m_sQueueSample.m_nSampleIndex == 263;)	// that of the shotgun has no second half
 				break;
 			default: continue;
 			}
