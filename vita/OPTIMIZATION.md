@@ -1428,7 +1428,8 @@ It was seen because the new code for the sprites was the sixteenth, and a fire b
 
 * The shapes: 400 textures at random against a search through all positions of the filter, every shape; the quads as fan, strip and triangles. Three mistakes made on purpose were found.
 * Pictures of the PC build with and without the trimming, 640×448: Little Haiti 34 and Ocean Drive 34, all the same. The bike, 32 pictures: 99.49 % of the pixels are the same, 73 of 9 million are off by more than 2 of 255, the worst by 5. The pile
-  of burning cars, 48 pictures: 99.04 %, 466 of 14 million by more than 2, the worst by 5. With a limit of a whole step instead of half a one it was 11: there up to ten flames lie over each other. With a mistake of five texels on one side the bike is off by up to 10 and the fire by 26 and more.
+  of burning cars, 48 pictures: 99.04 %, 466 of 14 million by more than 2, the worst by 5. With a limit of a whole step instead of half a one it was 11: there up to ten flames lie over each other. With a mistake of five texels on one side the bike is off by up to 10 and the fire by 132.
+  By day with an explosion, shots, radar and weapon, 58 pictures: 99.95 % the same, one pixel off by 3. Pause menu and map, 27 pictures: 11 pixels off by 1.
 * The stress test under the emulator with the settings of the console, Little Haiti and Ocean Drive, against 0.34, trimming and the lean sprites (with the black clouds) off in both: 4396 pictures, 2,691,052 draws, the same.
   With all of it on the whole stress test runs through, 4898 pictures.
 * The race detector, 40 pictures of burning cars, 37 million accesses: only the list of free packets, which is an atomic.
