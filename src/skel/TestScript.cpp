@@ -195,6 +195,8 @@ Goal(CPlayerPed *player, float dx, float dy)
 	printf("test: picture %u no target\n", gNumPictures);
 }
 
+static int32 gJump;	// see Jump
+
 // What LOAD_AND_LAUNCH_MISSION_INTERNAL does (CommandsVariables.cpp)
 static void
 Mission(int32 n)
@@ -217,7 +219,7 @@ Mission(int32 n)
 static void
 CheckScripts()	// no script twice: a contact with two scripts starts the same mission and cutscene twice
 {
-	if(CPlayerPed *p = FindPlayerPed()) printf("test: picture %u player state %d objective %d in the air %d landing %d standing %d health %.0f G684 %d G686 %d controls off %x\n", gNumPictures, p->GetPedState(), p->m_objective, (int)p->bIsInTheAir, (int)p->bIsLanding, (int)p->bIsStanding, p->m_fHealth, *(int32*)&CTheScripts::ScriptSpace[684 * 4], *(int32*)&CTheScripts::ScriptSpace[686 * 4], CPad::GetPad(0)->DisablePlayerControls);
+	if(CPlayerPed *p = FindPlayerPed()) printf("test: picture %u player state %d objective %d in the air %d landing %d standing %d health %.0f G684 %d G686 %d G171 %d G172 %d area %d controls off %x\n", gNumPictures, p->GetPedState(), p->m_objective, (int)p->bIsInTheAir, (int)p->bIsLanding, (int)p->bIsStanding, p->m_fHealth, *(int32*)&CTheScripts::ScriptSpace[684 * 4], *(int32*)&CTheScripts::ScriptSpace[686 * 4], *(int32*)&CTheScripts::ScriptSpace[171 * 4], *(int32*)&CTheScripts::ScriptSpace[172 * 4], CGame::currArea, CPad::GetPad(0)->DisablePlayerControls);
 	printf("test: picture %u scripts", gNumPictures);
 	for(CRunningScript *a = CTheScripts::pActiveScripts; a; a = a->next) printf(" %.8s@%u", a->m_abScriptName, a->m_nIp);
 	printf("\n");
@@ -864,6 +866,7 @@ Run(const sTest &t)
 	}
 	else if(Is(t, "script")) ScriptTestStart();
 	else if(Is(t, "mission")) Mission((int32)t.a[0]);
+	else if(Is(t, "jump")) gJump = (int32)t.a[0];
 	else if(Is(t, "vehicle")) Vehicle(player, (int32)t.a[0], t.a[1]);
 	else if(Is(t, "weapon")){ player->GiveWeapon((eWeaponType)(int32)t.a[0], t.a[1] > 0.0f ? (uint32)t.a[1] : 500, true); player->SetCurrentWeapon((eWeaponType)(int32)t.a[0]); }
 	else if(Is(t, "health")) player->m_fHealth = t.a[0];
@@ -872,9 +875,24 @@ Run(const sTest &t)
 	else printf("test: unknown command %s\n", t.name);
 }
 
+// The mission goes on at this place of its script, when it is in its main part (one return address). For the end of a mission that was passed
+static void
+Jump()
+{
+	for(CRunningScript *s = CTheScripts::pActiveScripts; s; s = s->next)
+		if(s->m_nIp >= CTheScripts::MainScriptSize && s->m_nStackPointer == 1){
+			printf("test: picture %u mission script %.8s jumps from %u to %d\n", gNumPictures, s->m_abScriptName, s->m_nIp - CTheScripts::MainScriptSize, gJump);
+			s->m_nIp = CTheScripts::MainScriptSize + gJump;
+			s->m_nWakeTime = 0;
+			gJump = 0;
+			return;
+		}
+}
+
 void
 TestScriptPicture()
 {
+	if(gJump) Jump();
 	for(; gNextTest < gNumTests && gTests[gNextTest].picture + gFrom <= gNumPictures; gNextTest++){
 		if(strcmp(gTests[gNextTest].name, "text") == 0){
 			if(!gSaw) break;

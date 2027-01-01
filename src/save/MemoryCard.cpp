@@ -1187,3 +1187,16 @@ int32 CMemoryCard::Init()
 }
 
 CMemoryCard TheMemoryCard;
+
+#ifdef LCS_LIBRW
+bool MakeGameDirectory()	// as in SaveSlot
+{
+	int32 iconFile = -1;
+	TheMemoryCard.CurrentCard = CARD_ONE;
+	if(TheMemoryCard.CheckGameDirectoryThere(CARD_ONE)) return true;
+	TheMemoryCard.DeleteEverythingInGameRoot(CARD_ONE);
+	if(TheMemoryCard.CreateGameDirectoryFromScratch(CARD_ONE, 0, &iconFile) && TheMemoryCard.CreateIconFiles(CARD_ONE, icon_one, icon_two, icon_three, &iconFile)) return true;
+	TheMemoryCard.DeleteEverythingInGameRoot(CARD_ONE);
+	return false;
+}
+#endif

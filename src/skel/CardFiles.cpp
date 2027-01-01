@@ -3,6 +3,7 @@
 #define _FILE_OFFSET_BITS 64
 #define _TIME_BITS 64
 #include <dirent.h>
+#include <pthread.h>
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -12,6 +13,7 @@
 #include "winfiles.h"
 #include "skel.h"
 #include "libmc.h"
+#include "../extras/autosave.h"
 
 static char gRoot[400], gCurrent[256];	// gCurrent: "" or "/BASLUS-21423..."
 static int32 gCommand, gResult;
@@ -115,6 +117,7 @@ KeepOldFiles(const char *path)
 void
 CardPicture()
 {
+	if(CardOwnSaveState() == OWNSAVE_BUSY) return;	// it has such files too
 	if(gOldFiles) CleanCard(false);
 	gOldFiles = gSaveFailed = false;
 }
@@ -124,7 +127,7 @@ CardIsWriting()
 {
 	for(int32 i = 0; i < 8; i++)
 		if(gHandles[i] >= 0 && gWritten[i][0]) return true;
-	return false;
+	return CardOwnSaveState() == OWNSAVE_BUSY;
 }
 
 static bool gEscaped;	// the disk does not take every name (exFAT and FAT of the handhelds: "1: Slacker"): such letters are written as %3A
@@ -177,7 +180,8 @@ Unescape(char *name)
 }
 
 static int Done(int32 command, int32 result) { gCommand = command; gResult = result; gPending = true; PlatformSpend(CYCLES_PER_MS); return 0; }
-static bool Present(int port) { return port == 0 && gRoot[0]; }
+static void WaitForOwnSave();
+static bool Present(int port) { WaitForOwnSave(); return port == 0 && gRoot[0]; }	// everything that looks at the directory asks this first
 
 // Path of a file on the card; never outside of the directory
 static bool
@@ -215,6 +219,109 @@ Matches(const char *pattern, const char *name)
 	if(*pattern == '*') return Matches(pattern + 1, name) || (*name && Matches(pattern, name + 1));
 	if(*pattern == 0) return *name == 0;
 	return *name && (*pattern == '?' || *pattern == *name) && Matches(pattern + 1, name + 1);
+}
+
+// ----- the save that the game makes by itself. Everything that takes time, looking into the directory too, is done by a thread, so that the picture does not stop.
+// Its name is "9 AUTO Soldier": the ninth slot is for this save alone, the menus write into the first eight only
+#ifdef __vita__
+void VitaLowThread();	// skel_vita.cpp
+#endif
+static uint8 *gCatch;
+static int32 gCatchMax, gCaught;
+static struct { char directory[1024], name[64], written[80]; const uint8 *data; int32 size, state; } gOwn = { "", "", "", nil, 0, OWNSAVE_DONE };
+#define AUTO_MARK "9 AUTO "
+
+void CardCatch(uint8 *to, int32 max) { gCatch = to; gCatchMax = max; if(to) gCaught = 0; }
+int32 CardCaught() { return gCaught; }
+int32 CardOwnSaveState() { return __atomic_load_n(&gOwn.state, __ATOMIC_ACQUIRE); }
+const char *CardOwnSaveName() { return gOwn.written; }
+static void WaitForOwnSave() { while(CardOwnSaveState() == OWNSAVE_BUSY) usleep(1000); }
+
+static int32
+WriteOwnSave()
+{
+	char path[1200], temporary[1210], old[1400] = "", kept[1410], onDisk[200];
+	bool icon = false, any = false;
+	DIR *d = opendir(gOwn.directory);
+	if(d == nil)
+		return OWNSAVE_NO_DIRECTORY;
+	while(struct dirent *e = readdir(d)){
+		if(EndsWith(e->d_name, OLD) || EndsWith(e->d_name, NEW))
+			continue;
+		icon |= strcmp(e->d_name, "icon.sys") == 0;
+		any |= e->d_name[0] >= '1' && e->d_name[0] <= '9';
+		if(e->d_name[0] == AUTO_MARK[0])
+			snprintf(old, sizeof(old), "%s/%s", gOwn.directory, e->d_name);
+	}
+	closedir(d);
+	if(!icon)	// the game takes such a directory for damaged and deletes it. Not with saves in it
+		return any ? OWNSAVE_FAILED : OWNSAVE_NO_DIRECTORY;
+	snprintf(gOwn.written, sizeof(gOwn.written), AUTO_MARK "%s", gOwn.name);
+	Escape(onDisk, sizeof(onDisk), gOwn.written);
+	snprintf(path, sizeof(path), "%s/%s", gOwn.directory, onDisk);
+	snprintf(temporary, sizeof(temporary), "%s%s", path, NEW);
+	const int f = open(temporary, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+	if(f < 0)
+		return OWNSAVE_FAILED;
+	bool ok = (int32)write(f, gOwn.data, gOwn.size) == gOwn.size;
+	ok = fsync(f) == 0 && ok;
+	ok = close(f) == 0 && ok;
+	if(ok && old[0]){	// as with the saves of the player: at every moment one of the two is there (CleanDirectory)
+		snprintf(kept, sizeof(kept), "%s%s", old, OLD);
+		ok = RenameOver(old, kept) == 0;
+	}
+	if(ok && RenameOver(temporary, path) != 0){
+		ok = false;
+		if(old[0]) RenameOver(kept, old);
+	}
+	if(!ok) unlink(temporary);
+	SyncDirectoryOf(path);
+	if(ok && old[0]) unlink(kept);
+	return ok ? OWNSAVE_DONE : OWNSAVE_FAILED;
+}
+
+static void *
+OwnSaveThread(void *)
+{
+#ifdef __vita__
+	VitaLowThread();
+#endif
+	const int32 state = WriteOwnSave();
+	__atomic_store_n(&gOwn.state, state, __ATOMIC_RELEASE);
+	return nil;
+}
+
+void
+CardOwnSaveAgain()
+{
+	WaitForOwnSave();
+	gOwn.state = OWNSAVE_BUSY;
+	bool started = false;
+	if(gRealTime){	// with the virtual clock every run is the same
+		pthread_t thread;
+		pthread_attr_t attributes;
+		pthread_attr_init(&attributes);
+		pthread_attr_setstacksize(&attributes, 128 * 1024);
+		pthread_attr_setdetachstate(&attributes, PTHREAD_CREATE_DETACHED);
+		started = pthread_create(&thread, &attributes, OwnSaveThread, nil) == 0;
+		pthread_attr_destroy(&attributes);
+	}
+	if(!started)
+		gOwn.state = WriteOwnSave();
+}
+
+void
+CardOwnSave(const char *directory, const char *name, const uint8 *data, int32 size)
+{
+	WaitForOwnSave();
+	gOwn.data = data;
+	gOwn.size = size;
+	snprintf(gOwn.name, sizeof(gOwn.name), "%s", name);
+	if(!gRoot[0] || !Path(gOwn.directory, sizeof(gOwn.directory), directory)){
+		gOwn.state = OWNSAVE_FAILED;
+		return;
+	}
+	CardOwnSaveAgain();
 }
 
 extern "C" {
@@ -281,6 +388,14 @@ int sceMcRead(int fd, void *buf, int size) { return Done(sceMcFuncNoRead, (uint3
 int
 sceMcWrite(int fd, const void *buf, int size)
 {
+	if(fd == CARD_MEMORY && gCatch){
+		if(gCaught >= 0 && size <= gCatchMax - gCaught){
+			memcpy(gCatch + gCaught, buf, size);
+			gCaught += size;
+		}else
+			gCaught = -1;
+		return Done(sceMcFuncNoWrite, size);
+	}
 	if((uint32)fd >= 8 || gHandles[fd] < 0)
 		return Done(sceMcFuncNoWrite, sceMcResNoEntry);
 	const int32 written = (int32)write(gHandles[fd], buf, size);

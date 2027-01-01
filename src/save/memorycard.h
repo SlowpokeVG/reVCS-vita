@@ -4,7 +4,11 @@
 #include "date.h"
 #include "libmc.h"
 enum { CARD_ONE = 0, CARD_TWO, MAX_CARDS };
+#ifdef LCS_LIBRW
+enum { MAX_SLOTS = 9, SLOT_NAME_LENGTH = 30 };	// the last one is for the saves that the game makes by itself (extras/AutoSave.cpp)
+#else
 enum { MAX_SLOTS = 8, SLOT_NAME_LENGTH = 30 };
+#endif
 
 class CMemoryCardInfo { public:	// 0x4C0
 	int32 port;	// 0x0
@@ -110,5 +114,6 @@ bool CheckSlotDataValid(int32 slotID);	// 2f7050
 bool RestoreForStartLoad();	// 2f7840
 int32 LookForRecentSave();	// 2f7958, name ours; always 0
 void ClearLoadBuffer();
+bool MakeGameDirectory();	// only with LCS_LIBRW (extras/AutoSave.cpp): the directory with its icons, as before the first save
 void InitRadioStationPositionList();
 int32 Align4Bytes(int32 size);	// 2f7940

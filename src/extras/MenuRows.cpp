@@ -2,6 +2,8 @@
 // (In this folder and not in fakersl: the game frees the rows, so they have to come from its heap.)
 // ours take the place, the letters and the colours of their rows from the page for the display, which gets two rows that lead to them
 #include "menupage.h"
+#include "custommenuitems.h"
+#include "memorycard.h"
 #include "menuitem.h"
 #include "menu.h"
 #include "preferences.h"
@@ -151,6 +153,66 @@ AddControlRows(cMenuPage *page)
 }
 #endif
 
+// The page for loading: below its three rows
+static void
+AddAutoSaveRow(cMenuPage *page)
+{
+	enum { ROW = 20, NUM = 4 };
+	static const char *const rows[NUM] = { "LoadGame_MI", "NewGame_MI", "DeleteGame_MI", "own_autosave" };
+	for(int32 i = 0; i < NUM - 1; i++)
+		if(FindRow(page, rows[i]) == nil)
+			return;
+	const cMultiStateMenuItem *last = FindRow(page, rows[NUM - 2]);
+	cOwnMenuItem *row = MakeRow(gAutoSaveRow, rows[NUM - 1], last);
+	row->m_y = last->m_y + ROW;
+	Go(row, TRIGGER_LEFT_PRESSED, ACTION_PREV_MENU_STATE, rows[NUM - 1]);
+	Go(row, TRIGGER_RIGHT_PRESSED, ACTION_NEXT_MENU_STATE, rows[NUM - 1]);
+	Go(row, TRIGGER_OK_PRESSED, ACTION_NEXT_MENU_STATE, rows[NUM - 1]);
+	Go(row, TRIGGER_CANCEL_PRESSED, ACTION_FOCUS_TO_MASTER_PAGE, "");
+	page->AddItem(row);
+	for(int32 i = 0; i < NUM; i++)
+		GoUpAndDown(FindRow(page, rows[i]), rows[(i + NUM - 1) % NUM], rows[(i + 1) % NUM]);
+}
+
+// The lists for loading and deleting: the slot of the auto save below the eight of the player
+static void
+AddAutoSaveSlot(cMenuPage *page, const char *question)
+{
+	enum { LAST_Y = 173 };	// the row behind it, "Cancel", is at 186
+	static const char NAME[] = "SaveSlot9";
+	cMenuItem *slots[MAX_SLOTS];
+	char name[] = "SaveSlot1";
+	for(int32 i = 0; i < MAX_SLOTS - 1; i++, name[8]++)
+		if((slots[i] = MenuCast<cMenuItem>(page->FindItem(_STL::string(name)))) == nil)
+			return;
+	cMenuItem *cancel = MenuCast<cMenuItem>(page->FindItem(_STL::string("Cancel"))), *like = slots[MAX_SLOTS - 2];
+	if(cancel == nil)
+		return;
+	cMenuItem *slot = slots[MAX_SLOTS - 1] = new cSaveSlotMenuItem(MAX_SLOTS);
+	slot->m_name = _STL::string(NAME);
+	slot->m_x = like->m_x;
+	slot->m_width = like->m_width;
+	slot->m_height = like->m_height;
+	slot->m_scale = like->m_scale;
+	slot->m_bVisible = like->m_bVisible;
+	slot->m_colour = like->m_colour;
+	slot->m_focusColour = like->m_focusColour;
+	slot->unk_58 = like->unk_58;
+	slot->m_fontScale = like->m_fontScale;
+	slot->m_justify = like->m_justify;
+	slot->unk_64 = like->unk_64;
+	slot->m_font = like->m_font;
+	Go(slot, TRIGGER_OK_PRESSED, ACTION_SET_ACTIVE_PAGE_IF_SLOT_VALID, question);
+	Go(slot, TRIGGER_CANCEL_PRESSED, ACTION_SET_ACTIVE_PAGE, "LOAD_PAGE");
+	page->AddItem(slot);
+	const int32 top = slots[0]->m_y;
+	for(int32 i = 0; i < MAX_SLOTS; i++)
+		slots[i]->m_y = top + ((LAST_Y - top) * i + (MAX_SLOTS - 1) / 2) / (MAX_SLOTS - 1);
+	GoUpAndDown(like, "SaveSlot7", NAME);
+	GoUpAndDown(slot, "SaveSlot8", "Cancel");
+	GoUpAndDown(cancel, NAME, "SaveSlot1");
+}
+
 // Rows that lead to our pages. Those of the game for the wide screen and the trails are in these pages, so they go. The first and the last row stay where they were.
 // The Vita: what it has of the page "GRAPHICS" stands here itself
 void
@@ -168,6 +230,12 @@ AddOwnRows(cMenuPage *page)
 	if(strncmp(page->m_name.c_str(), "CONTROLS_PAGE", 13) == 0)
 		AddControlRows(page);
 #endif
+	if(strcmp(page->m_name.c_str(), "LOAD_PAGE") == 0)
+		AddAutoSaveRow(page);
+	if(strcmp(page->m_name.c_str(), "LOAD_GAME_SLOT_PAGE") == 0)
+		AddAutoSaveSlot(page, "YESNO_LOAD_GAME_PAGE");
+	if(strcmp(page->m_name.c_str(), "DELETE_GAME_SLOT_PAGE") == 0)
+		AddAutoSaveSlot(page, "YESNO_DELETE_GAME_PAGE");
 	if(strcmp(page->m_name.c_str(), DISPLAY) != 0)
 		return;
 	const cMultiStateMenuItem *last = FindRow(page, LAST);

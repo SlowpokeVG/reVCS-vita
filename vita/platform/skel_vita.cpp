@@ -356,6 +356,7 @@ SkelAudioShutdown()
 }
 
 // ----- the thread of DiscFiles.cpp waits on these: the conditions of the Vita's pthread have lost a wake-up before (port of the PSP version, 0.31)
+void VitaLowThread() { sceKernelChangeThreadCpuAffinityMask(0, SCE_KERNEL_CPU_MASK_USER_1 | SCE_KERNEL_CPU_MASK_USER_2); sceKernelChangeThreadPriority(0, 181); }	// the calling one: below all others
 void VitaNextVblank() { sceDisplayWaitVblankStart(); }
 int VitaSemaphore() { return sceKernelCreateSema("reVCS files", 0, 0, 1000, nullptr); }
 void VitaSignal(int s) { sceKernelSignalSema(s, 1); }

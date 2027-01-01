@@ -1,9 +1,15 @@
-Diagnostic build 0.43-trace of the reVCS port for PlayStation Vita, based on
+Diagnostic build 0.44-trace of the reVCS port for PlayStation Vita, based on
 the American PS2 release (SLUS-21590). Requires your own extracted game files
 in `ux0:data/reVCS/disc/` and an installed `libshacccg.suprx`. It installs
 beside the ordinary build as `REVCS0002`.
 
 New in this build:
+
+* The game saves by itself after each mission that was passed, a few seconds later, when the story has moved on and nothing is going on; a floppy disk shows up in the lower right corner. The save is called like `9 AUTO Soldier` and has a slot of its own, the ninth:
+  each one takes the place of the last, and the eight slots for saving are all yours. It is loaded at the next start like any other if it is the newest, with Vic where he stood, his weapons, armour and money. It stands in the lists for loading and deleting.
+  The switch is the row *AUTO SAVE* on the page GAME of the pause menu.
+
+From 0.43:
 
 * Codes are easy to type: each press counts once and in its order, however quick. They are the codes of the PSP (the PS2 has the same ones): D-pad, the four buttons, L and R, no L2 or R2. Weapons: left, right, X, up, down, square, left, right. The
   whole list is in `vita/TRACE.md`.
@@ -114,6 +120,6 @@ Keep the matching ELF when reporting a crash. Include the whole folder of the
 run from `ux0:data/reVCS/logs/` and screenshots for rendering issues.
 
 0.26 showed 55 pictures a second on average in a drive of 15 minutes at 960 × 544.
-0.34 ran the stress test on a console with the numbers above. 0.36 ran it at 59.8, 57.6 and 59.4. 0.38 ran it at 57.5, 59.8 and 59.4. 0.39 to 0.43 have not run on one yet, only on a PC, with host and
+0.34 ran the stress test on a console with the numbers above. 0.36 ran it at 59.8, 57.6 and 59.4. 0.38 ran it at 57.5, 59.8 and 59.4. 0.39 to 0.44 have not run on one yet, only on a PC, with host and
 ARM tests and the whole program under an emulator of the processor. If it is too slow, take
 640 × 448 in DISPLAY. No original game assets are included.

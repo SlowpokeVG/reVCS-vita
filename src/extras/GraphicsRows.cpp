@@ -46,9 +46,13 @@ const sGraphicsRow gDisplayRows[NUM_DISPLAY_ROWS] = {
 const sGraphicsRow gAimingRow = { OWN_AIMING, "OWN_AIM", { "OWN_CM0", "OWN_AI1", "OWN_AI2" }, SETTING_AIMING, false };
 #endif
 
+const sGraphicsRow gAutoSaveRow = { OWN_AUTOSAVE, nil, { "OWN_AS0", "OWN_AS1" }, SETTING_AUTOSAVE, false };
+
 const sGraphicsRow *
 FindGraphicsRow(int32 id)
 {
+	if(id == OWN_AUTOSAVE)
+		return &gAutoSaveRow;
 #ifdef VITA_ROWS
 	for(const sGraphicsRow &r : gDisplayRows)
 		if(r.option == id)
@@ -154,6 +158,10 @@ FindOwnText(const char *key)
 		{ "OWN_KSH", "Shoots to where you look", "Tire l\340 o\371 vous regardez", "Schuss in Blickrichtung", "Spara dove guardi", "Dispara hacia donde miras" },
 		{ "OWN_KA0", "Helicopter, plane:", "H\351licopt\350re, avion:", "Hubschrauber, Flugzeug:", "Elicottero, aereo:", "Helic\363ptero, avi\363n:" },
 		{ "OWN_KA1", "~X~ +    ~S~ -" }, { "OWN_KA2", "L / R: turn", "L / R: tourner", "L / R: drehen", "L / R: virare", "L / R: girar" },
+		{ "OWN_AS0", "AUTO SAVE: OFF", "SAUVEGARDE AUTO : NON", "AUTOM. SPEICHERN: AUS", "SALVATAGGIO AUTOM.: NO", "AUTOGUARDADO: NO" },
+		{ "OWN_AS1", "AUTO SAVE: ON", "SAUVEGARDE AUTO : OUI", "AUTOM. SPEICHERN: EIN", "SALVATAGGIO AUTOM.: S\314", "AUTOGUARDADO: S\315" },
+		{ "OWN_ASN", "Auto Save Not Present", "Sauvegarde auto vide", "Autom. Spielstand leer", "Salvataggio autom. vuoto", "Autoguardado vac\355o" },
+		{ "OWN_ASF", "Auto save has failed", "Sauvegarde auto : \351chec", "Autom. Speichern: Fehler", "Salvataggio: errore", "Autoguardado: error" },
 		{ "OWN_544", "960 X 544" }, { "OWN_43", "4:3" }, { "OWN_448", "640 X 448" }, { "OWN_R0", "" }, { "OWN_R1", "" }, { "OWN_R2", "" },	// R0 to R2: worked out for this window
 		{ "OWN_30", "30" }, { "OWN_40", "40" }, { "OWN_60", "60" }, { "OWN_90", "90" }, { "OWN_120", "120" },
 	};

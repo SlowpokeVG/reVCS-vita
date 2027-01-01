@@ -1761,3 +1761,17 @@ An option (SETTING_AIMING, `VCS_AIMING`, pause menu: CONTROLS, AIMING), off by d
 * The radar while the camera turns, change per picture: 9.3 and 1.7 in turn before, 6.1 and 6.0 now.
 * With one picture per tick all pictures are those of 0.42, and the states of the game are the same.
 * Not seen on a console yet.
+
+## 0.44
+
+### A save after each mission that was passed
+
+* **When.** One function of the main script executes `REGISTER_MISSION_PASSED`, and the 59 missions of the story call it. A save holds no running script, only the variables that the script marks, so what counts is that these are settled: after a mission the
+  script `STORYSC` takes some seconds to go on to the next contact or chapter. `AutoSave.cpp` waits until that script stands at one of its two waits where it has nothing to do, no mission runs, and the player has been free and outside for 90 ticks.
+* **What.** The variables that the script fills in a safehouse (weapons, ammunition, armour, money, place, heading) are filled for the place where he stands, `GenericSave` writes into memory instead of a file, and the variables get their old values back.
+  The buttons are not read anew afterwards, as the menu for saving does: a press would be lost.
+* **Where.** A ninth slot (`MAX_SLOTS`), which two of the three lists of the menu show (`AddAutoSaveSlot` in `MenuRows.cpp`). A thread below all others looks at the directory, writes `NAME.new`, and then the names change as for a save of the player. Meanwhile a
+  floppy disk of nine rectangles stands in the corner of the HUD.
+* **Checks.** `vita/tests/auto_save.cpp`: 400 random sets of saves, a full card, each moment at which the power can go. In the game on the PC: two missions passed, on foot and on a bike, saved and loaded: place, weapon, 99 rounds, money and the next
+  contact are right; eight saves of the player stay as they were, the ninth is loaded and deleted in the menu; on a card that never had a save the directory is made; nothing is saved while the next mission runs. With the switch off the states of the game are those of 0.43.
+* Not seen on a console yet. `log.txt` says how long the save took (`auto save: made in ... ms`; 0.1 on the PC).

@@ -1,4 +1,4 @@
-# reVCS on the PS Vita (0.43-trace)
+# reVCS on the PS Vita (0.44-trace)
 
 Vita port of [Polarrrris/reVCS](https://github.com/Polarrrris/reVCS), based on the
 American PS2 release SLUS-21590. The Vita changes are applied directly to this
@@ -19,7 +19,7 @@ Original author credits and licensing notices remain in the [root README](../REA
 | `VERSION`, `APP_VERSION` | Release version and Vita package upgrade version |
 | `trace_report.py` | Offline analysis and comparisons of trace runs |
 
-## Diagnostic build 0.43-trace
+## Diagnostic build 0.44-trace
 
 The launcher opens on RUN. Playing and measuring need nothing but this page:
 
@@ -52,6 +52,15 @@ New in 0.30, on by default:
   look back, or free aim while he aims. X runs, Square jumps, Triangle gets in and out. Helicopters and planes: X and Square for more and
   less, L and R turn. A and B follow [RemasteredControls](https://github.com/TheOfficialFloW/RemasteredControls) by TheFloW
   for the PSP game: B its first layout, A its second. The four setups of the PS2 are still there with `VCS_LAYOUT=0`.
+
+New in 0.44: the game saves by itself after each mission that was passed.
+
+* It waits until the scripts have finished everything that follows a mission (the next contact, the next chapter) and the player has been free for 3 seconds: outside, on his feet, in a car or on a bike, no mission, no cutscene, nobody dead. Then the save is
+  made in memory, and a thread of low priority writes it to the card. A floppy disk stands in the lower right corner for 2.5 seconds, longer if the card needs longer.
+* It has a slot of its own, the ninth, and the name of the game with a mark, `9 AUTO Soldier`. Each one takes the place of the last. The lists for loading and deleting have a ninth row, the list for saving has not, so the eight slots stay the player's.
+* The old file goes when the new one is complete and on the card, so an empty battery in the middle costs neither (`vita/tests/auto_save.cpp` tries each moment, a full card and random saves of the player).
+* Loading puts the player where he was, on his feet, with weapons, ammunition, armour and money. Side missions (taxi, races, empire) make no save: they do not move the story.
+* The row *AUTO SAVE* stands on the page GAME of the pause menu, below *DELETE GAME*. It is on by default. The code is `src/extras/AutoSave.cpp`.
 
 New in 0.43:
 

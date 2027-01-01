@@ -45,6 +45,7 @@ static struct sSetting {
 	{ "newrain", GAME_ENV "NEWRAIN", 0, 0, 1 },
 	{ "layout", GAME_ENV "LAYOUT", LAYOUT_AT_FIRST, 0, 3 },
 	{ "aiming", GAME_ENV "AIMING", 0, 0, 2 },
+	{ "autosave", GAME_ENV "AUTOSAVE", 1, 0, 1 },
 };
 static char gPath[600];
 static bool gRealTime;

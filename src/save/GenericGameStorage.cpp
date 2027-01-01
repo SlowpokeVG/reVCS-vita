@@ -30,6 +30,7 @@
 #include "preferences.h"
 #ifdef LCS_LIBRW
 #include "../extras/settings.h"
+#include "../extras/autosave.h"
 #endif
 
 extern "C" { char *strncat(char *dst, const char *src, size_t n); int strncmp(const char *, const char *, size_t); char *strcat(char *, const char *); }
@@ -431,6 +432,7 @@ error:
 		ClearLoadBuffer();
 		return false;
 	}
+	REPLAY(if(file != CARD_MEMORY))	// not in the middle of a game: a press would be lost
 	CPad::FixPadsAfterSave();
 	if(work_buff)
 		FreeSaveBuffer(work_buff);
@@ -528,6 +530,7 @@ void DoGameSpecificStuffBeforeSave()
 	CPlayerPed *player = FindPlayerPed();
 	player->m_fCurrentStamina = player->m_fMaxStamina;
 	MusicManager.ResetMusicAfterReload();
+	REPLAY(AutoSaveNotNeeded();)
 }
 
 void RemoveInvalidCharacters(char *name)

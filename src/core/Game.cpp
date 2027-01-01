@@ -95,6 +95,9 @@ extern bool b_FoundRecentSavedGameWantToLoad;
 extern bool gbLoadCancelled;		// 3da198, name ours
 extern bool4 gMemoryStickLoadOK;	// 0x486DF0
 #include "empirehud.h"
+#ifdef LCS_LIBRW
+#include "../extras/autosave.h"
+#endif
 void unk_3B99C0();	// empty
 void unk_1AAA90();
 void unk_3A6858();	// empty
@@ -564,6 +567,7 @@ CGame::Process()
 		TheCamera.Process();
 	}
 	CGameLogic::Update();
+	REPLAY(ProcessAutoSave();)
 	CFerrisWheel::Update();
 	if(!gbGameRestarted){
 		REVCS_PHASE(Effects);

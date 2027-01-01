@@ -21,6 +21,7 @@ enum eSetting {
 	SETTING_NEWRAIN,	// drops instead of the sheets of the PS2 (Rain.cpp)
 	SETTING_LAYOUT,		// the buttons: 0: the setups of the PS2, 1 to 3: A, B, C (padlayouts.h)
 	SETTING_AIMING,		// 0: as on the PS2, 1: over the shoulder with some help, 2: without it (modernaim.h)
+	SETTING_AUTOSAVE,	// after each mission that was passed (AutoSave.cpp)
 	NUM_SETTINGS
 };
 enum { SCALE_HALF, SCALE_THREE_QUARTERS, SCALE_FULL, NUM_SCALES };	// full: as many pixels as are shown

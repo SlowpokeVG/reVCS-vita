@@ -126,7 +126,7 @@ cSaveSlotMenuItem::DrawSlot()
 		name = GetNameOfSavedGame(m_slot - 1);
 		date = TheMemoryCard.GetDateAndTimeOfSavedGame(m_slot - 1);
 	}else{
-		sprintf(key, "FEM_SL%1d", m_slot);
+		sprintf(key, REPLAY(m_slot == MAX_SLOTS ? "OWN_ASN" :) "FEM_SL%1d", m_slot);
 		UnicodeStrcpy(text, TheText.Get(key));
 	}
 	if(name){
