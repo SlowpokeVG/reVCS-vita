@@ -1556,6 +1556,7 @@ for the first time, at most one in a tick: 1.03 million ARM instructions for 128
 * Pictures of the PC build with and without the middles, 640×448: in the bush, where they cover 73 % of the picture, 8 to 11 thousand of 286,720 points are off by 1 of 255, at most 5 by more than 2, by 26 at most, all at the edges of leaves. The same
   bush drawn alone instead of from a page: at most 14 points by more than 2. Three other places, 56 pictures: at most 24 points by more than 2. Left out on purpose the plants change the whole picture, so the comparison does see them.
 * The emulator, one picture in the bush: 748 draws with the switch off, 752 with it. Without the three new switches the draws are those of 0.36, 748 in the bush and 766 in Ocean Drive, only the programs have other texts.
-* The stress test under the emulator, 2000 pictures in each of the three places, all switches on: all run through.
+* The stress test under the emulator, 2000 pictures in each of the three places, all switches on: all run through. So do two rides, 3000 and 2600 pictures.
+* The race detector, 20 pictures in the bush, 17.0 million accesses: only the list of free packets, which is an atomic.
 * All 42 tests of the tree, three of them new or longer: leaves, the pictures of the start, and the pages of the city with their middles.
 * Not measured: anything on the console.
