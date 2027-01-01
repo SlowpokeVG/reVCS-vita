@@ -50,4 +50,5 @@ struct Seen {
 bool seen(Seen *picture); // the next one since the last call
 bool refresh(unsigned *number, unsigned long long *began); // one of the last. false: none has been seen yet
 extern unsigned waited; // with the last picture, for the GL owner and the card
+extern unsigned ahead; // so many pictures may be under way to the screen when the thread begins the next one: 1 or 2
 } }

@@ -2923,6 +2923,11 @@ ShowInTime(sTick &t)
 	static double showing;	// how long the end of a picture takes
 	FollowScreen(&clock.screen);
 	clock.single = t.single;
+	// The first picture of a tick takes this thread more than a refresh, the others half of one. So it has to begin while the card still has
+	// the last two: it waited for the card with the first of them until 0.33, 12 to 18 ms, and was late for the next tick
+	clock.deep = !t.single && revcs::trace::enabled(revcs::trace::DrawAhead);
+	if(clock.deep) revcs::trace::hit(revcs::trace::DrawAhead);
+	revcs::draw::ahead = clock.deep ? 2 : 1;
 	double now = (double)WindowClock();
 	clock.Tick(now, t.length, t.lost);
 	bool last;
@@ -3006,6 +3011,7 @@ DrawTick(void *data)	// on that thread
 		return;
 	}
 	static sPictureClock clock;	// until 0.24
+	revcs::draw::ahead = 1;
 	double now = (double)WindowClock();
 	clock.Begin(now, t.start, t.length);
 	bool more;

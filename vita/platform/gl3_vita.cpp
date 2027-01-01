@@ -1909,10 +1909,11 @@ ShowRaster(Raster *, uint32 flags)
 	gCityUsed = gStreamUsed = 0;
 #endif
 	gVita.swapMs += swapUs / 1000.0f;
-	// The game does not wait for this thread: no need to be more than one
-	// picture ahead of the card. What is seen would only be older.
+	// The game does not wait for this thread. How far may it be ahead of the
+	// card? The memory of the pictures does not need this wait, see awaitSwaps()
+	// and CitySlots. Without it what is seen would be older than necessary.
 	from = sceKernelGetProcessTimeWide();
-	if(revcs::draw::here()) gpu::awaitGoing(gVita.pictures - 1);
+	if(revcs::draw::here()) gpu::awaitGoing(gVita.pictures - revcs::draw::ahead);
 	const SceUInt64 now = sceKernelGetProcessTimeWide();
 	revcs::draw::waited += now - from;
 	unsigned meant;
@@ -1951,7 +1952,7 @@ OpenVitaGL()
 		vglSetCircularPoolSize(12 * MB);	// the draws on the screen (im2D): letters, particles, shadows
 		vglSetVertexBufferSize(8 * MB);
 		vglSetFragmentBufferSize(2 * MB);
-		vglSetVDMBufferSize(512 * 1024);
+		vglSetVDMBufferSize(1 * MB);	// a picture of 1400 draws may take 200 KB, and three of them are under way to the screen
 		vglSetShaderCachePath(REVCS_ROOT "/shaders");
 		const GLboolean simple = vglInitWithCustomSizes(0, SCREEN_WIDTH, SCREEN_HEIGHT, ram, cdram, phycont, 0, SCE_GXM_MULTISAMPLE_NONE);
 #ifdef REVCS_TRACE

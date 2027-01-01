@@ -1,11 +1,14 @@
-Diagnostic build 0.33-trace of the reVCS port for PlayStation Vita, based on
+Diagnostic build 0.34-trace of the reVCS port for PlayStation Vita, based on
 the American PS2 release (SLUS-21590). Requires your own extracted game files
 in `ux0:data/reVCS/disc/` and an installed `libshacccg.suprx`. It installs
 beside the ordinary build as `REVCS0002`.
 
-0.32 was meant to hold 55 to 60 pictures a second in the stress test and showed 55 in Little Haiti, 43 in Ocean Drive and 49 in Vice
-Beach. The reason is a mistake in 0.31: the test of the shaders at the start left nine of ten draws on the long way
-through vitaGL. That cost two of the three cores time, and the repeated commands of 0.32 need the short way, so they hardly worked. This build puts it right.
+0.33 showed 53 pictures a second in Little Haiti, 52 in Ocean Drive and 55 in Vice Beach in the stress test, although each core and the graphics chip had
+time left on average. The core that draws waited for the graphics chip after every second picture, 12 to 18 ms, and was then late with the next
+one, which takes it longest. Now it goes on. Only where the graphics chip itself is too slow for 60 can the buttons be a picture older than before. In
+crowds the collisions also step over everybody who cannot be touched in a shorter loop.
+
+From 0.33: a mistake in 0.31 had left nine of ten draws on the long way through vitaGL.
 
 * Draws go the short way again, and the second picture of a tick really sends the commands of the first.
 * Sparks, fire and spots of light are one draw for each texture. A pile of burning cars had more than a hundred.
@@ -61,6 +64,6 @@ Keep the matching ELF when reporting a crash. Include the whole folder of the
 run from `ux0:data/reVCS/logs/` and screenshots for rendering issues.
 
 0.26 showed 55 pictures a second on average in a drive of 15 minutes at 960 × 544.
-0.32 ran the stress test on a console with the numbers above. 0.33 has not run on one yet, only on a PC, with host and
+0.33 ran the stress test on a console with the numbers above. 0.34 has not run on one yet, only on a PC, with host and
 ARM tests and the whole program under an emulator of the processor. If it is too slow, take
 640 × 448 in DISPLAY. No original game assets are included.

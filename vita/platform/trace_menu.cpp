@@ -106,6 +106,7 @@ constexpr Row pace[] = {
 	{&Options::lateJoin, "lateJoin", nullptr, "JOIN THE CITY ON CORE 1", "THE GAME GOES ON WHILE ITS LAST TICK IS PUT TOGETHER", &Options::drawThread},
 	{&Options::screenPass, "screenPass", nullptr, "LAST PASS ON THE SCREEN", "EFFECTS AND HUD WHERE THEY ARE SHOWN, WITHOUT A COPY"},
 	{&Options::cardVertices, "cardVertices", nullptr, "VERTICES TO THE CARD", "SHADOWS, LIGHTS AND LETTERS WITHOUT COPIES ON THE WAY"},
+	{&Options::drawAhead, "drawAhead", nullptr, "CORE 1 GOES ON DRAWING", "IT DOES NOT WAIT FOR THE CARD WITH THE PICTURE BEFORE", &Options::pacing},
 };
 constexpr Row tick[] = {
 	{&Options::keptGround, "keptGround", nullptr, "GROUND KEPT AS WELL", "THE FIRST MODELS OF A PASS ARE NOT TAKEN APART EACH TICK"},

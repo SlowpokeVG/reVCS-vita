@@ -251,6 +251,7 @@ struct sShowClock {	// of the drawing thread. The game thread looks at it only w
 	double start, end;	// of the tick, on the screen
 	uint32 refresh;		// the one that the last picture was drawn for
 	double usual[KINDS], spread[KINDS];	// from the beginning of a picture to the card being done; how far off that is
+	uint32 alone;		// so many ticks had a single picture
 	double longest;		// lately
 	double busy;		// this thread, for a picture
 	double interval;	// between two pictures. single: as long as it would be if the game were always in time
@@ -259,8 +260,9 @@ struct sShowClock {	// of the drawing thread. The game thread looks at it only w
 	double stood;		// so long did the game stand still, all in all
 	float fraction;
 	bool single;		// one picture for each tick, of its end (30 a second)
+	bool deep;		// a picture may begin while the card still has the two before it
 
-	sShowClock() : running(false), refresh(0), longest(1.25 * sScreenClock::Period()), busy(0.5 * sScreenClock::Period()), interval(sScreenClock::Period()), apart(sScreenClock::Period()), stood(0.0), single(false)
+	sShowClock() : running(false), refresh(0), alone(0), longest(1.25 * sScreenClock::Period()), busy(0.5 * sScreenClock::Period()), interval(sScreenClock::Period()), apart(sScreenClock::Period()), stood(0.0), single(false), deep(false)
 	{
 		usual[FIRST] = usual[OTHER] = sScreenClock::Period();
 		spread[FIRST] = spread[OTHER] = 0.0;
@@ -269,7 +271,7 @@ struct sShowClock {	// of the drawing thread. The game thread looks at it only w
 	void Stop() { running = false; }
 	static double Margin() { return 1.0 * CYCLES_PER_MS; }
 	static double Reserve() { return 10.0 * CYCLES_PER_MS; }
-	double Ahead() const { return Min(longest + Reserve(), (single ? 4.0 : 3.0) * sScreenClock::Period()); }
+	double Ahead() const { return Min(longest + Reserve(), (single || deep ? 4.0 : 3.0) * sScreenClock::Period()); }	// deep: with three, a card that is too slow had nothing to do in between
 	// With time to spare a picture begins late. Without, the thread goes on at once: all of its time is needed
 	bool HasTime() const { return busy < (single ? 1.86 : 0.93) * sScreenClock::Period(); }
 	uint32 Reach(double now, uint32 kind) const	// the first refresh for which a picture can be ready
@@ -334,6 +336,12 @@ struct sShowClock {	// of the drawing thread. The game thread looks at it only w
 		usual[kind] += off / 8.0;
 		spread[kind] += ((off < 0.0 ? -off : off) - spread[kind]) / 8.0;
 		longest = Max(time, longest - 0.2 * CYCLES_PER_MS);
+		// With a single picture for each tick nothing is heard of the others any more, and it stayed like that when their last times had been long
+		alone = kind == FIRST ? alone + 1 : 0;
+		if(alone > 8 && usual[OTHER] > 1.15 * usual[FIRST]){
+			usual[OTHER] += (usual[FIRST] - usual[OTHER]) / 8.0;
+			spread[OTHER] += (Min(spread[FIRST], spread[OTHER]) - spread[OTHER]) / 8.0;
+		}
 	}
 	void Drew(double time) { busy += (Min(time, 4.0 * sScreenClock::Period()) - busy) / 16.0; }
 };

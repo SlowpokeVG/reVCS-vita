@@ -1275,3 +1275,64 @@ its draws on the long way, as the console ran it:
 * The race detector at 960×544, 60 pictures around a change of the sector and 50 in the pile of cars, 114 and 120 million accesses: the only word that two threads touch at the same time is the list of free
   packets, which is an atomic.
 * Not measured: anything on the console.
+
+## 0.34
+
+Why pictures were missing although no core and no graphics chip was full.
+
+### What 0.33 did on the console
+
+One run of the stress test, unlocked, 960×544. CPU time of the threads themselves, without waiting:
+
+| Place | Pictures | in 0.32 | Picture, half / one in 20 / one in 100 longer, ms | Draws a picture | Card, ms a picture | Drawing thread | in 0.32 | Game thread |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Little Haiti | 52.6 | 55.1 | 18.7 / 25.5 / 34.4 | 1053 | 10.8 | 11.4 | 11.7 | 13.8 |
+| Ocean Drive | 51.5 | 43.0 | 18.9 / 25.2 / 27.5 | 1316 | 9.8 | 13.0 | 18.1 | 13.5 |
+| Vice Beach | 55.3 | 49.2 | 17.9 / 22.6 / 24.4 | 1043 | 11.7 | 10.6 | 14.0 | 12.0 |
+
+(The card without the last pass. The crowd is another one in each run; in Little Haiti there were 878 draws a picture in the run of 0.32.) 94 % of the draws were direct, the rain took 1.8 ms instead of 2.7 to 2.9, the GL
+thread 7.7 ms. So the mistake of 0.31 is gone. But 57 to 60 pictures were expected, and 16.7 ms are more than any of these numbers.
+
+### One wait too many
+
+The first picture of a tick costs the drawing thread 15 to 19 ms, it also works out what both need, the second 6 to 9 ms. Together they fit into the two refreshes of a tick, if they follow each other. They did not: after
+each picture the thread waited until the card was through with the picture before. After a long first picture there was nothing to wait for. After the short second one it was 12 to 18 ms, and the long
+first picture of the next tick began that much too late. From 61 to 73 s of the run, with every stage inside its time, that made 48 to 52 pictures a second.
+
+A model of the pipeline with the measured times of each picture (three cores, the card, the screen with its refreshes, the clock of `replayclock.h` itself) gives 54.2, 53.9 and 56.2 pictures a second for the three places, the console 52.6, 51.5 and 55.3, and has the
+dips in the same seconds. With the wait one picture later it gives 59.5, 59.9 and 58.6. It is 1 to 2.5 pictures too optimistic for 0.33.
+
+* **Core 1 Goes on Drawing** (`drawAhead`, page Pace). When a picture begins, the card may still have the two before it. This wait never protected memory: the two sets of targets and the data of a tick are guarded by `awaitSwaps(1)`, the
+  indices and streams of the city have six slots, vitaGL keeps what was deleted for four swaps, its pool for vertices of the screen has a part for each of the three screen buffers, and its swap waits while two pictures are queued.
+  It was there for the buttons: what is seen should not be older than it has to be. That is the clock's business, which begins a picture no earlier than necessary, and where the card keeps up the buttons are even
+  younger now (below). With a card that is over 16.7 ms by itself they can be up to a picture older. In the 30 mode nothing changes.
+* The clock may begin a picture four refreshes before it is seen instead of three. With three, a card that needs 19 ms a picture had nothing to do in between: 48.7 pictures a second in the test of the clock instead of 52.2.
+* While a tick has only one picture, the clock heard nothing of the second ones any more. When their last times had been long, it could stay at 30 although there was time for 60 again. After eight such
+  ticks it moves its guess towards what the first pictures take. In the test, 960 mixtures of load, 30 stayed there before, 3 do now.
+* The ring for the command words of the card has 1 MB instead of 512 KB: a picture of 1400 draws may take 200 KB, and three are under way.
+
+### Crowds: 37 to 43 pictures a second at 85 to 94 s
+
+Here the game itself needs 32 to 35 ms for a tick of 33.3. Against 64 to 74 s of the same run the collisions grew from 2.7 to 7.5 ms, the cars from 2.3 to 3.4, everything else stayed. On the stand the worst tick of such a pile
+asks 894 pairs of models, 297 of them are near, 97 touch. Only 48 pairs come twice, so there is nothing to remember. Two of three pairs fall out at the first test, and the walk over everybody around takes up to 7000 steps.
+
+* **Lean Game Tick**: the walk steps over everybody with whom nothing would happen (not near, and neither goes through the other at the moment) in a loop of its own. Within 6 cm of the border the game's own question decides, in the same order as
+  ever. It is not much: 1.5 to 5 % of the instructions of the collisions, by four-second pieces of the same scene.
+* Tried and left out: to rule out a pair by the sphere of the one and the box of the other before the models are looked at. 2 of 370 thousand instructions a tick, the first test was cheap already.
+
+So a pile like that still costs the game a full tick. With the wait gone the model gives 58 pictures a second for these seconds instead of 44.5, the ticks were at 29.3 of 30 all the time.
+
+### Checks
+
+* The code of the port itself under the emulator of the processor, by the clock, the drawing thread and the card loaded with what the run of 0.33 needed (`VCS_PAD_US` in a copy of `Replay.cpp`; `REVCS_GPU_US` of the stand can let
+  the card begin when a picture is complete now, like the real one), a ride of 47 s:
+
+| Load: first picture / other / card, ms | old wait | | | without it | | |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| | Pictures | longer than a refresh | pad to screen, ms | Pictures | longer than a refresh | pad to screen, ms |
+| as at 61 to 73 s in Little Haiti: 16.8 / 6.8 / 13 | 49.4 | 21 % | 80.6 | 59.9 | none | 78.2 |
+| Ocean Drive: 17.7 / 6.6 / 13 | 48.6 | 23 % | 80.5 | 59.8 | none | 79.1 |
+
+* The race detector, 50 pictures in the pile of cars in Ocean Drive, 78 million accesses: only the list of free packets, which is an atomic.
+* All 42 tests of the tree. The test of the clock knows a card that begins when a picture is complete, and cards of 7 to 27 ms.
+* Not measured: anything on the console.

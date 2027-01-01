@@ -19,7 +19,7 @@ namespace {
  X(AnimCache, animCache) X(ScriptArgs, scriptArgs) X(FastBoxCull, fastBoxCull) \
  X(WaveNoiseCache, waveNoiseCache) X(WaterMeshes, waterMeshes) \
  X(SkipReplaySetup, skipReplaySetup) X(LeanEffects, leanEffects) X(GlowInFilter, glowInFilter) \
- X(LeanDepth, leanDepth) X(TickMirror, tickMirror) X(OwnMirror, ownMirror) X(ThinMirror, thinMirror) X(LeanWorld, leanWorld) X(LeanSprites, leanSprites) X(SmallRain, smallRain) X(SheetDepth, sheetDepth) X(CardVertices, cardVertices) X(LateJoin, lateJoin) X(ScreenPass, screenPass) X(WarmQueue, warmQueue) X(KeptPackets, keptPackets) X(KeptGround, keptGround) X(KeptFade, keptFade) X(LeanTick, leanTick) X(SharedJoin, sharedJoin) X(SortedLight, sortedLight) X(SoftenPicture, softenPicture) X(CityMerge, cityMerge)
+ X(LeanDepth, leanDepth) X(TickMirror, tickMirror) X(OwnMirror, ownMirror) X(ThinMirror, thinMirror) X(LeanWorld, leanWorld) X(LeanSprites, leanSprites) X(SmallRain, smallRain) X(SheetDepth, sheetDepth) X(CardVertices, cardVertices) X(DrawAhead, drawAhead) X(LateJoin, lateJoin) X(ScreenPass, screenPass) X(WarmQueue, warmQueue) X(KeptPackets, keptPackets) X(KeptGround, keptGround) X(KeptFade, keptFade) X(LeanTick, leanTick) X(SharedJoin, sharedJoin) X(SortedLight, sortedLight) X(SoftenPicture, softenPicture) X(CityMerge, cityMerge)
 struct Switch { Experiment id; const char *key; bool Options::*field; };
 #define REVCS_SWITCH(id, field) {id, #field, &Options::field},
 constexpr Switch switches[] = { REVCS_SERIES(REVCS_SWITCH) };

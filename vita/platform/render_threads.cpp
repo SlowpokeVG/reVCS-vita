@@ -825,7 +825,7 @@ void hand(void (*run)(void *), void *data)
 	give(wake);
 }
 
-unsigned waited;
+unsigned waited, ahead = 1;
 
 unsigned aim(unsigned refresh)
 {
