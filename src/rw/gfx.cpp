@@ -215,7 +215,20 @@ CreateTexture(PreparedTexture *p)
 }
 #endif
 
-void DestroyTexture(Texture *t) { Own(); DrawWaiting(); if(t) t->destroy(); }
+#ifdef __vita__
+static void DrawSoftNow();
+#endif
+
+void
+DestroyTexture(Texture *t)
+{
+	Own();
+	DrawWaiting();
+#ifdef __vita__
+	DrawSoftNow();
+#endif
+	if(t) t->destroy();
+}
 TextureInfo *GetTextureInfo(Texture *t) { return PLUGINOFFSET(TextureInfo, t, gTextureInfoOffset); }
 
 // ----- pictures
@@ -243,10 +256,23 @@ static struct {
 	bool depth;	// the small picture has the depth of the scene: the card itself tests the sheets
 	bool over;	// in this picture nothing asks for the depth of the scene any more
 	Word effects;	// number of the last picture whose effects could add it
+	bool mixed;	// there is something in the small picture that the scene does not shine through: its alpha says how much does
 } gSheets;
+// Big soft sprites, flames and smoke close to the camera, and the drops on the glass go there as well (softKind in trace_sprites.h), after the sheets
+struct SoftState { State state; SoftSprite kind; bool fits; };
+struct SoftOne { Half state, num; Word first; };	// corners of a fan
+static struct {
+	std::vector<SoftState> states;
+	std::vector<SoftOne> sprites; std::vector<ScreenVertex> vertices;
+	float area;	// all that could have gone there in this picture, in pictures
+	bool expected;	// there was so much of it in the picture before that the depth of the scene is worth keeping, even if it does not rain
+} gSoft;
+const float MUCH_SOFT = 0.7f, LITTLE_SOFT = 0.35f;	// keeping and reading the depth costs as much as about half a picture
 static bool TakesSheets() { return gPicture - gSheets.effects <= 1 && gl3::VitaTakesRain(); }	// the picture before had these effects: this one will
 static void DrawSheetsHere();
 static void AddSheets();
+static void ForgetSoft() { gSoft.states.clear(); gSoft.sprites.clear(); gSoft.vertices.clear(); }
+static void DrawSoftNow() { if(gSheets.now == SHEETS_WAIT && gSoft.sprites.size()) DrawSheetsHere(); }	// one of their textures goes
 #endif
 
 static void
@@ -256,7 +282,7 @@ ComeTo(Surface *s)	// before that
 	bool again = true;
 	const bool keep = gNeeds == nil || gNeeds->HasDepth(s, gWay, &again);
 	if(!keep && s != gComeTo && revcs::trace::enabled(revcs::trace::LeanDepth)) s->stencilVersion = 0;	// a part of the depth
-	const bool sheets = gNeeds && gNeeds->sheets && !gSheets.over && s->width >= 512 && TakesSheets(), store = sheets || (keep && (again || !gReflected));
+	const bool sheets = gNeeds && (gNeeds->sheets || gSoft.expected) && !gSheets.over && s->width >= 512 && TakesSheets(), store = sheets || (keep && (again || !gReflected));
 	gl3::VitaKeepDepth(keep, store);
 	if(s->width >= 512) gSheets.stored = store;
 	gReflected |= s->width == 128;
@@ -358,7 +384,7 @@ DestroySurface(Surface *s)
 	if(gStale == s) gStale = nil;
 	if(gFresh == s) gFresh = nil;
 #ifdef __vita__
-	if(gSheets.scene == s){ gSheets.now = NO_SHEETS; gSheets.scene = nil; }
+	if(gSheets.scene == s){ ForgetSoft(); gSheets.now = NO_SHEETS; gSheets.scene = nil; }
 #endif
 	ForgetAlpha(s);
 	if(gTarget == s) SetTarget(nil);
@@ -1066,7 +1092,7 @@ GetPictureShader(int how, const ScreenVertex *vertices, Word numVertices)
 			if(gl3::Shader *s = gl3::VitaShortPicture(other ? 1 : 0)) return s;
 	}
 	if(flat && gTakeOff > 0.0f){
-		gl3::Shader *s = gl3::VitaPictureLess(gTakeOff, gSheets.now == SHEETS_DRAWN ? gSheets.small->raster : nil);
+		gl3::Shader *s = gl3::VitaPictureLess(gTakeOff, gSheets.now == SHEETS_DRAWN ? gSheets.small->raster : nil, gSheets.mixed);
 		gTakeOff = 0.0f;
 		return s;
 	}
@@ -1427,7 +1453,7 @@ DrawEffect()	// what AddToEffect has taken
 	if(e.trail) f.trailFactor = BITS(e.trailState.alpha, 32, 8) / 128.0f;
 #ifdef __vita__
 	if(e.hasGlow) gl3::VitaAddGlow(e.glow.state.textureSurface->raster, e.glow.a[0], e.glowX, e.glowY);
-	if(rain) gl3::VitaAddRain(gSheets.small->raster);
+	if(rain) gl3::VitaAddRain(gSheets.small->raster, gSheets.mixed);
 #endif
 	gl3::drawPS2Final(from, e.trail ? e.trailState.textureSurface->raster : nil, &f);
 	ListDraw("effects", e.shrink, nil, e.numLayers, e.trail | e.clearDepth << 1 | e.hasGlow << 2, 6, 0);
@@ -1514,7 +1540,8 @@ static bool
 HoldSheets(const State &st, Primitive primitive, const ScreenVertex *vertices, Word numVertices, const Half *indices)
 {
 	Surface *t = st.target;
-	if(!gSimple || primitive != TRIANGLES || indices || numVertices == 0 || t == nil || t->width < 512 || t->rasterWidth < 512 || gSheets.now != NO_SHEETS || gSheets.over || gEffect.shrunk || gSteps.num || !TakesSheets()) return false;
+	if(!gSimple || primitive != TRIANGLES || indices || numVertices == 0 || t == nil || t->width < 512 || t->rasterWidth < 512 || gSheets.over || gEffect.shrunk || gSteps.num || !TakesSheets()) return false;
+	if(gSheets.now != NO_SHEETS && (gSheets.now != SHEETS_WAIT || gSheets.scene != t || gSheets.vertices.size())) return false;
 	Prepared p;
 	float simple[4][4], place[4];
 	if(!Prepare(st, false, 0, 0, &p, false, true) || p.numPasses != 1 || p.passes[0].depth || !p.zTest || !p.blend || p.source != BLENDONE || p.dest != BLENDONE || p.subtract || p.destAlpha) return false;
@@ -1528,6 +1555,125 @@ HoldSheets(const State &st, Primitive primitive, const ScreenVertex *vertices, W
 	return true;
 }
 
+// ----- big soft sprites
+static SoftLimits LimitsOf(const Surface *t) { const SoftLimits l = { (float)t->width, (float)t->height, 2.0f / t->scaleX, 4.0f / t->scaleY }; return l; }	// the small picture of DrawSheets
+
+static SoftSprite
+TakesSoft(const State &st)	// sprites of this state may go to the small picture, if they are big and soft
+{
+	const Surface *t = st.target;
+	if(!gSimple || t == nil || t->width < 512 || t->rasterWidth < 512 || gSheets.over || gEffect.shrunk || gSteps.num) return NOT_SOFT;
+	if(gSheets.now != NO_SHEETS && (gSheets.now != SHEETS_WAIT || gSheets.scene != t)) return NOT_SOFT;
+	const SoftSprite kind = softKind(st);
+	return kind != NOT_SOFT && TakesSheets() && gl3::VitaTakesSoft(kind == SOFT_MIXES) ? kind : NOT_SOFT;
+}
+
+static int
+SoftStateOf(const State &st, SoftSprite kind)	// -1: it is not for the small picture
+{
+	int i = gSoft.states.size();
+	while(--i >= 0){
+		if(IsSameState(gSoft.states[i].state, st)) break;
+		if(kind != SOFT_ADDS || gSoft.states[i].kind != SOFT_ADDS || !SortsLight()){ i = -1; break; }	// only light adds up in any order
+	}
+	if(i < 0){
+		enum { MOST = 32 };
+		if(gSoft.states.size() == MOST) return -1;
+		Prepared p;
+		SoftState s = { st, kind, false };
+		s.fits = Prepare(st, false, 0, 0, &p, false, true) && p.numPasses == 1 && p.passes[0].colour && !p.passes[0].depth && p.blend && !p.subtract && !p.destAlpha && !p.before;
+		i = gSoft.states.size();
+		gSoft.states.push_back(s);
+	}
+	return gSoft.states[i].fits ? i : -1;
+}
+
+// v, n, form: as for spriteCorners
+static bool
+HoldSoft(const State &st, SoftSprite kind, const SpriteTrim &trim, const ScreenVertex *v, Word n, Primitive form)
+{
+	const ScreenVertex *corners[4];
+	const float area = softArea(v, n, form, *GetTextureInfo(st.texture), LimitsOf(st.target), kind, corners);
+	if(area <= 0.0f) return false;
+	gSoft.area += area;
+	if(!gNeeds || (!gNeeds->sheets && !gSoft.expected)) return false;	// the depth of this picture is not kept: if this goes on, that of the next one will be
+	if(gTarget != st.target) SetTarget(st.target);
+	if(gComeTo != st.target || !gSheets.stored) return false;
+	const int state = SoftStateOf(st, kind);
+	if(state < 0) return false;
+	if(gSheets.now == NO_SHEETS){
+		gSheets.now = SHEETS_WAIT; gSheets.scene = st.target;
+		gSheets.vertices.clear();
+	}
+	ScreenVertex less[8];
+	Word num = trim.shapes ? trimQuad(v, n, trim, form, less) : 0;
+	if(num) revcs::trace::hit(revcs::trace::TrimSprites);
+	else{
+		static const int around[4] = { 0, 1, 3, 2 };
+		for(num = 0; num < 4; num++) less[num] = *corners[around[num]];
+	}
+	const SoftOne one = { (Half)state, (Half)num, (Word)gSoft.vertices.size() };
+	gSoft.sprites.push_back(one);
+	gSoft.vertices.insert(gSoft.vertices.end(), less, less + num);
+	gFresh = nil;
+	revcs::trace::hit(revcs::trace::SoftSprites);
+	return true;
+}
+
+// Lists of quads and single ones. Those that are left are in *vertices. True: none
+static bool
+HoldSoftQuads(const State &state, Primitive primitive, const ScreenVertex **vertices, Word *numVertices)
+{
+	const Word n = *numVertices, stride = primitive == TRIANGLES ? 6 : 4;
+	if(primitive < TRIANGLES || primitive > TRIANGLE_FAN || n == 0 || n % stride || (stride == 4 && n != 4) || gFresh == state.target) return false;
+	const SoftSprite kind = TakesSoft(state);
+	if(kind == NOT_SOFT) return false;
+	SpriteTrim trim = { nil, 0.0f, 0.0f, false };
+	if(revcs::trace::enabled(revcs::trace::TrimSprites)) trim = spriteTrim(state, *GetTextureInfo(state.texture));
+	static std::vector<ScreenVertex> rest;
+	bool any = false;
+	for(Word i = 0; i < n; i += stride){
+		const ScreenVertex *v = *vertices + i;
+		if(HoldSoft(state, kind, trim, v, stride, primitive)){
+			if(!any) rest.assign(*vertices, v);
+			any = true;
+		}else if(any)
+			rest.insert(rest.end(), v, v + stride);
+	}
+	if(!any) return false;
+	*vertices = rest.data(); *numVertices = rest.size();
+	return rest.empty();
+}
+
+static void
+DrawSoft(Surface *small)	// nil: into the scene
+{
+	static std::vector<ScreenVertex> vertices; static std::vector<Half> indices;
+	if(gSoft.sprites.empty()){ ForgetSoft(); return; }
+	std::vector<SoftState> states; states.swap(gSoft.states);	// first: drawing comes back here
+	std::vector<SoftOne> sprites; sprites.swap(gSoft.sprites);
+	std::vector<ScreenVertex> corners; corners.swap(gSoft.vertices);
+	for(Word i = 0; i < states.size(); i++){
+		vertices.clear(); indices.clear();
+		for(const SoftOne &s : sprites){
+			if(s.state != i) continue;
+			const Word first = vertices.size();
+			if(first + s.num > 0xFFFF) break;
+			vertices.insert(vertices.end(), corners.begin() + s.first, corners.begin() + s.first + s.num);
+			for(Word k = 1; k + 1 < s.num; k++){ indices.push_back(first); indices.push_back(first + k); indices.push_back(first + k + 1); }
+		}
+		if(indices.empty()) continue;
+		State st = states[i].state;
+		if(small){
+			st.target = small;
+			st.frame &= ~(0xFFull << 56);	// the alpha of the small picture is for what is mixed
+			gl3::VitaSmallAlpha(states[i].kind == SOFT_MIXES ? gl3::ALPHA_SHOWS : gl3::ALPHA_STAYS);
+		}
+		DrawScreenNow(st, TRIANGLES, vertices.data(), vertices.size(), indices.data(), indices.size());
+	}
+	corners.clear(); corners.swap(gSoft.vertices);	// the memory is for the next picture
+}
+
 static void
 DrawSheetsHere()	// into the scene
 {
@@ -1535,7 +1681,8 @@ DrawSheetsHere()	// into the scene
 	gSheets.over = true;
 	const bool before = gHold;
 	gHold = true;
-	DrawScreenNow(gSheets.state, TRIANGLES, gSheets.vertices.data(), gSheets.vertices.size(), nil, 0);
+	if(gSheets.vertices.size()) DrawScreenNow(gSheets.state, TRIANGLES, gSheets.vertices.data(), gSheets.vertices.size(), nil, 0);
+	DrawSoft(nil);
 	gHold = before;
 }
 
@@ -1550,18 +1697,25 @@ DrawSheets()	// into the small picture: the scene is done
 		gSheets.small = CreateSurface(s->width, s->height, false, width, height);
 		gl3::VitaNoDepth(gSheets.small->raster);
 	}
+	gSheets.mixed = false;
+	for(const SoftOne &one : gSoft.sprites) gSheets.mixed |= gSoft.states[one.state].kind == SOFT_MIXES;
 	SetTarget(nil);
 	NAME_PASS(Rain);
-	ClearSurface(gSheets.small, 0, true);	// nothing of the old one is read
+	ClearSurface(gSheets.small, gSheets.mixed ? 0x80000000 : 0, true);	// nothing of the old one is read
 	gFresh = nil;
-	State st = gSheets.state;
-	st.target = gSheets.small;
 	SetTarget(gSheets.small);
 	ResetState();
-	gSheets.depth = gl3::VitaTakeDepth(s->raster);
-	if(!gSheets.depth) st.test = (st.test & ~(7ull << 16)) | 1 << 16 | 1 << 17;	// their program looks at the depth
-	DrawScreenNow(st, TRIANGLES, gSheets.vertices.data(), gSheets.vertices.size(), nil, 0);
-	revcs::trace::hit(revcs::trace::SmallRain);
+	gSheets.depth = gl3::VitaTakeDepth(s->raster, gSheets.mixed);
+	if(gSheets.vertices.size()){
+		State st = gSheets.state;
+		st.target = gSheets.small;
+		if(!gSheets.depth) st.test = (st.test & ~(7ull << 16)) | 1 << 16 | 1 << 17;	// their program looks at the depth
+		if(gSheets.mixed) gl3::VitaSmallAlpha(gl3::ALPHA_STAYS);
+		DrawScreenNow(st, TRIANGLES, gSheets.vertices.data(), gSheets.vertices.size(), nil, 0);
+		revcs::trace::hit(revcs::trace::SmallRain);
+	}
+	DrawSoft(gSheets.small);
+	gl3::VitaSmallAlpha(gl3::ALPHA_AS_IT_IS);
 }
 
 static void
@@ -1571,8 +1725,10 @@ AddSheets()	// the small picture onto the scene: the effects do not come
 	gSheets.now = NO_SHEETS;
 	SetTarget(gSheets.scene);
 	ResetState();
-	SetBlend(true, BLENDONE, BLENDONE);
+	SetBlend(true, BLENDONE, gSheets.mixed ? BLENDSRCALPHA : BLENDONE);
+	if(gSheets.mixed) gl3::VitaSmallAlpha(gl3::ALPHA_STAYS);
 	gl3::VitaAddPicture(gSheets.small->raster);
+	gl3::VitaSmallAlpha(gl3::ALPHA_AS_IT_IS);
 }
 
 static bool
@@ -1587,6 +1743,7 @@ IsGlowStep(const State &st, Primitive primitive, const ScreenVertex *v, Word num
 		gFresh = nil;
 		DrawWaiting();	// is in the copy
 		if(gSheets.now == SHEETS_WAIT && st.textureSurface == gSheets.scene) DrawSheets();
+		gSheets.over = true;
 	}
 	gSteps.states[gSteps.num] = st;
 	memcpy(gSteps.vertices[gSteps.num], v, sizeof(gSteps.vertices[0]));
@@ -1911,6 +2068,10 @@ DrawFans(const State &state, const ScreenVertex *vertices, Word num)
 		if(simple && !gEffect.shrunk && gSky.empty() && gFresh != target){
 			int waits = -1;		// which of the states
 			IsReflection(state, nil, 4, nil);	// that it was none
+#ifdef __vita__
+			const SoftSprite soft = TakesSoft(state);
+			if(soft != NOT_SOFT && gTarget != target) SetTarget(target);	// before something waits for it
+#endif
 			for(; i < num; i++){
 				const ScreenVertex *v = &vertices[i * 4];
 				Word corners = 4;
@@ -1922,6 +2083,9 @@ DrawFans(const State &state, const ScreenVertex *vertices, Word num)
 #endif
 #ifdef REVCS_TRACE
 				if(adds && IsBlack(v, 4)){ revcs::trace::hit(revcs::trace::LeanSprites); continue; }
+#endif
+#ifdef __vita__
+				if(soft != NOT_SOFT && !(canCover && CoversTarget(state, v, 4, nil)) && HoldSoft(state, soft, trim, v, 4, TRIANGLE_FAN)) continue;
 #endif
 #ifdef REVCS_TRACE
 				if(trim.shapes){
@@ -2009,6 +2173,9 @@ DrawScreen(const State &state, Primitive primitive, const ScreenVertex *vertices
 		revcs::trace::hit(revcs::trace::LeanSprites);
 		return;
 	}
+#ifdef __vita__
+	if(!indices && gSky.empty() && HoldSoftQuads(state, primitive, &vertices, &numVertices)) return;
+#endif
 	if(!indices) TrimSprites(state, &primitive, &vertices, &numVertices);
 #endif
 	if(gSky.size() && state.target == gSky[0].state.target && state.frame >> 56 != 0xFF && BITS(state.zbuf, 32, 1)){	// only the alpha of all pixels: the sky can go on waiting
@@ -3830,6 +3997,8 @@ EndFrame(Surface *picture, bool vsync)
 	SetTarget(nil);
 #ifdef __vita__
 	gSheets.over = false;
+	gSoft.expected = gSoft.area >= (gSoft.expected ? LITTLE_SOFT : MUCH_SOFT);
+	gSoft.area = 0.0f;
 #endif
 	float x = 1.0f, y = 1.0f;
 	gSwapped = picture && picture == gStaleFrom ? gSwapped : nil;

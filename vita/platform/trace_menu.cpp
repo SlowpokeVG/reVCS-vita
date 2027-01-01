@@ -120,6 +120,7 @@ constexpr Row packets[] = {
 	{&Options::keptPackets, "keptPackets", nullptr, "PACKETS ONCE PER TICK", "THE SECOND PICTURE SENDS THOSE OF THE FIRST AGAIN", &Options::drawThread},
 	{&Options::sortedLight, "sortedLight", nullptr, "FIRE BY ITS TEXTURES", "LIGHT ADDS UP IN ANY ORDER: ONE DRAW FOR EACH TEXTURE"},
 	{&Options::sheetDepth, "sheetDepth", nullptr, "RAIN WITH A DEPTH TEST", "THE CARD LEAVES OUT WHAT IS COVERED, NOT A PROGRAM", &Options::smallRain},
+	{&Options::softSprites, "softSprites", nullptr, "FLAMES IN A SMALL PICTURE", "BIG SOFT FIRE, SMOKE AND DROPS COST THE CARD AN EIGHTH", &Options::sheetDepth},
 };
 
 struct Section {

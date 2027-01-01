@@ -166,5 +166,75 @@ int main()
 			assert(!trimQuad(v, n, trim, kind, to));	// small ones stay as they are
 		}
 	}
-	puts("Trace graphics: shapes of sprites, UV preservation, alpha/depth/stencil checks OK");
+
+	// What may go to the small picture
+	State soft{};
+	soft.prim = 0x50; soft.texture = s.texture; soft.tex0 = 1ull << 34; soft.zbuf = 1ull << 32; soft.test = 5 << 16;
+	for(Word blend : {0x44, 0x48, 0x68, 0x42, 0x64, 0x54})
+		for(Word depth = 0; depth < 8; ++depth)
+			for(Word fix : {0, 0x80, 0x81}){
+				soft.alpha = Long(fix) << 32 | blend; soft.test = depth << 16;
+				const bool adds = (blend == 0x48 || (blend == 0x68 && fix <= 0x80)) && (depth == 3 || depth == 5);
+				assert(softKind(soft) == (adds ? SOFT_ADDS : blend == 0x44 && depth == 5 ? SOFT_MIXES : NOT_SOFT));
+			}
+	soft.alpha = 0x44; soft.test = 5 << 16;
+	for(unsigned test = 0; test < 8; ++test){
+		State other = soft;
+		switch(test){
+		case 0: other.prim |= 0x20; break;
+		case 1: other.prim &= ~0x40; break;
+		case 2: other.texture = nullptr; break;
+		case 3: other.textureSurface = reinterpret_cast<Surface *>(pixels); break;
+		case 4: other.tex0 |= 1ull << 35; break;
+		case 5: other.zbuf = 0; break;
+		case 6: other.test |= 1 << 14; break;
+		case 7: other.tex0 = 0; break;
+		}
+		assert(softKind(soft) == SOFT_MIXES && softKind(other) == NOT_SOFT);
+	}
+	// Any parallelogram, in every form in which the game draws them: the part of the picture that is covered, counted pixel by pixel where it lies within it, and how far
+	// its texture goes from one pixel of the small picture to the next
+	const SoftLimits limits = { 640, 448, 640 / 480.0f, 448 / 136.0f };
+	unsigned held = 0, dims = 0, cut = 0;
+	for(unsigned i = 0; i < 20000; ++i){
+		TextureInfo one{};
+		one.logWidth = 3 + Random(5); one.logHeight = 3 + Random(5);
+		const float turn = Random(3) ? 0.0f : Random(628) * 0.01f, wide = 8 + Random(900), high = 8 + Random(900), x = float(Random(900)) - 250, y = float(Random(700)) - 250;
+		const float dx = cosf(turn) * wide, dy = sinf(turn) * wide, ex = -sinf(turn) * high, ey = cosf(turn) * high;
+		const Primitive form = Primitive(TRIANGLES + Random(3));
+		const unsigned n = form == TRIANGLES ? 6 : 4, order[2][6] = { {0,1,2,2,1,3}, {0,2,3,0,3,1} }, fan[] = {0,1,3,2}, which = Random(2), bright = Random(40);
+		ScreenVertex v[6]{};
+		for(unsigned k = 0; k < n; ++k){
+			const unsigned c = form == TRIANGLES ? order[which][k] : form == TRIANGLE_FAN ? fan[k] : k;
+			v[k].q = 1; v[k].s = c & 1; v[k].t = c >> 1; v[k].x = x + v[k].s * dx + v[k].t * ex; v[k].y = y + v[k].s * dy + v[k].t * ey; v[k].colour[Random(1)] = bright; v[k].colour[3] = 128;
+		}
+		const SoftSprite kind = Random(2) ? SOFT_ADDS : SOFT_MIXES;
+		const bool dim = kind == SOFT_ADDS && bright <= MOST_DIM;
+		const ScreenVertex *corners[4];
+		const float area = softArea(v, n, form, one, limits, kind, corners);
+		// s, t at a place of the picture
+		const float det = dx * ey - dy * ex, perX = hypotf(ey / det * (1 << one.logWidth), dy / det * (1 << one.logHeight)) * limits.perX, perY = hypotf(ex / det * (1 << one.logWidth), dx / det * (1 << one.logHeight)) * limits.perY;
+		const float most = dim ? DIM_TEXELS : 1.0f;
+		if(area > 0.0f){
+			assert(perX <= most * 1.001f && perY <= most * 1.001f && area >= (dim ? LEAST_DIM : LEAST_SOFT) && area <= 1.001f);
+			for(unsigned k = 0; k < 4; ++k) assert(corners[k]->s == (k & 1) && corners[k]->t == k >> 1);
+			held++; dims += dim;
+		}
+		const float left = x + fminf(dx, 0) + fminf(ex, 0), right = x + fmaxf(dx, 0) + fmaxf(ex, 0), top = y + fminf(dy, 0) + fminf(ey, 0), bottom = y + fmaxf(dy, 0) + fmaxf(ey, 0);
+		const bool within = left >= 0 && top >= 0 && right <= limits.width && bottom <= limits.height;
+		if(!within && turn != 0.0f) continue;	// for those it is an estimate
+		const float seen = within ? fabsf(det) : fmaxf(fminf(right, limits.width) - fmaxf(left, 0), 0) * fmaxf(fminf(bottom, limits.height) - fmaxf(top, 0), 0), part = seen / (limits.width * limits.height);
+		if(perX > most * 1.001f || perY > most * 1.001f || part < (dim ? LEAST_DIM : LEAST_SOFT) * 0.999f) assert(area == 0.0f);
+		else if(perX < most * 0.999f && perY < most * 0.999f && part > (dim ? LEAST_DIM : LEAST_SOFT) * 1.001f) assert(fabsf(area - part) < 0.001f);
+		cut += !within && area > 0.0f;
+		if(area > 0.0f && i % 16 == 0){	// what is no whole flat sprite is not held
+			v[1].z = 1; assert(softArea(v, n, form, one, limits, kind, corners) == 0.0f); v[1].z = 0;
+			v[2].q = 2; assert(softArea(v, n, form, one, limits, kind, corners) == 0.0f); v[2].q = 1;
+			v[0].s += 0.5f; assert(softArea(v, n, form, one, limits, kind, corners) == 0.0f); v[0].s -= 0.5f;
+			v[1].colour[3]--; assert(softArea(v, n, form, one, limits, kind, corners) == 0.0f); v[1].colour[3]++;
+			v[1].x += 40; assert(softArea(v, n, form, one, limits, kind, corners) == 0.0f); v[1].x -= 40;
+		}
+	}
+	assert(held > 3000 && dims > 500 && cut > 1000);
+	puts("Trace graphics: shapes of sprites, UV preservation, soft ones for the small picture, alpha/depth/stencil checks OK");
 }

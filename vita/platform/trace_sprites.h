@@ -125,8 +125,34 @@ inline SpriteTrim spriteTrim(const State &s, const TextureInfo &info)
 
 const float LEAST_TRIMMED = 512.0f; // pixels. For less it is not worth the work
 
-// A strip, a fan or the two triangles of DrawScreenVertices. to: room for eight.
-// How many corners it has now, as a fan; 0: it stays as it is
+// A strip, a fan or the two triangles of DrawScreenVertices that show the whole of their texture: its corners in the order of the texture, the second one is the
+// right one and the third one the lower one. Only flat ones of one colour
+inline bool spriteCorners(const ScreenVertex *v, Word n, Primitive kind, const ScreenVertex *corners[4])
+{
+	unsigned ids[6];
+	unsigned mask = 0;
+	corners[0] = corners[1] = corners[2] = corners[3] = nullptr;
+	for(unsigned i = 0; i < n; ++i){
+		if(v[i].q != 1 || v[i].z != v[0].z || memcmp(v[i].colour, v[0].colour, 4)) return false;
+		const float s = v[i].s, t = v[i].t;
+		if((s != 0 && s != 1) || (t != 0 && t != 1)) return false;
+		const unsigned id = ids[i] = (s == 1) + 2 * (t == 1);
+		if(corners[id] && (v[i].x != corners[id]->x || v[i].y != corners[id]->y)) return false;
+		corners[id] = v + i;
+		mask |= 1u << id;
+	}
+	if(mask != 15) return false;
+	if(n == 6){
+		const unsigned one = (1u << ids[0]) | (1u << ids[1]) | (1u << ids[2]);
+		const unsigned two = (1u << ids[3]) | (1u << ids[4]) | (1u << ids[5]);
+		if((one & two) != 9 && (one & two) != 6) return false; // shared diagonal
+	}else if((ids[kind == TRIANGLE_FAN ? 0 : 1] ^ ids[2]) != 3) return false;
+	const float x = corners[0]->x, y = corners[0]->y;
+	const float dx = corners[1]->x-x, dy = corners[1]->y-y, ex = corners[2]->x-x, ey = corners[2]->y-y;
+	return !(fabsf(x+dx+ex-corners[3]->x) > 0.01f || fabsf(y+dy+ey-corners[3]->y) > 0.01f);
+}
+
+// to: room for eight. How many corners it has now, as a fan; 0: it stays as it is
 inline Word trimQuad(const ScreenVertex *v, Word n, const SpriteTrim &trim, Primitive kind, ScreenVertex *to)
 {
 	const float area = fabsf((v[1].x-v[0].x) * (v[2].y-v[0].y) - (v[2].x-v[0].x) * (v[1].y-v[0].y));
@@ -137,27 +163,10 @@ inline Word trimQuad(const ScreenVertex *v, Word n, const SpriteTrim &trim, Prim
 	const SpriteShape &shape = trim.shapes[shapeLevel(63 / value + 1) - 1];	// of the texels with texel * value >= 64
 	const float perTexel = trim.perWidth * trim.perHeight * area;
 	if(!shape.right || !(area - shapeTexels(shape) * perTexel >= LEAST_TRIMMED)) return 0;
-	const ScreenVertex *corners[4]{};
-	unsigned ids[6];
-	unsigned mask = 0;
-	for(unsigned i = 0; i < n; ++i){
-		if(v[i].q != 1 || v[i].z != v[0].z || memcmp(v[i].colour, v[0].colour, 4)) return 0;
-		const float s = v[i].s, t = v[i].t;
-		if((s != 0 && s != 1) || (t != 0 && t != 1)) return 0;
-		const unsigned id = ids[i] = (s == 1) + 2 * (t == 1);
-		if(corners[id] && (v[i].x != corners[id]->x || v[i].y != corners[id]->y)) return 0;
-		corners[id] = v + i;
-		mask |= 1u << id;
-	}
-	if(mask != 15) return 0;
-	if(n == 6){
-		const unsigned one = (1u << ids[0]) | (1u << ids[1]) | (1u << ids[2]);
-		const unsigned two = (1u << ids[3]) | (1u << ids[4]) | (1u << ids[5]);
-		if((one & two) != 9 && (one & two) != 6) return 0; // shared diagonal
-	}else if((ids[kind == TRIANGLE_FAN ? 0 : 1] ^ ids[2]) != 3) return 0;
+	const ScreenVertex *corners[4];
+	if(!spriteCorners(v, n, kind, corners)) return 0;
 	const float x = corners[0]->x, y = corners[0]->y;
 	const float dx = corners[1]->x-x, dy = corners[1]->y-y, ex = corners[2]->x-x, ey = corners[2]->y-y;
-	if(fabsf(x+dx+ex-corners[3]->x) > 0.01f || fabsf(y+dy+ey-corners[3]->y) > 0.01f) return 0;
 	const int l = shape.left, r = shape.right, u = shape.top, d = shape.bottom;
 	int at[8][2] = { { l, u }, { r, u }, { r, d }, { l, d } };
 	Word num = 4;
@@ -178,5 +187,48 @@ inline Word trimQuad(const ScreenVertex *v, Word n, const SpriteTrim &trim, Prim
 		to[i].y = y + dy*to[i].s + ey*to[i].t;
 	}
 	return num;
+}
+
+// Big soft sprites. The flames of an explosion have 32 * 32 texels, and close to the camera each of them covers the whole screen: up to seven of them, and then the smoke, were ten
+// pictures over each other, for which a card that blends needs longer than a picture may take. Where a texel is larger than a pixel of the small picture of the rain (half the width,
+// a quarter of the height), nothing of it is lost there, only at the edges of what stands before it the steps are as large as its pixels. What adds only little light may have smaller
+// texels: the drops on the glass, up to sixty of them, are not off by more than 5 of 255 for a single pixel, 0.01 on average
+enum SoftSprite { NOT_SOFT, SOFT_ADDS, SOFT_MIXES };
+inline SoftSprite softKind(const State &s)	// what sprites of this state would do in the small picture
+{
+	if((s.prim & 0x70) != 0x50 || !s.texture || s.textureSurface || ((s.tex0 >> 34) & 7) != 1 || !(s.zbuf >> 32 & 1) || (s.test & (1u << 14))) return NOT_SOFT;
+	const Word blend = s.alpha & 255, depth = s.test >> 16 & 7;	// the first bit: there is a test. Then 1: all pass, 2: what is nearer
+	if(depth != 3 && depth != 5) return NOT_SOFT;
+	if(blend == 0x48 || (blend == 0x68 && (s.alpha >> 32 & 255) <= 0x80)) return SOFT_ADDS;	// not brighter than its colour says
+	return blend == 0x44 && depth == 5 ? SOFT_MIXES : NOT_SOFT;	// a mixed one without a test is not in the world but a sheet over all of the picture
+}
+struct SoftLimits {
+	float width, height;	// of the picture, in the units of the vertices
+	float perX, perY;	// so many of them are a pixel of the small one
+};
+const float LEAST_SOFT = 0.015f, LEAST_DIM = 0.001f;	// of the picture. For less it is not worth the work
+const Word MOST_DIM = 12;	// 128: the texture as it is
+const float DIM_TEXELS = 16.0f;	// of a dim one in a pixel of the small picture
+// The part of the picture that it covers; 0: it must not go there. v, n, form, corners: as for spriteCorners
+inline float softArea(const ScreenVertex *v, Word n, Primitive form, const TextureInfo &info, const SoftLimits &limits, SoftSprite kind, const ScreenVertex *corners[4])
+{
+	const float all = limits.width * limits.height;
+	if(!(fabsf((v[1].x-v[0].x) * (v[2].y-v[0].y) - (v[2].x-v[0].x) * (v[1].y-v[0].y)) >= LEAST_DIM * all)) return 0.0f;	// nearly all of them are small
+	if(!spriteCorners(v, n, form, corners)) return 0.0f;
+	const float x = corners[0]->x, y = corners[0]->y, dx = corners[1]->x - x, dy = corners[1]->y - y, ex = corners[2]->x - x, ey = corners[2]->y - y;
+	const float area = fabsf(dx * ey - dy * ex);
+	const Byte *c = v[0].colour;
+	const bool dim = kind == SOFT_ADDS && c[0] <= MOST_DIM && c[1] <= MOST_DIM && c[2] <= MOST_DIM;
+	if(!dim && area < LEAST_SOFT * all) return 0.0f;
+	// how far the place in the texture goes, in texels, from one pixel of the small picture to the next
+	const float w = float(1u << info.logWidth) / area, h = float(1u << info.logHeight) / area, most = dim ? DIM_TEXELS * DIM_TEXELS : 1.0f;
+	const float sx = ey * w * limits.perX, tx = dy * h * limits.perX, sy = ex * w * limits.perY, ty = dx * h * limits.perY;
+	if(!(sx * sx + tx * tx <= most) || !(sy * sy + ty * ty <= most)) return 0.0f;
+	const float left = x + fminf(dx, 0.0f) + fminf(ex, 0.0f), right = x + fmaxf(dx, 0.0f) + fmaxf(ex, 0.0f);
+	const float top = y + fminf(dy, 0.0f) + fminf(ey, 0.0f), bottom = y + fmaxf(dy, 0.0f) + fmaxf(ey, 0.0f);
+	const float seenX = fminf(right, limits.width) - fmaxf(left, 0.0f), seenY = fminf(bottom, limits.height) - fmaxf(top, 0.0f);
+	if(!(seenX > 0.0f) || !(seenY > 0.0f)) return 0.0f;
+	const float seen = seenX / (right - left) * (seenY / (bottom - top)) * area / all;
+	return seen >= (dim ? LEAST_DIM : LEAST_SOFT) ? seen : 0.0f;
 }
 }

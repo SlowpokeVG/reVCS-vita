@@ -1435,3 +1435,59 @@ It was seen because the new code for the sprites was the sixteenth, and a fire b
 * The race detector, 40 pictures of burning cars, 37 million accesses: only the list of free packets, which is an atomic.
 * All 42 tests of the tree.
 * Not measured: anything on the console.
+
+## 0.36
+
+### What the soft cloud was
+
+0.35 ended with "a big soft cloud whose texture is nowhere empty, 2.3 of the 3.6 screens full in Little Haiti", taken for smoke. It is no smoke. The smoke of the game and the low clouds of its sky have the same
+texture, and those were the clouds: most of what was counted lies behind houses and is thrown away by the depth test. Of what can be seen half a screen full was left.
+
+So everything that is mixed or added in the stress test was counted again, sprite by sprite, by its texture, its size and how many texels one pixel sees. What really fills the card:
+
+| | Screens full | When |
+| --- | ---: | --- |
+| An explosion near the camera: up to seven flames, each as big as the whole screen, and three screens of smoke | up to 11 | a second at a time |
+| Drops on the glass of the camera: 60 to 90 very dim spots, 11 of 255 | 0.3 to 0.4 | in every picture of the rain |
+| Halos and reflections of lamps | 0.75 | every night |
+
+### Flames, smoke and drops in the small picture
+
+The texture of a flame has 32×32 texels. On the whole screen one of them is 30 pixels wide, and the card works through half a million pixels for it. Since 0.28 the sheets of the old rain go into a picture of 480×136, and the
+filter adds that to the scene. Now soft sprites go there too (`softSprites`, page Packets, *Flames in a Small Picture*; `platform/trace_sprites.h`, *softKind* and *softArea*, and *HoldSoft* in `src/rw/gfx.cpp`):
+
+* Only sprites that stand upright to the camera, in one colour, with no more than one texel for a pixel of the small picture, and from 1.5 % of the screen on. Nothing in such a texture is finer than the small picture can show.
+  For additive ones that are as dim as the drops (12 of 255) 16 texels are still not to be seen, and a thousandth of the screen is enough.
+* Lamps, sparks, the smoke of a wheel near the camera: too fine, they stay in the scene with all pixels.
+* The depth of the scene is taken over as for the rain, so a house, a car or a person before the fire still covers it.
+* What is mixed covers a part of the scene, and an addition cannot do that. The alpha of the small picture, which nobody used, says how much of the scene is still to be seen: it begins with 1, and each puff of smoke
+  multiplies it with what it lets through. Two more programs of the filter and of the copy for the glow multiply the scene with it: about four instructions a pixel, only in pictures in which there is smoke.
+* Without rain the small picture is not there, and its depth costs a store of the scene's. So it is made when the last picture had 0.7 screens full of such sprites, and until there are less than 0.35. The first picture of an explosion still has the old price.
+* They lie over what the game draws after them: other sparks and halos. Added light does not care.
+
+Screens full that go to the small picture, on the stand and after the trimming of 0.35, so what the card no longer draws at full size:
+
+| Scene | all pictures | the tenth with most of them | the fiftieth | most |
+| --- | ---: | ---: | ---: | ---: |
+| Little Haiti, stress test | 0.50 | 0.58 | 0.67 | 1.6 |
+| Ocean Drive, stress test | 0.64 | 0.85 | 1.75 | 2.6 |
+| Vice Beach, stress test | 0.50 | 0.60 | 0.68 | 1.6 |
+| Burning cars in the rain | 0.86 | | | 4.2 |
+
+In the PC build's run of Little Haiti a car blew up right before the camera: 11 screens full. With 2.3 ms for a screen and an eighth of the pixels that is about 1 ms less for each picture in the rain, and for the worst
+pictures 3 ms instead of 23. It is an estimate. The heavy spells of 61–66 and 143–151 s in the run of 0.34 are mostly the world itself, for them this is only the 1 ms.
+
+### Checks
+
+* The rule: 20,000 parallelograms at random in every form in which the game draws them, the area and the texels against a calculation of their own, and with one corner spoiled none is taken.
+* The programs in Mesa's software card, with the texts of the port (`stand/effects/rain.cpp` of the other repository): 24 clouds and flames over each other behind and before a road, a car and a post, the whole way through the copy for the glow and the filter.
+  Off by 0.1 of 255 on average, by more than 5 at 0.7 % of the values, all at the edges of things. Four mistakes made on purpose were found, and one that was none: taking over the depth wrote an alpha of 0, and the scene would have been black behind smoke.
+* The console tests both programs at the start like the others; `log.txt` says `picture + smoke - limit: right`. If one is wrong, smoke stays in the scene.
+* The same calculated from pictures of the PC build, 640×448, from what lies behind, what is added and what shows through: the worst explosion in Little Haiti, 11 layers, is off by 2 of 255 at most; five pictures of explosions in Ocean Drive by 0.1
+  on average and by 18 at most, by more than 8 at 0.01 % of the pixels. A person right before a wall of fire is worse: by more than 8 at 0.03 to 0.1 % of the pixels, up to 87, all along the outline. With two texels for a pixel it was 0.22 on average and up to 240, so the limit is one.
+* Held until the end of the scene against the order of the game, at full size in both: Little Haiti, 70 pictures, 99.9996 % of the pixels are the same, off by 2 at most; Ocean Drive, 64 pictures, 99.989 %, by 10 at most.
+* The commands of one picture with flames, smoke, rain and drops, read one by one from the emulator: target, blending, depth test and order are those of the test in Mesa.
+* The stress test under the emulator, 2000 pictures in each place, and burning cars in the rain and in dry weather, 1500 each: all run through. With the switch off 101 pictures of the fire, 59,303 draws one by one, are those of 0.35; only the texts of the two filter programs are others.
+* The race detector, 20 pictures of burning cars in the rain, 21.8 million accesses: only the list of free packets, which is an atomic.
+* All 42 tests of the tree.
+* Not measured: anything on the console.

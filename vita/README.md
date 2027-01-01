@@ -1,4 +1,4 @@
-# reVCS on the PS Vita (0.35-trace)
+# reVCS on the PS Vita (0.36-trace)
 
 Vita port of [Polarrrris/reVCS](https://github.com/Polarrrris/reVCS), based on the
 American PS2 release SLUS-21590. The Vita changes are applied directly to this
@@ -19,7 +19,7 @@ Original author credits and licensing notices remain in the [root README](../REA
 | `VERSION`, `APP_VERSION` | Release version and Vita package upgrade version |
 | `trace_report.py` | Offline analysis and comparisons of trace runs |
 
-## Diagnostic build 0.35-trace
+## Diagnostic build 0.36-trace
 
 The launcher opens on RUN. Playing and measuring need nothing but this page:
 
@@ -51,6 +51,11 @@ New in 0.30, on by default:
   look back, or free aim while he aims. X runs, Square jumps, Triangle gets in and out. Helicopters and planes: X and Square for more and
   less, L and R turn. A and B follow [RemasteredControls](https://github.com/TheOfficialFloW/RemasteredControls) by TheFloW
   for the PSP game: B its first layout, A its second. The four setups of the PS2 are still there with `VCS_LAYOUT=0`.
+
+New in 0.36, on by default:
+
+* Flames in a Small Picture (page Packets): an explosion near the camera lays up to ten soft layers over the whole screen, made from textures of 32 × 32 and 64 × 64 texels. They go into the small
+  picture of the rain now, which has an eighth of the pixels, and so do the drops on the glass. What stands before a fire still covers it; its edges may be off by two to four pixels.
 
 New in 0.35, on by default. 0.34 ran the stress test at 59, 57 and 59 pictures a second, with dips of some seconds, once down to 30:
 

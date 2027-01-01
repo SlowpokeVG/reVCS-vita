@@ -1,10 +1,14 @@
-Diagnostic build 0.35-trace of the reVCS port for PlayStation Vita, based on
+Diagnostic build 0.36-trace of the reVCS port for PlayStation Vita, based on
 the American PS2 release (SLUS-21590). Requires your own extracted game files
 in `ux0:data/reVCS/disc/` and an installed `libshacccg.suprx`. It installs
 beside the ordinary build as `REVCS0002`.
 
-0.34 showed 59 pictures a second in Little Haiti, 57 in Ocean Drive and 59 in Vice Beach in the stress test. What was left are dips of some seconds, and
-two reasons for them are gone in this build:
+New in this build: big soft flames, smoke and the drops on the glass are drawn into a picture with an eighth of the pixels, like the sheets of the rain since 0.28, and laid over the
+scene afterwards. An explosion near the camera puts up to ten such layers over the whole screen, more than the graphics chip can do in the time of a picture. What stands before a fire still covers it, only its
+edge may be off by two to four pixels. The row is *Flames in a Small Picture* on the page Packets.
+
+From 0.35. 0.34 showed 59 pictures a second in Little Haiti, 57 in Ocean Drive and 59 in Vice Beach in the stress test. What was left are dips of some seconds, and
+two reasons for them are gone:
 
 * After a heavy spell the pictures were still planned with the long times of that spell. Mostly for half a second, but once it stayed at 30 pictures a second for two seconds, although there was time for 60.
 * Smoke, fire and the lights on a wet road are small spots in textures that are mostly empty, and the graphics chip worked on the empty part
@@ -68,6 +72,6 @@ Keep the matching ELF when reporting a crash. Include the whole folder of the
 run from `ux0:data/reVCS/logs/` and screenshots for rendering issues.
 
 0.26 showed 55 pictures a second on average in a drive of 15 minutes at 960 × 544.
-0.34 ran the stress test on a console with the numbers above. 0.35 has not run on one yet, only on a PC, with host and
+0.34 ran the stress test on a console with the numbers above. 0.35 and 0.36 have not run on one yet, only on a PC, with host and
 ARM tests and the whole program under an emulator of the processor. If it is too slow, take
 640 × 448 in DISPLAY. No original game assets are included.

@@ -822,12 +822,14 @@ void registerNativeRaster() { nativeRasterOffset = Raster::registerPlugin(sizeof
 // ----- states: kept here, given to vitaGL before a draw when they are others
 static uint32 gState[64];	// RenderState
 static bool gBlend, gAlphaReplace, gSubtract;
+static int gSmallAlpha;	// VitaSmallAlpha
 static sVitaScissor gScissor;
 enum { BLENDING = 1, DEPTH = 2, STENCIL = 4, ALL_STATES = BLENDING | DEPTH | STENCIL };
 static unsigned gDirty = ALL_STATES;
 
 void setAlphaBlend(bool32 on) { if(gBlend != (on != 0)){ gBlend = on != 0; gDirty |= BLENDING; } }
 bool32 getAlphaBlend() { return gBlend; }
+void VitaSmallAlpha(int way) { if(gSmallAlpha != way){ gSmallAlpha = way; gDirty |= BLENDING; } }
 void setAlphaReplace(bool32 on) { if(gAlphaReplace != (on != 0)){ gAlphaReplace = on != 0; gDirty |= BLENDING; } }
 bool32 getAlphaTest() { return 0; }
 void VitaSubtract(bool on) { if(gSubtract != on){ gSubtract = on; gDirty |= BLENDING; } }
@@ -942,6 +944,7 @@ TakeStates(sCardStates *s)
 		s->equation = gSubtract ? GL_FUNC_REVERSE_SUBTRACT : GL_FUNC_ADD;
 		s->source = Factor(gState[SRCBLEND]); s->dest = Factor(gState[DESTBLEND]);
 		s->sourceAlpha = gAlphaReplace ? GL_ONE : s->source; s->destAlpha = gAlphaReplace ? GL_ZERO : s->dest;
+		if(gSmallAlpha){ s->sourceAlpha = GL_ZERO; s->destAlpha = gSmallAlpha == ALPHA_SHOWS ? GL_ONE_MINUS_SRC_ALPHA : GL_ONE; }
 	}
 	if(s->depth){ s->test = gState[ZTESTENABLE] != 0; s->write = gState[ZWRITEENABLE] != 0; }
 	gDirty &= ~(BLENDING | DEPTH);
@@ -2105,6 +2108,7 @@ static Shader *gSoft;		// the glow in two passes. nil: four
 static float32 gLeanLift;	// for a card that cuts off what it writes to 8 bits
 static struct { Raster *raster; float32 factor, x, y; } gGlow;	// for the next drawPS2Final
 static Raster *gRain;		// the same
+static bool gRainMixed;		// the same: with the alpha of what is in it
 static Shader *gSheets;		// the sheets of the rain in a small picture. nil: in the large one
 static Shader *gSheetDepth;	// takes the depth of the scene there. nil: the program of the sheets looks at it
 
@@ -2125,7 +2129,13 @@ VitaTakesRain()
 {
 	return gSheets && gLean[lean::FinalRain] && gPictures[lean::PictureRainLess] && gLean[lean::Copy] && revcs::trace::enabled(revcs::trace::SmallRain) && VitaTakesGlow() && VitaTakesSoftGlow();
 }
-void VitaAddRain(Raster *rain) { gRain = rain; }
+void VitaAddRain(Raster *rain, bool mixed) { gRain = rain; gRainMixed = mixed; }
+bool
+VitaTakesSoft(bool mixed)
+{
+	return gSheetDepth && revcs::trace::enabled(revcs::trace::SoftSprites) && revcs::trace::enabled(revcs::trace::SheetDepth) &&
+		(!mixed || (gLean[lean::FinalSmoke] && gPictures[lean::PictureSmokeLess]));
+}
 static void OpenLean();
 
 bool32
@@ -2221,14 +2231,14 @@ VitaTakesSoftGlow()
 }
 
 Shader *
-VitaPictureLess(float32 limit, Raster *rain)
+VitaPictureLess(float32 limit, Raster *rain, bool mixed)
 {
 	const float32 less[4] = { limit, limit, limit, 0.0f };
 	setUniform(u_leanLess, less);
 	if(rain == nil) return gPictures[lean::PictureLess];
 	gCurrent[1] = rain;
 	gWanted[1].filter = Texture::LINEAR; gWanted[1].u = gWanted[1].v = Texture::CLAMP;
-	return gPictures[lean::PictureRainLess];
+	return gPictures[mixed ? lean::PictureSmokeLess : lean::PictureRainLess];
 }
 
 // The depth buffer of the scene as the second texture. It belongs to the FBO, so the texture is only a name for it: vitaGL lets it point there each time anew,
@@ -2259,18 +2269,19 @@ VitaSheets(Raster *scene)
 }
 
 static void
-TakeDepth(Raster *scene)
+TakeDepth(Raster *scene, bool keep = false)
 {
 	VitaSheets(scene);
-	DrawParts(scene, Texture::NEAREST, gSheetDepth, 1, [](int32, float32*){}, false, true);
+	DrawParts(scene, Texture::NEAREST, gSheetDepth, 1, [](int32, float32*){}, keep, true);	// its colour is black and has no alpha
 	gCurrent[1] = nil;
 }
 
 bool
-VitaTakeDepth(Raster *scene)
+VitaTakeDepth(Raster *scene, bool mixed)
 {
 	if(gSheetDepth == nil || !revcs::trace::enabled(revcs::trace::SheetDepth)) return false;
-	TakeDepth(scene);
+	if(mixed) VitaSmallAlpha(ALPHA_STAYS);	// blended, onto black: only the depth changes
+	TakeDepth(scene, mixed);
 	revcs::trace::hit(revcs::trace::SheetDepth);
 	return true;
 }
@@ -2325,7 +2336,7 @@ void
 drawPS2Final(Raster *picture, Raster *before, const PS2Final *f)
 {
 	if(gFinalShader == nil) return;
-	if(Shader *shader = Lean(!gGlow.raster ? lean::Final : gRain ? lean::FinalRain : lean::FinalGlow)){
+	if(Shader *shader = Lean(!gGlow.raster ? lean::Final : !gRain ? lean::FinalGlow : gRainMixed ? lean::FinalSmoke : lean::FinalRain)){
 		DrawLeanFinal(picture, before, f, shader);
 		return;
 	}
@@ -2415,8 +2426,9 @@ TestLean()
 			return sum;
 		})) result = 0;
 	}
-	bool rainRight = true;
-	for(int glow = 0; glow < 3 && result > 0; glow++){	// 2: and the rain
+	static const lean::Program finals[4] = { lean::Final, lean::FinalGlow, lean::FinalRain, lean::FinalSmoke };
+	for(int glow = 0; glow < 4 && result > 0; glow++){	// 2: and the rain, 3: with smoke
+		if(!gLean[finals[glow]]) continue;
 		PS2Final f;
 		memset(&f, 0, sizeof(f));
 		static const int moves[3][2] = { { 1, 0 }, { 0, -1 }, { -2, 1 } };
@@ -2425,23 +2437,22 @@ TestLean()
 		f.colour[0] = 0.9f; f.colour[1] = 1.0f; f.colour[2] = 0.8f;
 		f.trailColour[0] = f.trailColour[1] = f.trailColour[2] = 1.0f; f.trailFactor = 0.125f;
 		if(glow) VitaAddGlow(pictures[1], 0.75f, 1.0f / N, -1.0f / N);
-		if(glow == 2) VitaAddRain(pictures[2]);
+		if(glow >= 2) VitaAddRain(pictures[2], glow == 3);
 		const float32 summedBefore = lifted;
 		const int comparedBefore = compared;
 		drawPS2Final(pictures[0], pictures[1], &f);
-		if(!right(lean::programs[glow == 2 ? lean::FinalRain : glow ? lean::FinalGlow : lean::Final].name, [&](int x, int y, int k){
+		if(!right(lean::programs[finals[glow]].name, [&](int x, int y, int k){
 			if(k == 3) return 0.0f;
-			const float32 light = (glow ? read(1, x + 1, y - 1, k) * 0.75f : 0.0f) + (glow == 2 ? read(2, x, y, k) : 0.0f);
-			const auto lit = [&](int x, int y){ return std::min(read(0, x, y, k) + light, 1.0f); };
+			const float32 light = (glow ? read(1, x + 1, y - 1, k) * 0.75f : 0.0f) + (glow >= 2 ? read(2, x, y, k) : 0.0f), shows = glow == 3 ? read(2, x, y, 3) : 1.0f;
+			const auto lit = [&](int x, int y){ return std::min(read(0, x, y, k) * shows + light, 1.0f); };
 			float32 c = lit(x, y);
 			for(int i = 0; i < 3; i++) c += (lit(x - moves[i][0], y - moves[i][1]) * f.colour[k] - c) * 0.25f;
 			return c + (read(1, x, y, k) - c) * f.trailFactor - 2.0f / 255.0f;
 		})){
 			if(glow < 2) result = 0;
-			else{ rainRight = false; lifted = summedBefore; compared = comparedBefore; }	// the others are right without it
+			else{ gLean[finals[glow]]->destroy(); gLean[finals[glow]] = nil; lifted = summedBefore; compared = comparedBefore; }	// the others are right without it
 		}
 	}
-	if(!rainRight){ gLean[lean::FinalRain]->destroy(); gLean[lean::FinalRain] = nil; }
 	const int summed = compared;
 	const float32 average = summed ? lifted / summed : 0.0f;
 	for(int solid = 0; solid < 2 && result > 0; solid++){
@@ -2471,7 +2482,7 @@ OpenLean()
 			const lean::Source &p = lean::programs[i];
 			const std::string head = std::string(way.defines) + p.defines;
 			gLean[i] = CreateShader(head + (way.cg ? lean::cgVertex : lean::glslVertex)[p.kind], head + (way.cg ? lean::cgFragment : lean::glslFragment)[p.kind], way.cg, p.name);
-			made = gLean[i] != nil;
+			made = gLean[i] != nil || i == lean::FinalSmoke;	// the rain does without it
 		}
 		const int result = made ? TestLean() : 0;
 		printf("short shaders (%s): %s\n", way.name, !made ? "do not compile" : result > 0 ? "right" : result < 0 ? "not tested, the card's pictures cannot be read back" : "WRONG");
@@ -2484,18 +2495,18 @@ OpenLean()
 // The same picture, a smooth one with four different corners, with the program that is known to be right and with the short one. -1: the card's pictures cannot be
 // read back, 0: they differ, 1: right
 static int
-TestPicture(Shader *const (&shaders)[2], bool inSpace, uint8 less, const char *name, float32 alpha = 0.25f, bool rain = false)	// less: what the short one takes off; alpha: what is added to three quarters of the texture's; rain: the short one adds a second picture first
+TestPicture(Shader *const (&shaders)[2], bool inSpace, uint8 less, const char *name, float32 alpha = 0.25f, bool rain = false, bool smoke = false)	// less: what the short one takes off; alpha: what is added to three quarters of the texture's; rain: the short one adds a second picture first
 {
 	enum { N = 64 };
 	const sTesting testing;
 	struct sVertex { float32 pos[4], stq[3]; uint8 colour[4]; };
-	static uint8 seen[3][N * N * 4];	// by the known one, by the short one, by the known one of the second picture
-	Raster *target = Raster::create(N, N, 32, Raster::CAMERATEXTURE | Raster::C8888), *pictures[2];
-	for(int i = 0; i < 2; i++){
+	static uint8 seen[4][N * N * 4];	// by the known one, by the short one, by the known one of the second picture, and of the alpha of that
+	Raster *target = Raster::create(N, N, 32, Raster::CAMERATEXTURE | Raster::C8888), *pictures[3];
+	for(int i = 0; i < 3; i++){
 		pictures[i] = Raster::create(N, N, 32, Raster::TEXTURE | Raster::C8888);
 		if(uint8 *pixels = pictures[i]->lock(0, Raster::LOCKWRITE | Raster::LOCKNOFETCH)){
 			for(int y = 0; y < N; y++) for(int x = 0; x < N; x++) for(int k = 0; k < 4; k++){
-				const int v = (x * (k + 3 + 2 * i) + y * (6 - k)) & 511;
+				const int c = i == 2 ? 3 : k, v = (x * (c + 3 + 2 * std::min(i, 1)) + y * (6 - c)) & 511;	// the third one shows the alpha of the second one
 				pixels[(y * N + x) * 4 + k] = v < 256 ? v : 511 - v;
 			}
 			pictures[i]->unlock(0);
@@ -2522,16 +2533,17 @@ TestPicture(Shader *const (&shaders)[2], bool inSpace, uint8 less, const char *n
 	for(int i = 0; i < 3; i++){ before[i] = GetState(states[i]); SetState(states[i], nil); }
 	setAlphaBlend(0);
 	int result = 1, far = 0, most = 0;
-	for(int i = 0; i < (rain ? 3 : 2) && result > 0; i++){
+	for(int i = 0; i < (smoke ? 4 : rain ? 3 : 2) && result > 0; i++){
+		if(i == 3) for(sVertex &v : vertices) memset(v.colour, 128, 4);	// as it is
 		SetTarget(target);
 		VitaScissor(0, 0, 0, 0);
 		setUniform(findUniform("u_place"), place);
 		setUniform(findUniform("u_target"), onto);
 		setUniform(findUniform("u_simple"), simple);
-		if(less) VitaPictureLess(less / 255.0f, rain ? pictures[1] : nil);
-		gCurrent[0] = pictures[i / 2];
+		if(less) VitaPictureLess(less / 255.0f, rain ? pictures[1] : nil, smoke);
+		gCurrent[0] = pictures[i < 2 ? 0 : i - 1];
 		gWanted[0].filter = Texture::LINEAR; gWanted[0].u = gWanted[0].v = rain ? Texture::CLAMP : Texture::WRAP;
-		im2dOverrideShader = shaders[i % 2];
+		im2dOverrideShader = shaders[i == 1];
 		im2DRenderIndexedPrimitiveCustom(PRIMTYPETRILIST, a, 3, vertices, 4, indices, 6);
 		im2dOverrideShader = nil;
 		const uint8 *got = target->lock(0, Raster::LOCKREAD);
@@ -2541,7 +2553,7 @@ TestPicture(Shader *const (&shaders)[2], bool inSpace, uint8 less, const char *n
 	}
 	for(int i = 0; i < N * N * 4 && result > 0; i++){
 		if(less && i % 4 == 3) continue;
-		const int off = abs(std::clamp(seen[0][i] + (rain ? seen[2][i] : 0) - less, 0, 255) - seen[1][i]);
+		const int first = smoke ? (seen[0][i] * seen[3][i] + 127) / 255 : seen[0][i], off = abs(std::clamp(first + (rain ? seen[2][i] : 0) - less, 0, 255) - seen[1][i]);
 		far += off > 2;
 		most = std::max(most, off);
 	}
@@ -2819,7 +2831,7 @@ TestSoft()
 void
 VitaOpenPictures(Shader *flat, Shader *inSpace, Shader *plain)	// the long ones, which know their uniforms already
 {
-	Shader *const known[lean::NumPictures] = { flat, inSpace, flat, flat };
+	Shader *const known[lean::NumPictures] = { flat, inSpace, flat, flat, flat };
 	if(!revcs::trace::enabled(revcs::trace::LeanEffects)) return;
 	u_leanLess = registerUniform("u_leanLess", UNIFORM_VEC4, 1);
 	u_softMoves = registerUniform("u_softMoves", UNIFORM_VEC4, lean::SoftMoves);
@@ -2828,7 +2840,7 @@ VitaOpenPictures(Shader *flat, Shader *inSpace, Shader *plain)	// the long ones,
 		for(unsigned way = 0; way < std::size(lean::pictureWays) && !gPictures[i] && known[i]; way++){
 			const std::string head = std::string(lean::ways[way].defines) + lean::pictureWays[way] + lean::pictureDefines[i];
 			Shader *const both[2] = { known[i], CreateShader(head + lean::pictureVertex, head + (i >= lean::PictureLess ? lean::lessFragment : lean::pictureFragment), true, lean::pictureNames[i]) };
-			const int result = both[1] ? TestPicture(both, i == lean::PictureInSpace, i >= lean::PictureLess ? 60 : 0, lean::pictureNames[i], 0.25f, i == lean::PictureRainLess) : 0;
+			const int result = both[1] ? TestPicture(both, i == lean::PictureInSpace, i >= lean::PictureLess ? 60 : 0, lean::pictureNames[i], 0.25f, i >= lean::PictureRainLess, i == lean::PictureSmokeLess) : 0;
 			printf("short shader (%s): %s: %s\n", lean::ways[way].name, lean::pictureNames[i], !both[1] ? "does not compile" : result > 0 ? "right" : result < 0 ? "not tested" : "WRONG");
 			gPictures[i] = result ? both[1] : nil;
 			if(!result && both[1]) both[1]->destroy();

@@ -29,13 +29,14 @@ constexpr Way ways[] = {
 };
 constexpr unsigned numWays = sizeof(ways) / sizeof(ways[0]);
 
-enum Program { Final, FinalGlow, Blur, BlurLimit, Copy, CopySolid, FinalRain, NumPrograms };
+enum Program { Final, FinalGlow, Blur, BlurLimit, Copy, CopySolid, FinalRain, FinalSmoke, NumPrograms };
 struct Source { const char *name, *defines; int kind; }; // kind: 0 final, 1 blur, 2 copy
 constexpr Source programs[NumPrograms] = {
 	{"final", "", 0}, {"final + glow", "#define GLOW\n", 0},
 	{"blur", "", 1}, {"blur - limit", "#define LIMIT\n", 1},
 	{"copy", "", 2}, {"copy, solid", "#define SOLID\n", 2},
 	{"final + glow + rain", "#define GLOW\n#define RAIN\n", 0}, // the rain in a small picture, see sheetsVertex
+	{"final + glow + smoke", "#define GLOW\n#define RAIN\n#define SMOKE\n", 0}, // and smoke: the alpha of the small picture is what of the scene shows through
 };
 
 constexpr const char *cgVertex[] = {
@@ -108,18 +109,26 @@ constexpr const char *cgFragment[] = {
 "#ifdef RAIN\n"
 "uniform sampler2D tex3;\n"
 "#endif\n"
+"#ifdef SMOKE\n"
+"#define SCENE(at_) (READ(tex0, at_) * rain.a)\n"
+"#else\n"
+"#define SCENE(at_) READ(tex0, at_)\n"
+"#endif\n"
 "void main() {\n"
 "#ifdef GLOW\n"
 "	half4 glow = READ(tex2, v_uvGlow) * u_leanFinal[5];\n"
-"#ifdef RAIN\n"
+"#ifdef SMOKE\n"
+"	half4 rain = READ(tex3, v_uv);\n"
+"	glow += rain;\n"
+"#elif defined(RAIN)\n"
 "	glow += READ(tex3, v_uv);\n"
 "#endif\n"
 "	half4 room = half4(1.0, 1.0, 1.0, 1.0) - glow;\n"
 "	half4 c = glow * u_leanFinal[6] + u_leanFinal[7];\n"
-"	c += min(READ(tex0, v_uv), room) * u_leanFinal[0];\n"
-"	c += min(READ(tex0, v_uv1), room) * u_leanFinal[1];\n"
-"	c += min(READ(tex0, v_uv2), room) * u_leanFinal[2];\n"
-"	c += min(READ(tex0, v_uv3), room) * u_leanFinal[3];\n"
+"	c += min(SCENE(v_uv), room) * u_leanFinal[0];\n"
+"	c += min(SCENE(v_uv1), room) * u_leanFinal[1];\n"
+"	c += min(SCENE(v_uv2), room) * u_leanFinal[2];\n"
+"	c += min(SCENE(v_uv3), room) * u_leanFinal[3];\n"
 "#else\n"
 "	half4 c = READ(tex0, v_uv) * u_leanFinal[0] + u_leanFinal[7];\n"
 "	c += READ(tex0, v_uv1) * u_leanFinal[1];\n"
@@ -173,10 +182,10 @@ constexpr const char *cgFragment[] = {
 // texture. Here the card divides while it reads ahead. gl3_vita.cpp draws the same
 // with both and compares.
 // The third one takes a colour off, for the small copy of the glow; the fourth one adds
-// the small picture of the rain before that.
-enum Picture { PictureFlat, PictureInSpace, PictureLess, PictureRainLess, NumPictures };
-constexpr const char *pictureNames[NumPictures] = {"picture", "picture in space", "picture - limit", "picture + rain - limit"};
-constexpr const char *pictureDefines[NumPictures] = {"", "#define SPACE\n", "", "#define RAIN\n"};
+// the small picture of the rain before that, the fifth one that with smoke in it.
+enum Picture { PictureFlat, PictureInSpace, PictureLess, PictureRainLess, PictureSmokeLess, NumPictures };
+constexpr const char *pictureNames[NumPictures] = {"picture", "picture in space", "picture - limit", "picture + rain - limit", "picture + smoke - limit"};
+constexpr const char *pictureDefines[NumPictures] = {"", "#define SPACE\n", "", "#define RAIN\n", "#define RAIN\n#define SMOKE\n"};
 constexpr const char *pictureWays[] = { // for the first two of the ways above
 	"#define READ_AT(texture_, at_) tex2Dproj<half4>(texture_, at_)\n",
 	"#define READ_AT(texture_, at_) half4(tex2Dproj(texture_, at_))\n",
@@ -315,7 +324,10 @@ constexpr const char *lessFragment = // nobody asks for the alpha of the small c
 "uniform half4 u_leanLess;\n"
 "varying out half4 gl_FragColor : COLOR;\n"
 "void main() {\n"
-"#ifdef RAIN\n"
+"#ifdef SMOKE\n"
+"	half4 rain = READ(tex1, v_uv);\n"
+"	gl_FragColor = min(READ(tex0, v_uv) * rain.a + rain, half4(1.0, 1.0, 1.0, 1.0)) * v_colour - u_leanLess;\n"	// flames add up to more than white
+"#elif defined(RAIN)\n"
 "	gl_FragColor = (READ(tex0, v_uv) + READ(tex1, v_uv)) * v_colour - u_leanLess;\n"
 "#else\n"
 "	gl_FragColor = READ(tex0, v_uv) * v_colour - u_leanLess;\n"
@@ -520,18 +532,26 @@ constexpr const char *glslFragment[] = {
 "#ifdef RAIN\n"
 "uniform sampler2D tex3;\n"
 "#endif\n"
+"#ifdef SMOKE\n"
+"#define SCENE(at_) (texture2D(tex0, at_) * rain.a)\n"
+"#else\n"
+"#define SCENE(at_) texture2D(tex0, at_)\n"
+"#endif\n"
 "void main() {\n"
 "#ifdef GLOW\n"
 "	vec4 glow = texture2D(tex2, v_uvGlow) * u_leanFinal[5];\n"
-"#ifdef RAIN\n"
+"#ifdef SMOKE\n"
+"	vec4 rain = texture2D(tex3, v_uv);\n"
+"	glow += rain;\n"
+"#elif defined(RAIN)\n"
 "	glow += texture2D(tex3, v_uv);\n"
 "#endif\n"
 "	vec4 room = vec4(1.0, 1.0, 1.0, 1.0) - glow;\n"
 "	vec4 c = glow * u_leanFinal[6] + u_leanFinal[7];\n"
-"	c += min(texture2D(tex0, v_uv), room) * u_leanFinal[0];\n"
-"	c += min(texture2D(tex0, v_uv1), room) * u_leanFinal[1];\n"
-"	c += min(texture2D(tex0, v_uv2), room) * u_leanFinal[2];\n"
-"	c += min(texture2D(tex0, v_uv3), room) * u_leanFinal[3];\n"
+"	c += min(SCENE(v_uv), room) * u_leanFinal[0];\n"
+"	c += min(SCENE(v_uv1), room) * u_leanFinal[1];\n"
+"	c += min(SCENE(v_uv2), room) * u_leanFinal[2];\n"
+"	c += min(SCENE(v_uv3), room) * u_leanFinal[3];\n"
 "#else\n"
 "	vec4 c = texture2D(tex0, v_uv) * u_leanFinal[0] + u_leanFinal[7];\n"
 "	c += texture2D(tex0, v_uv1) * u_leanFinal[1];\n"
