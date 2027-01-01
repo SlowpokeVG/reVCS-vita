@@ -343,6 +343,37 @@ void CCoronas::Render()
 	RslRenderStateSet(rslRENDERSTATEZWRITEENABLE, (void *)true);
 }
 
+#ifdef LCS_LIBRW
+static struct sRoad { float rise, lift; } gRoads[NUMCORONAS];	// beside heightAboveRoad: how much the road rises from below the light to the camera, for a unit of the way, and how far it is above that line
+
+static sRoad
+LookAlongRoad(const CVector &light, float road)
+{
+	enum { MOST = 8 };
+	const float WAY = 0.8f, APART = 6.0f, STEP = 1.0f, KERB = 0.15f;
+	const float x = TheCamera.GetPosition().x - light.x, y = TheCamera.GetPosition().y - light.y, length = Max(Sqrt(x * x + y * y), 1.0f);
+	sRoad r = { 0.0f, 0.0f };
+	if(length > MOST * APART / WAY)	// no reflection is drawn from there
+		return r;
+	const int32 num = Max((int32)(length * (WAY / APART)) + 1, 3);
+	const float part = WAY / num;
+	float heights[MOST + 1], last = road;
+	int32 i;
+	for(i = 0; i < num; i++){
+		CColPoint point;
+		CEntity *entity;
+		// From a step above the place before: what is higher is a wall, and the line begins in it
+		if(CWorld::ProcessVerticalLine(CVector(light.x + x * part * (i + 1), light.y + y * part * (i + 1), last + STEP), last - 3.0f * STEP, point, entity, true, false, false, false, true, false, 0))
+			last = point.GetPoint().z;
+		heights[i] = last - road;
+	}
+	r.rise = Max(heights[num - 1] / (length * WAY), 0.0f);
+	for(i = 0; i < num; i++)
+		r.lift = Max(r.lift, heights[i] - r.rise * length * part * (i + 1) - KERB);
+	return r;
+}
+#endif
+
 void CCoronas::RenderReflections()
 {
 	int16 i;
@@ -378,10 +409,12 @@ void CCoronas::RenderReflections()
 				if(CTimer::TickMatches(0xF, i) &&
 				   CWorld::ProcessVerticalLine(aCoronas[i].coors, -1000.0f, point, entity, true, false, false, false, true, false, 0))
 					aCoronas[i].heightAboveRoad = aCoronas[i].coors.z - point.GetPoint().z;
+				REPLAY(if(CTimer::TickMatches(0xF, i)) gRoads[i] = LookAlongRoad(aCoronas[i].coors, aCoronas[i].coors.z - aCoronas[i].heightAboveRoad);)
 			}else{
 				if(CWorld::ProcessVerticalLine(aCoronas[i].coors, -1000.0f, point, entity, true, false, false, false, true, false, 0)){
 					aCoronas[i].heightAboveRoad = aCoronas[i].coors.z - point.GetPoint().z;
 					aCoronas[i].renderReflection = true;
+					REPLAY(gRoads[i] = LookAlongRoad(aCoronas[i].coors, aCoronas[i].coors.z - aCoronas[i].heightAboveRoad);)
 				}
 			}
 
@@ -412,7 +445,7 @@ void CCoronas::RenderReflections()
 							int16 intensity = (int32)(distanceFade * heightFade * alpha);
 
 #ifdef LCS_LIBRW
-							CSprite::RenderBufferedOnGround(aCoronas[i].coors.z - heightAboveRoad, spriteCoors.x, spriteCoors.y,
+							CSprite::RenderBufferedOnGround(aCoronas[i].coors.z - heightAboveRoad + gRoads[i].lift, gRoads[i].rise, spriteCoors.z, spriteCoors.x, spriteCoors.y,
 								aCoronas[i].size * spritew * 0.75f, aCoronas[i].size * 2.0f * spriteh,
 								(aCoronas[i].red * intensity) >> 8, (aCoronas[i].green * intensity) >> 8, (aCoronas[i].blue * intensity) >> 8);
 #else

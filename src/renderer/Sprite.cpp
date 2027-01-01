@@ -278,12 +278,14 @@ CSprite::LookAtGround()
 }
 
 void
-CSprite::RenderBufferedOnGround(float ground, float x, float y, float w, float h, uint8 r, uint8 g, uint8 b)
+CSprite::RenderBufferedOnGround(float ground, float rise, float distance, float x, float y, float w, float h, uint8 r, uint8 g, uint8 b)
 {
 	m_bFlushSpriteBufferSwitchZTest = 0;
 	// 1 / distance of a flat ground goes evenly over the screen, and so does the depth. A little higher, for a kerb and for a road that is not quite flat
-	const float above = Max(gGround.height - ground, 0.1f), factor = -1.0f / (above - Min(0.25f, above * 0.5f));
-	const float perX = gGround.perX * factor, perY = gGround.perY * factor, one = gGround.one * factor;
+	const float above = Max(gGround.height - ground, 0.1f), room = above - Min(0.25f, above * 0.5f);
+	rise = Min(rise, room * 0.8f / Max(distance, 1.0f));	// not above the camera
+	const float factor = -1.0f / (room - rise * distance);
+	const float perX = gGround.perX * factor, perY = gGround.perY * factor, one = (gGround.one + rise) * factor;
 	const float left = x - w, right = x + w;
 	float top = y - h, bottom = y + h;
 	// Without the part above the horizon and that in front of the glass: the depth has no numbers for them

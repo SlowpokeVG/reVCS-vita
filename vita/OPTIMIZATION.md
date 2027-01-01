@@ -1615,6 +1615,10 @@ A light on a wet road has a stretched reflection, a light that moves has a trail
 The game draws the reflections after the roads and before the walls, so walls cover them. Nothing keeps that order any more, so they have a depth now: each corner of a reflection that of the road below the light, each
 piece of a trail that of the light at its moment, half a metre nearer so that it does not end in its own car.
 
+A road is not flat. With the height below the light alone, reflections ended where the road rises towards the camera, at a kerb already. So the road is looked at between the light and the camera as well, every 16 ticks as
+below the light, in three to eight places at most six metres apart, each from a metre above the one before: what is higher is a wall. The reflection lies on a slope that no more than a kerb of them
+is above, and a quarter of a metre higher.
+
 ### Palms
 
 An alley full of palms, at night in the rain: 46 to 55 pictures a second, 20 to 21 ms of the card for each of them. 12.3 ms of pixels and 6.7 ms of vertices in the pass of the world, against 4.9 and 3.3 ms on a street without palms.
@@ -1643,8 +1647,8 @@ To cut the largest plant of the alley, 180 triangles, took 2.4 ms on a PC at fir
 
 ### Checks
 
-* A reflection on a road behind a wall, and headlights of traffic behind a car and a wall: gone where something is before them, and everywhere else the same but for at most 69 pixels at edges. At four distances the depth of
-  the road is that of the projection.
+* A reflection on a road behind a wall, and headlights of traffic behind a car and a wall: gone where something is before them. On the open road they stay, from flat ground as well as
+  from a car that stands on grass beside a higher road: of 286,720 points at most 213 are off by more than 32 of 255 there. At four distances the depth of the road is that of the projection.
 * The cut, 400 textures at random with two triangles each, mirrored, turned and repeated: 828,649 points that pass the test, all of them still drawn, with the texture, colour and place of before. Six mistakes put in on purpose are found.
 * Pictures with and without the cut in three places of the alley: of 286,720 points 300 to 650 are off by more than 2 of 255 and up to 15 by more than 32, all at edges of leaves. Nearly all of that is there as well when the same triangles are drawn
   uncut: a plant that is drawn alone instead of from a page is off by some hundredths of a pixel.
