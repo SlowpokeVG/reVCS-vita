@@ -32,6 +32,8 @@ void WindowInit();
 void WindowPicture();		// a picture is complete: show it (when the render layer has not done it), take the events. Ends the program when the window was closed
 void WindowExit();		// before the program ends
 bool WindowPad(int port, sPadState *state);	// keyboard, mouse and game controllers as one pad. false: nothing there
+struct sPadSample;
+int WindowPadHistory(sPadSample *samples, int max);	// what the pad did lately, newest and older states with their times, in any order. -1: not kept here
 bool WindowStick(unsigned char *x, unsigned char *y);	// the right stick at this moment, for any thread. false: it cannot be read like that
 unsigned short WindowControllers();	// buttons held on the game controllers alone
 void WindowShake(int port, bool small, unsigned char large);	// the two motors of the pad

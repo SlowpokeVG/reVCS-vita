@@ -1,4 +1,4 @@
-# reVCS on the PS Vita (0.42-trace)
+# reVCS on the PS Vita (0.43-trace)
 
 Vita port of [Polarrrris/reVCS](https://github.com/Polarrrris/reVCS), based on the
 American PS2 release SLUS-21590. The Vita changes are applied directly to this
@@ -19,7 +19,7 @@ Original author credits and licensing notices remain in the [root README](../REA
 | `VERSION`, `APP_VERSION` | Release version and Vita package upgrade version |
 | `trace_report.py` | Offline analysis and comparisons of trace runs |
 
-## Diagnostic build 0.42-trace
+## Diagnostic build 0.43-trace
 
 The launcher opens on RUN. Playing and measuring need nothing but this page:
 
@@ -52,6 +52,16 @@ New in 0.30, on by default:
   look back, or free aim while he aims. X runs, Square jumps, Triangle gets in and out. Helicopters and planes: X and Square for more and
   less, L and R turn. A and B follow [RemasteredControls](https://github.com/TheOfficialFloW/RemasteredControls) by TheFloW
   for the PSP game: B its first layout, A its second. The four setups of the PS2 are still there with `VCS_LAYOUT=0`.
+
+New in 0.43:
+
+* **Codes are easy to type.** The PS2 and the PSP have the same codes, all 36 of them, with the D-pad, the four buttons, L and R only: no L2, no R2. The game looked at the buttons 30 times a second, so a quick press was lost or two came in the wrong
+  order. They are taken from the history of the pad now, each press once and in the order it was made. The list is in `TRACE.md`; they work outside of cutscenes, in every layout.
+* **The unlocked frame rate moves more of the picture:** the map of the radar turns with every picture and not with every tick, wide rear wheels keep their size while the car leans, a wheel that changes its model at 20 m does not jump, and the band of the
+  sky at the horizon goes with the camera.
+* **The source was compared with the finished decompilation** of reVCS, 8772 functions: 8587 are the same to the instruction, the other 185 were read. Three small differences are taken over: bombs are not free any more in a new game after a game where they
+  were, a thing with an impossible speed stops, and the moment at which a line of a mission starts to count as spoken.
+* A mission fire when all 40 fires burn wrote in front of the list of fires, and a rocket was still moved after it had gone off. Both are mistakes of the original.
 
 New in 0.42:
 

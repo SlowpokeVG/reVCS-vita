@@ -1743,3 +1743,21 @@ An option (SETTING_AIMING, `VCS_AIMING`, pause menu: CONTROLS, AIMING), off by d
 * **The legs.** With a gun in two hands the animations for shooting are for the whole body, and his feet stand still, which is why he cannot walk while he aims on the PS2. The bones below the chest (the root, the hips and the spine, on which the legs hang, too) now take
   the walk, the chest and the arms the shot. What the hips turn is taken off the chest again, so the gun does not sway. To the side and backwards he walks with animations the game has for him, for the rocket launcher; between the four directions the legs
   turn by up to 70 degrees against the chest. Where one walk takes the place of another, the difference of the two poses goes away within 0.2 s instead of at once. Only his body goes this way, and only while he aims.
+
+## 0.43
+
+### Codes, the radar, and the finished decompilation
+
+* **Codes** (`src/extras/CheatPresses.cpp`, `cheatpresses.h`). `CPad::DoCheats` looks at the buttons once per tick, 33 ms. Two presses within a tick were one or came in the order of the table of buttons. `sceCtrlPeekBufferPositive` keeps the last 64 states, one
+  per 1/60 s: each press is taken from there once, by its time stamp. Without time stamps (30 calls in which they stand still) the way of the game comes back.
+* **Between two ticks**: the map of the radar and its blips are turned to the camera of the picture (`ReplayRadar`, `ReplayRadarTile`); a wheel that is stretched along its axle and tilted is taken apart into stretch and rotation before it is mixed; a thing drawn with another model than
+  in the last tick goes on from where that one was; the band at the horizon takes the camera of the picture.
+* **The comparison.** Our base and the finished source were built with one compiler, and the machine code of 8772 functions compared: 8537 are the same byte for byte, 50 up to registers and order, 185 were read by hand. Nearly all of those say the same thing
+  in other words. Taken over: `CGarages::Init` (bombs), `CPhysical::ApplyMoveSpeed` (a speed that is not a number), `ProcessMissionAudioSlot` (one tick).
+
+### Checks
+
+* `cheat_presses`: 2000 random codes, typed as quickly as the pad can tell them apart: 0 wrong. Looking once per tick gets 1922 of them wrong. In the game on the PC all codes work in the layouts A, B and C.
+* The radar while the camera turns, change per picture: 9.3 and 1.7 in turn before, 6.1 and 6.0 now.
+* With one picture per tick all pictures are those of 0.42, and the states of the game are the same.
+* Not seen on a console yet.

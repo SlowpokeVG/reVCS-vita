@@ -29,6 +29,7 @@
 #include "draw_thread.h"
 #include "render_threads.h"
 #include "hud_input.h"
+#include "../../src/extras/cheatpresses.h"
 #ifndef REVCS_VITA_VERSION
 #define REVCS_VITA_VERSION "?"
 #endif
@@ -115,19 +116,26 @@ WindowInit()
 	gPad.leftX = gPad.leftY = gPad.rightX = gPad.rightY = 128;
 }
 
+static const struct { unsigned int vita; unsigned short pad; } gButtons[] = {
+	{ SCE_CTRL_LTRIGGER, SKELPAD_L1 }, { SCE_CTRL_RTRIGGER, SKELPAD_R1 }, { SCE_CTRL_TRIANGLE, SKELPAD_TRIANGLE }, { SCE_CTRL_CIRCLE, SKELPAD_CIRCLE },
+	{ SCE_CTRL_CROSS, SKELPAD_CROSS }, { SCE_CTRL_SQUARE, SKELPAD_SQUARE }, { SCE_CTRL_SELECT, SKELPAD_SELECT }, { SCE_CTRL_START, SKELPAD_START },
+	{ SCE_CTRL_UP, SKELPAD_UP }, { SCE_CTRL_RIGHT, SKELPAD_RIGHT }, { SCE_CTRL_DOWN, SKELPAD_DOWN }, { SCE_CTRL_LEFT, SKELPAD_LEFT } };
+static unsigned short
+PadButtons(unsigned int vita)
+{
+	unsigned short pad = 0;
+	for(auto &b : gButtons) if(vita & b.vita) pad |= b.pad;
+	return pad;
+}
+
 static sPadState
 PeekPad()
 {
-	static const struct { unsigned int vita; unsigned short pad; } buttons[] = {
-		{ SCE_CTRL_LTRIGGER, SKELPAD_L1 }, { SCE_CTRL_RTRIGGER, SKELPAD_R1 }, { SCE_CTRL_TRIANGLE, SKELPAD_TRIANGLE }, { SCE_CTRL_CIRCLE, SKELPAD_CIRCLE },
-		{ SCE_CTRL_CROSS, SKELPAD_CROSS }, { SCE_CTRL_SQUARE, SKELPAD_SQUARE }, { SCE_CTRL_SELECT, SKELPAD_SELECT }, { SCE_CTRL_START, SKELPAD_START },
-		{ SCE_CTRL_UP, SKELPAD_UP }, { SCE_CTRL_RIGHT, SKELPAD_RIGHT }, { SCE_CTRL_DOWN, SKELPAD_DOWN }, { SCE_CTRL_LEFT, SKELPAD_LEFT } };
 	SceCtrlData c;
 	memset(&c, 0, sizeof(c));
 	sPadState pad = { 0, 128, 128, 128, 128 };
 	if(sceCtrlPeekBufferPositive(0, &c, 1) > 0){
-		pad = { 0, c.lx, c.ly, c.rx, c.ry };
-		for(auto &b : buttons) if(c.buttons & b.vita) pad.buttons |= b.pad;
+		pad = { PadButtons(c.buttons), c.lx, c.ly, c.rx, c.ry };
 	}
 	return pad;
 }
@@ -203,6 +211,15 @@ WindowStick(unsigned char *x, unsigned char *y)
 	*x = c.rx;
 	*y = c.ry;
 	return true;
+}
+int
+WindowPadHistory(sPadSample *samples, int max)	// the system keeps the last 64 states, one for each refresh of the screen
+{
+	static SceCtrlData c[64];
+	if(!gOpen) return -1;
+	const int num = sceCtrlPeekBufferPositive(0, c, max < 64 ? max : 64);
+	for(int i = 0; i < num; i++) samples[i] = { c[i].timeStamp, PadButtons(c[i].buttons) };
+	return num;
 }
 unsigned short WindowControllers() { return gOpen ? gPad.buttons : 0; }
 void WindowShake(int, bool, unsigned char) {}

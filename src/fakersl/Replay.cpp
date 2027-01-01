@@ -31,11 +31,14 @@ extern uint32 gNumPictures;
 
 struct sMeshPlace { cVuMatrix world; float toScreen[16], pivot[3]; int32 view, from; uint32 worldSerial; sMeshPlace() {} };	// where a model stands, for all of its parts. from: of sTick::movers, -1. pivot: where the frame of the model lies in it, see SetDrawnThing
 struct sConstants : gfx::Constants { sConstants() {} sConstants(const gfx::Constants &c) : gfx::Constants(c) {} };	// not set to 0 first
-struct sMeshDraw { gfx::State state; gfx::Mesh *mesh; uint32 stages, part, key, place, constants; int32 bones; gfx::MeshKnown known; sMeshDraw() {} };
+struct sMeshDraw { gfx::State state; gfx::Mesh *mesh; uint32 stages, part, key, place, constants; int32 bones; gfx::MeshKnown known; uintptr thing; sMeshDraw() {} };	// thing: whose model it is
 struct sCityDraw { gfx::Mesh *mesh; gfx::Range range; int32 look, place, constants; sCityPlace at; float centre[3], half[3]; gfx::Mesh *leaves; bool cut; };	// a part of the world that does not move. leaves: of a plant that is large in the picture, its solid middles or (cut) what is drawn instead of it, see CityLeaves. nil
 struct sPlace { cVuMatrix world; float toScreen[16]; int32 view; float width, height; };	// width, height: of the target
 struct sCityConstants { float rows[gfx::CITY_ROWS][4]; };
-struct sScreenDraw { gfx::State state; gfx::Primitive primitive; uint32 first, num, firstIndex, numIndices, key; int32 sprites; uint32 perSprite; bool indexed; };
+struct sScreenDraw { gfx::State state; gfx::Primitive primitive; uint32 first, num, firstIndex, numIndices, key; int32 sprites, tile; uint32 perSprite; bool indexed; };	// tile: of the map on the radar, -1
+// What the radar shows, and where its circle lies in the picture; half: y goes down. The corners of a tile of its map (x, y)
+struct sRadar { bool there; float origin[2], angle, range, centre[2], half[2]; };
+struct sRadarTile { float world[4][2]; };
 struct sWorldDraw { gfx::State state; gfx::Constants constants; cVuMatrix world; uint32 primitive, first, num, key; int32 view, before; bool moves; float position[3]; };	// before: the same vertices in the last tick, from this one of sTick::points on; -1: see the links
 struct sClearing { gfx::Surface *surface; bool colour, depth; };
 struct sSprite { float world[3], x, y, w, flare, visible; uintptr key; };	// a point of the world and where it lies on the screen; w 0: none, -1: none, it moves on the screen (drops on the glass). flare 1: the sprite goes with it. visible: see FadeCloud
@@ -137,6 +140,9 @@ struct sTick {
 	std::vector<uint16> indices;
 	std::vector<cVertex3D> points;
 	std::vector<sSprite> sprites;
+	std::vector<sRadarTile> tiles;
+	sRadar radar;
+	bool radarMoves;		// it can be shown between the tick before and this one
 	sKeys meshKeys, screenKeys, worldKeys, spriteKeys;	// for the next tick
 	int32 camera;			// view of the world, -1: none was drawn
 	// Made at the end of the tick for its pictures (Link, StartJoin). They are drawn from what is here and in the tick before, nothing else of the game is looked at
@@ -165,7 +171,7 @@ struct sTick {
 	uint32 numPictures;			// what became of it
 	double drawing, showing;
 #endif
-	void Clear() { commands.clear(); meshes.clear(); meshPlaces.clear(); constants.clear(); city.clear(); kept.clear(); keptLeaves.clear(); leaves.clear(); movers.clear(); places.clear(); cityConstants.clear(); screens.clear(); worlds.clear(); clears.clear(); views.clear(); bones.clear(); vertices.clear(); indices.clear(); points.clear(); sprites.clear(); lastBones = lastBoneSerial = numOthers = viewSerial = 0; camera = lastView = -1; }
+	void Clear() { commands.clear(); meshes.clear(); meshPlaces.clear(); constants.clear(); city.clear(); kept.clear(); keptLeaves.clear(); leaves.clear(); movers.clear(); places.clear(); cityConstants.clear(); screens.clear(); worlds.clear(); clears.clear(); views.clear(); bones.clear(); vertices.clear(); indices.clear(); points.clear(); sprites.clear(); tiles.clear(); radar.there = radarMoves = false; lastBones = lastBoneSerial = numOthers = viewSerial = 0; camera = lastView = -1; }
 };
 static sTick gTicks[3], *gNew = &gTicks[0], *gOld = &gTicks[1], *gSpare = &gTicks[2];	// gSpare: while another thread draws the last tick it needs the one before that as well
 static bool gRecording;
@@ -177,6 +183,7 @@ static const float SPECK = 32.0f;	// pixels of the small picture that the cars r
 static const float JUMP = 5.0f;		// units in a tick (150 a second): not a movement
 static const float GLASS_JUMP = 100.0f;	// the same on the screen: a drop of rain falls up to 67 of its 448 lines
 static const float CAMERA_JUMP = 20.0f, CAMERA_TURN = 0.9f;	// the same for the camera; cosine
+static const float RADAR_TURN = 0.5f;
 
 static float DistanceSqr(const float *a, const float *b) { float x = a[0] - b[0], y = a[1] - b[1], z = a[2] - b[2]; return x * x + y * y + z * z; }
 
@@ -301,6 +308,30 @@ ReplaySprite(float x, float y, int32 index)	// CSprite: a sprite with this centr
 		ReplayFlush(1);
 }
 
+// The radar turns with the camera, 30 times a second until 0.42 while the world behind it turned 60 times. Its map is laid out again for each picture, from the whole tiles:
+// the mask and the scissors cut them. What lies on the map goes from its old place on the screen to the new one. As reVCS itself does since January 2027
+const uintptr KEY_BLIPS = 0x700, NUM_BLIP_KEYS = 0x80;
+static bool gRadarNext, gTileNext;
+void
+ReplayRadar(const float *origin, float angle, float range)
+{
+	if(!gRecording) return;
+	sRadar &r = gNew->radar;
+	r.origin[0] = origin[0]; r.origin[1] = origin[1]; r.angle = angle; r.range = range;
+	gRadarNext = true;
+}
+void
+ReplayRadarTile(const float *world)
+{
+	if(!gRecording || !gNew->radar.there) return;
+	sRadarTile t;
+	memcpy(t.world, world, sizeof(t.world));
+	gNew->tiles.push_back(t);
+	gTileNext = true;
+}
+void ReplayBlip(int32 blip, uint32 version) { ReplayKey((uintptr)(version & 0xFFFF) << 16 | (KEY_BLIPS + blip)); }
+static bool IsBlip(uintptr key) { return (key & 0xFFFF) >= KEY_BLIPS && (key & 0xFFFF) < KEY_BLIPS + NUM_BLIP_KEYS; }
+
 static void
 AddCommand(uint32 kind, uint32 index)
 {
@@ -384,7 +415,17 @@ SubmitScreen(const gfx::State &state, gfx::Primitive primitive, const gfx::Scree
 	d.state = state; d.primitive = primitive; d.key = gKey;
 	d.first = gNew->vertices.size(); d.num = numVertices;
 	d.firstIndex = gNew->indices.size(); d.numIndices = numIndices; d.indexed = indices != nil;
-	d.sprites = -1; d.perSprite = 0;
+	d.sprites = d.tile = -1; d.perSprite = 0;
+	if(gRadarNext && numVertices == 8){	// the first corner of the mask: (1, -1), (1, 0) ... (0, -1)
+		sRadar &r = gNew->radar;
+		r.centre[0] = vertices[7].x; r.centre[1] = vertices[1].y;
+		r.half[0] = vertices[0].x - r.centre[0]; r.half[1] = vertices[0].y - r.centre[1];
+		r.there = true;
+	}
+	gRadarNext = false;
+	if(gTileNext && numVertices == 4)
+		d.tile = gNew->tiles.size() - 1;
+	gTileNext = false;
 	gNew->vertices.insert(gNew->vertices.end(), vertices, vertices + numVertices);
 	if(indices)
 		gNew->indices.insert(gNew->indices.end(), indices, indices + numIndices);
@@ -1102,6 +1143,7 @@ SubmitMesh(const gfx::State &state, uint32 stages, const gfx::Constants &constan
 	d.state = state; d.mesh = mesh; d.stages = stages; d.part = part;
 	d.place = gNew->meshPlaces.size() - 1; d.constants = gNew->constants.size() - 1;
 	d.key = MeshKey(mesh, part, stages);
+	d.thing = gThing;
 	d.bones = -1;
 	d.known.opaque = d.known.pass = 0;
 	if(constants.bones && constants.numBones && (stages & gfx::STAGE_SKIN)){
@@ -1141,6 +1183,7 @@ SubmitNextPart(int32 before, uint32 stages, gfx::Mesh *mesh, uint32 part, gfx::C
 	d.state = b.state; d.mesh = mesh; d.stages = stages; d.part = part;
 	d.place = b.place; d.bones = b.bones;
 	d.key = MeshKey(mesh, part, stages);
+	d.thing = gThing;
 	d.known.opaque = d.known.pass = 0;
 	if(other){
 		gNew->constants.push_back(gNew->constants[b.constants]);
@@ -1160,6 +1203,7 @@ SubmitSecondPass(const gfx::State &state, uint32 stages)
 	d.state = state; d.mesh = b.mesh; d.stages = stages; d.part = b.part;
 	d.place = b.place; d.constants = b.constants; d.bones = b.bones;
 	d.key = MeshKey(b.mesh, b.part, stages);
+	d.thing = gThing;
 	d.known.opaque = d.known.pass = 0;
 	AddCommand(DRAW_MESH, gNew->meshes.size() - 1);
 }
@@ -1528,6 +1572,31 @@ MeshPosition(const sTick &t, int32 i)
 	return d.bones >= 0 ? *(const CVuVector*)&t.bones[d.bones + 12] : t.meshPlaces[d.place].world.pos;
 }
 
+// A thing that is drawn with another model than in the last tick (a wheel at 20 m) still goes on from its old place. Without it the wheel stands for a picture
+// where its car is only in the next one. As reVCS itself does since January 2027
+static void
+LinkOtherModels(sTick &t, const sTick &old)
+{
+	static std::vector<std::pair<uintptr, int32> > before;
+	before.clear();
+	for(uint32 i = 0; i < t.meshes.size(); i++){
+		const sMeshDraw &d = t.meshes[i];
+		if(d.key == 0 || t.meshLinks[i] >= 0 || d.bones >= 0)
+			continue;
+		if(before.empty()){
+			for(uint32 k = 0; k < old.meshes.size(); k++)
+				if(old.meshes[k].key && old.meshes[k].bones < 0)
+					before.push_back(std::make_pair(old.meshes[k].thing, (int32)k));
+			if(before.empty())
+				return;
+			std::sort(before.begin(), before.end());
+		}
+		const auto at = std::lower_bound(before.begin(), before.end(), std::make_pair(d.thing, (int32)0));
+		if(at != before.end() && at->first == d.thing && DistanceSqr(&MeshPosition(t, i).x, &MeshPosition(old, at->second).x) < JUMP * JUMP)
+			t.meshLinks[i] = at->second;
+	}
+}
+
 static void
 Link(sTick &t)
 {
@@ -1538,7 +1607,11 @@ Link(sTick &t)
 	FindKeys(&t.spriteKeys, t.sprites, [](const sSprite &s){ return s.w != 0.0f ? s.key : (uintptr)0; });
 	if(t.cut)
 		return;
+	const sRadar &from = old.radar, &to = t.radar;
+	t.radarMoves = from.there && to.there && memcmp(from.centre, to.centre, sizeof(to.centre)) == 0 && memcmp(from.half, to.half, sizeof(to.half)) == 0 &&
+		fabsf(from.origin[0] - to.origin[0]) < CAMERA_JUMP && fabsf(from.origin[1] - to.origin[1]) < CAMERA_JUMP && cosf(to.angle - from.angle) > RADAR_TURN;
 	LinkKeys(&t.meshLinks, t.meshes.size(), t.meshKeys, old.meshKeys, false, [&](int32 a, int32 b){ return DistanceSqr(&MeshPosition(t, a).x, &MeshPosition(old, b).x); });
+	LinkOtherModels(t, old);
 	LinkKeys(&t.screenLinks, t.screens.size(), t.screenKeys, old.screenKeys, false, [](int32, int32){ return 1e30f; });
 	LinkKeys(&t.spriteLinks, t.sprites.size(), t.spriteKeys, old.spriteKeys, false, [&](int32 a, int32 b){ return DistanceSqr(t.sprites[a].world, old.sprites[b].world); });
 	LinkKeys(&t.worldLinks, t.worlds.size(), t.worldKeys, old.worldKeys, true, [&](int32 a, int32 b){
@@ -1552,9 +1625,47 @@ Link(sTick &t)
 // ----- in between. a: 0 the last tick, 1 this one
 static float Mix(float from, float to, float a) { return from + (to - from) * a; }
 
-// Turns and moves; the lengths of the columns are kept. Columns that do not stand at right angles are mixed as they are
+// The turn in a matrix whose columns do not stand at right angles, and the stretch that comes after it (matrix = stretch * turn):
+// a wide wheel is turned, tilted and only then stretched along the axle
+static bool
+SplitStretch(cVuMatrix *turn, float (*stretch)[3], const cVuMatrix &m)
+{
+	const CVuVector *from[3] = { &m.right, &m.up, &m.at };
+	CVuVector *to[3] = { &turn->right, &turn->up, &turn->at };
+	float q[3][3], c[3][3];
+	for(int32 i = 0; i < 3; i++){ q[i][0] = from[i]->x; q[i][1] = from[i]->y; q[i][2] = from[i]->z; }
+	for(int32 step = 0; ; step++){
+		// halfway to the matrix's inverse, transposed, until both are the same: the nearest turn
+		for(int32 i = 0; i < 3; i++){
+			const float *u = q[(i + 1) % 3], *v = q[(i + 2) % 3];
+			c[i][0] = u[1] * v[2] - u[2] * v[1]; c[i][1] = u[2] * v[0] - u[0] * v[2]; c[i][2] = u[0] * v[1] - u[1] * v[0];
+		}
+		const float volume = q[0][0] * c[0][0] + q[0][1] * c[0][1] + q[0][2] * c[0][2];
+		if(!(fabsf(volume) > 1e-9f))
+			return false;	// flat
+		float change = 0.0f;
+		for(int32 i = 0; i < 3; i++)
+			for(int32 k = 0; k < 3; k++){
+				const float next = 0.5f * (q[i][k] + c[i][k] / volume);
+				change = Max(change, fabsf(next - q[i][k]));
+				q[i][k] = next;
+			}
+		if(change < 1e-5f)
+			break;
+		if(step == 20)
+			return false;
+	}
+	for(int32 i = 0; i < 3; i++){
+		to[i]->x = q[i][0]; to[i]->y = q[i][1]; to[i]->z = q[i][2]; to[i]->w = 0.0f;
+		for(int32 k = 0; k < 3; k++)
+			stretch[i][k] = (&from[0]->x)[i] * q[0][k] + (&from[1]->x)[i] * q[1][k] + (&from[2]->x)[i] * q[2][k];
+	}
+	return true;
+}
+
+// Turns and moves; the lengths of the columns are kept. Columns that do not stand at right angles: the turn and the stretch each for itself
 static void
-MixRotation(cVuMatrix *out, const cVuMatrix &from, const cVuMatrix &to, float a)
+MixRotation(cVuMatrix *out, const cVuMatrix &from, const cVuMatrix &to, float a, bool split = true)
 {
 	const CVuVector *columns[2][3] = { { &from.right, &from.up, &from.at }, { &to.right, &to.up, &to.at } };
 	CVuVector *result[3] = { &out->right, &out->up, &out->at };
@@ -1586,6 +1697,19 @@ MixRotation(cVuMatrix *out, const cVuMatrix &from, const cVuMatrix &to, float a)
 			float s = sqrtf(Max(1.0f + u[i][i] - u[j][j] - u[k][k], 1e-12f)) * 2.0f;
 			p[i] = s * 0.25f; p[3] = (u[j][k] - u[k][j]) / s; p[j] = (u[i][j] + u[j][i]) / s; p[k] = (u[i][k] + u[k][i]) / s;
 		}
+	}
+	cVuMatrix turns[2];
+	float stretch[2][3][3];
+	if(!good && split && SplitStretch(&turns[0], stretch[0], from) && SplitStretch(&turns[1], stretch[1], to)){
+		cVuMatrix turn;
+		MixRotation(&turn, turns[0], turns[1], a, false);
+		const CVuVector *t[3] = { &turn.right, &turn.up, &turn.at };
+		for(int32 c = 0; c < 3; c++){
+			for(int32 i = 0; i < 3; i++)
+				(&result[c]->x)[i] = Mix(stretch[0][i][0], stretch[1][i][0], a) * t[c]->x + Mix(stretch[0][i][1], stretch[1][i][1], a) * t[c]->y + Mix(stretch[0][i][2], stretch[1][i][2], a) * t[c]->z;
+			result[c]->w = columns[1][c]->w;
+		}
+		return;
 	}
 	if(!good || (length[0][0] < 0.0f) != (length[1][0] < 0.0f)){
 		for(int32 c = 0; c < 3; c++){
@@ -2033,12 +2157,47 @@ MoveHorizon(gfx::ScreenVertex *v, uint32 num)
 	}
 }
 
+// Where a point of the map lies on the screen, as CRadar::TransformRealWorldPointToRadarSpace
+static void
+GetPlaceOnRadar(float *out, const float *world, const sRadar &from, const sRadar &to, float a)
+{
+	const float turn = to.angle - from.angle, angle = to.angle - atan2f(sinf(turn), cosf(turn)) * (1.0f - a);
+	const float s = sinf(angle), c = cosf(angle), scale = 1.0f / Mix(from.range, to.range, a);
+	const float x = (world[0] - Mix(from.origin[0], to.origin[0], a)) * scale, y = (world[1] - Mix(from.origin[1], to.origin[1], a)) * scale;
+	out[0] = to.centre[0] + (c * x + s * y) * to.half[0];
+	out[1] = to.centre[1] - (-s * x + c * y) * to.half[1];
+}
+
+static void
+ReplayRadarTile(const sTick &t, const sScreenDraw &d, float a)
+{
+	gfx::ScreenVertex vertices[4];
+	for(int32 i = 0; i < 4; i++){
+		float now[2], then[2];
+		GetPlaceOnRadar(now, t.tiles[d.tile].world[i], t.before->radar, t.radar, a);
+		GetPlaceOnRadar(then, t.tiles[d.tile].world[i], t.before->radar, t.radar, 1.0f);
+		vertices[i] = t.vertices[d.first + i];
+		vertices[i].x += now[0] - then[0];
+		vertices[i].y += now[1] - then[1];
+	}
+	gfx::DrawScreen(d.state, d.primitive, vertices, 4, nil, 0);
+}
+
 static void
 ReplayScreen(const sTick &t, uint32 n, float a, const cVuMatrix &toScreen, float limit, float factor)
 {
 	const sScreenDraw &d = t.screens[n];
 	const sTick &before = *t.before;
-	const int32 link = !t.cut && a < 1.0f ? t.screenLinks[n] : -1;
+	int32 link = !t.cut && a < 1.0f ? t.screenLinks[n] : -1;
+	if(d.tile >= 0 && !t.cut && t.radarMoves && a < 1.0f){
+		ReplayRadarTile(t, d, a);
+		return;
+	}
+	if(link >= 0 && IsBlip(d.key)){
+		const gfx::ScreenVertex &from = before.vertices[before.screens[link].first], &to = t.vertices[d.first];
+		if(!t.radarMoves || fabsf(from.x - to.x) > 0.5f * t.radar.half[0] || fabsf(from.y - to.y) > 0.5f * t.radar.half[1])	// it has got another target
+			link = -1;
+	}
 	const bool horizon = gHorizonMoves != 0.0f && d.key >= KEY_HORIZON && d.key < KEY_HORIZON_END;
 	static std::vector<gfx::ScreenVertex> moved;
 	const gfx::ScreenVertex *vertices = &t.vertices[d.first];
@@ -2784,7 +2943,7 @@ BeginRecording()
 	DropOldKept();
 	gKey = gThing = 0;
 	gFrom = -1;
-	gMoves = false;
+	gMoves = gRadarNext = gTileNext = false;
 	gNumWaiting = 0;
 	gFlare = 0.0f;
 	memset(gProjected, 0, sizeof(gProjected));

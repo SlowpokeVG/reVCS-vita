@@ -284,7 +284,8 @@ void CPhysical::ApplyTurnForce(float jx, float jy, float jz, float px, float py,
 
 void CPhysical::ApplyMoveSpeed()
 {
-	if(bIsFrozen || bUnkE8_63){
+	// the original also stops a thing whose speed is not a number
+	if(bIsFrozen || bUnkE8_63 || GetMoveSpeed() != GetMoveSpeed()){
 		SetMoveSpeed(0.0f, 0.0f, 0.0f);
 	}else{
 		float vz = GetMoveSpeed().z;

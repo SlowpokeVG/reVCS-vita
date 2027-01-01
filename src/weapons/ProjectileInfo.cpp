@@ -427,6 +427,7 @@ void CProjectileInfo::Update()
 					RemoveProjectile(info, projectile, true);
 				CWorld::bIncludeDeadPeds = includeDeadPeds;
 				CWorld::pIgnoreEntity = nil;
+				REPLAY(if(info->m_bInUse))	// else RemoveProjectile has just deleted it
 				projectile->SetMoveSpeed(CVector(projectile->GetMoveSpeed().x * 1.07f, projectile->GetMoveSpeed().y * 1.07f, projectile->GetMoveSpeed().z * 1.07f));	// after the delete, in the original too
 			}else if(info->m_eWeaponType == WEAPONTYPE_MOLOTOV){
 				CVector pos = projectile->GetPosition();

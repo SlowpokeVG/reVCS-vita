@@ -325,6 +325,7 @@ void CRadar::DrawCoordBlip(int32 blipId)
 		float dist = LimitRadarPoint(in);
 		uint8 a = 0;
 		float angle = CGeneral::GetAngleBetweenPoints(0.0f, 0.0f, pos.x - centre.x, pos.y - centre.y);
+		REPLAY(ReplayBlip(blipId, ms_RadarTrace[blipId].m_BlipIndex);)
 		if(angle < -170.0f || angle > 170.0f || ms_RadarTrace[blipId].m_eRadarSprite == RADAR_SPRITE_MP_OBJECTIVE)
 			a = 255;
 		else
@@ -384,6 +385,7 @@ void CRadar::DrawCoordBlip(int32 blipId)
 }
 void CRadar::DrawEntityBlip(int32 blipId)
 {
+	REPLAY(ReplayBlip(blipId, ms_RadarTrace[blipId].m_BlipIndex);)
 	bool havePos = false;
 	CEntity *e = nil;
 	bool mission = false;
@@ -634,6 +636,7 @@ void CRadar::DrawBlips()
 	if(!m_bMenuMap){
 		CRGBA col(255, 255, 255, m_RadarAlpha);
 		if(FindPlayerPed()->unk_D18){
+			REPLAY(ReplayBlip(NUMRADARBLIPS, 0);)
 			if(TheCamera.Cams[TheCamera.ActiveCam].Mode == CCam::MODE_TOPDOWN)
 				DrawRotatingRadarSprite(&CentreSprite, out.x, out.y, angle + PI, m_RadarAlpha, col.r, col.g, col.b);
 			else
@@ -645,6 +648,7 @@ void CRadar::DrawBlips()
 		TransformRealWorldPointToRadarSpace(pos, in, 1.0f);
 		LimitRadarPoint(pos);
 		TransformRadarPointToScreenSpace(out, pos);
+		REPLAY(ReplayBlip(NUMRADARBLIPS + 1, 0);)
 		DrawRadarSprite(RADAR_SPRITE_NORTH, out.x, out.y, m_RadarAlpha, 255, 255, 255);
 	}
 	int32 blipId;
@@ -728,6 +732,7 @@ void CRadar::DrawBlips()
 		}
 		}
 	}
+	REPLAY(ReplayKey(0);)
 	CRect rect;
 	rect.left = vec2DRadarOrigin.x - m_radarRange * 1.4142135f;
 	rect.right = vec2DRadarOrigin.x + m_radarRange * 1.4142135f;
@@ -1369,6 +1374,11 @@ void CRadar::DrawRadarSection(int32 x, int32 y)
 		RslRenderStateSet(rslRENDERSTATETEXTURERASTER, RslTextureGetRaster(texture));
 		CSprite2d::SetVertices(4, (float*)screenPoly, (float*)texCoords, CRGBA(255, 255, 255, m_RadarAlpha));
 	}
+#ifdef LCS_LIBRW
+	for(i = 0; i < 4; i++)	// without the small shift of the tiles
+		TransformRadarPointToRealWorldSpace(worldPoly[i], radarPoly[i], 1.0f);
+	ReplayRadarTile(&worldPoly[0].x);
+#endif
 	if(numVertices > 2)
 		Draw2DPrimitive(rslPRIMTYPETRIFAN, CSprite2d::maVertices, 4);
 }
@@ -1415,6 +1425,7 @@ void CRadar::DrawRadarMap()
 {
 	gGSDevice.SetWrap(1, 1);
 	CRect rect(CHud::Instance()->GetRadarPosX(), CHud::Instance()->GetRadarPosY(), CHud::Instance()->GetRadarPosX() + CHud::Instance()->GetRadarSizeX(), CHud::Instance()->GetRadarPosY() + CHud::Instance()->GetRadarSizeY());
+	REPLAY(ReplayRadar(&vec2DRadarOrigin.x, cachedAngle, m_radarRange);)
 	DrawRadarMask();
 	CVector2D unk1;	// never used, but its 16 bytes stand in the frame
 	CVector2D out[4];

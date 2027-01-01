@@ -1617,8 +1617,8 @@ void cAudioManager::ProcessMissionAudioSlot(uint8 slot)
 				nCheckPlayingDelay[slot] = AudioCountdown(nCheckPlayingDelay[slot]);
 				if(!SampleManager.GetChannelUsedFlag(channel + index)) return;
 				nCheckPlayingDelay[slot] = 0;
-			}
-			m_bIsMissionAudioPlaying[slot] = TRUE;
+			}else
+				m_bIsMissionAudioPlaying[slot] = TRUE;
 		}
 	}
 }

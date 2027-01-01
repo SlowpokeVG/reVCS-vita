@@ -35,6 +35,8 @@
 #ifdef LCS_LIBRW
 #include "../extras/padlayouts.h"
 #include "../extras/modernaim.h"
+#include "../extras/cheatpresses.h"
+int32 ReadPadPresses(cPadPresses *presses, char *codes, int32 max);	// Input.cpp. -1: the system does not keep what the pad did
 #endif
 
 #define CHEATED CStats::CheatedCount += 1000; CPad::bHasPlayerCheated = true
@@ -1018,6 +1020,15 @@ void CPad::FixPadsAfterSave()
 void CPad::DoCheats() { GetPad(0)->DoCheats(0); }
 void CPad::DoCheats(int16)
 {
+#if defined(LCS_LIBRW) && defined(REVCS_TRACE)
+	static cPadPresses presses;
+	char codes[32];
+	const int32 num = ReadPadPresses(&presses, codes, ARRAY_SIZE(codes));
+	if(num >= 0){
+		for(int32 i = 0; i < num; i++) AddToCheatString(codes[i]);
+		return;
+	}
+#endif
 	if(GetTriangleJustDown())
 		AddToCheatString('T');
 	if(GetCircleJustDown())

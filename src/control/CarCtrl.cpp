@@ -901,6 +901,9 @@ void CCarCtrl::RemoveCarsIfThePoolGetsFull()
 void CCarCtrl::PossiblyRemoveVehicle(CVehicle *pVehicle)
 {
 	CVector vecPlayerPos, pos;	// vecPlayerPos is set in the block below only, but used outside of it
+#ifdef LCS_LIBRW
+	vecPlayerPos = FindPlayerCentreOfWorld(CWorld::PlayerInFocus);	// so wrecks and stuck cars went or stayed by what lay on the stack. As in reVCS since January 2027
+#endif
 	if(!IsThisVehicleInteresting(pVehicle) && !pVehicle->bIsLocked && pVehicle->CanBeDeleted() && !CCranes::IsThisCarBeingTargettedByAnyCrane(pVehicle)){
 		if(pVehicle->bFadeOut && CVisibilityComponents::GetElementGroupAlpha((RslElementGroup*)pVehicle->m_rslObject) == 0){
 			CWorld::Remove(pVehicle);

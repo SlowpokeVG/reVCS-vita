@@ -1,9 +1,16 @@
-Diagnostic build 0.42-trace of the reVCS port for PlayStation Vita, based on
+Diagnostic build 0.43-trace of the reVCS port for PlayStation Vita, based on
 the American PS2 release (SLUS-21590). Requires your own extracted game files
 in `ux0:data/reVCS/disc/` and an installed `libshacccg.suprx`. It installs
 beside the ordinary build as `REVCS0002`.
 
 New in this build:
+
+* Codes are easy to type: each press counts once and in its order, however quick. They are the codes of the PSP (the PS2 has the same ones): D-pad, the four buttons, L and R, no L2 or R2. Weapons: left, right, X, up, down, square, left, right. The
+  whole list is in `vita/TRACE.md`.
+* With the unlocked frame rate the map of the radar turns as smoothly as the camera, wide rear wheels keep their size, wheels do not jump at 20 m, and the band of the sky goes with the camera.
+* The source was compared with the finished decompilation of reVCS function by function; what differed is corrected. Two places of the original that wrote where they must not (more than 40 fires, a rocket that had gone off) are safe.
+
+From 0.42:
 
 * Aiming as in GTA IV and V, as an option in the pause menu: CONTROLS, AIMING. *FREE, ASSISTED*: the camera goes over the shoulder, the sight is brought to whoever it looks at, and then it is yours: turn it with the right stick, walk with the left one,
   shoot wherever you like. D-pad left and right take the next target. *FREE*: the same without any help. *ORIGINAL* is the lock of the PS2 and the default.
@@ -107,6 +114,6 @@ Keep the matching ELF when reporting a crash. Include the whole folder of the
 run from `ux0:data/reVCS/logs/` and screenshots for rendering issues.
 
 0.26 showed 55 pictures a second on average in a drive of 15 minutes at 960 × 544.
-0.34 ran the stress test on a console with the numbers above. 0.36 ran it at 59.8, 57.6 and 59.4. 0.38 ran it at 57.5, 59.8 and 59.4. 0.39 to 0.42 have not run on one yet, only on a PC, with host and
+0.34 ran the stress test on a console with the numbers above. 0.36 ran it at 59.8, 57.6 and 59.4. 0.38 ran it at 57.5, 59.8 and 59.4. 0.39 to 0.43 have not run on one yet, only on a PC, with host and
 ARM tests and the whole program under an emulator of the processor. If it is too slow, take
 640 × 448 in DISPLAY. No original game assets are included.

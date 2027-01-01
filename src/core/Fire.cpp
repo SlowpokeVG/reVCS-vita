@@ -471,7 +471,16 @@ int16 CFireManager::StartScriptFire(const CVector &pos, CEntity *target, float s
 		}
 	}
 
-	CFire *fire = &m_aFires[GetNextFreeFire()];	// not checked for -1, in the original too
+	int32 index = GetNextFreeFire();
+#ifdef LCS_LIBRW	// not checked in the original: with forty fires burning it wrote in front of the list. A mission gets the place of one that nobody asked for
+	for(int32 i = 0; i < NUM_FIRES && index == -1; i++)
+		if(!m_aFires[i].m_bIsScriptFire){
+			m_aFires[i].Extinguish();
+			if(!m_aFires[i].m_bIsOngoing) index = i;
+		}
+	if(index == -1) index = NUM_FIRES - 1;
+#endif
+	CFire *fire = &m_aFires[index];
 	fire->m_bIsOngoing = true;
 	fire->m_bIsScriptFire = true;
 	fire->m_bPropagationFlag = propagation;

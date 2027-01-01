@@ -94,6 +94,9 @@ void ReplayMoves(uintptr key, const float *position);	// the vertices that follo
 void ReplayMover(const void *thing, const float *matrix, const float *centre, const float *scale);	// cWorldStream: the model that follows can move (street lights, garage doors, bridges). matrix: of the model, 4 x 4; nil: the next ones cannot
 void ReplayFlare(float factor);	// the next sprite lies on the line from the centre of the picture to the last projected point; 1: beside this point and moves with it
 void ReplayFixed();	// the next sprite belongs to the screen (HUD) and to no point of the world
+void ReplayRadar(const float *origin, float angle, float range);	// CRadar: this is what it shows; its mask is drawn next
+void ReplayRadarTile(const float *world);	// the next draw is a tile of its map with these four corners (x, y)
+void ReplayBlip(int32 blip, uint32 version);	// as ReplayKey, for what lies on the map
 void ReplayOnGlass();	// the same, but it moves there by itself, under its ReplayKey: a drop of rain
 void ReplayProjected(const float *world, const float *screen);	// CSprite: this point lies there (x, y, distance)
 void ReplaySprite(float x, float y, int32 index);	// CSprite: number index of the buffer has its centre there; -1: is drawn at once
