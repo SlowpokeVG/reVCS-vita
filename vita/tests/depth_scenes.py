@@ -34,11 +34,12 @@ struct Surface { Word width, height; };
 #define nil nullptr
 #define BITS(r, at, n) ((Word)((r) >> (at)) & ((1u << (n)) - 1))
 ''' + cut(header, 'struct State {', '\n};\n') + 'enum { PRIM_SHEETS = 0x1000000 };\n' + cut(header, 'struct ScreenVertex {', '};') + '\n' + cut(header, 'struct TickNeeds {', '\n};\n') + r'''
-static bool gSimple = true, gReadsOldReflection, gReflected;
+static bool gSimple = true, gReadsOldReflection, gReflected, gHulls;
+static bool HullsToStencil() { return gHulls; }
 static int gWay;
 struct Look { State state; };
 static Look &GetLook(int) { static Look l; return l; }
-''' + cut(source, 'static bool IsTestOff(', '}\n') + ''.join('static ' + f for f in functions) + source[begin:source.index('\nvoid\nStartTick(')] + r'''
+''' + cut(source, 'static bool\nIsAlphaAlone(', '\n}\n') + cut(source, 'template<class V> static bool\nTakesAlphaAway(', '\n}\n') + cut(source, 'static bool IsTestOff(', '}\n') + ''.join('static ' + f for f in functions) + source[begin:source.index('\nvoid\nStartTick(')] + r'''
 #ifdef PLANT
 static bool StoresDepth(bool keep, bool again) { return keep && (again || !gReflected); }	// as it was up to 1.0.1
 #else
@@ -78,14 +79,14 @@ Record(TickNeeds &needs, const Command &c)
 	}
 	v[3].s = 640.0f / 1024; v[3].t = 448.0f / 512;
 	if(c.kind == ONE || c.kind == SQUEEZE || c.kind == ADDED || c.kind == GLOW) needs.Draw(st, v, 4, nullptr);
-	else needs.Draw(st);
+	else needs.Draw(st, nullptr, 0, nullptr, c.kind == INSIDE);
 }
 
 // What the card does. The world, when it is drawn into the mirror, is the picture of the mirror
 struct Memory { bool stored; } gMemories[3];	// of the world, the mirror, the glow: is the depth of the last scene there, with all that was drawn since the last clear
 static int gNow; static bool gValid, gStore, gApart, gWithDepth;
 static int gFaults;
-static Word gAlpha, gStencil, gSame; static bool gAllOne;
+static Word gAlpha, gStencil, gSame; static bool gOnlyStencil; static int gCopies;
 static const TickNeeds *gNeeds;
 
 static void
@@ -95,7 +96,7 @@ GoTo(int where, const Surface *s, bool clears)
 	if(gNow >= 0) gMemories[gNow].stored = gStore && gValid;
 	bool again = true;
 	bool keep = gNeeds->HasDepth(s, gWay, &again), store = StoresDepth(keep, again);
-	if(!keep) gStencil = 0;
+	if(!keep && s == &world) gStencil = 0;
 	if(where != 0 && !(where == 1 && gWithDepth)) keep = store = false;	// VitaNoDepth
 	gReflected |= s->width == 128;
 	gNow = where; gStore = store;
@@ -108,16 +109,20 @@ Card(const Command &c)
 	const Surface *s = Target(c);
 	const int where = s == &world ? gApart ? 1 : 0 : s == &mirror ? 1 : 2;
 	GoTo(where, s, c.kind == CLEAR);
-	if(c.kind == CLEAR){ gValid = true; gStencil = 0; gAlpha++; return; }
+	if(c.kind == CLEAR){ gValid = true; gStencil = 0; gAlpha++; gOnlyStencil = false; return; }
 	if(s != &world) return;
+	if(c.kind == WATER && gOnlyStencil && gStencil != gAlpha && gSame != gAlpha) gFaults++;	// the picture does not have it
+	if(c.kind == WATER && gSame != gAlpha && gStencil == gAlpha && !gValid) gFaults++;	// it is a part of the depth
 	if(c.kind == WATER && gSame != gAlpha && gStencil != gAlpha){	// MarkAlpha: the picture goes to its copy, and from there to the stencil
+		gCopies++;
 		GoTo(2, &glow, true);
 		GoTo(where, s, false);
 		gStencil = gAlpha;
 	}
 	if(c.depth && !gValid) gFaults++;
+	if(c.kind == INSIDE && gHulls && (gSame == gAlpha || gStencil == gAlpha)){ gStencil = ++gAlpha; gOnlyStencil = true; return; }	// see HullsToStencil
 	if(c.kind == INSIDE || c.kind == ONE) gAlpha++;
-	if(c.kind == ONE) gSame = gAlpha;
+	if(c.kind == ONE){ gSame = gAlpha; gOnlyStencil = false; }
 }
 
 int
@@ -125,13 +130,14 @@ main(int, char **argv)
 {
 	int faults[3] = {}, apart = 0;
 	srand(atoi(argv[1]));
+	gHulls = atoi(argv[2]) != 0;
 	for(int tick = 0; tick < 20000; tick++){
 		std::vector<Command> list = { { CLEAR, false }, { ONE, false } };
 		const bool boats = rand() % 2, cars = rand() % 4 != 0;
 		auto some = [&](int most){
 			for(int n = rand() % most; n > 0; n--){
 				const int what = rand() % 10;
-				if(boats && what == 0) list.push_back({ INSIDE, true });
+				if(boats && what == 0){ if(rand() % 3 == 0) list.push_back({ ONE, false }); list.push_back({ INSIDE, true }); }
 				else if(boats && what < 3) list.push_back({ WATER, true });
 				else list.push_back({ what < 8 ? SOLID : SPRITE, rand() % 4 != 0 });
 			}
@@ -153,14 +159,14 @@ main(int, char **argv)
 			if(how && !cars) continue;
 			gWay = how ? TickNeeds::LATER : TickNeeds::FIRST;
 			gReflected = false; gNow = -1; gApart = gWithDepth = false;
-			gAlpha = 1; gStencil = gSame = 0; gMemories[0] = gMemories[1] = gMemories[2] = {};
+			gOnlyStencil = false; gAlpha = 1; gStencil = gSame = 0; gMemories[0] = gMemories[1] = gMemories[2] = {};
 			const int before = gFaults;
 			const int num = list.size(), left = how == 1 ? needs.at[0] : num, next = how == 1 ? needs.at[1] : num;
 			if(how == 1){
 				bool again;
 				gApart = true; gWithDepth = needs.HasDepth(&world, TickNeeds::LATER, &again);
 				for(int i = 0; i < left; i++) Card(list[i]);
-				gApart = gWithDepth = false; gAlpha++; gStencil = gSame = 0;
+				gApart = gWithDepth = gOnlyStencil = false; gAlpha++; gStencil = gSame = 0;
 				for(int i = left + 1; i < next; i++) Card(list[i]);
 			}
 			for(int i = 0; i < left; i++) if(how != 2 || Target(list[i]) != &mirror) Card(list[i]);
@@ -171,6 +177,7 @@ main(int, char **argv)
 	}
 	printf("%d ticks with the mirror, draws without their depth in: %d with it in its place, %d apart, %d without it\n",
 	       apart, faults[0], faults[1], faults[2]);
+	if(gHulls ? gCopies != 0 : gCopies == 0){ printf("%d copies for the boats\n", gCopies); return 1; }
 	return faults[0] || faults[1] || faults[2];
 }
 '''
@@ -179,10 +186,11 @@ with tempfile.TemporaryDirectory() as directory:
     (path / 'scenes.cpp').write_text(program)
     for planted in (False, True):
         subprocess.run(['g++', '-std=c++17', '-O2', *(['-DPLANT'] if planted else []), '-o', path / 'scenes', path / 'scenes.cpp'], check=True)
-        result = subprocess.run([path / 'scenes', '1'], capture_output=True, text=True)
-        if planted:
-            assert result.returncode, 'the rule of 1.0 is not found wrong: ' + result.stdout
-        elif result.returncode:
-            sys.exit('depth scenes: FAILED: ' + result.stdout)
-        else:
-            print('depth scenes: ok: ' + result.stdout.strip())
+        for hulls in '0' if planted else '01':	# the insides of the boats by a copy of the picture, or straight into the stencil
+            result = subprocess.run([path / 'scenes', '1', hulls], capture_output=True, text=True)
+            if planted:
+                assert result.returncode, 'the rule of 1.0 is not found wrong: ' + result.stdout
+            elif result.returncode:
+                sys.exit('depth scenes: FAILED: ' + result.stdout)
+            else:
+                print('depth scenes: ok: ' + result.stdout.strip())

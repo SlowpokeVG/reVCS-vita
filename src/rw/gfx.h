@@ -206,12 +206,12 @@ struct TickNeeds {
 	TickNeeds();
 	// for each command
 	void Clear(const Surface *surface, bool depth);
-	void Draw(const State &state, const ScreenVertex *vertices = 0, Word numVertices = 0, const Half *indices = 0);
+	void Draw(const State &state, const ScreenVertex *vertices = 0, Word numVertices = 0, const Half *indices = 0, bool noAlpha = false);	// noAlpha: its vertices, which are not given, have alpha 0
 	void DrawLook(int look);
 	bool HasDepth(const Surface *surface, int way, bool *again) const;
 private:
 	// where the card is; its depth was cleared since it came there; one draw has set the alpha of all pixels: the test of the destination alpha need not look at them
-	const Surface *now[WAYS];
+	const Surface *now[WAYS], *follows[WAYS];	// follows: its stencil has the alpha, see HullsToStencil
 	bool intact[WAYS], sameAlpha[WAYS];
 	int returns;		// how often it left a surface since the reflection was made. FIRST only
 	int reflections;	// how often the game makes it: only the first time counts, see IsReflection

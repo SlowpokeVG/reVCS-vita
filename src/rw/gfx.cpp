@@ -42,6 +42,7 @@ struct Surface {
 	Surface *copy;			// when it is drawn to and used as texture at the same time
 	Word alphaVersion, stencilVersion;	// the stencil holds alpha >= 0x80 of this version
 	Word sameVersion; bool allOne;		// in this version all pixels have alpha >= 0x80, or none has
+	bool stencilNone, onlyStencil;		// the stencil holds alpha < 0x80 instead; what was drawn to the alpha alone is there and not in the picture: see HullsToStencil
 	Word madeWidth, madeHeight; float madeX, madeY;	// the size of the raster and its scale for the thread of the game: those above are others for a moment while another thread draws, see BeginReflection
 	Raster *under;			// its own one, while raster belongs to the screen, see ScreenPicture
 };
@@ -519,7 +520,7 @@ ClearSurface(Surface *s, Word colour, bool depth)
 	SetTarget(nil);
 	Clear(s, &c, Camera::CLEARIMAGE | (depth ? Camera::CLEARZ : 0));
 	if(depth) gFresh = s;
-	s->alphaVersion++;
+	s->alphaVersion++; s->onlyStencil = false;
 }
 
 void
@@ -759,6 +760,41 @@ ListDraw(const char *what, const State &st, const void *mesh, Word stages, int h
 	if(gListedPicture != -1) ListDrawNow(what, st, mesh, stages, how, numIndices, pass);
 }
 
+#define BITS(r, at, n) ((Word)((r) >> (at)) & ((1u << (n)) - 1))
+
+// The water asks for the alpha of the picture: the game sets all of it and takes it away inside of the boats, with draws that change nothing else. The card cannot look at it, so
+// MarkAlpha copies the picture to have it in the stencil. That is one more pass over the whole picture, and the large one is written and read again in the middle: 17 ms of the card in place of
+// 9 beside a yacht. But the card can note in the stencil at once where those draws are seen. Then the alpha itself is not written at all
+static inline bool
+HullsToStencil()
+{
+#ifdef REVCS_TRACE
+	return gSimple && revcs::trace::enabled(revcs::trace::LeanDepth);
+#else
+	static const bool wanted = !getenv(GAME_ENV "HULLS") || atoi(getenv(GAME_ENV "HULLS"));
+	return gSimple && wanted;
+#endif
+}
+
+static bool
+IsAlphaAlone(const State &st)	// writes nothing else, and for each pixel that is not hidden
+{
+	return st.frame >> 32 == 0xFFFFFF && BITS(st.zbuf, 32, 1) && !BITS(st.test, 14, 1) && (!BITS(st.test, 0, 1) || BITS(st.test, 1, 3) == 1) && !(st.prim & PRIM_SHEETS) &&
+		!st.textureSurface && (!(st.prim & 0x10) || BITS(st.tex0, 35, 2) == 0);
+}
+
+template<class V> static bool
+TakesAlphaAway(const State &st, const V *vertices, Word num)	// alpha 0 all over it, whatever the texture has
+{
+	if(num == 0 || !IsAlphaAlone(st)) return false;
+	for(Word i = 0; i < num; i++) if(vertices[i].colour[3] != 0) return false;
+	return true;
+}
+
+static bool KnowsAlpha(const Surface *s) { return s->sameVersion == s->alphaVersion || s->stencilVersion == s->alphaVersion; }
+
+static bool gTakesAlpha;	// for Prepare: this draw does, and KnowsAlpha
+
 static Raster *
 CopyOf(Surface *s)	// a picture cannot be read while it is drawn to
 {
@@ -785,6 +821,7 @@ CopyOf(Surface *s)	// a picture cannot be read while it is drawn to
 static void
 MarkAlpha(Surface *s)	// alpha >= 0x80 of the picture -> stencil 1, for the test of the destination alpha
 {
+	if(s->onlyStencil) NotSupported("TEST: destination alpha, after the stencil was lost", s->alphaVersion);	// boats would have water inside. Does not happen in the game
 	Raster *copy = CopyOf(s);
 	gCounters.marks++;
 	SetTarget(nil);
@@ -805,6 +842,7 @@ MarkAlpha(Surface *s)	// alpha >= 0x80 of the picture -> stencil 1, for the test
 	DrawCopy(copy, 1, rw::Texture::NEAREST);
 	SetRenderState(STENCILENABLE, 0);
 	s->stencilVersion = s->alphaVersion;
+	s->stencilNone = false;
 }
 
 static void
@@ -832,14 +870,14 @@ struct Prepared {
 	bool blend, replaceAlpha, destAlpha;
 	uint32 source, dest;
 	bool subtract;		// Vita: the card subtracts, picture - source
-	bool zTest, wantOne;
+	bool zTest, wantOne;	// wantOne: this is in the stencil where it may draw
+	Byte toStencil;		// 1, 2: only writes 0, 1 there
 	Raster *raster;		// of the texture
 	bool linear;		// the card filters
 	uint32 wrapU, wrapV;
 	float place[4];		// u_target
 	Raster *before;	// the target as it was, for the shader that blends by itself; nil: the card blends
 };
-#define BITS(r, at, n) ((Word)((r) >> (at)) & ((1u << (n)) - 1))
 
 static void
 BindPrepared(const State &st, Raster *raster, const Prepared &p)
@@ -872,6 +910,8 @@ static bool
 Prepare(const State &st, bool cut, float nearZ, float farZ, Prepared *p, bool exact = false, bool dry = false, bool ahead = false)	// dry: only p, nothing is set. ahead: by the thread of the game, for later
 {
 	memset(p, 0, sizeof(*p));
+	const bool takesAlpha = !dry && gTakesAlpha;
+	if(takesAlpha) gTakesAlpha = false;
 	Surface *target = st.target;
 	if(target == nil) return false;
 	if(dry && (st.textureSurface == target || BITS(st.test, 14, 1))) return false;
@@ -993,8 +1033,8 @@ Prepare(const State &st, bool cut, float nearZ, float farZ, Prepared *p, bool ex
 		if(target->allOne != (BITS(st.test, 15, 1) != 0)) return false;
 	}else if(BITS(st.test, 14, 1)){
 		p->destAlpha = true;
-		p->wantOne = BITS(st.test, 15, 1);
 		if(target->stencilVersion != target->alphaVersion) MarkAlpha(target);
+		p->wantOne = (BITS(st.test, 15, 1) != 0) != target->stencilNone;
 		if(writeAlpha){
 			Prepared old = *p;
 			p->numPasses = 0;
@@ -1002,11 +1042,26 @@ Prepare(const State &st, bool cut, float nearZ, float farZ, Prepared *p, bool ex
 				Pass a = old.passes[i], b = a;
 				if(!a.colour){ p->passes[p->numPasses++] = a; continue; }
 				a.split = 1; b.split = 2;
-				a.stencilOne = !p->wantOne; b.stencilZero = p->wantOne;
+				(target->stencilNone ? b : a).stencilOne = !p->wantOne; (target->stencilNone ? a : b).stencilZero = p->wantOne;
 				p->passes[p->numPasses++] = a;
 				p->passes[p->numPasses++] = b;
 			}
 		}
+	}else if(takesAlpha && p->numPasses == 1){	// see HullsToStencil
+		if(target->stencilVersion != target->alphaVersion){	// all pixels are the same
+			if(!target->allOne) return false;
+			RGBA c = makeRGBA(0, 0, 0, 0);
+			SetTarget(target);
+			Clear(target, &c, Camera::CLEARSTENCIL);
+			target->stencilNone = true;
+		}
+		p->toStencil = target->stencilNone ? 2 : 1;
+		p->passes[0].colour = false;
+		target->onlyStencil = true;
+		target->stencilVersion = ++target->alphaVersion;
+#ifdef REVCS_TRACE
+		revcs::trace::hit(revcs::trace::LeanDepth);
+#endif
 	}else if(writeAlpha && !dry)
 		target->alphaVersion++;
 
@@ -1041,7 +1096,16 @@ SetPass(Prepared *p, int i)
 #ifdef __vita__
 	gl3::VitaSubtract(pass.colour && p->subtract);
 #endif
-	SetRenderState(STENCILENABLE, p->destAlpha);
+	SetRenderState(STENCILENABLE, p->destAlpha || p->toStencil);
+	if(p->toStencil){
+		SetRenderState(STENCILFUNCTION, STENCILALWAYS);
+		SetRenderState(STENCILFUNCTIONREF, p->toStencil - 1);
+		SetRenderState(STENCILFUNCTIONMASK, 0xFF);
+		SetRenderState(STENCILFUNCTIONWRITEMASK, 0xFF);
+		SetRenderState(STENCILFAIL, STENCILKEEP);
+		SetRenderState(STENCILZFAIL, STENCILKEEP);
+		SetRenderState(STENCILPASS, STENCILREPLACE);
+	}
 	if(p->destAlpha){
 		SetRenderState(STENCILFUNCTION, STENCILEQUAL);
 		SetRenderState(STENCILFUNCTIONREF, p->wantOne);
@@ -1259,7 +1323,8 @@ WriteAlpha(const State &st)	// before a draw
 static void
 DrawScreenNow(const State &given, Primitive primitive, const ScreenVertex *vertices, Word numVertices, const Half *indices, Word numIndices)
 {
-	WriteAlpha(given);
+	const bool takesAlpha = HullsToStencil() && TakesAlphaAway(given, vertices, numVertices) && given.target && KnowsAlpha(given.target);
+	if(!takesAlpha) WriteAlpha(given);
 	static const PrimitiveType types[] = { PRIMTYPELINELIST, PRIMTYPEPOLYLINE, PRIMTYPETRILIST, PRIMTYPETRISTRIP, PRIMTYPETRIFAN };
 	Prepared p;
 	State state = given;
@@ -1270,6 +1335,7 @@ DrawScreenNow(const State &given, Primitive primitive, const ScreenVertex *verti
 		SetTarget(nil);
 		Clear(state.target, &c, Camera::CLEARIMAGE);
 	}
+	gTakesAlpha = takesAlpha;
 	if(numVertices == 0 || !Prepare(state, false, 0, 0, &p, ExactBlending(state))) return;
 	const bool hasIndices = indices != nil;
 	static std::vector<uint16> count;
@@ -1862,6 +1928,7 @@ IsWithoutColour(const State &st, Primitive primitive, const ScreenVertex *v, Wor
 		if(writeZ || (st.prim & 0x10 && BITS(st.tex0, 34, 1))) return false;
 		const bool one = v[0].colour[3] >= 0x80;
 		for(int i = 1; i < 4; i++) if((v[i].colour[3] >= 0x80) != one) return false;
+		st.target->onlyStencil = false;
 		st.target->alphaVersion++;		// only the test of the destination alpha asks for it, see Prepare; the alpha itself is not written, unless WriteAlpha has to
 		gUnwritten.target = st.target; gUnwritten.state = st; gUnwritten.primitive = primitive; memcpy(gUnwritten.vertices, v, sizeof(gUnwritten.vertices));
 		st.target->sameVersion = st.target->alphaVersion; st.target->allOne = one;
@@ -2079,6 +2146,7 @@ DrawSky()
 	sky.swap(gSky);		// first: drawing comes back here
 	Surface *target = sky[0].state.target;
 	const bool same = target->sameVersion == target->alphaVersion, one = target->allOne;	// the game has set the alpha of all pixels while the sky was waiting
+	const bool follows = target->stencilVersion == target->alphaVersion;
 	for(SkyDraw &d : sky){
 #ifdef REVCS_TRACE
 		if(d.primitive >= TRIANGLES && revcs::trace::enabled(revcs::trace::LeanSprites) && AddsItsColour(d.state) && IsBlack(d.vertices.data(), d.vertices.size())){	// clouds at night
@@ -2104,6 +2172,7 @@ DrawSky()
 	if(gNumJoined) DrawJoined();
 	target->alphaVersion++;		// not one alpha everywhere. But for the game this was before all of them were set: otherwise the water, which is drawn only where the alpha is
 	if(same){ target->sameVersion = target->alphaVersion; target->allOne = one; }	// still that one, had holes where the sky has another
+	if(follows) target->stencilVersion = target->alphaVersion;
 }
 
 // The small picture for the reflections on cars. The game makes it in the middle of a picture from what is there so far, and once more after the effects.
@@ -2960,7 +3029,9 @@ DrawInSpace(const State &state, const Constants &c, Primitive primitive, const W
 	}
 #endif
 	DrawWaiting();
-	WriteAlpha(state);
+	const bool takesAlpha = HullsToStencil() && TakesAlphaAway(state, vertices, num) && KnowsAlpha(state.target);
+	if(!takesAlpha) WriteAlpha(state);
+	gTakesAlpha = takesAlpha;
 	Prepared p;
 	if(!Prepare(state, true, c.nearZ, c.farZ, &p)) return true;
 	if(p.before) return false;
@@ -3231,7 +3302,7 @@ void InvalidateCityUniforms() { gLastLook = -1; }
 TickNeeds::TickNeeds() : reflection(nil), numSurfaces(0), reflects(false), sheets(false), squeezed(false), world(nil), num(0), returns(0), reflections(0), elsewhere(false), mesh(nil), how(0)
 {
 	at[0] = at[1] = -1;
-	for(int way = 0; way < WAYS; way++){ now[way] = nil; intact[way] = sameAlpha[way] = false; }
+	for(int way = 0; way < WAYS; way++){ now[way] = follows[way] = nil; intact[way] = sameAlpha[way] = false; }
 }
 
 bool
@@ -3252,18 +3323,19 @@ TickNeeds::Clear(const Surface *s, bool depth)
 	mesh = nil;
 	if(world == nil) world = s;
 	elsewhere |= reflections == 0 && s != world;
-	for(int way = 0; way < WAYS; way++) if(ComeTo(s, way)){ intact[way] |= depth; sameAlpha[way] = false; }
+	for(int way = 0; way < WAYS; way++) if(ComeTo(s, way)){ intact[way] |= depth; sameAlpha[way] = false; if(follows[way] == s) follows[way] = nil; }
 }
 
 void
-TickNeeds::Draw(const State &st, const ScreenVertex *vertices, Word numVertices, const Half *indices)
+TickNeeds::Draw(const State &st, const ScreenVertex *vertices, Word numVertices, const Half *indices, bool noAlpha)
 {
 	const Surface *s = st.target;
 	const int number = num++;
 	sheets |= (st.prim & PRIM_SHEETS) != 0;
 	const Word kind = (Word)st.test >> 14 & 0x1F | (Word)(st.frame >> 56) << 8;	// its lowest bit: the alpha of the picture is looked at
-	if(!vertices && mesh == s && how == kind && s && !st.textureSurface) return;
-	mesh = vertices || st.textureSurface || kind & 1 ? nil : s;
+	const bool hull = HullsToStencil() && (vertices ? TakesAlphaAway(st, vertices, numVertices) : noAlpha && IsAlphaAlone(st));
+	if(!vertices && !hull && mesh == s && how == kind && s && !st.textureSurface) return;
+	mesh = vertices || st.textureSurface || kind & 1 || hull ? nil : s;
 	how = kind;
 	if(world == nil) world = s;
 	if(at[0] >= 0 && at[1] < 0 && s != reflection) at[1] = number;
@@ -3290,13 +3362,15 @@ TickNeeds::Draw(const State &st, const ScreenVertex *vertices, Word numVertices,
 	for(int i = 0; i < 4 && clears; i++) clears = vertices[i].z == 0.0f;
 	for(int way = 0; way < WAYS; way++){
 		if(!ComeTo(s, way)) continue;
-		if(st.textureSurface == s || (destAlpha && (writeAlpha || !sameAlpha[way] || !gSimple))){	// may be copied first (CopyOf)
+		if(st.textureSurface == s || (destAlpha && follows[way] != s && (writeAlpha || !sameAlpha[way] || !gSimple))){	// may be copied first (CopyOf)
 			intact[way] = false;
 			if(way == FIRST && reflection) returns++;
 		}
+		if(hull && (sameAlpha[way] || follows[way] == s)) follows[way] = s;		// without a copy, see HullsToStencil
+		else if(writeAlpha && !destAlpha && follows[way] == s) follows[way] = nil;
 		if(writeAlpha) sameAlpha[way] = one;
 		intact[way] |= clears;
-		if(intact[way] || !depthTest || s->width < 512) continue;	// the depth of small ones is never kept
+		if(intact[way] || !(depthTest || (destAlpha && follows[way] == s)) || s->width < 512) continue;	// the depth of small ones is never kept. The stencil is a part of it
 		int i = 0;
 		while(i < numSurfaces && surfaces[i] != s) i++;
 		if(i == MAX_SURFACES) continue;
@@ -3406,7 +3480,7 @@ EndReflection()
 	s->rasterWidth = gAside.rasterWidth; s->rasterHeight = gAside.rasterHeight;
 	s->scaleX = gAside.scaleX; s->scaleY = gAside.scaleY;
 	s->alphaVersion = gAside.alphaVersion + 1;	// what is known of the stencil and the alpha is that of the small one
-	s->stencilVersion = s->sameVersion = 0;
+	s->stencilVersion = s->sameVersion = 0; s->onlyStencil = false;
 	gStale = gAside.stale; gStaleFrom = gAside.staleFrom;
 	gFresh = nil;
 	to->alphaVersion++;

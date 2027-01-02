@@ -1,4 +1,4 @@
-# reVCS on the PS Vita (0.56-trace, 1.0.5)
+# reVCS on the PS Vita (0.57-trace, 1.0.6)
 
 Vita port of [Polarrrris/reVCS](https://github.com/Polarrrris/reVCS), based on the
 American PS2 release SLUS-21590. The Vita changes are applied directly to this
@@ -46,7 +46,12 @@ Defaults for an install without a `settings.txt`: 960 x 544, 60 pictures, SETUP 
 CUT CONTENT and PSP SOUNDS. An existing `settings.txt` stays as it is, with one exception since 0.52 and 1.0.1: a file without the line `version 2` gets `framerate 60` and
 `cutcontent 1` once, because the first versions wrote 30 and 0 into it by themselves.
 
-## Diagnostic build 0.56-trace
+## Diagnostic build 0.57-trace
+
+New in 0.57 and 1.0.6:
+
+* Beside boats the card had twice the work, and it was 53 to 56 pictures a second there. The pixels inside of a boat, where no water may be, are marked while the boats are drawn, without a copy of the picture (`HullsToStencil` in `gfx.cpp`). The picture is the
+  same. Not measured on the console yet.
 
 New in 0.56 and 1.0.5:
 

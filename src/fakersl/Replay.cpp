@@ -2973,7 +2973,13 @@ FindNeeds(sTick &t)
 		case DRAW_JOINED: needs.DrawLook(t.joined[n].look); break;
 		case DRAW_CITY: needs.DrawLook(t.city[n].look); break;
 		case DRAW_MESH: needs.Draw(t.meshes[n].state); break;
-		case DRAW_WORLD: needs.Draw(t.worlds[n].state); break;
+		case DRAW_WORLD: {
+			const sWorldDraw &d = t.worlds[n];
+			uint32 k = 0;
+			if(d.state.frame >> 32 == 0xFFFFFF) while(k < d.num && t.points[d.first + k].a == 0) k++;	// the inside of a boat
+			needs.Draw(d.state, nil, 0, nil, d.num && k == d.num);
+			break;
+		}
 		case DRAW_SCREEN: {
 			const sScreenDraw &d = t.screens[n];
 			needs.Draw(d.state, &t.vertices[d.first], d.num, d.indexed ? &t.indices[d.firstIndex] : nil);

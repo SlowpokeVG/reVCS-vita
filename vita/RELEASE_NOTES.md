@@ -1,9 +1,13 @@
-Diagnostic build 0.56-trace of the reVCS port for PlayStation Vita, based on
+Diagnostic build 0.57-trace of the reVCS port for PlayStation Vita, based on
 the American PS2 release (SLUS-21590). Requires your own extracted game files
 in `ux0:data/reVCS/disc/` and an installed `libshacccg.suprx`. It installs
 beside the ordinary build as `REVCS0002`.
 
 New in this build:
+
+* Beside boats the frame rate fell to 53 to 56: the card drew the picture in two goes and copied it in between. Now in one go, without the copy. Not measured on the console yet.
+
+From 0.56:
 
 * PS2 GRAPHICS in the menu no longer crashes (since 0.52). Each page of ours was opened on the PC with the rows of the Vita.
 * Taps: the radar opens the map, the weapon changes to the next one. The middle third of the screen stays with the HUD of the trace.
