@@ -153,12 +153,13 @@ AddControlRows(cMenuPage *page)
 }
 #endif
 
-// The page for the sound: two rows above the name of the station, and the three rows of the game move up to make room
+// The page for the sound: three rows above the name of the station, and the three rows of the game move up to make room
 static void
 AddSoundsRow(cMenuPage *page)
 {
-	enum { NUM = 6, OWN = 4 };
-	static const char *const rows[NUM] = { "RADIO_STATION_MI", "Music_Volume_MI", "Sfx_Volume_MI", "MONO_STEREO", "own_sounds", "own_cut" };
+	enum { NUM = 7, OWN = 4 };
+	static const char *const rows[NUM] = { "RADIO_STATION_MI", "Music_Volume_MI", "Sfx_Volume_MI", "MONO_STEREO", "own_sounds", "own_cut", "own_pspsounds" };
+	static const sGraphicsRow *const own[NUM - OWN] = { &gSoundsRow, &gCutContentRow, &gPspSoundsRow };
 	cMultiStateMenuItem *last = FindRow(page, rows[OWN - 1]);
 	for(int32 i = 0; i < OWN; i++)
 		if(page->FindItem(_STL::string(rows[i])) == nil)
@@ -166,9 +167,10 @@ AddSoundsRow(cMenuPage *page)
 	if(last == nil)
 		return;
 	cMenuItem *first = MenuCast<cMenuItem>(page->FindItem(_STL::string(rows[1])));
-	const int32 bottom = last->m_y, top = first->m_y - (bottom - first->m_y) * 3 / 8;
+	enum { LOWER = 6 };	// as far from the name of the station as from each other
+	const int32 top = first->m_y - (last->m_y - first->m_y) * 3 / 8, bottom = last->m_y + LOWER;
 	for(int32 i = OWN; i < NUM; i++){
-		cOwnMenuItem *row = MakeRow(i == OWN ? gSoundsRow : gCutContentRow, rows[i], last);
+		cOwnMenuItem *row = MakeRow(*own[i - OWN], rows[i], last);
 		row->m_width = last->m_width;
 		row->m_y = top + (bottom - top) * (i - 1) / (NUM - 2);
 		Go(row, TRIGGER_CANCEL_PRESSED, ACTION_FOCUS_TO_MASTER_PAGE, "");
@@ -248,7 +250,7 @@ AddOwnRows(cMenuPage *page)
 #ifdef VITA_ROWS
 	static const char *const rows[] = { "Brightness_MI", "Subtitles_MI", "RADAR_MODE_MI", "HUD_MODE_MI", "own_display_0", "own_display_1", "own_display_2", "own_display_3", "own_display_4", "own_display_5",
 		"own_display_6",
-		RowOfPage(PAGE_PS2GRAPHICS), LAST };
+		RowOfPage(PAGE_PS2GRAPHICS) };	// not LAST, the position of the picture: this screen shows all of it
 	enum { FIRST_PAGE = PAGE_PS2GRAPHICS };
 #else
 	static const char *const rows[] = { "Brightness_MI", "Subtitles_MI", "RADAR_MODE_MI", "HUD_MODE_MI", RowOfPage(PAGE_GRAPHICS), RowOfPage(PAGE_PS2GRAPHICS), LAST };
@@ -286,7 +288,7 @@ AddOwnRows(cMenuPage *page)
 		page->AddItem(entry);
 	}
 #ifdef VITA_ROWS
-	static_assert(NUM == NUM_KEPT + NUM_DISPLAY_ROWS + 2, "a name for each row");
+	static_assert(NUM == NUM_KEPT + NUM_DISPLAY_ROWS + 1, "a name for each row");
 	for(int32 i = 0; i < NUM_DISPLAY_ROWS; i++){
 		cOwnMenuItem *row = MakeRow(gDisplayRows[i], rows[NUM_KEPT + i], FindRow(page, "Subtitles_MI"));
 		Go(row, TRIGGER_CANCEL_PRESSED, ACTION_FOCUS_TO_MASTER_PAGE, "");
@@ -296,6 +298,9 @@ AddOwnRows(cMenuPage *page)
 	RemoveRow(page, "wide_scr_MI");
 	RemoveRow(page, "Trails_MI");
 	const int32 top = page->FindItem(_STL::string(rows[0]))->m_y, height = last->m_y - top;
+#ifdef VITA_ROWS
+	RemoveRow(page, LAST);
+#endif
 	for(int32 i = 0; i < NUM; i++)
 		if(cMenuItem *e = MenuCast<cMenuItem>(page->FindItem(_STL::string(rows[i])))){
 			e->m_y = top + (height * i + (NUM - 1) / 2) / (NUM - 1);

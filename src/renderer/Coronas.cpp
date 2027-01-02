@@ -10,6 +10,7 @@
 #include "world.h"
 #include "texlist.h"
 #include "cutscenemgr.h"
+#include "../extras/gamefixes.h"
 
 extern int32 gClipping2D;	// DrawImmediate.cpp
 
@@ -109,6 +110,32 @@ void CRegisteredCorona::Update()
 	registeredThisFrame = false;
 }
 
+#ifdef LCS_LIBRW
+// Ours: a glare is drawn nearer to the camera than its lamp (nearDist, 1.5 m), so that the lamp does not cut it. So the test of depth did not see a thin wall
+// in front of the lamp, and it shone through (the shed in the first minute of the game). Now a small one comes as far as the first wall on that way.
+// Not the large ones: those stand in the shape of their own mast or behind a garden fence, and are seen there on the PS2 as well
+static float gNear[NUMCORONAS];
+
+static float
+NearOf(const CRegisteredCorona &corona)
+{
+	const float SMALL = 0.5f;
+	if(!EngineFixes() || corona.LOScheck || corona.offScreen || corona.nearDist <= 0.0f || corona.size >= SMALL)
+		return corona.nearDist;
+	CVector way = TheCamera.GetPosition() - corona.coors;
+	const float distance = way.Magnitude();
+	if(distance > corona.nearDist)
+		way *= corona.nearDist / distance;
+	const CVector end = corona.coors + way;
+	CColPoint point;
+	CEntity *entity = nil;
+	if(!IsInsideWorld(corona.coors.x, corona.coors.y) || !IsInsideWorld(end.x, end.y) ||
+	   !CWorld::ProcessLineOfSight(corona.coors, end, point, entity, true, false, false, false, false, true))
+		return corona.nearDist;
+	return 0.8f * (point.point - corona.coors).Magnitude();	// along the way; the depth of it is less at the edges of the picture
+}
+#endif
+
 void CCoronas::Update()
 {
 	LightsMult = FMin(LightsMult + CTimer::ms_fTimeStep * 0.03f, 1.0f);
@@ -130,8 +157,10 @@ void CCoronas::Update()
 	LastCamLook = CamLook;
 
 	for(int32 i = 0; i < NUMCORONAS; i++)
-		if(aCoronas[i].id != 0)
+		if(aCoronas[i].id != 0){
 			aCoronas[i].Update();
+			REPLAY(gNear[i] = NearOf(aCoronas[i]);)
+		}
 }
 
 #ifdef LCS_LIBRW
@@ -233,7 +262,7 @@ void CCoronas::Render()
 					if(aCoronas[i].id == SUN_CORE)
 						spriteCoors.z = RslCameraGetFarClipPlane(Scene.camera) * 0.95f;
 					RslRenderStateSet(rslRENDERSTATETEXTURERASTER, RslTextureGetRaster(aCoronas[i].texture));
-					spriteCoors.z -= aCoronas[i].nearDist;
+					spriteCoors.z -= REPLAY(true ? gNear[i] :) aCoronas[i].nearDist;
 
 					if(aCoronas[i].texture == gpCoronaTexture[TYPE_STREAK]){
 						// the headlights of trains: a flat, wide shape that depends on the angle

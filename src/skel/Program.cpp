@@ -240,14 +240,14 @@ main(int argc, char **argv)
 	gFrameMs = Number(GAME_ENV "FRAME_MS", 20);
 	DiscInit(data, getenv(GAME_ENV "DATA2"));
 	PspFilesInit();
+#ifdef LCS_LIBRW
+	SettingsInit(getenv(GAME_ENV "SAVE"), gRealTime);
+#endif
 	SoundInit(data);
 	PadScriptInit(getenv(GAME_ENV "PAD"));
 	TraceInit();
 	TestScriptInit();
 	CardDirectory(getenv(GAME_ENV "SAVE"));
-#ifdef LCS_LIBRW
-	SettingsInit(getenv(GAME_ENV "SAVE"), gRealTime);
-#endif
 	WindowInit();
 	GTAGameInit(argc, argv);
 	printf("the game has ended\n");
