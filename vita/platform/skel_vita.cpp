@@ -48,6 +48,10 @@ ReadEnvironment()	// lines NAME=VALUE in env.txt: every switch of reVCS (VCS_...
 		char *value = strchr(line, '=');
 		if(value == nullptr || strncmp(line, "VCS_", 4) != 0) continue;
 		*value++ = 0;
+		if(strcmp(line, "VCS_FRAMERATE") == 0 || strcmp(line, "VCS_HIFPS") == 0){	// left from the trace build, which has the same folder: the menu would be 30 again after every start
+			fprintf(stderr, "env.txt: %s is not used, the menu of the game has it: FRAME RATE\n", line);
+			continue;
+		}
 		setenv(line, value, 1);
 		fprintf(stderr, "env.txt: %s=%s\n", line, value);
 	}
