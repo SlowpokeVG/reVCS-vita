@@ -57,11 +57,29 @@ ReadKnown(tPspSample *known)
 	return ok;
 }
 
+// The tables of the colours lie where the head of the image says; the head has the same form as on the PS2 (leeds/ResourceImage.cpp)
+enum { ROOT = 0x20, ROOT_TIMECYCLE = ROOT + 0x94, ROOT_PARTICLES = ROOT + 0x9C, HEAD = 0x100 };
+static uint8 gTimeCycle[PSP_TIMECYCLE_SIZE], gParticles[PSP_PARTICLES_SIZE];
+static bool gHasTimeCycle, gHasParticles;
+const unsigned char *PspTimeCycle() { return gHasTimeCycle ? gTimeCycle : nil; }
+const unsigned char *PspParticles() { return gHasParticles ? gParticles : nil; }
+
+static bool	// what of the table at `place` lies in this piece, which begins at `from`. True: that was its end
+TakePart(const uint8 *piece, uint32 from, uint32 size, uint8 *table, uint32 place, uint32 tableSize)
+{
+	const uint32 first = place > from ? place : from, end = place + tableSize < from + size ? place + tableSize : from + size;
+	if(first >= end)
+		return false;
+	memcpy(table + (first - place), piece + (first - from), end - first);
+	return end == place + tableSize;
+}
+
 static tPspSample*
 ReadTable(const char *path)
 {
 	tPspSample known[NUM_KNOWN];
-	FILE *f = ReadKnown(known) ? fopen(path, "rb") : nil;
+	const bool samples = ReadKnown(known);
+	FILE *f = fopen(path, "rb");
 	if(f == nil)
 		return nil;
 	tPspSample *table = nil;
@@ -73,7 +91,8 @@ ReadTable(const char *path)
 	if(in && out && inflateInit_(&z, "1.1.4", sizeof(z)) == 0){
 		uint32 kept = 0;	// the end of the last piece stays in front of the next one: the table may lie across
 		bool more = true;
-		while(more && table == nil){
+		uint32 from = 0, timeCycle = 0, particles = 0;
+		while(more && (samples && table == nil || !gHasParticles)){
 			z.next_out = out + kept;
 			z.avail_out = PIECE;
 			while(z.avail_out && more){
@@ -84,7 +103,18 @@ ReadTable(const char *path)
 				more = z.avail_in != 0 && inflate(&z, 0) == 0;
 			}
 			const uint32 there = kept + PIECE - z.avail_out, before = FIRST_OF_BANK_2 * sizeof(tPspSample), behind = (NUM_TABLE - FIRST_OF_BANK_2) * sizeof(tPspSample);
-			for(uint32 i = 0; i + sizeof(known) <= there; i += 4){
+			if(from == 0){
+				if(there < HEAD || memcmp(out, "GATG", 4) != 0)
+					break;
+				memcpy(&timeCycle, out + ROOT_TIMECYCLE, 4);
+				memcpy(&particles, out + ROOT_PARTICLES, 4);
+			}
+			if(TakePart(out + kept, from, there - kept, gTimeCycle, timeCycle, sizeof(gTimeCycle)))
+				gHasTimeCycle = true;
+			if(TakePart(out + kept, from, there - kept, gParticles, particles, sizeof(gParticles)))
+				gHasParticles = true;
+			from += there - kept;
+			for(uint32 i = 0; samples && table == nil && i + sizeof(known) <= there; i += 4){
 				if(memcmp(out + i, known, sizeof(known)) != 0)
 					continue;
 				if(i < before || i + behind > there)

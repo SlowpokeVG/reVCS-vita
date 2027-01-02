@@ -58,6 +58,7 @@ GetOrigin(int32 context, float *x, float *y)
 }
 
 static void DrawRectangle(const sDisplayRect *source, const sDisplayRect *dest, uint32 x, uint32 y, uint32 primitive, CRGBA colour);
+static bool gHourColour;	// DrawGlow: one layer of the whole picture, `colour` / 128
 
 // Glow: a small copy of the picture (1 << logSize pixels wide and high) is drawn over the picture three times, each time shifted a little,
 // then the copy, coloured with the inverted colour, is added. Called with alpha 64, logSize 9, format 0
@@ -65,9 +66,11 @@ void
 DrawGlow(int32 alpha, int32 logSize, int32 format, CRGBA colour, float shiftX, float shiftY)	// 0x1D17D8
 {
 	if(!gfx::HasEffect(gfx::EFFECT_LAYERS)) return;
-	colour.r = 255 - colour.r;
-	colour.g = 255 - colour.g;
-	colour.b = 255 - colour.b;
+	if(!gHourColour){
+		colour.r = 255 - colour.r;
+		colour.g = 255 - colour.g;
+		colour.b = 255 - colour.b;
+	}
 	uint32 picture = GetDrawnPictureAddress() << 11;
 	uint32 width = GetScreenWidth();
 	uint32 height = GetScreenHeight();
@@ -104,6 +107,9 @@ DrawGlow(int32 alpha, int32 logSize, int32 format, CRGBA colour, float shiftX, f
 	SetGSRegister(GS_SCISSOR_2, scissor);
 	SetGSRegister(GS_ALPHA_2, PackAlpha(0, 1, 2, 1, (uint32)alpha >> 1));	// picture + (copy - picture) * alpha
 	FlushState();
+	if(gHourColour)
+		DrawRectangle(&dest, &source, 0, 0, PRIMTYPE_TRISTRIP | PRIM_IIP | PRIM_TME | PRIM_ABE, colour);
+	else{
 	source.x = shiftX;
 	DrawRectangle(&dest, &source, 0, 0, PRIMTYPE_TRISTRIP | PRIM_IIP | PRIM_TME | PRIM_ABE, MakeColour(0xFFFFFFFF));
 	source.x = shiftX;
@@ -117,11 +123,22 @@ DrawGlow(int32 alpha, int32 logSize, int32 format, CRGBA colour, float shiftX, f
 	FlushState();
 	source.y = 0.0f;
 	DrawRectangle(&dest, &source, 0, 0, PRIMTYPE_TRISTRIP | PRIM_IIP | PRIM_TME | PRIM_ABE, colour);
+	}
 
 	SetZBuffer(1, depth, depthFormat, 0);
 	SetGSRegister(GS_XYOFFSET_2, (uint64)((0x800 - (height >> 1)) << 4) << 32 | (0x800 - (width >> 1)) << 4);
 	SetGSRegister(GS_SCISSOR_2, scissor);
 	FlushState();
+}
+
+// The PSP version draws the finished picture onto the screen in this colour, and does nothing else to it (0x08A07FF8 there; the colour: 0x088BA768, as CMBlur::GetFinalColour)
+void
+DrawHourColour(CRGBA colour)
+{
+	const CRGBA c((colour.r * 128 + 127) / 255, (colour.g * 128 + 127) / 255, (colour.b * 128 + 127) / 255, 128);
+	gHourColour = true;
+	DrawGlow(256, 9, 0, c, 0.0f, 0.0f);
+	gHourColour = false;
 }
 
 // Draws a rectangle in one colour with the first context, in VCS with blending; x and y in the coordinates of the GS (centre 0x800)
@@ -491,7 +508,7 @@ DrawRectangle(const sDisplayRect *source, const sDisplayRect *dest, uint32 x, ui
 	for(int32 i = 0; i != 4; i++){
 		const float right = i & 2 ? 1.0f : 0.0f, bottom = i & 1 ? 1.0f : 0.0f;
 		SetVertex(&vertices[i], dest->x + right * width + x - originX, dest->y + bottom * dest->h + y - originY, 0,
-		          (source->x + right * sourceWidth + 0.5f) * scaleS, (source->y + bottom * source->h + 0.5f) * scaleT, HalfColour(colour));
+		          (source->x + right * sourceWidth + 0.5f) * scaleS, (source->y + bottom * source->h + 0.5f) * scaleT, gHourColour ? colour : HalfColour(colour));
 	}
 	DrawScreenVertices(1, primitive, vertices, 4, nil, 0);
 }

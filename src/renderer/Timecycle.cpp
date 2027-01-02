@@ -9,6 +9,9 @@
 #include "game.h"
 #include "math_vu.h"
 #include "preferences.h"
+#ifdef LCS_LIBRW
+#include "../extras/psplook.h"
+#endif
 
 static CTimeCycle TimeCycle;
 CTimeCycle *pTimeCycle = &TimeCycle;
@@ -44,7 +47,7 @@ float CTimeCycle::Interpolate(float *a, float *b)
 
 void CTimeCycle::Update()
 {
-	if((m_ExtraColourInter != 0.0f && m_ExtraColourInter != 1.0f) || CTimer::TickMatches(0xF))
+	if(REPLAY(PspLookUpdate() ||) (m_ExtraColourInter != 0.0f && m_ExtraColourInter != 1.0f) || CTimer::TickMatches(0xF))
 		ForceUpdate();
 }
 

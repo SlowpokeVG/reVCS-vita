@@ -1,7 +1,9 @@
 // What the PC program lets the player choose about the picture. The PS2 has nothing like it: rows and texts of the pages "GRAPHICS" and "PS2 GRAPHICS" for both games
 #include "graphicsrows.h"
 #include "../fakersl/gameside.h"
+#include "psplook.h"
 
+namespace film { bool HasPspTitles(); }	// skel/film/Film.cpp
 void GetPictureSize(int32 scale, uint32 *width, uint32 *height);	// PictureManager.cpp
 
 const sGraphicsPage gGraphicsPages[NUM_GRAPHICS_PAGES] = {
@@ -41,7 +43,8 @@ const sGraphicsRow gDisplayRows[NUM_DISPLAY_ROWS] = {
 	{ OWN_PANEL, "OWN_RES", { "OWN_448", "OWN_544" }, SETTING_PANEL, false },
 	{ OWN_FRAMERATE, "OWN_FPS", { "OWN_30", "OWN_40", "OWN_60", "OWN_90", "OWN_120", "OWN_SCR" }, NUM_SETTINGS, false },
 	{ OWN_CAMERA, "OWN_CAM", { "OWN_CM0", "OWN_CM1", "OWN_CM2" }, SETTING_NEWCAMERA, false },
-	{ OWN_RAIN, "OWN_RAI", { "OWN_CM0", "OWN_CM1" }, SETTING_NEWRAIN, false },
+	{ OWN_LOOK, "OWN_LOO", { "OWN_SP2", "OWN_SPP" }, SETTING_PSPLOOK, false },
+	{ OWN_TITLES, "OWN_FIL", { "OWN_V2", "OWN_VP" }, SETTING_PSPTITLES, false },
 	{ OWN_WEATHER, "OWN_WEA", { "OWN_CM0", "OWN_WE1" }, SETTING_LESSRAIN, false },
 };
 const sGraphicsRow gAimingRow = { OWN_AIMING, "OWN_AIM", { "OWN_CM0", "OWN_AI1", "OWN_AI2" }, SETTING_AIMING, false };
@@ -78,6 +81,7 @@ bool
 IsRowDark(const sGraphicsRow &row)
 {
 	return row.needsPs2 && !GetSetting(SETTING_PS2GRAPHICS) || row.option == OWN_RESOLUTION && SettingPs2(SETTING_PS2RESOLUTION) ||
+		row.option == OWN_TITLES && !film::HasPspTitles() || row.option == OWN_LOOK && !HasPspLook() ||
 		row.option == OWN_CAMERA && !SettingHighRate() && !ReplaySingle();	// a picture for every tick, drawn with it
 }
 
@@ -123,6 +127,7 @@ LikeTheOriginal()
 	SetSetting(SETTING_COLOURS16BIT, 0);
 	SetSetting(SETTING_GLOW, 1);
 	SetSetting(SETTING_COLOURFILTER, 1);
+	SetSetting(SETTING_PSPLOOK, 0);
 #ifdef HAS_TRAILS
 	SetTrailsWanted(true);
 #endif
@@ -155,7 +160,9 @@ FindOwnText(const char *key)
 		{ "OWN_SHA", "SHARP", "NETTE", "SCHARF", "NITIDA", "N\315TIDO" },
 		{ "OWN_CAM", "CAMERA", "CAMERA", "KAMERA", "VISUALE", "C\301MARA" },
 		{ "OWN_CM0", "ORIGINAL", "ORIGINALE", "ORIGINAL", "ORIGINALE", "ORIGINAL" }, { "OWN_CM1", "NEW", "NOUVELLE", "NEU", "NUOVA", "NUEVA" }, { "OWN_CM2", "NEW, FAST", "NOUVELLE, RAPIDE", "NEU, SCHNELL", "NUOVA, VELOCE", "NUEVA, R\301PIDA" },
-		{ "OWN_RAI", "RAIN", "PLUIE", "REGEN", "PIOGGIA", "LLUVIA" },
+		{ "OWN_FIL", "OPENING TITLES", "GENERIQUE", "VORSPANN", "TITOLI DI TESTA", "T\315TULOS INICIALES" }, { "OWN_V2", "PS2 VERSION", "VERSION PS2", "PS2-FASSUNG", "VERSIONE PS2", "VERSI\323N PS2" },
+		{ "OWN_LOO", "COLOURS", "COULEURS", "FARBEN", "COLORI", "COLORES" }, { "OWN_SP2", "PS2" }, { "OWN_SPP", "PSP" },
+		{ "OWN_VP", "PSP VERSION", "VERSION PSP", "PSP-FASSUNG", "VERSIONE PSP", "VERSI\323N PSP" },
 		{ "OWN_WEA", "WEATHER", "METEO", "WETTER", "METEO", "CLIMA" }, { "OWN_WE1", "LESS RAIN", "MOINS DE PLUIE", "WENIGER REGEN", "MENO PIOGGIA", "MENOS LLUVIA" },
 		{ "OWN_SND", "ENGINES, GUNS", "MOTEURS, ARMES", "MOTOREN, WAFFEN", "MOTORI, ARMI", "MOTORES, ARMAS" }, { "OWN_SN0", "AS ON PS2", "COMME SUR PS2", "WIE AUF PS2", "COME SU PS2", "COMO EN PS2" },
 		{ "OWN_SN1", "CORRECTED", "CORRIGES", "KORRIGIERT", "CORRETTI", "CORREGIDOS" },

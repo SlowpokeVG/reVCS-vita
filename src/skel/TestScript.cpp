@@ -51,6 +51,7 @@
 //   N vehicle M H     vehicle model M, H above the ground in front of the player, and he sits in it
 //   N weapon T A      weapon type T with A rounds
 //   N var V N         global variable V of the scripts (number as in tmp/scm.py, G4: 4) becomes the whole number N
+//   N eye X Y Z AX AY AZ  the camera stays at X Y Z and looks at AX AY AZ
 //   N probe           log: what the collision data has above the line from the camera forward
 //   N goal DX DY      like place, to the first target of the script on the radar, DX and DY beside it
 //   walk, route, drive .. : Pilot.cpp, with the pad only
@@ -59,6 +60,7 @@
 //                     room into its building (as in the scripts: 482; 0: none) and the near clip (0: as it is). Ends by itself
 #include "skel.h"
 #include "camera.h"
+#include "timecycle.h"
 #include "clock.h"
 #include "colstore.h"
 #include "cutscenemgr.h"
@@ -779,7 +781,20 @@ Run(const sTest &t)
 	}else if(Is(t, "god")) gGod = (int32)t.a[0];
 	else if(Is(t, "kill") && t.a[0] == 0.0f && t.a[1] == 0.0f) CWorld::Players[0].KillPlayer();
 	else if(Is(t, "panel")) SetSettingForNow(SETTING_PANEL, (int)t.a[0]);
-	else if(Is(t, "camera")) SetSettingForNow(SETTING_NEWCAMERA, (int)t.a[0]);
+	else if(Is(t, "eye")){	// as SET_FIXED_CAMERA_POSITION and POINT_CAMERA_AT_POINT of the scripts
+		TheCamera.SetCamPositionForFixedMode(CVector(t.a[0], t.a[1], t.a[2]), CVector(0.0f, 0.0f, 0.0f));
+		TheCamera.TakeControlNoEntity(CVector(t.a[3], t.a[4], t.a[5]), 2, CAMCONTROL_SCRIPT);
+	}else if(Is(t, "sun")){	// what stands between the camera and the sun (CRegisteredCorona::Update)
+		const CVector eye = TheCamera.GetPosition();
+		for(int32 i = 1; i <= 6; i++){
+			CVector far = eye + 25.0f * i * pTimeCycle->GetSunDirection();
+			CColPoint point;
+			CEntity *e = nil;
+			const bool hit = CWorld::ProcessLineOfSight(eye, far, point, e, true, false, false, false, false, false);
+			printf("test: to the sun %d m: %s clear %d\n", 25 * i, hit ? "a hit" : "nothing", CWorld::GetIsLineOfSightClear(far, eye, true, false, false, false, false, false));
+			if(hit) printf("test: %.1f m away, model %d at %.1f %.1f %.1f\n", (point.point - eye).Magnitude(), e->GetModelIndex(), e->GetPosition().x, e->GetPosition().y, e->GetPosition().z);
+		}
+	}else if(Is(t, "camera")) SetSettingForNow(SETTING_NEWCAMERA, (int)t.a[0]);
 	else if(Is(t, "aiming")) SetSettingForNow(SETTING_AIMING, (int)t.a[0]);
 	else if(Is(t, "language")) cPreferences::Instance()->Set(PREF_LANGUAGE, (int32)t.a[0]);
 	else if(Is(t, "exit")) exit(1);

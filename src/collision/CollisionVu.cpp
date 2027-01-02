@@ -1,5 +1,8 @@
 #include "collision.h"
 #include "../skel/phase.h"
+#ifdef LCS_LIBRW
+#include "../extras/gamefixes.h"
+#endif
 // the VU0 part of CCollision: lines and spheres against triangles run as VU0 micro programs, started while the CPU unpacks the next triangle
 #include "surface.h"
 #include "vu0.h"
@@ -277,12 +280,15 @@ bool CCollision::TestLineOfSight(const CColLine &line, const CMatrix &matrix, CC
 		return false;
 	int32 numDisks = model.numDisks;
 	if(numDisks > 1){
-		// only the first run whose box is hit is looked at
+		// only the first run whose box is hit is looked at; the PSP version goes on with the others, or the sun and the eyes of people go through houses
 		for(int32 i = 0; i < numDisks; i++){
 			CColDisk &disk = model.disks[i];
 			CBox box = disk;
-			if(TestLineBox(newline.Line(), box))
-				return TestLineTriangles(model, disk.firstTriangle, disk.lastTriangle + 1, ignoreSeeThrough, ignoreShootThrough, newline);
+			if(TestLineBox(newline.Line(), box)){
+				const bool hit = TestLineTriangles(model, disk.firstTriangle, disk.lastTriangle + 1, ignoreSeeThrough, ignoreShootThrough, newline);
+				REPLAY(if(!hit && EngineFixes()) continue;)
+				return hit;
+			}
 		}
 	}else
 		return TestLineTriangles(model, 0, model.numTriangles, ignoreSeeThrough, ignoreShootThrough, newline);

@@ -16,6 +16,3 @@ class CWeather { public:
 struct tRainStreak { CUVector position, direction; uint32 timer; };	// 0x1C bytes
 enum { NUM_RAIN_STREAKS = 35 };
 extern RslTexture *gpRainDropTex;
-#ifdef LCS_LIBRW
-bool IsNewRain(); void RenderDrops(float strength);	// src/extras/Rain.cpp
-#endif

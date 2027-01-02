@@ -42,7 +42,7 @@ static struct sSetting {
 	{ "panel", GAME_ENV "PANEL", 1, 0, 1 },
 	{ "subtitles", GAME_ENV "SUBTITLES", 1, 0, 1 },
 	{ "invertlook", GAME_ENV "INVERTLOOK", 0, 1, 1 },
-	{ "newrain", GAME_ENV "NEWRAIN", 0, 0, 1 },
+	{ "psptitles", GAME_ENV "PSPTITLES", 1, 1, 1 }, { "psplook", GAME_ENV "PSPLOOK", 0, 0, 1 },
 	{ "layout", GAME_ENV "LAYOUT", LAYOUT_AT_FIRST, 0, 3 },
 	{ "aiming", GAME_ENV "AIMING", 0, 0, 2 },
 	{ "autosave", GAME_ENV "AUTOSAVE", 1, 0, 1 },

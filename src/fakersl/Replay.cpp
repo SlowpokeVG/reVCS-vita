@@ -3158,7 +3158,7 @@ Report(double game, double draw, double show, uint32 pictures, double gameWork, 
 		float place[3];
 		int hour, weather;
 		GamePlace(place, &hour, &weather);
-		PlatformLog("work: game %.2f a tick, pictures %.2f each; at %.0f %.0f %.0f, %d o'clock, weather %d%s; %s\n", gameWorks / ticks, drawWorks / numPictures, place[0], place[1], place[2], hour, weather, GetSetting(SETTING_NEWRAIN) ? " with the new rain" : "", DeviceState());
+		PlatformLog("work: game %.2f a tick, pictures %.2f each; at %.0f %.0f %.0f, %d o'clock, weather %d; %s\n", gameWorks / ticks, drawWorks / numPictures, place[0], place[1], place[2], hour, weather, DeviceState());
 		start = now; games = draws = shows = longest = gameWorks = drawWorks = 0.0; numPictures = ticks = 0;
 	}
 }

@@ -1,4 +1,5 @@
 #include "coronas.h"
+#include "../extras/psplook.h"
 #include "timer.h"
 #include "general.h"
 #include "timecycle.h"
@@ -712,13 +713,14 @@ void CCoronas::DoSunAndMoon()
 	if(pTimeCycle->GetSunDirection().z > -0.2f && pTimeCycle->m_ExtraColourInter == 0.0f){
 		RegisterCorona(SUN_CORE,
 			pTimeCycle->m_nCurrentSunCoreRed, pTimeCycle->m_nCurrentSunCoreGreen, pTimeCycle->m_nCurrentSunCoreBlue, 255,
-			sunCoors, 10.64f * pTimeCycle->m_fCurrentSunSize, 999999.88f,
+			sunCoors, REPLAY(IsPspLook() ? (10.0f + (CTimer::GetFrameCounter() * 97 & 0xFF) * 0.005f) * pTimeCycle->m_fCurrentSunSize :) 10.64f * pTimeCycle->m_fCurrentSunSize,	// on the PSP it trembles a little
+			 999999.88f,
 			TYPE_STAR, FLARE_NONE, REFLECTION_OFF, LOSCHECK_OFF, STREAK_OFF, 0.0f);
 
 		if(pTimeCycle->GetSunDirection().z > 0.0f && CGame::currArea == 0)
 			RegisterCorona(SUN_CORONA,
 				pTimeCycle->m_nCurrentSunCoronaRed, pTimeCycle->m_nCurrentSunCoronaGreen, pTimeCycle->m_nCurrentSunCoronaBlue, 255,
-				sunCoors, SunCoronaSize * pTimeCycle->m_fCurrentSunSize, 999999.88f,
+				sunCoors, (REPLAY(IsPspLook() ? 25.0f :) SunCoronaSize) * pTimeCycle->m_fCurrentSunSize, 999999.88f,
 				TYPE_STAR, FLARE_SUN, REFLECTION_OFF, LOSCHECK_ON, STREAK_OFF, 0.0f, false, 1.5f, true);
 	}
 

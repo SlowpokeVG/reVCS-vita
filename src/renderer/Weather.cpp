@@ -362,10 +362,6 @@ void CWeather::AddRain()
 	if(Wind > 1.1f)
 		AddSplashesDuringHurricane();
 
-#ifdef LCS_LIBRW
-	if(IsNewRain())	// what follows are dim, soft spots of 42 pixels on the glass
-		return;
-#endif
 	if(Rain > 0.1f){
 		int32 numDrops = (int32)(5.0f * Rain);
 		CVector pos, dir, unused1, unused2, unused3, unused4, unused5;	// the original also reserves 80 bytes that nothing uses
@@ -501,12 +497,6 @@ void CWeather::RenderRainStreaks()
 		return;
 	if(TheCamera.m_CameraAverageSpeed > 1.75f)
 		return;
-#ifdef LCS_LIBRW
-	if(IsNewRain()){	// src/extras/Rain.cpp
-		RenderDrops(baseIntensity * (1.0f / 255.0f));
-		return;
-	}
-#endif
 	TempBufferIndicesStored = 0;
 	TempBufferVerticesStored = 0;
 	for(int32 i = 0; i < NUM_RAIN_STREAKS; i++){

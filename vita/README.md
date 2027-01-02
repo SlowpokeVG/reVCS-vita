@@ -1,4 +1,4 @@
-# reVCS on the PS Vita (0.47-trace)
+# reVCS on the PS Vita (0.48-trace)
 
 Vita port of [Polarrrris/reVCS](https://github.com/Polarrrris/reVCS), based on the
 American PS2 release SLUS-21590. The Vita changes are applied directly to this
@@ -19,7 +19,7 @@ Original author credits and licensing notices remain in the [root README](../REA
 | `VERSION`, `APP_VERSION` | Release version and Vita package upgrade version |
 | `trace_report.py` | Offline analysis and comparisons of trace runs |
 
-## Diagnostic build 0.47-trace
+## Diagnostic build 0.48-trace
 
 The launcher opens on RUN. Playing and measuring need nothing but this page:
 
@@ -52,6 +52,16 @@ New in 0.30, on by default:
   look back, or free aim while he aims. X runs, Square jumps, Triangle gets in and out. Helicopters and planes: X and Square for more and
   less, L and R turn. A and B follow [RemasteredControls](https://github.com/TheOfficialFloW/RemasteredControls) by TheFloW
   for the PSP game: B its first layout, A its second. The four setups of the PS2 are still there with `VCS_LAYOUT=0`.
+
+New in 0.48:
+
+* **COLOURS**, a row on the page DISPLAY, with the files of the PSP game: *PS2* or *PSP*. The second one takes the table of the sky, the light and the fog of each hour and weather out of `GAME.DTZ`, lights the city as the PSP
+  does and leaves out the glow of the PS2. The same street photographed in both, from the same place at the same minute, differs by a few steps of 255. Models and textures stay those of the PS2 disc: they are the same ones, and
+  where they differ the PS2 mostly has the larger one. The wet streets and the mirrors in them stay those of the PS2 too. It costs the same.
+* **OPENING TITLES**, a row on the same page, with `TITLES.PMF`: the film of the PSP version, as before, or that of the PS2 disc.
+* The sun and the eyes of people no longer go through houses. A mistake of the PS2 version that the PSP does not have; `enginefixes 0` brings it back.
+* The row *RAIN* is gone with the second rain. What falls is the rain of the PS2.
+* Tear gas (*CUT CONTENT*, the third code for weapons) no longer stops the game: a grenade kept 270 puffs in the air, now 58 that are denser.
 
 New in 0.46: sounds from the files of the PSP game, and what was cut (`src/skel/PspFiles.cpp`, `src/extras/CutContent.cpp`).
 
@@ -219,7 +229,7 @@ New in 0.27, on by default:
   instructions a pixel instead of four to nine, the same picture. Tested on the console at every start like
   the other short programs. Sprites that are black and add nothing are left out.
 * The lights of a bridge no longer flicker while the camera turns, and the line above the radar is gone.
-* An option: DISPLAY → RAIN → NEW. Drops in the air instead of the sheets of the PS2. ORIGINAL is the default.
+* An option: a second rain of single drops. It went again in 0.48, the sheets of the PS2 cost no more by now.
 
 New in 0.26, on by default:
 

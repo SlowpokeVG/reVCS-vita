@@ -11,6 +11,9 @@
 #include "../window.h"
 #include "../sdlinput.h"
 #include "../sdlsound.h"
+#include "../pspfiles.h"
+#include "../../extras/settings.h"
+const char *DiscPath(const char *name);	// DiscFiles.cpp
 
 namespace gfx {	// gfx.cpp
 bool ShowPixels(const unsigned *pixels, unsigned width, unsigned height, const float *place, const float *part);
@@ -282,7 +285,18 @@ PspTitles(const char *file, int directory)
 #endif
 	};
 	for(const char *p : places) if(p && access(p, R_OK) == 0) return p;
-	return 0;
+	return PspFile("RUNDATA/PSP/MOVIES/", "TITLES.PMF");
+}
+
+bool
+HasPspTitles()	// for the menu, which asks with every picture
+{
+	static int there = -1;
+	if(there < 0){
+		const char *file = DiscPath("\\MOVIES\\INTRO.PSS;1"), *slash = file ? strrchr(file, '/') : 0;
+		there = PspTitles(file ? file : "", slash ? slash + 1 - file : 0) != 0;
+	}
+	return there != 0;
 }
 
 bool
@@ -290,7 +304,7 @@ Play(const char *file, bool wide)
 {
 	const char *slash = strrchr(file, '/'), *name = slash ? slash + 1 : file;
 	const bool titles = strncasecmp(name, "INTRO", 5) == 0;
-	const char *psp = titles && wide ? PspTitles(file, name - file) : 0;
+	const char *psp = titles && wide && GetSetting(SETTING_PSPTITLES) ? PspTitles(file, name - file) : 0;
 	const bool scenes = titles && wide && !psp;
 	Player *p = (Player*)calloc(1, sizeof(Player));
 	if(p == 0) return false;

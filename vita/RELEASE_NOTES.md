@@ -1,9 +1,17 @@
-Diagnostic build 0.47-trace of the reVCS port for PlayStation Vita, based on
+Diagnostic build 0.48-trace of the reVCS port for PlayStation Vita, based on
 the American PS2 release (SLUS-21590). Requires your own extracted game files
 in `ux0:data/reVCS/disc/` and an installed `libshacccg.suprx`. It installs
 beside the ordinary build as `REVCS0002`.
 
 New in this build:
+
+* *COLOURS* on the page DISPLAY: *PS2* or *PSP*. Sky, light and fog of every hour as in the PSP version, without the glow of the PS2. Needs the files of the PSP game, costs the same.
+* *OPENING TITLES* on the same page: the film of the PSP or of the PS2, if both are there.
+* The glare of the sun no longer shines through houses, and people no longer see through them.
+* The second rain of 0.27 and its row *RAIN* are gone.
+* Tear gas no longer stops the game.
+
+From 0.47:
 
 * Files of the PSP game are used if they are there: copy its `PSP_GAME` folder to `ux0:data/reVCS/` (or leave it in `ux0:data/VCS/`). Engines sound in full, 35 lines of missions are heard to the end, and a few small sounds are back. Without
   them nothing changes. The list of the files is in `vita/README.md`.

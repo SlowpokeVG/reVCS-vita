@@ -1,6 +1,7 @@
 // The lights of the scene (0x1841d8-0x185200) and what the display library keeps of them (0x355d58-0x356030).
 // Names after Vice City; PSPLightsForElement and Apply... are new in LCS (names from the tables).
 #include "lights.h"
+#include "../extras/psplook.h"
 #include "types.h"
 #include "timecycle.h"
 #include "coronas.h"
@@ -347,6 +348,7 @@ PSPLightsForElement(RslElement *element, bool unk)
 		uint32 g = (uint32)(AmbientLightColourForFrame.green * 255.0f);
 		uint32 b = (uint32)(AmbientLightColourForFrame.blue * 255.0f);
 		GetDisplayState()->material->SetDiffuse(r, g, b);
+		REPLAY(if(IsPspLook()) for(int32 i = 0; i < 3; i++) GetDisplayState()->material->diffuse[i] *= 2.0f;)	// as the city (WorldStream.cpp)
 	}else
 		AndysTurnOffTheLights();
 }

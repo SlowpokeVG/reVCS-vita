@@ -828,7 +828,7 @@ On Mesa's card the short programs differ from the long ones by 1 step of 255 at 
 within two steps of 24 bits (`stand/effects/sprites.cpp` in LanceVanceDance). A mistake made on purpose of
 2 % was found.
 
-### New rain, as an option
+### New rain, as an option (taken out again in 0.48)
 
 DISPLAY → RAIN → NEW. ORIGINAL stays the default. `src/extras/Rain.cpp`: every streak is a drop in the air of the
 street, thin, bright at its head and nothing at the end and at the sides. 950 of them fill a box
@@ -1830,3 +1830,18 @@ No change of speed meant: content that was cut, and the sounds of the PSP versio
 
 One fix and no change of speed: `CVehicleModelInfo::SetVehicleColour` puts the paint on once after each load of a model, also if the colour is the one it had last. Found with a picture of FBI Ranchers that were white although all of them had the colour
 0 0 0 in the pool: the materials still had the 255 255 255 of the file.
+
+## 0.48
+
+No change of speed meant, except for tear gas.
+
+* **The look of the PSP version** (`src/extras/PspLook.cpp`), compared with the PSP game itself from the same fixed camera at the same hour and weather (`eye` in `src/skel/TestScript.cpp`):
+  * The table of sky, light and fog (0x2B00 bytes of `GAME.DTZ`, without the glow tables of the PS2) and the colour of two particle systems. The other 73 systems are equal in both versions.
+  * The final picture is multiplied by the colour of the hour and not added to; no glow, no softening. The passes of the glow are still issued, with a limit that leaves nothing, because the rain and the soft smoke go to their small picture with them. So the cost is that of the PS2's look.
+  * The second colour of the city's vertices counts twice as much as on the PS2, and **red and blue of the first one are exchanged**: a mistake of the PSP version that is in its command list (colour `EFEAA3` for an ambient light of 239, 235, 164). Without both the ground was off by 20 to 55 steps of 255; with them most surfaces are within 10.
+  * The sun's corona is 25 and not 20 units large.
+  * Not done: the wet streets of the PSP.
+* Models and textures were compared and not taken: 437 of 439 city models have the same parts, people and cars the same numbers of vertices within a few percent; of 2915 textures 27 differ to the eye, 227 are larger on the PS2 and 7 on the PSP.
+* **A line through a house** (`CCollision::TestLineOfSight`): of a model whose triangles come in several runs only the first run whose box the line meets was looked at. The glare of the sun came through walls, and so did the eyes of people. The PSP version goes on with the other runs. Part of `enginefixes`.
+* **Tear gas**: three puffs a tick, 270 at a time, are one in every other tick now, 58 at a time and denser.
+* The second rain of 0.27 is gone.

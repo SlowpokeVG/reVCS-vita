@@ -1,4 +1,5 @@
 // cWorldStream: reads the sectors of the level resource around the camera and draws them
+#include "../extras/psplook.h"
 #include "lights.h"
 #include "../skel/phase.h"
 #ifdef REVCS_TRACE
@@ -1285,8 +1286,10 @@ void cWorldStream::Render(int32 pass)
 	}
 	cGuList list;	// not used
 	gWorldAmbient = ToByte(pTimeCycle->m_fCurrentAmbientRed) << 16 | ToByte(pTimeCycle->m_fCurrentAmbientGreen) << 8 | ToByte(pTimeCycle->m_fCurrentAmbientBlue);
+	REPLAY(if(IsPspLook()) gWorldAmbient = gWorldAmbient & 0xFF00 | gWorldAmbient >> 16 | (gWorldAmbient & 0xFF) << 16;)	// the PSP version has red and blue the wrong way round here, and its city looks paler for it
 	SetAmbient(gWorldAmbient >> 16, gWorldAmbient >> 8, gWorldAmbient, 1, 1);
 	SetDiffuse(gWorldDiffuse >> 16, gWorldDiffuse >> 8, gWorldDiffuse);
+	REPLAY(if(IsPspLook()) for(int32 i = 0; i < 3; i++) GetDisplayState()->material->diffuse[i] *= 2.0f;)	// the PSP doubles the light of the vertices with this in it, the PS2 halves this first
 	EnableTextureMapping(1);
 	SetVertexFormat(13);
 	SetMaterialColour(0x80FFFFFF);
