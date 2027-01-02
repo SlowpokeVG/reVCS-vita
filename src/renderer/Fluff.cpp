@@ -768,10 +768,12 @@ void CPlaneBanner::Render()
 			RslRenderStateSet(rslRENDERSTATEDESTBLEND, (void*)rslBLENDINVSRCALPHA);
 			RslRenderStateSet(rslRENDERSTATEVERTEXALPHAENABLE, (void*)true);
 			RslRenderStateSet(rslRENDERSTATETEXTURERASTER, RslTextureGetRaster(gpRubbishTexture[2]));
+			REPLAY(ReplayKey((uintptr)this);)
 			if(Draw3DBegin(TempVertexBuffer, TempBufferVerticesStored, nil, 1)){
 				Draw3DIndexedPrimitive(rslPRIMTYPETRILIST, TempBufferRenderIndexList, TempBufferIndicesStored);
 				Draw3DEnd();
 			}
+			REPLAY(ReplayKey(0);)
 			RslRenderStateSet(rslRENDERSTATEZWRITEENABLE, (void*)true);
 			RslRenderStateSet(rslRENDERSTATEVERTEXALPHAENABLE, (void*)false);
 			RslRenderStateSet(rslRENDERSTATEFOGENABLE, (void*)false);

@@ -288,3 +288,14 @@ inline CColModel *CEntity::GetColModel() { return CModelInfo::GetColModel(m_mode
 inline void CEntity::GetBoundCentre(CVector &out) { out = GetMatrix() * CVector(GetColModel()->boundingSphere.center); }
 inline CVector CEntity::GetBoundCentre() { return GetMatrix() * CVector(GetColModel()->boundingSphere.center); }
 inline float CEntity::GetBoundRadius() { return GetColModel()->boundingSphere.radius; }
+#ifdef LCS_LIBRW
+inline bool IsNear(CEntity *entity, const CVector &centre, float radius)	// CEntity::GetIsTouching without a call: with everybody around in a crowd it is asked 800 times in a tick
+{
+	const CMatrix &m = entity->GetMatrix();
+	const CSphere &s = entity->GetColModel()->boundingSphere;
+	const float x = m.rx * s.center.x + m.fx * s.center.y + m.ux * s.center.z + m.px - centre.x;
+	const float y = m.ry * s.center.x + m.fy * s.center.y + m.uy * s.center.z + m.py - centre.y;
+	const float z = m.rz * s.center.x + m.fz * s.center.y + m.uz * s.center.z + m.pz - centre.z;
+	return sq(radius + s.radius) > x * x + y * y + z * z;
+}
+#endif

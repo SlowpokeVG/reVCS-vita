@@ -156,7 +156,7 @@ const char *gScreenVertexSource =
 "	vec2 p = u_target.zw == vec2(0.5) ? floor(in_pos.xy * 16.0 + 1.0 / 64.0) / 16.0 + 0.5 : in_pos.xy + u_target.zw;\n"
 "	gl_Position = vec4(p.x * u_target.x - 1.0, 1.0 - p.y * u_target.y, 1.0 - in_pos.z / 8388608.0, 1.0);\n"
 "#ifdef FARCUT\n"
-"	gl_Position.z = min((gl_Position.z + 1.0) * (2.0 / 1.99875) - 1.0, 1.0);\n"
+"	gl_Position.z = min(max(1.0204082 - in_pos.z * 1.9462742e-6, min(16777215.0 - in_pos.z, 64.0) / 1048576.0 - 1.0), 1.0);\n"	// what lies on the screen is nearer than the near plane, and in there the last bits still count: the mask of the radar has 0xFFFFFE, its map 0xFFFFFD
 "#endif\n"
 "#ifdef FLAT\n"
 "	v_uv = in_stq.xy * u_place.xy + u_place.zw; v_colour = vec4(in_colour) / 128.0;\n"
@@ -243,8 +243,8 @@ const char *gMeshVertexSource =
 "#ifdef SAMEDEPTH\n"	// the compiler of Mali (g29p1) puts the terms of the line above in another order and the depth comes out wrong: far things covered near ones
 "	if(p.w != 0.0) gl_Position.z = p.w * (1.0 - s.z / p.w / 8388608.0);\n"
 "#endif\n"
-"#ifdef FARCUT\n"	// the far plane of the game always has the depth 0.01 * 2^20 (gDepthFar in Display.cpp), here 0.99875 of -1 to 1; the near end stays where it is (mask of the radar). So the card cuts there, as the original does (hills and buildings behind it would stand in the sky)
-"	gl_Position.z = (gl_Position.z + gl_Position.w) * (2.0 / 1.99875) - gl_Position.w;\n"
+"#ifdef FARCUT\n"	// the planes of the game always have the same depths, 0.99 (near) and 0.01 (far) of 2^20 (gDepthNear, gDepthFar in Display.cpp). Here they are -1 and 1, so the card cuts at both, as the vector unit of the PS2 does: hills behind the far one would stand in the sky, and a wall that a camera of a cutscene stands behind (RENIC6: 5 cm, near plane 30 cm) would hide the scene
+"	gl_Position.z = p.w * 1.0204082 - s.z * 1.9462742e-6;\n"
 "#endif\n"
 "#ifdef PLAIN\n"
 "	v_stq = vec3(in_uv, 1.0);\n"

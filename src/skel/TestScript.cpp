@@ -10,11 +10,13 @@
 //   N fail            the running mission fails, if its script is at the first level just then (FailCurrentMission)
 //   N explode T X Y   an explosion of type T, X to the right and Y ahead of the player
 //   N health H
-//   N wanted L
+//   N wanted L [1]    1: also where the story does not allow so many stars yet
 //   N money M
 //   N garages         log: list of the garages
 //   N forklift        log: height of the fork, crates near it
 //   N god 1           health of the player and his vehicle full at every picture, the police leave him alone (0: off)
+//   N panel 1         the menu's resolution on the Vita: 1: 960 x 544, 0: 640 x 448, 2: 480 x 272
+//   N camera 1        the menu's camera: 0: that of the PS2, 1: new, 2: new, fast
 //   N language 2      the menu's choice: 0 American, 1 French, 2 German, 3 Italian, 4 Spanish
 //   N god 2           and all persons and vehicles of the mission that have no red marker (Lance, the girls, the car to protect)
 //   N near M DX DY    beside the nearest person of the mission with model M (0: any)
@@ -33,6 +35,11 @@
 //   N tail D L         the player's vehicle follows the first vehicle with a marker for L pictures on the same way, D metres behind it
 //   N hover M L        the helicopter of the player follows the vehicle of model M (0: the first object with a marker) for L pictures, with its speed and always lower, until the hook on its rope holds it
 //   N speed V         gives the player's vehicle the speed V (m/s) forward
+//   N page NAME         the open menu goes to that page (CONTROLS_PAGE)
+//   N person R F H      somebody from the street stands R m to the right of the player and F m before him, with health H
+//   N cash M          M dollars lie at the feet of the player
+//   N passenger S M   somebody from the street (M: with this model) sits in the vehicle of the player, seat S
+//   N beside M DX DY  beside the nearest person with model M, whoever made them
 //   N face X Y        turns the player (with the car) to that point
 //   N mission M       starts mission script M as the command of the scripts does (tmp/missions.py lists them)
 //   N auto S          plays the running mission without art: every S pictures one step towards the target on the radar (placed there, enemies killed); cutscenes are skipped; 0: off; auto S 1: from the first mission on
@@ -44,13 +51,18 @@
 //   N vehicle M H     vehicle model M, H above the ground in front of the player, and he sits in it
 //   N weapon T A      weapon type T with A rounds
 //   N var V N         global variable V of the scripts (number as in tmp/scm.py, G4: 4) becomes the whole number N
+//   N eye X Y Z AX AY AZ  the camera stays at X Y Z and looks at AX AY AZ
 //   N probe           log: what the collision data has above the line from the camera forward
 //   N goal DX DY      like place, to the first target of the script on the radar, DX and DY beside it
 //   walk, route, drive .. : Pilot.cpp, with the pad only
 //   N varpos V        global variables V, V+1, V+2 become the position of the player
+//   N cutscene NAME X Y Z AREA SWAP NEAR   the cutscene with this name in MOCAPPS2 at its place: area (0 outside, 2 most rooms), the swap that puts the
+//                     room into its building (as in the scripts: 482; 0: none) and the near clip (0: as it is). Ends by itself
 #include "skel.h"
 #include "camera.h"
+#include "timecycle.h"
 #include "clock.h"
+#include "colstore.h"
 #include "cutscenemgr.h"
 #include "explosion.h"
 #include "game.h"
@@ -62,6 +74,8 @@
 #include "object.h"
 #include "ped.h"
 #include "pools.h"
+#include "population.h"
+#include "pickups.h"
 #include "radar.h"
 #include "script.h"
 #include "timer.h"
@@ -79,12 +93,13 @@
 #include "ropes.h"
 #include "menu.h"
 #include "menuitem.h"
+#include "settings.h"
 typedef struct _IO_FILE FILE;
 extern "C" { FILE *fopen(const char *, const char *); char *fgets(char *, int, FILE *); int fclose(FILE *); int sscanf(const char *, const char *, ...); }
 
 
 static bool gAutoWaits;	// auto: until the first mission runs
-struct sTest { uint32 picture; char name[12]; float a[7]; char text[48]; };
+struct sTest { uint32 picture; char name[12]; float a[7]; char text[48]; int32 swap; };
 static sTest gTests[1024];
 static int32 gNumTests, gNextTest;
 static uint32 gFrom; static bool gSaw;	// `text`: picture at which the words came
@@ -101,8 +116,12 @@ TestScriptInit()
 		t.a[0] = t.a[1] = t.a[2] = 0.0f;
 		if(sscanf(line, "%u %11s %f %f %f %f %f %f %f", &t.picture, t.name, &t.a[0], &t.a[1], &t.a[2], &t.a[3], &t.a[4], &t.a[5], &t.a[6]) < 2) continue;
 		t.text[0] = 0;
-		if(strcmp(t.name, "text") == 0) sscanf(line, "%*u %*s %47[^\n]", t.text);
+		if(strcmp(t.name, "text") == 0 || strcmp(t.name, "page") == 0) sscanf(line, "%*u %*s %47[^\n]", t.text);
 		if(strcmp(t.name, "pad") == 0) sscanf(line, "%*u %*s %f %47s %f %f %f %f", &t.a[0], t.text, &t.a[1], &t.a[2], &t.a[3], &t.a[4]);
+		if(strcmp(t.name, "cutscene") == 0){
+			t.swap = 0; t.a[4] = 0.0f;
+			sscanf(line, "%*u %*s %47s %f %f %f %f %d %f", t.text, &t.a[0], &t.a[1], &t.a[2], &t.a[3], &t.swap, &t.a[4]);
+		}
 		gNumTests++;
 	}
 	fclose(f);
@@ -114,6 +133,10 @@ static bool Is(const sTest &t, const char *name) { return strncmp(t.name, name, 
 static void
 Place(CPlayerPed *player, CVector pos)
 {
+	if(CCutsceneMgr::Instance()->IsCutsceneProcessing()){	// a large one takes the memory of the collision of the island: the game would wait for that for ever
+		printf("test: picture %u place %.1f %.1f %.1f: not during a cutscene\n", gNumPictures, pos.x, pos.y, pos.z);
+		return;
+	}
 	CPhysical *e = player->InVehicle() ? (CPhysical*)player->m_pMyVehicle : (CPhysical*)player;
 	CStreaming::LoadSceneCollision(pos);
 	bool found = true;
@@ -130,6 +153,44 @@ Place(CPlayerPed *player, CVector pos)
 		if(CPed *p = CPools::GetPedPool()->GetSlot(i)) if(p->m_leader == player && !p->InVehicle() && !p->DyingOrDead()){ side++; p->Teleport(pos + CVector(side & 1 ? 1.5f : -1.5f, -1.5f * (side + 1) / 2, 0.0f)); }
 }
 
+// `cutscene`: what the scripts do for one, without a mission (LOAD_CUTSCENE, wait, START_CUTSCENE, wait, CLEAR_CUTSCENE)
+static const sTest *gScene; static bool gSceneStarted;
+
+static void
+Scene(CPlayerPed *player, const sTest &t)
+{
+	CStreaming::LoadScene(CVector(t.a[0], t.a[1], t.a[2]));
+	Place(player, CVector(t.a[0], t.a[1], t.a[2]));
+	if(t.swap) WorldStream.unk_23D3A0(t.swap, 1);
+	if(t.a[4] != 0.0f) TheCamera.SetNearClipScript(t.a[4]);
+	CGame::currArea = (int32)t.a[3];
+	CStreaming::RemoveBuildingsNotInArea(CGame::currArea);
+	CColStore::RemoveAllCollision();
+	CCutsceneMgr::Instance()->LoadCutsceneData(t.text);
+	gScene = &t; gSceneStarted = false;
+}
+
+static void
+SceneGoesOn()
+{
+	CCutsceneMgr *m = CCutsceneMgr::Instance();
+	if(!gSceneStarted){
+		if(!m->HasLoaded()) return;
+		m->StartCutscene();
+		TheCamera.Fade(0.0f, 1);
+		gSceneStarted = true;
+		printf("test: picture %u cutscene %s starts\n", gNumPictures, gScene->text);
+	}else if(m->HasCutsceneFinished()){
+		printf("test: picture %u cutscene %s is over\n", gNumPictures, gScene->text);
+		m->DeleteCutsceneData();
+		if(gScene->swap) WorldStream.unk_23D3A0(gScene->swap, 0);
+		CGame::currArea = 0;
+		TheCamera.RestoreWithJumpCut();
+		TheCamera.Fade(0.0f, 1);
+		gScene = nil;
+	}
+}
+
 bool BlipPosition(const sRadarTrace &b, CVector &pos);	// Program.cpp
 static void
 Goal(CPlayerPed *player, float dx, float dy)
@@ -139,6 +200,8 @@ Goal(CPlayerPed *player, float dx, float dy)
 		if(BlipPosition(CRadar::Instance()->ms_RadarTrace[i], pos)){ Place(player, pos + CVector(dx, dy, 1.0f)); return; }
 	printf("test: picture %u no target\n", gNumPictures);
 }
+
+static int32 gJump;	// see Jump
 
 // What LOAD_AND_LAUNCH_MISSION_INTERNAL does (CommandsVariables.cpp)
 static void
@@ -162,7 +225,7 @@ Mission(int32 n)
 static void
 CheckScripts()	// no script twice: a contact with two scripts starts the same mission and cutscene twice
 {
-	if(CPlayerPed *p = FindPlayerPed()) printf("test: picture %u player state %d objective %d in the air %d landing %d standing %d health %.0f G684 %d G686 %d controls off %x\n", gNumPictures, p->GetPedState(), p->m_objective, (int)p->bIsInTheAir, (int)p->bIsLanding, (int)p->bIsStanding, p->m_fHealth, *(int32*)&CTheScripts::ScriptSpace[684 * 4], *(int32*)&CTheScripts::ScriptSpace[686 * 4], CPad::GetPad(0)->DisablePlayerControls);
+	if(CPlayerPed *p = FindPlayerPed()) printf("test: picture %u player state %d objective %d in the air %d landing %d standing %d health %.0f G684 %d G686 %d G171 %d G172 %d area %d controls off %x\n", gNumPictures, p->GetPedState(), p->m_objective, (int)p->bIsInTheAir, (int)p->bIsLanding, (int)p->bIsStanding, p->m_fHealth, *(int32*)&CTheScripts::ScriptSpace[684 * 4], *(int32*)&CTheScripts::ScriptSpace[686 * 4], *(int32*)&CTheScripts::ScriptSpace[171 * 4], *(int32*)&CTheScripts::ScriptSpace[172 * 4], CGame::currArea, CPad::GetPad(0)->DisablePlayerControls);
 	printf("test: picture %u scripts", gNumPictures);
 	for(CRunningScript *a = CTheScripts::pActiveScripts; a; a = a->next) printf(" %.8s@%u", a->m_abScriptName, a->m_nIp);
 	printf("\n");
@@ -610,6 +673,7 @@ Run(const sTest &t)
 		}
 	}else if(Is(t, "goal")) Goal(player, t.a[0], t.a[1]);
 	else if(Is(t, "place")) Place(player, CVector(t.a[0], t.a[1], t.a[2]));
+	else if(Is(t, "cutscene")) Scene(player, t);
 	else if(Is(t, "story")) CallScript(195293, t.a, 3, 41928);	// 41928 makes the contact points, as after a mission
 	else if(Is(t, "call")) CallScript((uint32)t.a[0], &t.a[2], (uint32)t.a[1]);
 	else if(Is(t, "scripts")) CheckScripts();
@@ -716,11 +780,45 @@ Run(const sTest &t)
 		CExplosion::AddExplosion(nil, nil, (eExplosionType)(int32)t.a[0], pos, 0, 1, true, false);
 	}else if(Is(t, "god")) gGod = (int32)t.a[0];
 	else if(Is(t, "kill") && t.a[0] == 0.0f && t.a[1] == 0.0f) CWorld::Players[0].KillPlayer();
+	else if(Is(t, "panel")) SetSettingForNow(SETTING_PANEL, (int)t.a[0]);
+	else if(Is(t, "eye")){	// as SET_FIXED_CAMERA_POSITION and POINT_CAMERA_AT_POINT of the scripts
+		TheCamera.SetCamPositionForFixedMode(CVector(t.a[0], t.a[1], t.a[2]), CVector(0.0f, 0.0f, 0.0f));
+		TheCamera.TakeControlNoEntity(CVector(t.a[3], t.a[4], t.a[5]), 2, CAMCONTROL_SCRIPT);
+	}else if(Is(t, "sun")){	// what stands between the camera and the sun (CRegisteredCorona::Update)
+		const CVector eye = TheCamera.GetPosition();
+		for(int32 i = 1; i <= 6; i++){
+			CVector far = eye + 25.0f * i * pTimeCycle->GetSunDirection();
+			CColPoint point;
+			CEntity *e = nil;
+			const bool hit = CWorld::ProcessLineOfSight(eye, far, point, e, true, false, false, false, false, false);
+			printf("test: to the sun %d m: %s clear %d\n", 25 * i, hit ? "a hit" : "nothing", CWorld::GetIsLineOfSightClear(far, eye, true, false, false, false, false, false));
+			if(hit) printf("test: %.1f m away, model %d at %.1f %.1f %.1f\n", (point.point - eye).Magnitude(), e->GetModelIndex(), e->GetPosition().x, e->GetPosition().y, e->GetPosition().z);
+		}
+	}else if(Is(t, "camera")) SetSettingForNow(SETTING_NEWCAMERA, (int)t.a[0]);
+	else if(Is(t, "aiming")) SetSettingForNow(SETTING_AIMING, (int)t.a[0]);
 	else if(Is(t, "language")) cPreferences::Instance()->Set(PREF_LANGUAGE, (int32)t.a[0]);
 	else if(Is(t, "exit")) exit(1);
 	else if(Is(t, "arrest")) CWorld::Players[0].ArrestPlayer();
 	else if(Is(t, "newgame")) cMenuAction(0, "", "").NewGame();
 	else if(Is(t, "load")) cMenu::Instance()->LoadGame((uint8)t.a[0]);
+	else if(Is(t, "cash")) CPickups::GenerateNewOne(player->GetPosition(), gpModelIndices->MI_MONEY, PICKUP_MONEY, (uint32)t.a[0], 0, false, nil);
+	else if(Is(t, "passenger")){
+		CPed *p = player->InVehicle() ? player->m_pMyVehicle->SetupPassenger((int32)t.a[0]) : nil;
+		if(p && t.a[1] > 0.0f){ CStreaming::RequestModel((int32)t.a[1], 0); CStreaming::LoadAllRequestedModels(false); p->DeleteRslObject(); p->SetModelIndex((int32)t.a[1]); }
+		if(p){ p->CharCreatedBy = MISSION_CHAR; printf("test: picture %u model %d rides along\n", gNumPictures, p->GetModelIndex()); }
+		else printf("test: picture %u no passenger\n", gNumPictures);
+	}
+	else if(Is(t, "beside")){
+		CPed *best = nil; float bestDistance = 0.0f;
+		for(int32 i = CPools::GetPedPool()->GetSize() - 1; i >= 0; i--){
+			CPed *p = CPools::GetPedPool()->GetSlot(i);
+			if(p == nil || p == player || p->DyingOrDead() || p->GetModelIndex() != (int32)t.a[0]) continue;
+			float distance = (p->GetPosition() - player->GetPosition()).Magnitude();
+			if(best == nil || distance < bestDistance){ best = p; bestDistance = distance; }
+		}
+		if(best){ CVector to = best->GetPosition() + CVector(t.a[1], t.a[2], 0.5f); Place(player, to); printf("test: picture %u beside person %d state %d at %.1f %.1f %.1f\n", gNumPictures, (int32)t.a[0], (int32)best->m_nPedState, to.x, to.y, to.z); }
+		else printf("test: picture %u no person %d\n", gNumPictures, (int32)t.a[0]);
+	}
 	else if(Is(t, "near") || Is(t, "kill")){
 		CPed *best = nil; float bestDistance = 0.0f; bool kill = Is(t, "kill");
 		for(int32 i = CPools::GetPedPool()->GetSize() - 1; i >= 0; i--){
@@ -752,6 +850,14 @@ Run(const sTest &t)
 	else if(Is(t, "tail")){ gTailDistance = t.a[0]; gTailLeft = (int32)t.a[1]; gNumTrail = 0; }
 	else if(Is(t, "hover")){ gHoverModel = (int32)t.a[0]; gHoverFor = gHoverLeft = (int32)t.a[1]; }
 	else if(Is(t, "speed")){ CPhysical *e = player->InVehicle() ? (CPhysical*)player->m_pMyVehicle : (CPhysical*)player; e->SetMoveSpeed(e->GetForward() * (t.a[0] / 50.0f)); }
+	else if(Is(t, "page")) cMenuAction(ACTION_SET_ACTIVE_PAGE, t.text, "").Execute();
+	else if(Is(t, "person")){
+		CPed *p = nil;
+		for(int32 model = 0; model < 200 && p == nil; model++) if(CModelInfo::GetModelInfo(model) && CModelInfo::GetModelInfo(model)->GetModelType() == MITYPE_PED && CStreaming::HasModelLoaded(model) && ((CPedModelInfo*)CModelInfo::GetModelInfo(model))->m_pedType == PEDTYPE_CIVMALE)
+			p = CPopulation::AddPed(PEDTYPE_CIVMALE, model, player->GetPosition() + player->GetMatrix().GetRight() * t.a[0] + player->GetForward() * t.a[1], 0, true);
+		if(p){ p->CharCreatedBy = MISSION_CHAR; p->bRespondsToThreats = false; p->m_fHealth = p->m_fMaxHealth = t.a[2]; p->SetObjective(OBJECTIVE_WAIT_ON_FOOT); p->SetHeading(player->m_fRotationCur); p->m_fRotationCur = p->m_fRotationDest = player->m_fRotationCur; }
+		else printf("test: picture %u nobody\n", gNumPictures);
+	}
 	else if(Is(t, "face")){
 		CPhysical *e = player->InVehicle() ? (CPhysical*)player->m_pMyVehicle : (CPhysical*)player;
 		float h = atan2f(-(t.a[0] - e->GetPosition().x), t.a[1] - e->GetPosition().y); e->SetHeading(h);
@@ -797,17 +903,33 @@ Run(const sTest &t)
 	}
 	else if(Is(t, "script")) ScriptTestStart();
 	else if(Is(t, "mission")) Mission((int32)t.a[0]);
+	else if(Is(t, "jump")) gJump = (int32)t.a[0];
 	else if(Is(t, "vehicle")) Vehicle(player, (int32)t.a[0], t.a[1]);
 	else if(Is(t, "weapon")){ player->GiveWeapon((eWeaponType)(int32)t.a[0], t.a[1] > 0.0f ? (uint32)t.a[1] : 500, true); player->SetCurrentWeapon((eWeaponType)(int32)t.a[0]); }
 	else if(Is(t, "health")) player->m_fHealth = t.a[0];
 	else if(Is(t, "money")) CWorld::Players[CWorld::PlayerInFocus].m_nMoney = (int32)t.a[0];
-	else if(Is(t, "wanted")) player->SetWantedLevel((int32)t.a[0]);
+	else if(Is(t, "wanted")){ if(t.a[1] > 0.0f) CWanted::SetMaximumWantedLevel((int32)t.a[0]); player->SetWantedLevel((int32)t.a[0]); }
 	else printf("test: unknown command %s\n", t.name);
+}
+
+// The mission goes on at this place of its script, when it is in its main part (one return address). For the end of a mission that was passed
+static void
+Jump()
+{
+	for(CRunningScript *s = CTheScripts::pActiveScripts; s; s = s->next)
+		if(s->m_nIp >= CTheScripts::MainScriptSize && s->m_nStackPointer == 1){
+			printf("test: picture %u mission script %.8s jumps from %u to %d\n", gNumPictures, s->m_abScriptName, s->m_nIp - CTheScripts::MainScriptSize, gJump);
+			s->m_nIp = CTheScripts::MainScriptSize + gJump;
+			s->m_nWakeTime = 0;
+			gJump = 0;
+			return;
+		}
 }
 
 void
 TestScriptPicture()
 {
+	if(gJump) Jump();
 	for(; gNextTest < gNumTests && gTests[gNextTest].picture + gFrom <= gNumPictures; gNextTest++){
 		if(strcmp(gTests[gNextTest].name, "text") == 0){
 			if(!gSaw) break;
@@ -815,6 +937,7 @@ TestScriptPicture()
 		}else Run(gTests[gNextTest]);
 	}
 	ScriptTestPicture();
+	if(gScene) SceneGoesOn();
 	static uint32 lastAuto;	// this runs more than once for a picture
 	if(gAuto && gNumPictures >= lastAuto + (gFollow ? gAuto / 3 : gAuto)) if(CPlayerPed *player = FindPlayerPed()){ lastAuto = gNumPictures; Auto(player); }
 	if(gKillAt && gNumPictures >= gKillAt) if(CPlayerPed *player = FindPlayerPed()) KillTarget(player);

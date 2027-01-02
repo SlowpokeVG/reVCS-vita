@@ -1,4 +1,8 @@
 #include "collision.h"
+#include "../skel/phase.h"
+#ifdef LCS_LIBRW
+#include "../extras/gamefixes.h"
+#endif
 // the VU0 part of CCollision: lines and spheres against triangles run as VU0 micro programs, started while the CPU unpacks the next triangle
 #include "surface.h"
 #include "vu0.h"
@@ -11,6 +15,31 @@ void TransformPoints(CVuVector *out, int32 n, const CMatrix &mat, const RslV3 *i
 void TransformPoints(CVuVector *out, int32 n, const CMatrix &mat, const CVector *in, int32 stride);
 
 struct CVuLine { CVuVector p0, p1; CVuLine() {} CColLine &Line() { return *(CColLine*)this; } };
+
+#if defined(__ARM_NEON) && defined(REVCS_VITA)
+#include <arm_neon.h>
+// Most rays miss the box of a model, and far: the ends in its space, then on which side of the box they are. What follows calculates in another way and rounds
+// otherwise, but by less than a hundredth of a metre; so what is further away than MARGIN is a miss for TestLineBox as well. false: ask it
+static inline bool
+MissesBox(const CColLine &line, const CMatrix &matrix, const CBox &box)
+{
+	if(!revcs::trace::enabled(revcs::trace::LeanTick))
+		return false;
+	const float MARGIN = 0.0625f;
+	const float32x4x4_t axes = vld4q_f32(matrix.f[0]);	// the x of right, forward, up and position, then the y and the z
+	const float32x4_t place = vld1q_f32(matrix.f[3]);
+	const float32x4_t from = vsubq_f32(vld1q_f32(&line.p0.x), place), to = vsubq_f32(vld1q_f32(&line.p1.x), place);
+	const float32x4_t p0 = vmlaq_lane_f32(vmlaq_lane_f32(vmulq_lane_f32(axes.val[0], vget_low_f32(from), 0), axes.val[1], vget_low_f32(from), 1), axes.val[2], vget_high_f32(from), 0);
+	const float32x4_t p1 = vmlaq_lane_f32(vmlaq_lane_f32(vmulq_lane_f32(axes.val[0], vget_low_f32(to), 0), axes.val[1], vget_low_f32(to), 1), axes.val[2], vget_high_f32(to), 0);
+	const float32x4_t gap = vmaxq_f32(vsubq_f32(vminq_f32(p0, p1), vld1q_f32(&box.max.x)), vsubq_f32(vld1q_f32(&box.min.x), vmaxq_f32(p0, p1)));	// by axis
+	const float32x2_t most = vmax_f32(vpmax_f32(vget_low_f32(gap), vget_low_f32(gap)), vget_high_f32(gap));
+	return vget_lane_f32(most, 0) > MARGIN;
+}
+#define MISSES_BOX(line, matrix, model) AHEAD(&(model).boundingBox); if(MissesBox(line, matrix, (model).boundingBox)) return false;
+
+#else
+#define MISSES_BOX(line, matrix, model)
+#endif
 
 inline void UnpackTriangle(VuTriangleData &tri, const CompressedVector &a, const CompressedVector &b, const CompressedVector &c, const CColTrianglePlane &plane)
 {
@@ -222,6 +251,7 @@ void CCollision::FindSphereTriangles(const CColTriangle *tris, const CompressedV
 
 bool CCollision::TestLineOfSight(const CColLine &line, const CMatrix &matrix, CColModel &model, bool ignoreSeeThrough, bool ignoreShootThrough)
 {
+	MISSES_BOX(line, matrix, model)
 	CMatrix matTransform;
 
 	// line to model space
@@ -250,12 +280,15 @@ bool CCollision::TestLineOfSight(const CColLine &line, const CMatrix &matrix, CC
 		return false;
 	int32 numDisks = model.numDisks;
 	if(numDisks > 1){
-		// only the first run whose box is hit is looked at
+		// only the first run whose box is hit is looked at; the PSP version goes on with the others, or the sun and the eyes of people go through houses
 		for(int32 i = 0; i < numDisks; i++){
 			CColDisk &disk = model.disks[i];
 			CBox box = disk;
-			if(TestLineBox(newline.Line(), box))
-				return TestLineTriangles(model, disk.firstTriangle, disk.lastTriangle + 1, ignoreSeeThrough, ignoreShootThrough, newline);
+			if(TestLineBox(newline.Line(), box)){
+				const bool hit = TestLineTriangles(model, disk.firstTriangle, disk.lastTriangle + 1, ignoreSeeThrough, ignoreShootThrough, newline);
+				REPLAY(if(!hit && EngineFixes()) continue;)
+				return hit;
+			}
 		}
 	}else
 		return TestLineTriangles(model, 0, model.numTriangles, ignoreSeeThrough, ignoreShootThrough, newline);
@@ -264,6 +297,7 @@ bool CCollision::TestLineOfSight(const CColLine &line, const CMatrix &matrix, CC
 
 bool CCollision::ProcessLineOfSight(const CColLine &line, const CMatrix &matrix, CColModel &model, CColPoint &point, float &mindist, bool ignoreSeeThrough, bool ignoreShootThrough)
 {
+	MISSES_BOX(line, matrix, model)
 	CMatrix matTransform;
 
 	// line to model space
@@ -313,6 +347,7 @@ point.normal = Multiply3x3(matrix, point.GetNormal());
 bool CCollision::ProcessVerticalLine(const CColLine &line, const CMatrix &matrix, CColModel &model, CColPoint &point, float &mindist, bool ignoreSeeThrough, bool ignoreShootThrough, CStoredCollPoly *poly)
 {
 	// both ignore flags are not looked at
+	MISSES_BOX(line, matrix, model)
 	CMatrix matTransform;
 	CStoredCollPoly storedPoly;
 
@@ -386,8 +421,236 @@ bool CCollision::IsStoredPolyStillValidVerticalLine(const CVector &pos, float z,
 #define SPR(offset) SCRATCHPAD(offset)
 enum { MAX_COLLISION_POINTS = 32 };
 
+#if defined(__ARM_NEON) && defined(REVCS_VITA)
+// The spheres of a model in the space of another one, against a box there. In four lanes, which round otherwise than the game does: that is enough for all but those within MARGIN of the border.
+// Only for them the game's own matrix is made and its own question asked. Two of three times nothing touches anything, and most of the rest is far inside
+static const float MARGIN = 0.0625f;
+struct sSpace {
+	float32x4_t x, y, z, place;	// Invert(a) * b
+	float32x4_t centre, half;	// the box
+	const CMatrix *a, *b;
+	CMatrix *exact;		// the game's, if isExact
+	const CBox *box;
+	bool isExact;
+};
+#define NOT_CLEARED __attribute__((uninitialized))	// against -ftrivial-auto-var-init=zero
+
+static inline float32x4_t
+Turn(const float32x4x4_t &axes, float32x4_t v)
+{
+	return vmlaq_lane_f32(vmlaq_lane_f32(vmulq_lane_f32(axes.val[0], vget_low_f32(v), 0), axes.val[1], vget_low_f32(v), 1), axes.val[2], vget_high_f32(v), 0);
+}
+
+static inline void
+Enter(sSpace &s, const CMatrix &a, const CMatrix &b, const CBox &box, CMatrix *exact)
+{
+	const float32x4x4_t axes = vld4q_f32(a.f[0]);
+	s.x = Turn(axes, vld1q_f32(b.f[0])); s.y = Turn(axes, vld1q_f32(b.f[1])); s.z = Turn(axes, vld1q_f32(b.f[2]));
+	s.place = Turn(axes, vsubq_f32(vld1q_f32(b.f[3]), vld1q_f32(a.f[3])));
+	const float32x4_t low = vld1q_f32(&box.min.x), high = vld1q_f32(&box.max.x), by2 = vdupq_n_f32(0.5f);
+	s.centre = vmulq_f32(vaddq_f32(low, high), by2); s.half = vmulq_f32(vsubq_f32(high, low), by2);
+	s.a = &a; s.b = &b; s.box = &box; s.exact = exact; s.isExact = false;
+}
+
+static inline void
+MakeExact(sSpace &s)
+{
+	if(s.isExact)
+		return;
+	s.exact->m_attachment = 0;
+	Invert(*s.a, *s.exact);
+	*s.exact *= *s.b;
+	s.isExact = true;
+}
+
+static inline uint32x4_t
+Greater(float32x4_t a, float32x4_t b)	// not vcgtq_f32: without -ffast-math GCC makes four comparisons of that, one after the other
+{
+	uint32x4_t r;
+	__asm__("vcgt.f32 %q0, %q1, %q2" : "=w"(r) : "w"(a), "w"(b));
+	return r;
+}
+
+static inline float32x4_t
+Beyond(float32x4_t p, float32x4_t radius, float32x2_t centre, float32x2_t half, const int lane)	// one axis: how far four spheres are from the box, negative inside
+{
+	return vsubq_f32(vabdq_f32(p, lane ? vdupq_lane_f32(centre, 1) : vdupq_lane_f32(centre, 0)), vaddq_f32(radius, lane ? vdupq_lane_f32(half, 1) : vdupq_lane_f32(half, 0)));
+}
+
+static inline uint64
+TestFour(const sSpace &s, const CSphere &a, const CSphere &b, const CSphere &c, const CSphere &d)	// a byte for each: the first four are not 0 if it is surely outside, the others if it surely touches
+{
+	const float32x4x2_t ab = vtrnq_f32(vld1q_f32(&a.center.x), vld1q_f32(&b.center.x)), cd = vtrnq_f32(vld1q_f32(&c.center.x), vld1q_f32(&d.center.x));
+	const float32x4_t x = vcombine_f32(vget_low_f32(ab.val[0]), vget_low_f32(cd.val[0])), z = vcombine_f32(vget_high_f32(ab.val[0]), vget_high_f32(cd.val[0]));
+	const float32x4_t y = vcombine_f32(vget_low_f32(ab.val[1]), vget_low_f32(cd.val[1])), radius = vcombine_f32(vget_high_f32(ab.val[1]), vget_high_f32(cd.val[1]));
+	const float32x2_t mx = vget_low_f32(s.x), my = vget_low_f32(s.y), mz = vget_low_f32(s.z), place = vget_low_f32(s.place);
+	const float32x4_t px = vmlaq_lane_f32(vmlaq_lane_f32(vmlaq_lane_f32(vdupq_lane_f32(place, 0), x, mx, 0), y, my, 0), z, mz, 0);
+	const float32x4_t py = vmlaq_lane_f32(vmlaq_lane_f32(vmlaq_lane_f32(vdupq_lane_f32(place, 1), x, mx, 1), y, my, 1), z, mz, 1);
+	const float32x4_t pz = vmlaq_lane_f32(vmlaq_lane_f32(vmlaq_lane_f32(vdupq_lane_f32(vget_high_f32(s.place), 0), x, vget_high_f32(s.x), 0), y, vget_high_f32(s.y), 0), z, vget_high_f32(s.z), 0);
+	const float32x4_t beyond = vmaxq_f32(vmaxq_f32(Beyond(px, radius, vget_low_f32(s.centre), vget_low_f32(s.half), 0), Beyond(py, radius, vget_low_f32(s.centre), vget_low_f32(s.half), 1)),
+	    Beyond(pz, radius, vget_high_f32(s.centre), vget_high_f32(s.half), 0));
+	const float32x4_t margin = vdupq_n_f32(MARGIN);
+	const uint16x8_t both = vcombine_u16(vmovn_u32(Greater(beyond, margin)), vmovn_u32(Greater(vnegq_f32(margin), beyond)));
+	return vget_lane_u64(vreinterpret_u64_u8(vmovn_u16(both)), 0);
+}
+
+static inline bool
+IsAsked(sSpace &s, const CSphere &sphere)	// as the game would say
+{
+	NOT_CLEARED CVuVector moved;
+	MakeExact(s);
+	TransformPoint(moved, *s.exact, sphere.center);
+	moved.w = sphere.radius;
+	return TestSphereBox(moved, *s.box);
+}
+
+static inline bool
+Touches(sSpace &s, const CSphere &sphere)	// a single one
+{
+	const float32x4_t v = vld1q_f32(&sphere.center.x);	// and the radius
+	const float32x4_t p = vmlaq_lane_f32(vmlaq_lane_f32(vmlaq_lane_f32(s.place, s.x, vget_low_f32(v), 0), s.y, vget_low_f32(v), 1), s.z, vget_high_f32(v), 0);
+	const float32x4_t beyond = vsubq_f32(vabdq_f32(p, s.centre), vaddq_f32(s.half, vdupq_lane_f32(vget_high_f32(v), 1)));	// by axis
+	const float32x2_t most = vmax_f32(vpmax_f32(vget_low_f32(beyond), vget_low_f32(beyond)), vget_high_f32(beyond));
+	const float far = vget_lane_f32(most, 0);
+	return far < -MARGIN || (!(far > MARGIN) && IsAsked(s, sphere));
+}
+
+static int32
+FindSpheres(sSpace &s, const CColModel &model, int32 *indices)
+{
+	const int32 last = model.numSpheres - 1;
+	int32 num = 0;
+	for(int32 j = 0; j <= last; j += 4){
+		const CColSphere *four = &model.spheres[j];
+		const uint64 which = TestFour(s, four[0], four[Min(1, last - j)], four[Min(2, last - j)], four[Min(3, last - j)]);
+		uint32 left = ~(uint32)which & 0x01010101;
+		const uint32 sure = (uint32)(which >> 32);
+		if(last - j < 3)
+			left &= 0x00FFFFFF >> (2 - (last - j)) * 8;
+		for(; left; left &= left - 1){
+			const int32 bit = __builtin_ctz(left), i = j + (bit >> 3);
+			if(sure >> bit & 1 || IsAsked(s, model.spheres[i]))
+				indices[num++] = i;
+		}
+	}
+	return num;
+}
+
+static void
+Move(CVuVector *moved, const CMatrix &matrix, const CColSphere *spheres, const int32 *indices, int32 num)
+{
+	for(int32 i = 0; i < num; i++){
+		const CColSphere &sphere = spheres[indices[i]];
+		TransformPoint(moved[i], matrix, sphere.center);
+		moved[i].w = sphere.radius;
+	}
+}
+
+// ProcessColModels below with the same answers: what surely does not touch is left out before the game's arithmetic is done
+static int32
+ProcessModels(const CMatrix &matrixA, CColModel &modelA, const CMatrix &matrixB, CColModel &modelB, CColPoint *spherepoints, CColPoint *linepoints, float *linedists)
+{
+	static CMatrix matAB, matBA;
+	static CVuVector spheresA[256];
+	enum { MOST_BOXES = 256 };
+	static int32 indicesA[256], indicesB[256], boxes[MOST_BOXES];
+	NOT_CLEARED sSpace space;
+	Enter(space, matrixB, matrixA, modelB.boundingBox, &matAB);
+	if(!Touches(space, modelA.boundingSphere))
+		return 0;
+	const int32 numSpheresA = FindSpheres(space, modelA, indicesA);
+	if(numSpheresA == 0 && modelA.numLines == 0)
+		return 0;
+	MakeExact(space);
+	NOT_CLEARED CVuVector around;	// A in B space
+	TransformPoint(around, matAB, (const RslV3&)modelA.boundingSphere.center);
+	around.w = modelA.boundingSphere.radius;
+
+	int32 numSpheresB = 0, numBoxesB = 0, numTrianglesB = 0;
+	if(modelB.numSpheres){
+		NOT_CLEARED sSpace back;
+		Enter(back, matrixA, matrixB, modelA.boundingBox, &matBA);
+		numSpheresB = FindSpheres(back, modelB, indicesB);
+	}
+	for(int32 j = 0; j < modelB.numBoxes; j++)
+		if(TestSphereBox(around, modelB.boxes[j]) && numBoxesB < MOST_BOXES)
+			boxes[numBoxesB++] = j;
+	CCollision::CalculateTrianglePlanes(&modelB);
+	ForgetReadyTriangles();
+	if(modelB.numTriangles){
+		const CColTriangleBox *triangleBoxes = modelB.GetTriangleBoxes();
+		if(modelB.numDisks > 1){
+			for(int32 n = 0; n < modelB.numDisks; n++){
+				const CColDisk &disk = modelB.disks[n];
+				if(TestSphereBox(around, disk))
+					numTrianglesB = FindReadyTriangles(around, modelB.vertices, modelB.triangles, modelB.GetTrianglePlanes(), triangleBoxes, disk.firstTriangle, disk.lastTriangle + 1);
+			}
+		}else
+			numTrianglesB = FindReadyTriangles(around, modelB.vertices, modelB.triangles, modelB.GetTrianglePlanes(), triangleBoxes, 0, modelB.numTriangles);
+	}
+	if(numSpheresB == 0 && numBoxesB == 0 && numTrianglesB == 0)
+		return 0;
+
+	int32 numCollisions = 0;
+	spherepoints[0].depth = -1.0f;
+	Move(spheresA, matAB, modelA.spheres, indicesA, numSpheresA);
+	for(int32 i = 0; i < numSpheresA; i++){
+		const CColSphere &original = modelA.spheres[indicesA[i]];
+		const CColSphere &sphere = (const CColSphere&)spheresA[i];
+		CColPoint &point = spherepoints[numCollisions];
+		bool hasCollided = false;
+		float coldist = 1.0e24f;
+		for(int32 j = 0; j < numSpheresB; j++)
+			if(CCollision::ProcessSphereSphere(sphere, modelB.spheres[indicesB[j]], point, coldist)){
+				point.surfaceA = original.surface;
+				hasCollided = true;
+			}
+		for(int32 j = 0; j < numBoxesB; j++)
+			if(CCollision::ProcessSphereBox(sphere, modelB.boxes[boxes[j]], point, coldist)){
+				point.surfaceA = original.surface;
+				hasCollided = true;
+			}
+		if(numTrianglesB && SphereToReadyTriangles(spheresA[i], original, point))
+			hasCollided = true;
+		if(hasCollided){
+			if(++numCollisions == MAX_COLLISION_POINTS)
+				break;
+			spherepoints[numCollisions].depth = -1.0f;
+		}
+	}
+	for(int32 j = 0; j < numCollisions; j++){
+		TransformPoint(spherepoints[j].point, matrixB, spherepoints[j].point);
+		RotateVector(spherepoints[j].normal, matrixB, spherepoints[j].normal);
+	}
+
+	NOT_CLEARED CVuLine line;
+	for(int32 i = 0; i < modelA.numLines; i++){
+		bool hasCollided = false;
+		TransformPoints(&line.p0, 2, matAB, &modelA.lines[i].p0, sizeof(CColLine) / 2);
+		for(int32 j = 0; j < numSpheresB; j++)
+			if(CCollision::ProcessLineSphere(line.Line(), modelB.spheres[indicesB[j]], linepoints[i], linedists[i]))
+				hasCollided = true;
+		for(int32 j = 0; j < numBoxesB; j++)
+			if(CCollision::ProcessLineBox(line.Line(), modelB.boxes[boxes[j]], linepoints[i], linedists[i]))
+				hasCollided = true;
+		if(numTrianglesB && LineToReadyTriangles(line.p0, line.p1, linepoints[i], linedists[i]))
+			hasCollided = true;
+		if(hasCollided){
+			TransformPoint(linepoints[i].point, matrixB, linepoints[i].point);
+			RotateVector(linepoints[i].GetNormal(), matrixB, linepoints[i].GetNormal());
+		}
+	}
+	return numCollisions;
+}
+#endif
+
 int32 CCollision::ProcessColModels(const CMatrix &matrixA, CColModel &modelA, const CMatrix &matrixB, CColModel &modelB, CColPoint *spherepoints, CColPoint *linepoints, float *linedists)
 {
+	REVCS_PHASE(ColModels);
+#if defined(__ARM_NEON) && defined(REVCS_VITA)
+	if(revcs::trace::enabled(revcs::trace::LeanTick))
+		return ProcessModels(matrixA, modelA, matrixB, modelB, spherepoints, linepoints, linedists);
+#endif
 	CMatrix &matAB = *(CMatrix*)SPR(0x2020);
 	VuTriangle vutri;
 	int32 i, j, k;
@@ -451,6 +714,9 @@ int32 CCollision::ProcessColModels(const CMatrix &matrixA, CColModel &modelA, co
 	verts = modelB.vertices;
 	tris = modelB.triangles;
 	int32 numTrianglesB = 0;
+#ifdef __vita__
+	ForgetReadyTriangles();
+#endif
 	if(modelB.numTriangles){
 		int32 numDisks = modelB.numDisks;
 		if(numDisks > 1){
@@ -458,10 +724,18 @@ int32 CCollision::ProcessColModels(const CMatrix &matrixA, CColModel &modelA, co
 				CColDisk &disk = modelB.disks[n];
 				CBox box = disk;
 				if(TestSphereBox(bsphereAB, box))
+#ifdef __vita__
+					numTrianglesB = FindReadyTriangles(bsphereAB, verts, tris, modelB.GetTrianglePlanes(), nil, disk.firstTriangle, disk.lastTriangle + 1);
+#else
 					FindSphereTriangles(tris, verts, modelB, bsphereAB, disk.firstTriangle, disk.lastTriangle + 1, (int32*)SPR(0x1680), numTrianglesB, vutri);
+#endif
 			}
 		}else
+#ifdef __vita__
+			numTrianglesB = FindReadyTriangles(bsphereAB, verts, tris, modelB.GetTrianglePlanes(), nil, 0, modelB.numTriangles);
+#else
 			FindSphereTriangles(tris, verts, modelB, bsphereAB, 0, modelB.numTriangles, (int32*)SPR(0x1680), numTrianglesB, vutri);
+#endif
 	}
 	if(numSpheresB == 0 && numBoxesB == 0 && numTrianglesB == 0)
 		return 0;
@@ -488,12 +762,8 @@ int32 CCollision::ProcessColModels(const CMatrix &matrixA, CColModel &modelA, co
 			}
 		if(numTrianglesB){
 #ifdef __vita__
-			for(j = 0; j < numTrianglesB; j++){
-				k = aTriangleIndicesB[j];
-				if(Vu0SphereToModelTriangle(vusphA, verts, tris[k], modelB.GetTrianglePlanes()[k], true) &&
-				   ProcessSphereTriangleResult(spherepoints[numCollisions], pnt, normal, sphA, &tris[k]))
-					hasCollided = true;
-			}
+			if(SphereToReadyTriangles(vusphA, sphA, spherepoints[numCollisions]))
+				hasCollided = true;
 #else
 			k = aTriangleIndicesB[0];
 			tri = &tris[k];
@@ -542,12 +812,8 @@ int32 CCollision::ProcessColModels(const CMatrix &matrixA, CColModel &modelA, co
 				aCollided[i] = true;
 		if(numTrianglesB){
 #ifdef __vita__
-			for(j = 0; j < numTrianglesB; j++){
-				k = aTriangleIndicesB[j];
-				if(LineHitsTriangle(modelB, k, lineA, true) &&
-				   ProcessLineTriangleResult(linepoints[i], pnt, normal, &tris[k], linedists[i]))
-					aCollided[i] = true;
-			}
+			if(LineToReadyTriangles(lineA.p0, lineA.p1, linepoints[i], linedists[i]))
+				aCollided[i] = true;
 #else
 			k = aTriangleIndicesB[0];
 			tri = &tris[k];

@@ -10,6 +10,9 @@
 #include "dmaudio.h"
 #include "animation.h"
 #include "playerinfo.h"
+#ifdef LCS_LIBRW
+#include "../extras/padlayouts.h"
+#endif
 
 enum { FIXED_GUN_ROUNDS = 20, FIXED_GUN_INTERVAL = 150, FIXED_GUN_INTERVAL_POLICE_BOAT = 400, FIXED_GUN_RELOAD_TIME = 1400, FIXED_GUN_DAMAGE = 15 };
 
@@ -59,6 +62,7 @@ CAutomobile::DoDriveByShootings()
 		if(TheCamera.Cams[TheCamera.ActiveCam].LookingRight)
 			lookingRight = true;
 	}
+	REPLAY(DriveByView(this, false, &lookingLeft, &lookingRight);)
 
 	AnimationId leftAnim = ANIM_STD_CAR_DRIVEBY_LEFT;
 	AnimationId rightAnim = ANIM_STD_CAR_DRIVEBY_RIGHT;
@@ -91,8 +95,9 @@ CAutomobile::DoDriveByShootings()
 		}
 
 		if(!anim || !anim->IsRunning()){
-			if(CPad::GetPad(0)->GetCarGunFired() && CTimer::GetTimeInMilliseconds() > weapon->m_nTimer){
+			if((CPad::GetPad(0)->GetCarGunFired() REPLAY(|| IsShotWaiting())) && CTimer::GetTimeInMilliseconds() > weapon->m_nTimer){
 				weapon->FireFromCar(this, lookingLeft, true);
+				REPLAY(ShotFired();)
 				weapon->m_nTimer = CTimer::GetTimeInMilliseconds() + CWeaponInfo::GetWeaponInfo(weapon->m_eWeaponType)->m_nFiringRate;
 			}
 		}
@@ -149,8 +154,9 @@ DoBikeDriveByShootings(CVehicle *vehicle, CPlayerPed *driver, AssocGroupId animG
 			if(TheCamera.Cams[TheCamera.ActiveCam].LookingRight)
 				lookingRight = true;
 		}
+		REPLAY(DriveByView(vehicle, true, &lookingLeft, &lookingRight);)
 
-		if(lookingLeft || lookingRight || CPad::GetPad(0)->GetCarGunFired()){
+		if(lookingLeft || lookingRight || CPad::GetPad(0)->GetCarGunFired() REPLAY(|| IsDriveByOn())){
 			if(lookingLeft){
 				anim = RslAnimBlendElementGroupGetAssociation(driver->GetClump(), ANIM_BIKE_DRIVEBY_RHS);
 				if(anim)
@@ -184,8 +190,9 @@ DoBikeDriveByShootings(CVehicle *vehicle, CPlayerPed *driver, AssocGroupId animG
 			}
 
 			if(!anim || !anim->IsRunning()){
-				if(CPad::GetPad(0)->GetCarGunFired() && CTimer::GetTimeInMilliseconds() > weapon->m_nTimer){
+				if((CPad::GetPad(0)->GetCarGunFired() REPLAY(|| IsShotWaiting())) && CTimer::GetTimeInMilliseconds() > weapon->m_nTimer){
 					weapon->FireFromCar(vehicle, lookingLeft, lookingRight);
+					REPLAY(ShotFired();)
 					weapon->m_nTimer = CTimer::GetTimeInMilliseconds() + 70;
 				}
 			}
@@ -236,6 +243,7 @@ CBoat::DoDriveByShootings()
 		if(TheCamera.Cams[TheCamera.ActiveCam].LookingRight)
 			lookingRight = true;
 	}
+	REPLAY(DriveByView(this, false, &lookingLeft, &lookingRight);)
 
 	if(lookingLeft || lookingRight){
 		if(lookingLeft){
@@ -255,8 +263,9 @@ CBoat::DoDriveByShootings()
 		}
 
 		if(!anim || !anim->IsRunning()){
-			if(CPad::GetPad(0)->GetCarGunFired() && CTimer::GetTimeInMilliseconds() > weapon->m_nTimer){
+			if((CPad::GetPad(0)->GetCarGunFired() REPLAY(|| IsShotWaiting())) && CTimer::GetTimeInMilliseconds() > weapon->m_nTimer){
 				weapon->FireFromCar(this, lookingLeft, true);
+				REPLAY(ShotFired();)
 				weapon->m_nTimer = CTimer::GetTimeInMilliseconds() + 70;
 			}
 		}

@@ -731,4 +731,13 @@ class CQuaternion { public:
 };
 float DotProduct(const CQuaternion &q1, const CQuaternion &q2);
 void RotateVector(CQuaternion *q, CVector *v);	// 0x404BE0, name ours
+#ifdef LCS_LIBRW	// all bones of everybody go through them several times in each tick. In the original they are calls (Quaternion.cpp)
+inline void CQuaternion::Set(float ax, float ay, float az, float aw) { x = ax; y = ay; z = az; w = aw; }
+inline void CQuaternion::Copy(const CQuaternion &q) { x = q.x; y = q.y; z = q.z; w = q.w; }
+inline CQuaternion &CQuaternion::operator=(const CQuaternion &q) { Copy(q); return *this; }
+inline void CQuaternion::Scale(float scale) { x *= scale; y *= scale; z *= scale; w *= scale; }
+inline float CQuaternion::MagnitudeSqr() const { return x * x + y * y + z * z + w * w; }
+inline const CQuaternion &CQuaternion::operator+=(const CQuaternion &right) { x += right.x; y += right.y; z += right.z; w += right.w; return *this; }
+inline float DotProduct(const CQuaternion &q1, const CQuaternion &q2) { return q1.x * q2.x + q1.y * q2.y + q1.z * q2.z + q1.w * q2.w; }
+#endif
 CMatrix &InvertMatrix(const CMatrix &src, CMatrix &dst);	// 0x472818, name ours: the copy of the inline Invert that is not inline

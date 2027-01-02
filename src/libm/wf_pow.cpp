@@ -4,7 +4,7 @@
 float powf(float x, float y)
 {
 	float z;
-	struct exception exc;
+	EXCEPTION_RECORD(exc);
 	z = __ieee754_powf(x, y);
 	if(__fdlib_version == LIB_IEEE || isnanf(y)) return z;
 #ifdef LCS_PC

@@ -5,6 +5,9 @@
 #include "dmaudio.h"
 #include "pad.h"
 #include "preferences.h"
+#ifdef LCS_LIBRW
+#include "../extras/settings.h"
+#endif
 #include "memorycard.h"
 extern "C" int atoi(const char *s);
 extern "C" int strncmp(const char *a, const char *b, size_t n);
@@ -280,6 +283,7 @@ cMenuAction::ResetGameOptions()
 		CPad::m_bSwapNippleAndDPad = false;
 	}
 	CPad::bInvertLook4Pad = false;
+	REPLAY(SetSetting(SETTING_SUBTITLES, 1); SetSetting(SETTING_INVERTLOOK, 0); cPreferences::Instance()->FollowSettings();)
 	return true;
 }
 

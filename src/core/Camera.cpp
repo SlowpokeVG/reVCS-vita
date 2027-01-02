@@ -24,6 +24,9 @@
 #include "ZoneCull.h"
 #include "particle.h"
 #include "timecycle.h"
+#ifdef LCS_LIBRW
+#include "../extras/modernaim.h"
+#endif
 extern bool gbModelViewer;	// 48A658
 extern bool gbWantToRestart;	// 48A654 (Frontend)
 // TransformPointBreak of vu0.h without the break instruction
@@ -858,6 +861,42 @@ void CCamera::LoadPathSplines(CCamPathSplines *splines)
 #endif
 }
 
+#ifdef LCS_LIBRW
+// Whether the pictures may go on turning this camera (ReplayLook), and how close to walls that brings it
+static void
+FinishLook(const CCamera &camera)
+{
+	const CCam &cam = camera.Cams[camera.ActiveCam];
+	const bool follows = cam.Mode == CCam::MODE_FOLLOWPED || cam.Mode == CCam::MODE_CAM_ON_A_STRING || cam.Mode == CCam::MODE_BEHINDBOAT ||
+		cam.Mode == CCam::MODE_SYPHON && ModernAiming(camera.pTargetEntity);
+	if(!follows || camera.m_uiTransitionState != 0 || cam.DirectionWasLooking != LOOKING_FORWARD || cam.LookingBehind || cam.LookingLeft || cam.LookingRight || camera.m_bJust_Switched){
+		ReplayLookEnd(nil, 0.0f, nil);
+		return;
+	}
+	const CVector &target = cam.m_cvecTargetCoorsForFudgeInter;
+	float reach[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
+	if(ReplayLookMoves()){
+		CVector away = cam.Source - target;
+		const float distance = away.Magnitude(), ground = away.Magnitude2D(), c = Cos(LOOK_SIDE), s = Sin(LOOK_SIDE);
+		for(int32 i = 0; i < 4 && ground > 0.1f; i++){
+			CVector side;
+			if(i < 2){
+				const float t = i ? s : -s;
+				side = CVector(away.x * c - away.y * t, away.x * t + away.y * c, away.z);
+			}else{		// alpha more: the camera goes down
+				const float t = i == 3 ? s : -s, k = c + away.z * t / ground;
+				side = CVector(away.x * k, away.y * k, away.z * c - ground * t);
+			}
+			CColPoint point;
+			CEntity *entity = nil;
+			if(CWorld::ProcessLineOfSight(target, target + side, point, entity, true, false, false, true, false, false, true, false, false))
+				reach[i] = Max((point.GetPoint() - target).Magnitude() / distance - 0.03f, 0.1f);
+		}
+	}
+	ReplayLookEnd(&target.x, cam.Alpha, reach);
+}
+#endif
+
 // 28fac8
 void CCamera::Process()
 {
@@ -1146,6 +1185,8 @@ void CCamera::Process()
 		m_mblur.ClearShakeBlur();
 
 	UpdatePlayerVehicleSpeedBlur();
+	// Ours: the edges of the picture, by which things are left out, came from the field of view of the last tick. When it jumps to a wider one, half of the new shot was missing in its first tick
+	REPLAY(if(fabsf(FOV + CSpecialFX::DrunkFOV - CDraw::GetFOV()) > 2.0f) CDraw::SetFOV(FOV + CSpecialFX::DrunkFOV);)
 	CalculateDerivedValues();
 	CDraw::SetFOV(FOV + CSpecialFX::DrunkFOV);
 
@@ -1198,6 +1239,8 @@ void CCamera::Process()
 	LODDistMultiplier *= CRenderer::ms_lodDistScale;
 
 	// Keep track of speed
+	REPLAY(if(m_bJust_Switched) ReplayCut();)
+	REPLAY(FinishLook(*this);)
 	if(m_bJustInitalised == true || m_bJust_Switched == true){
 		m_PreviousCameraPosition.x = px;
 		m_PreviousCameraPosition.y = py;
@@ -1883,6 +1926,7 @@ void CCamera::StartTransition(int16 newMode)
 		m_fFractionInterToStopMoving = SyphonStopMoving;
 		m_fFractionInterToStopCatchUp = SyphonStopCatchUp;
 		m_uiTransitionDuration = SyphonDuration;
+		REPLAY(if(ModernAiming(pTargetEntity)) m_uiTransitionDuration = 250;)
 		switchPedMode = true;
 	}else if((newMode == CCam::MODE_FOLLOWPED ||
 	          newMode == CCam::MODE_SYPHON_CRIM_IN_FRONT ||
@@ -1938,6 +1982,7 @@ void CCamera::StartTransition(int16 newMode)
 		m_fFractionInterToStopMovingTarget = m_fFractionInterToStopMoving;
 		m_fFractionInterToStopCatchUpTarget = m_fFractionInterToStopCatchUp;
 	}else{
+		REPLAY(if(switchPedMode && m_uiTransitionDuration == 250) m_uiTransitionDurationTargetCoors = 250; else)
 		if(switchPedMode)
 			m_uiTransitionDurationTargetCoors = 350;
 		else
@@ -2712,21 +2757,49 @@ void CCamera::UpdateViewMatrix()
 	m_viewMatrix.Update();
 }
 
+static inline bool SphereInView(const CVector &c, float radius, const CVector *normals,
+                                float nearClip, float farClip)
+{
+	if(c.y + radius < nearClip) return false;
+	if(c.y - radius > farClip) return false;
+	if(c.x * normals[0].x + c.y * normals[0].y > radius) return false;
+	if(c.x * normals[1].x + c.y * normals[1].y > radius) return false;
+	if(c.y * normals[2].y + c.z * normals[2].z > radius) return false;
+	if(c.y * normals[3].y + c.z * normals[3].z > radius) return false;
+	return true;
+}
+
 // 3816f8
 bool CCamera::IsSphereVisible(const CVector &center, float radius, const CMatrix *mat)
 {
 	CVector c;
 	TransformPointUnaligned(c, *mat, center);
-	if(c.y + radius < CDraw::GetNearClipZ()) return false;
-	if(c.y - radius > CDraw::GetFarClipZ()) return false;
-	if(c.x * m_vecFrustumNormals[0].x + c.y * m_vecFrustumNormals[0].y > radius) return false;
-	if(c.x * m_vecFrustumNormals[1].x + c.y * m_vecFrustumNormals[1].y > radius) return false;
-	const CVector *normal2 = &m_vecFrustumNormals[2];
-	if(c.y * normal2->y + c.z * normal2->z > radius) return false;
-	const CVector *normal3 = &m_vecFrustumNormals[3];
-	if(c.y * normal3->y + c.z * normal3->z > radius) return false;
-	return true;
+	return SphereInView(c, radius, m_vecFrustumNormals, CDraw::GetNearClipZ(), CDraw::GetFarClipZ());
 }
+
+#ifdef REVCS_VITA
+bool CCameraSphereView::IsVisible(const CVector &center, float radius) const
+{
+	CVector c;
+	TransformPointUnaligned(c, matrix, center);
+	return SphereInView(c, radius, normals, nearClip, farClip);
+}
+
+void CCamera::CaptureSphereView(CCameraSphereView &view) const
+{
+	memcpy(view.matrix.f, m_cameraMatrix.f, sizeof(m_cameraMatrix.f));
+	memcpy(view.normals, m_vecFrustumNormals, sizeof(m_vecFrustumNormals));
+	view.nearClip = CDraw::GetNearClipZ();
+	view.farClip = CDraw::GetFarClipZ();
+}
+
+bool CCamera::MatchesSphereView(const CCameraSphereView &view) const
+{
+	return view.nearClip == CDraw::GetNearClipZ() && view.farClip == CDraw::GetFarClipZ() &&
+	       memcmp(view.matrix.f, m_cameraMatrix.f, sizeof(m_cameraMatrix.f)) == 0 &&
+	       memcmp(view.normals, m_vecFrustumNormals, sizeof(m_vecFrustumNormals)) == 0;
+}
+#endif
 
 // ---- CCamera::CamControl. The names of the tweakable statics are ours
 
@@ -3503,6 +3576,7 @@ void CCamera::CamControl()
 		}
 
 		// Going into Syphon mode
+		REPLAY(if(ReqMode == CCam::MODE_SYPHON && Cams[ActiveCam].Mode == CCam::MODE_FOLLOWPED && ModernAiming(pTargetEntity)); else)	// it looks there already
 		if((ReqMode == CCam::MODE_SYPHON || ReqMode == CCam::MODE_SYPHON_CRIM_IN_FRONT) && pTargetEntity && pTargetEntity->IsPed()){
 			if(ReqMode == CCam::MODE_SYPHON && Cams[ActiveCam].Mode == CCam::MODE_FOLLOWPED){
 				CPed *ped = (CPed*)pTargetEntity;
@@ -3562,6 +3636,7 @@ void CCamera::CamControl()
 		}else if(ReqMode == CCam::MODE_FOLLOWPED){
 			bool syphonJumpCut = false;
 			if(Cams[ActiveCam].Mode == CCam::MODE_SYPHON || Cams[ActiveCam].Mode == CCam::MODE_SYPHON_CRIM_IN_FRONT)
+				REPLAY(if(!ModernAimCamera()))
 				if(!((CPed*)pTargetEntity)->CanWeRunAndFireWithWeapon())
 					syphonJumpCut = true;
 			if(Cams[ActiveCam].Mode == CCam::MODE_1STPERSON ||

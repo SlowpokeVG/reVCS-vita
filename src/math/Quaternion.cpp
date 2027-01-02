@@ -60,6 +60,7 @@ CQuaternion::Slerp(const CQuaternion &q1, const CQuaternion &q2, float theta, fl
 	}
 }
 
+#ifndef LCS_LIBRW	// matrix.h
 void
 CQuaternion::Scale(float scale)
 {
@@ -75,6 +76,7 @@ CQuaternion::operator=(const CQuaternion &q)
 	Copy(q);
 	return *this;
 }
+#endif
 
 void
 CQuaternion::Invert()	// Conjugate would have been a better name
@@ -84,11 +86,13 @@ CQuaternion::Invert()	// Conjugate would have been a better name
 	z = -z;
 }
 
+#ifndef LCS_LIBRW	// matrix.h
 float
 CQuaternion::MagnitudeSqr() const
 {
 	return x * x + y * y + z * z + w * w;
 }
+#endif
 
 void
 CQuaternion::Normalise()
@@ -104,6 +108,7 @@ CQuaternion::Normalise()
 	}
 }
 
+#ifndef LCS_LIBRW	// matrix.h
 const CQuaternion &
 CQuaternion::operator+=(const CQuaternion &right)
 {
@@ -113,6 +118,7 @@ CQuaternion::operator+=(const CQuaternion &right)
 	w += right.w;
 	return *this;
 }
+#endif
 
 const CQuaternion &
 CQuaternion::operator-=(const CQuaternion &right)
@@ -124,11 +130,13 @@ CQuaternion::operator-=(const CQuaternion &right)
 	return *this;
 }
 
+#ifndef LCS_LIBRW	// matrix.h
 float
 DotProduct(const CQuaternion &q1, const CQuaternion &q2)
 {
 	return q1.x * q2.x + q1.y * q2.y + q1.z * q2.z + q1.w * q2.w;
 }
+#endif
 
 // The instruction order here only comes out when the compiler does not know that this is a square root, so the original
 // used an asm helper, RecipSqrtAsm (elsewhere it is the compiler's own rsqrt.s)
@@ -142,6 +150,7 @@ InitSlerp(const CQuaternion &q1, const CQuaternion &q2, float *theta, float *inv
 	*invSin = RecipSqrtAsm(1.0f - c * c);
 }
 
+#ifndef LCS_LIBRW	// matrix.h
 void
 CQuaternion::Copy(const CQuaternion &q)
 {
@@ -150,6 +159,7 @@ CQuaternion::Copy(const CQuaternion &q)
 	z = q.z;
 	w = q.w;
 }
+#endif
 
 void
 RotateVector(CQuaternion *q, CVector *v)	// 0x404BE0, name ours

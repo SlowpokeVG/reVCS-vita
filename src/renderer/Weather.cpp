@@ -14,6 +14,7 @@
 #include "pad.h"
 #include "dmaudio.h"
 #include "world.h"
+#include "../extras/gamefixes.h"
 
 static bool startStreamAfterRain = false;
 
@@ -99,6 +100,7 @@ void CWeather::Update()
 		if(ForcedWeatherType < 0){
 			WeatherTypeInList = (WeatherTypeInList + 1) % 256;
 			NewWeatherType = TypesList[WeatherTypeInList];
+			REPLAY(NewWeatherType = WeatherOfHour(WeatherTypeInList, NewWeatherType);)
 			if(CStats::NoMoreHurricanes && NewWeatherType == WEATHER_HURRICANE)
 				NewWeatherType = WEATHER_RAINY;
 		}else
@@ -185,7 +187,7 @@ void CWeather::Update()
 		Foggyness = 0.0f;
 	else
 		Foggyness = 1.0f - InterpolationValue;
-	if(OldWeatherType == WEATHER_FOGGY)	// not NewWeatherType: an error of the original
+	if(OldWeatherType == WEATHER_FOGGY REPLAY(&& !EngineFixes() || NewWeatherType == WEATHER_FOGGY && EngineFixes()))	// not NewWeatherType: an error of the original, the fog came and went at once
 		Foggyness += InterpolationValue;
 
 	// Extra sunnyness
@@ -476,6 +478,10 @@ void RenderOneRainStreak(CVector pos, CVector unused, int32 intensity, bool scal
 	TempBufferVerticesStored += 5;
 }
 
+#ifdef LCS_LIBRW
+extern bool gRain3D;	// src/fakersl/DrawImmediate.cpp
+#endif
+
 void CWeather::RenderRainStreaks()
 {
 	if(CCullZones::CamNoRain() || CCullZones::PlayerNoRain())
@@ -517,6 +523,7 @@ void CWeather::RenderRainStreaks()
 				float dx = pos.x - TheCamera.GetPosition().x;
 				float dy = pos.y - TheCamera.GetPosition().y;
 				float dz = pos.z - TheCamera.GetPosition().z;
+				REPLAY(ReplayPart((uintptr)&Streaks[i], TempBufferIndicesStored);)
 				RenderOneRainStreak(pos, dir, intensity, false, SqrtF(dx * dx + dy * dy + dz * dz));
 				if(secondsElapsed > 1.0f && secondsElapsed < 3.0f){
 					if(secondsElapsed < 1.5f){}
@@ -558,9 +565,16 @@ void CWeather::RenderRainStreaks()
 		RslRenderStateSet(rslRENDERSTATEVERTEXALPHAENABLE, (void *)true);
 		RslRenderStateSet(rslRENDERSTATETEXTURERASTER, RslTextureGetRaster(gpRainDropTex));
 		if(Draw3DBegin(TempVertexBuffer, TempBufferVerticesStored, 0, 1)){
+#ifdef LCS_LIBRW
+			gRain3D = true;	// src/fakersl/DrawImmediate.cpp
+#endif
 			Draw3DIndexedPrimitive(rslPRIMTYPETRILIST, TempBufferRenderIndexList, TempBufferIndicesStored);
+#ifdef LCS_LIBRW
+			gRain3D = false;
+#endif
 			Draw3DEnd();
 		}
+		REPLAY(ReplayPart(0, 0);)
 		RslRenderStateSet(rslRENDERSTATEZWRITEENABLE, (void *)true);
 		RslRenderStateSet(rslRENDERSTATEZTESTENABLE, (void *)true);
 		RslRenderStateSet(rslRENDERSTATESRCBLEND, (void *)rslBLENDSRCALPHA);

@@ -41,6 +41,7 @@ class WaterBlock { public:	// 0x90 bytes
 	void SetBoundingBox(CVector &min, CVector &max);
 	void Begin();
 	void RegisterInstance(CMatrix &matrix);
+	void RegisterVisibleInstance(CMatrix &matrix, int32 visible);
 	void End();
 	void FlipBuffers();
 	void SetColour(uint32 colour);		// name ours, 0xAABBGGRR
@@ -50,9 +51,25 @@ class WaterBlock { public:	// 0x90 bytes
 	void SetEnvironment(const CVuVector &right, const CVuVector &up);	// 0x154618, name ours
 } __attribute__((aligned(16)));
 
+#ifdef LCS_LIBRW
+struct sWaterRow { CVuVector *first, *second;	// the vertices (x, 0), (x, 1), ... of `pairs`, two apart: what SelectVertex finds for each of them. At the edges of the grid both are the same
+	sWaterRow(const WaterBlock &block, tWaterVertexPair *pairs, uint32 x)
+	{
+		const uint32 row = 2 * (block.m_nNumY + 1);
+		first = (CVuVector*)pairs + row * x;
+		second = (CVuVector*)pairs + row * (x - 1) + 1;
+		if(x == 0) second = first;
+		if(x == block.m_nNumX - 1) first = second;
+	}
+	void SetXY(uint32 y, float a, float b) const { first[2 * y].x = second[2 * y].x = a; first[2 * y].y = second[2 * y].y = b; }
+	void SetZ(uint32 y, float value) const { first[2 * y].z = second[2 * y].z = value; }
+};
+#endif
+
 // Noise that moves with time; four values for each point. Names ours
 typedef CVuVector tNoise;
 
+enum { SURFACE_POINTS = 17, SURFACE_STRIPS = 8 };
 class CNoise { public:
 	int32 m_logWidth, m_logHeight;	// 0x00
 	tNoise **m_fields[2];		// 0x08, two random fields: [x][y], the last column and row repeat the first
@@ -64,6 +81,9 @@ class CNoise { public:
 	float (*m_random)();		// 0x30
 	CNoise(int32 logWidth, int32 logHeight, float (*random)(), float period);
 	tNoise Get(float x, float y);
+#ifdef REVCS_VITA
+	const tNoise *SampleWaveTile(); // (SURFACE_POINTS - 1) squared, both edges repeat
+#endif
 	void Update(float timeStep);
 	void SetPersistence(float period);
 	void GetOctave(tNoise *current, tNoise *next, uint32 octave, float x, float y);	// 0x302C10
@@ -72,7 +92,6 @@ class CNoise { public:
 };
 
 // The moving surface near the camera: one tile of 17 x 17 points that repeats every 32 m. New in VCS (0x11A458..0x11B288), names ours
-enum { SURFACE_POINTS = 17, SURFACE_STRIPS = 8 };
 struct tSurfaceVertex { uint8 u, v; RslV3 normal; float x, y, z; };	// size 0x1C ok
 class CWaterSurface { public:	// size 0x45E0 ok
 	uint8 m_current;	// 0x00
@@ -125,12 +144,16 @@ class CWaterLevel { public:
 	static int32 mRecentlyRenderedWavySector;
 	static uint8 WavesCalculatedThisFrame;
 
+#ifdef REVCS_VITA
+	static void PrepareFarVisibility(bool onScreen);
+#endif
 	static void CreateWavyElement();
 	static bool GetWaterLevel(float fX, float fY, float fZ, float *pfOutLevel, bool bDontCheckZ);
 	static bool GetWaterLevelNoWaves(float fX, float fY, float fZ, float *pfOutLevel);
 	static CVector GetWaterNormal(float fX, float fY);
 	static int32 NearWater();
 	static void RenderWater();
+	static void RenderFarWater(float x, float y, float rangeSquared, const RslRGBA &colour);
 	static void UpdateTextureOffsets();	// 0x26F358; this and the next four: names ours
 	static void RenderDistantLife();	// 0x26FEF8
 	static bool IsNearMapEdge(const CVector &pos, int32 border);	// 0x26FF40, in sectors of 80 m

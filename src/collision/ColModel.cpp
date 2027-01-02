@@ -117,9 +117,16 @@ CColModel &CColModel::operator=(const CColModel &other)
 void CColModel::CalculateTrianglePlanes()
 {
 	// one more element than needed: the link pointer is stored there
+#ifdef __vita__
+	trianglePlanes = new CColTrianglePlane[numTriangles + 2 + ((numTriangles + 3) * sizeof(CColTriangleBox) + 8 + sizeof(CColTrianglePlane) - 1) / sizeof(CColTrianglePlane)];
+#else
 	trianglePlanes = new CColTrianglePlane[numTriangles + sizeof(void*) / 4];
+#endif
 	for(int32 i = 0; i < numTriangles; i++)
 		trianglePlanes[i].Set(vertices, triangles[i]);
+#ifdef __vita__
+	MakeTriangleBoxes(GetTriangleBoxes(), vertices, triangles, trianglePlanes, numTriangles);
+#endif
 }
 
 void CColModel::RemoveTrianglePlanes()

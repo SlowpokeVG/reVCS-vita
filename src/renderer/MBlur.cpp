@@ -9,6 +9,10 @@
 #include "particle.h"
 #include "main.h"
 #include "mblur.h"
+#ifdef LCS_LIBRW
+#include "../extras/psplook.h"
+void DrawHourColour(CRGBA colour);	// PictureEffects.cpp
+#endif
 
 // not identified
 void DrawGlow(int32, int32, int32, CRGBA colour, float, float);
@@ -310,8 +314,16 @@ void
 CMBlur::MotionBlurRender(RslCamera *cam)
 {
 	RslRGBA color = GetFinalColour();
+#ifdef LCS_LIBRW
+	if(IsPspLook()){	// no glow and nothing soft there, the whole picture in the colour of the hour. The glow is drawn without light: the card takes the rain and the smoke along with it
+		unk_32D880(pTimeCycle->m_nCurrentBloomLimit, NO_LIGHT);
+		DrawHourColour((CRGBA&)color);
+	}else
+#endif
+	{
 	unk_32D880(pTimeCycle->m_nCurrentBloomLimit, pTimeCycle->m_nCurrentBloomIntensity);
 	DrawGlowOfTimeCycle((CRGBA&)color);
+	}
 	uint8 alpha = color.a;
 	DrawLastPicture(CRGBA(255, 255, 255, alpha));
 	ClearDepth();
@@ -432,8 +444,8 @@ CMBlur::GetFinalColour()
 	int32 a = unk_28;
 
 	if(unk_486540){
-		if(a < unk_486544)
-			a = unk_486544;
+		if(a < REPLAY(IsPspLook() ? PSP_TRAIL :) unk_486544)
+			a = REPLAY(IsPspLook() ? PSP_TRAIL :) unk_486544;
 		if(!cPreferences::Instance()->GetTrails())
 			a = 0;
 	}

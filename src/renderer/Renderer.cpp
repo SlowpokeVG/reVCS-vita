@@ -67,6 +67,10 @@ CEntity *ms_aInVisibleEntityPtrs[NUMINVISIBLEENTITIES];
 CEntity *ms_aAlphaEntityPtrs[NUMINVISIBLEENTITIES];	// 0x746C80
 CEntity **gBuildingsWithEffects;	// 0x4887F0, name ours: the buildings whose model has 2d effects
 int32 gNumBuildingsWithEffects;	// 0x4887F4
+#ifdef __vita__
+struct sEffectsReach { float distanceSqr; int32 model; };	// further from the camera than this none of its effects does anything, see EffectsReach
+static sEffectsReach *gEffectsReach;
+#endif
 CLinkList<EntityInfo> gSortedVehiclesAndPeds;
 CVector CRenderer::ms_vecCameraPosition;
 CVehicle *CRenderer::m_pFirstPersonVehicle;
@@ -121,6 +125,10 @@ inline void CRenderer::InsertEntityIntoList(CEntity *ent)
 		ms_aVisibleEntityPtrs[ms_nNoOfVisibleEntities++] = ent;
 }
 
+#ifdef __vita__
+float EffectsReach(CBaseModelInfo *mi);	// EntityLights.cpp
+#endif
+
 // 0x35C0F8, name ours
 static void FindBuildingsWithEffects()
 {
@@ -141,6 +149,15 @@ static void FindBuildingsWithEffects()
 		if(building && CModelInfo::GetModelInfo(building->GetModelIndex())->GetNum2dEffects())
 			gBuildingsWithEffects[n++] = building;
 	}
+#ifdef __vita__
+	delete[] gEffectsReach;
+	gEffectsReach = new sEffectsReach[gNumBuildingsWithEffects];
+	for(i = 0; i < n; i++){
+		const float reach = EffectsReach(CModelInfo::GetModelInfo(gBuildingsWithEffects[i]->GetModelIndex()));
+		gEffectsReach[i].distanceSqr = reach * reach;
+		gEffectsReach[i].model = gBuildingsWithEffects[i]->GetModelIndex();
+	}
+#endif
 }
 
 void CRenderer::Init()
@@ -176,8 +193,13 @@ static void ProcessEffectsOfBuildings()
 		aboveGround = false;
 	for(int32 i = 0; i < gNumBuildingsWithEffects; i++){
 		CEntity *ent = gBuildingsWithEffects[i];
+		REPLAY(if(i + 4 < gNumBuildingsWithEffects){ const char *later = (const char*)gBuildingsWithEffects[i + 4]; __builtin_prefetch(later + 0x30); __builtin_prefetch(later + 0x50); })	// all over the memory: which way is up, where, the flags
 		if(ent->bIsVisible == false)
 			continue;
+#ifdef __vita__
+		if(SQR(ent->GetPosition().x - TheCamera.GetPosition().x) + SQR(ent->GetPosition().y - TheCamera.GetPosition().y) > gEffectsReach[i].distanceSqr && ent->GetModelIndex() == gEffectsReach[i].model)
+			continue;
+#endif
 		if(aboveGround){
 			if(ent->GetPosition().z >= -50.0f)
 				ent->unk_32E750();
@@ -1048,6 +1070,7 @@ void CRenderer::ScanSectorList(CPtrList *lists)
 		while(node){
 			CEntity *ent = (CEntity*)node->item;
 			node = node->next;
+			REPLAY(if(node){ const char *next = (const char*)node->item; AHEAD(next + 0x40); AHEAD(next); AHEAD(next + 0x20); })
 			if(ent->m_scanCode == CWorld::GetCurrentScanCode())
 				continue;	// already seen
 			ent->m_scanCode = CWorld::GetCurrentScanCode();
@@ -1095,6 +1118,7 @@ void CRenderer::ScanSectorList_Priority(CPtrList *lists)
 		while(node){
 			CEntity *ent = (CEntity*)node->item;
 			node = node->next;
+			REPLAY(if(node){ const char *next = (const char*)node->item; AHEAD(next + 0x40); AHEAD(next); AHEAD(next + 0x20); })
 			if(ent->m_scanCode == CWorld::GetCurrentScanCode())
 				continue;	// already seen
 			ent->m_scanCode = CWorld::GetCurrentScanCode();

@@ -4,7 +4,10 @@
 #include "vumath.h"
 #include "rsl.h"
 #include "replay.h"
+#include "worldbuild.h"
+#include "../rw/leafcores.h"
 #include "skel.h"
+#include "../skel/phase.h"
 int32 CitySector();	// WorldModels.cpp
 #include <vector>
 #include <algorithm>
@@ -15,10 +18,15 @@ int32 CitySector();	// WorldModels.cpp
 
 enum { PAGE_VERTICES = 0xFFFF, MAX_PAGES = 6, VERTICES_PER_TICK = 6000, WAIT = 8, UNUSED = 15 };	// WAIT: ticks until the card has drawn the last picture with them
 
-struct sCityModel { std::vector<gfx::PlainVertex> vertices; std::vector<uint16> indices; bool layersKnown; };
+struct sLeaves { uint32 first, num, texture; gfx::Mesh *mesh; float area; bool known, dense, bushy, cut; };	// texture: hash of what is known of it. known: with this texture the mesh was made, or there is none
+struct sCityModel { std::vector<gfx::PlainVertex> vertices; std::vector<uint16> indices; bool layersKnown, hasLayers; std::vector<sLeaves> leaves; };
 struct sHole { uint32 first, num, tick; };	// free from this tick on
 struct sPage { gfx::Mesh *mesh; float origin[3]; std::vector<sHole> holes; };
-struct sAtPlace { gfx::Mesh *mesh; cVuMatrix world; float offset[3]; int32 page; uint32 first, num, tick, seen, slot, prepared; };	// page -1: not yet, slot only with a page
+struct sAtPlace { gfx::Mesh *mesh; cVuMatrix world; float offset[3]; int32 page; uint32 first, num, tick, seen, slot, prepared;
+#ifdef REVCS_VITA
+	uint32 requested;
+#endif
+};	// page -1: not yet, slot only with a page
 
 static std::unordered_map<gfx::Mesh*, sCityModel> gModels;
 static std::unordered_map<uint64, sAtPlace> gAtPlaces;
@@ -30,22 +38,35 @@ static double gStartMs, gRoomMs;	// LCS_CITY=1
 uint32 gCityKept;
 double gCityMark[3];
 double gCityKeptMs;
+#ifdef REVCS_VITA
+static bool gDirectPositions;
+static std::vector<uint64> gDirectRequests;
+static sAtPlace *gDirectLastPlace;
+static void PrepareDirectCity();
+#endif
 static uint32 gTick, gLeft;	// gLeft: vertices that may still be worked out in this tick
 
 void
-CityKeepModel(gfx::Mesh *mesh, std::vector<gfx::PlainVertex> &vertices, std::vector<uint16> &indices)	// takes them
+CityKeepModel(gfx::Mesh *mesh, sBuiltModel *built)	// takes its vertices and indices
 {
 	sCityModel &m = gModels[mesh];
-	m.vertices.swap(vertices);
-	m.indices.swap(indices);
-	m.vertices.shrink_to_fit();
-	m.indices.shrink_to_fit();
-	m.layersKnown = false;
+	m.vertices.swap(built->vertices);
+	m.indices.swap(built->indices);
+	m.layersKnown = !built->layers.empty();
+	m.hasLayers = built->hasLayers;
+#ifdef REVCS_VITA
+	m.hasLayers |= built->hasDecal;
+#endif
+	for(uint32 i = 1; i < built->layers.size(); i++)
+		mesh->inst[i].program = built->layers[i];	// see gfx::Range
 }
 
 static void
 Leave(sAtPlace *p, uint32 wait)
 {
+#ifdef REVCS_VITA
+	if(gDirectLastPlace == p) gDirectLastPlace = nil;
+#endif
 	if(p->page >= 0){
 		gVersion++;
 		sHole hole = { p->first, p->num, gTick + wait };
@@ -56,17 +77,92 @@ Leave(sAtPlace *p, uint32 wait)
 	p->page = -1;
 }
 
+// The indices of models that have gone, for two ticks: the thread that draws may not have joined the last one yet (CompleteTick in Replay.cpp)
+static std::vector<std::vector<uint16> > gGoneIndices[2];
+
 void
-CityForgetModel(gfx::Mesh *mesh)
+CityForgetModels(gfx::Mesh *const *meshes, uint32 num, void (*destroy)(gfx::Mesh*))
 {
-	if(gModels.erase(mesh) == 0)
+	static std::vector<gfx::Mesh*> gone;
+	gone.clear();
+	for(uint32 i = 0; i < num; i++){
+		std::unordered_map<gfx::Mesh*, sCityModel>::iterator model = gModels.find(meshes[i]);
+		if(model == gModels.end())
+			continue;
+		gGoneIndices[0].push_back(std::vector<uint16>());
+		gGoneIndices[0].back().swap(model->second.indices);
+		for(uint32 k = 0; k < model->second.leaves.size(); k++)
+			if(model->second.leaves[k].mesh) destroy(model->second.leaves[k].mesh);
+		gModels.erase(model);
+		gone.push_back(meshes[i]);
+	}
+	if(gone.empty())
 		return;
+	std::sort(gone.begin(), gone.end());
 	for(std::unordered_map<uint64, sAtPlace>::iterator it = gAtPlaces.begin(); it != gAtPlaces.end(); )
-		if(it->second.mesh == mesh){
+		if(std::binary_search(gone.begin(), gone.end(), it->second.mesh)){
 			Leave(&it->second, WAIT);
 			it = gAtPlaces.erase(it);
 		}else
 			++it;
+}
+
+// Dense: from one layer of leaves behind the other on. Bushes of the city have 1.2 to 2.2, palms 0.1 to 0.6. Flat things (signs, lines on the road) may lie on something: they stay as they are.
+// Everything that grows has 0.54 to 0.64 there
+static const float DENSE = 1.0f, FLAT = 0.75f;
+
+gfx::Mesh *
+CityLeaves(gfx::Mesh *mesh, const cVuMatrix &world, uint32 first, uint32 num, int32 look, float least, bool *searched, bool *cut)
+{
+	std::unordered_map<gfx::Mesh*, sCityModel>::iterator model = gModels.find(mesh);
+	if(model == gModels.end())
+		return nil;
+	sCityModel &m = model->second;
+	sLeaves *l = nil;
+	for(uint32 i = 0; i < m.leaves.size() && l == nil; i++)
+		if(m.leaves[i].first == first && m.leaves[i].num == num)
+			l = &m.leaves[i];
+	const float scale[3] = { world.right.x * world.right.x + world.right.y * world.right.y + world.right.z * world.right.z,
+		world.up.x * world.up.x + world.up.y * world.up.y + world.up.z * world.up.z, world.at.x * world.at.x + world.at.y * world.at.y + world.at.z * world.at.z };
+	if(l == nil){
+		if(m.leaves.size() >= 16 || first + num > m.indices.size())	// more: its parts are joined in another way each time
+			return nil;
+		const gfx::LeafShape shape = gfx::MeasureLeaves(&m.vertices[0], &m.indices[first], num, scale);
+		const sLeaves one = { first, num, 0, nil, shape.area, false, shape.layers >= DENSE, shape.flat < FLAT, false };
+		m.leaves.push_back(one);
+		l = &m.leaves.back();
+	}
+	if(l->area < least)
+		return nil;
+	const bool dense = l->dense || !gfx::CutLeavesWanted();
+	if(!dense && !l->bushy)
+		return nil;
+	const bool enough = *searched;
+	gfx::LeafParts parts;
+	if(!gfx::GetLeafParts(look, dense, searched, &parts))
+		return nil;
+	for(uint32 i = 0; i < m.leaves.size(); i++){	// the same with another texture
+		const sLeaves &k = m.leaves[i];
+		if(k.first == first && k.num == num && k.known && k.texture == parts.hash && k.cut == !dense){
+			*cut = k.cut;
+			return k.mesh;
+		}
+	}
+	if(enough)	// some milliseconds of this thread for a whole street of palms
+		return nil;
+	if(l->known){
+		if(m.leaves.size() >= 16)
+			return nil;
+		const sLeaves other = *l;
+		m.leaves.push_back(other);
+		l = &m.leaves.back();
+	}
+	*searched = true;
+	l->known = true; l->texture = parts.hash; l->cut = !dense;
+	l->mesh = dense ? gfx::MakeLeafCores(*parts.cores, parts.repeatU, parts.repeatV, &m.vertices[0], &m.indices[first], num) :
+		gfx::MakeCutLeaves(parts, scale, &m.vertices[0], &m.indices[first], num);
+	*cut = l->cut;
+	return l->mesh;
 }
 
 static bool IsBefore(const sHole &a, const sHole &b) { return a.first < b.first; }
@@ -74,6 +170,9 @@ static bool IsBefore(const sHole &a, const sHole &b) { return a.first < b.first;
 void
 CityStartTick()
 {
+#ifdef REVCS_VITA
+	gDirectLastPlace = nil;
+#endif
 	static const bool log = getenv(GAME_ENV "CITY") != nil;
 	if(log){
 		static uint32 version;
@@ -92,6 +191,8 @@ CityStartTick()
 	}
 	const double from = log ? ThreadTime() : 0.0;
 	gTick++;
+	gGoneIndices[1].swap(gGoneIndices[0]);
+	gGoneIndices[0].clear();
 	gLeft = VERTICES_PER_TICK;
 	if(gTick % 64 == 0)	// what moves leaves an entry for each of its matrices
 		for(std::unordered_map<uint64, sAtPlace>::iterator it = gAtPlaces.begin(); it != gAtPlaces.end(); )
@@ -115,6 +216,17 @@ CityStartTick()
 				h[num++] = h[k];
 		h.resize(num, h.empty() ? sHole() : h[0]);
 	}
+	#ifdef REVCS_VITA
+	const bool direct = DirectCityPassEnabled();
+	if(gDirectPositions != direct){
+		gDirectPositions = direct;
+		gDirectRequests.clear();
+		// Pages live across a frame-rate change. Retire the old slots (including
+		// retained replay models) and let already submitted GPU work finish.
+		for(auto &entry : gAtPlaces) Leave(&entry.second, WAIT);
+	}
+	if(gDirectPositions) PrepareDirectCity();
+#endif
 	if(log) gStartMs = ThreadTime() - from;
 }
 
@@ -185,9 +297,18 @@ WorkOut(const sAtPlace &p, const sCityModel &m)
 	float at[3];
 	for(int32 i = 0; i < 3; i++)
 		at[i] = w[12 + i] - p.offset[i] - page.origin[i];
+	float scale = 1.0f / 32768.0f, offset = 0.0f;
+#ifdef REVCS_VITA
+	// Direct strip batches must match the native vertex shader, including
+	// SetPositionRange(1,1,1)'s half-step signed-short offset.
+	if(gDirectPositions){
+		scale = 2.0f / 65535.0f;
+		offset = scale * 32768.0f - 1.0f;
+	}
+#endif
 	for(uint32 i = 0; i < all.size(); i++){
 		const gfx::PlainVertex &v = m.vertices[i];
-		const float x = v.v.position[0] / 32768.0f, y = v.v.position[1] / 32768.0f, z = v.v.position[2] / 32768.0f;
+		const float x = v.v.position[0] * scale + offset, y = v.v.position[1] * scale + offset, z = v.v.position[2] * scale + offset;
 		for(int32 k = 0; k < 3; k++)
 			all[i].position[k] = w[k] * x + w[4 + k] * y + w[8 + k] * z + at[k];
 		all[i].uv[0] = v.uv[0]; all[i].uv[1] = v.uv[1];
@@ -196,105 +317,29 @@ WorkOut(const sAtPlace &p, const sCityModel &m)
 	gfx::SetWorldVertices(page.mesh, p.first, &all[0], all.size());
 }
 
-struct sBounds { int32 low[3], high[3]; };
-
-static bool
-IsApart(const sBounds &a, const sBounds &b)
-{
-	for(int32 i = 0; i < 3; i++)
-		if(a.low[i] > b.high[i] + 1 || b.low[i] > a.high[i] + 1)
-			return true;
-	return false;
-}
-
+// Which parts of the model may not be drawn in another order? The parts of this tick do not know it yet
 static void
-AddTriangle(sBounds *b, const int16 *const *p)
+FindModelLayers(gfx::Mesh *mesh, sCityModel *m)
 {
-	for(int32 k = 0; k < 3; k++)
-		for(int32 i = 0; i < 3; i++){
-			b->low[i] = Min(b->low[i], (int32)p[k][i]);
-			b->high[i] = Max(b->high[i], (int32)p[k][i]);
-		}
-}
-
-// Do two triangles lie in the same plane and cover each other, more than an edge?
-static bool
-IsOnTriangle(const int16 *const *a, const int16 *const *b)
-{
-	float e[2][3], n[3];
-	for(int32 i = 0; i < 3; i++){ e[0][i] = a[1][i] - a[0][i]; e[1][i] = a[2][i] - a[0][i]; }
-	for(int32 i = 0; i < 3; i++) n[i] = e[0][(i + 1) % 3] * e[1][(i + 2) % 3] - e[0][(i + 2) % 3] * e[1][(i + 1) % 3];
-	const float length = sqrtf(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
-	if(length == 0.0f)
-		return false;
-	for(int32 k = 0; k < 3; k++)
-		if(fabsf(n[0] * (b[k][0] - a[0][0]) + n[1] * (b[k][1] - a[0][1]) + n[2] * (b[k][2] - a[0][2])) > 3.0f * length)
-			return false;
-	const int32 drop = fabsf(n[0]) > fabsf(n[1]) ? (fabsf(n[0]) > fabsf(n[2]) ? 0 : 2) : fabsf(n[1]) > fabsf(n[2]) ? 1 : 2, x = (drop + 1) % 3, y = (drop + 2) % 3;
-	for(int32 turn = 0; turn < 2; turn++){
-		const int16 *const *p = turn ? b : a, *const *q = turn ? a : b;
-		for(int32 k = 0; k < 3; k++){	// an edge with everything of the other one outside?
-			const int16 *from = p[k], *to = p[(k + 1) % 3], *third = p[(k + 2) % 3];
-			const float dx = to[x] - from[x], dy = to[y] - from[y], limit = 2.0f * sqrtf(dx * dx + dy * dy);
-			const float inside = dx * (third[y] - from[y]) - dy * (third[x] - from[x]) < 0.0f ? -1.0f : 1.0f;
-			int32 outside = 0;
-			for(int32 m = 0; m < 3; m++)
-				outside += (dx * (q[m][y] - from[y]) - dy * (q[m][x] - from[x])) * inside <= limit;
-			if(outside == 3)
-				return false;
-		}
+	std::vector<gfx::Part> parts(mesh->numMeshes);
+	for(uint32 i = 0; i < parts.size(); i++){
+		parts[i].firstIndex = mesh->inst[i].offset / 2;
+		parts[i].numIndices = mesh->inst[i].numIndex;
+		parts[i].group = mesh->inst[i].minVert;
 	}
-	return true;
-}
-
-// Which parts lie on one that is drawn before them, at the same depth (lines on a road)? With the same depth the later one wins, so these cannot be drawn in another order
-static void
-FindLayers(gfx::Mesh *mesh, const std::vector<gfx::PlainVertex> &vertices, const std::vector<uint16> &indices)
-{
-	const uint32 num = mesh->numMeshes, numTriangles = indices.size() / 3;
-	struct sPart { uint32 firstIndex, numIndices, group; bool layer; };
-	std::vector<sPart> parts(num);
-	for(uint32 i = 0; i < num; i++){
-		const sPart p = { mesh->inst[i].offset / 2, mesh->inst[i].numIndex, mesh->inst[i].minVert, false };
-		parts[i] = p;
-	}
-	std::vector<sBounds> all(num), each(numTriangles);
-	std::vector<const int16*> corner(indices.size());
-	const sBounds none = { { 32767, 32767, 32767 }, { -32768, -32768, -32768 } };
-	for(uint32 i = 0; i < indices.size(); i++)
-		corner[i] = vertices[indices[i]].v.position;
-	for(uint32 i = 0; i < num; i++){
-		const sPart &p = parts[i];
-		all[i] = none;
-		for(uint32 t = p.firstIndex / 3; t < (p.firstIndex + p.numIndices) / 3; t++){
-			each[t] = none;
-			AddTriangle(&each[t], &corner[t * 3]);
-			AddTriangle(&all[i], &corner[t * 3]);
-		}
-	}
-	for(uint32 j = 1; j < num; j++){
-		sPart &p = parts[j];
-		for(uint32 i = 0; i < j && !p.layer; i++){
-			const sPart &q = parts[i];
-			if(q.numIndices == 0 || p.numIndices == 0 || (p.group && p.group == q.group) || IsApart(all[i], all[j]))
-				continue;
-			for(uint32 t = p.firstIndex / 3; t < (p.firstIndex + p.numIndices) / 3 && !p.layer; t++){
-				if(IsApart(each[t], all[i]))
-					continue;
-				for(uint32 u = q.firstIndex / 3; u < (q.firstIndex + q.numIndices) / 3; u++)
-					if(!IsApart(each[t], each[u]) && IsOnTriangle(&corner[u * 3], &corner[t * 3])){
-						p.layer = true;
-						break;
-					}
-			}
-		}
-		mesh->inst[j].program = p.layer;	// see gfx::Range
-	}
+	std::vector<uint8> layers;
+	m->hasLayers |= FindLayers(&layers, parts.data(), parts.size(), m->vertices.data(), m->indices.data(), m->indices.size(), GameBuildSpace());
+	for(uint32 i = 1; i < parts.size(); i++)
+		mesh->inst[i].program = layers[i];	// see gfx::Range
+	m->layersKnown = true;
 }
 
 static void
 SetPlace(sAtPlace *p, gfx::Mesh *mesh, const cVuMatrix &world, const CVuVector &offset)
 {
+#ifdef REVCS_VITA
+	p->requested = gTick - 1;
+#endif
 	p->mesh = mesh; p->world = world;
 	memcpy(p->offset, &offset.x, 12);
 	p->page = -1; p->first = p->num = p->slot = p->prepared = 0; p->tick = gTick; p->seen = 0;
@@ -302,8 +347,8 @@ SetPlace(sAtPlace *p, gfx::Mesh *mesh, const cVuMatrix &world, const CVuVector &
 
 // Two sectors that lie side by side have the same houses, each with matrices around its own middle: they are the same place, or everything would be worked out again when the game
 // changes to the other sector. nil: something else is there in this tick
-static sAtPlace *
-FindPlace(gfx::Mesh *mesh, const cVuMatrix &world, const CVuVector &offset)
+static uint64
+PlaceKey(gfx::Mesh *mesh, const cVuMatrix &world, const CVuVector &offset)
 {
 	const float *w = &world.right.x, *o = &offset.x;
 	uint32 words[12];
@@ -316,6 +361,24 @@ FindPlace(gfx::Mesh *mesh, const cVuMatrix &world, const CVuVector &offset)
 		key = (key ^ ((uint64)words[i] << 32 | words[i + 1])) * 0x9E3779B97F4A7C15ull;
 		key ^= key >> 29;
 	}
+	return key;
+}
+
+static bool
+IsThatPlace(const sAtPlace &p, gfx::Mesh *mesh, const cVuMatrix &world, const CVuVector &offset)
+{
+	const float *w = &world.right.x, *o = &offset.x, *v = &p.world.right.x;
+	bool same = p.mesh == mesh;
+	for(int32 i = 0; i < 3; i++)
+		same = same && memcmp(v + i * 4, w + i * 4, 12) == 0 && fabsf((v[12 + i] - p.offset[i]) - (w[12 + i] - o[i])) < 0.001f;
+	return same;
+}
+
+static sAtPlace *
+FindPlace(gfx::Mesh *mesh, const cVuMatrix &world, const CVuVector &offset, uint64 *foundKey = nil)
+{
+	const uint64 key = PlaceKey(mesh, world, offset);
+	if(foundKey) *foundKey = key;
 	std::unordered_map<uint64, sAtPlace>::iterator it = gAtPlaces.find(key);
 	if(it == gAtPlaces.end()){
 		sAtPlace p;
@@ -323,11 +386,7 @@ FindPlace(gfx::Mesh *mesh, const cVuMatrix &world, const CVuVector &offset)
 		it = gAtPlaces.insert(std::make_pair(key, p)).first;
 	}
 	sAtPlace &p = it->second;
-	const float *v = &p.world.right.x;
-	bool same = p.mesh == mesh;
-	for(int32 i = 0; i < 3; i++)
-		same = same && memcmp(v + i * 4, w + i * 4, 12) == 0 && fabsf((v[12 + i] - p.offset[i]) - (w[12 + i] - o[i])) < 0.001f;
-	if(!same){	// something that has moved a little
+	if(!IsThatPlace(p, mesh, world, offset)){	// something that has moved a little
 		if(p.tick == gTick)
 			return nil;
 		Leave(&p, WAIT);
@@ -353,6 +412,60 @@ PutInPage(sAtPlace *p, const sCityModel &m)
 	return true;
 }
 
+#ifdef REVCS_VITA
+// Upload before the first draw of the new frame. Updating a page after each
+// draw would make vitaGL retire and copy its entire VBO repeatedly.
+static void PrepareDirectCity()
+{
+	if(gDirectRequests.empty()) return;
+	REVCS_PHASE(DirectCityPrep);
+	for(uint64 key : gDirectRequests){
+		auto place = gAtPlaces.find(key);
+		if(place == gAtPlaces.end() || place->second.page >= 0) continue;
+		sAtPlace &p = place->second;
+		auto model = gModels.find(p.mesh);
+		if(model == gModels.end()) continue;
+		sCityModel &m = model->second;
+		if(m.vertices.size() > gLeft && gLeft < VERTICES_PER_TICK) continue;
+		if(!m.layersKnown)
+			FindModelLayers(p.mesh, &m);
+		if(m.hasLayers || !PutInPage(&p, m))
+			gLeft -= Min(gLeft, (uint32)m.vertices.size());
+		if(!gLeft) break;
+	}
+	gDirectRequests.clear();
+}
+
+bool CityFindDirectPlace(sCityPlace *out, gfx::Mesh *mesh, const cVuMatrix &world, const CVuVector &offset)
+{
+	auto model = gModels.find(mesh);
+	// A coplanar overlay and its base must use the same transformation path.
+	if(model == gModels.end() || model->second.hasLayers) return false;
+	// Neighbouring strips of a static instance share the exact transform.
+	// Skip the sector-independent hash and lookup only for a resident page.
+	// unordered_map keeps element addresses stable across rehashes.
+	sAtPlace *p = gDirectLastPlace;
+	uint64 key;
+	if(!p || p->page < 0 || p->mesh != mesh || memcmp(&p->world, &world, sizeof(world)) ||
+	   memcmp(p->offset, &offset.x, sizeof(p->offset)))
+		p = FindPlace(mesh, world, offset, &key);
+	if(!p) return false;
+	p->tick = gTick;
+	if(p->page < 0){
+		if(p->requested != gTick && gDirectRequests.size() < 128){
+			gDirectRequests.push_back(key);
+			p->requested = gTick;
+		}
+		return false;
+	}
+	gDirectLastPlace = p;
+	out->page = p->page;
+	out->first = p->first;
+	out->indices = model->second.indices.data();
+	return true;
+}
+#endif
+
 // A model at its place. False: not in a page (yet). offset: of the view, the matrices of the game lie around it
 bool
 CityFindPlace(sCityPlace *out, gfx::Mesh *mesh, const cVuMatrix &world, const CVuVector &offset)
@@ -372,9 +485,8 @@ CityFindPlace(sCityPlace *out, gfx::Mesh *mesh, const cVuMatrix &world, const CV
 		const uint32 num = model->second.vertices.size();
 		if(p.seen == 0 || (num > gLeft && gLeft < VERTICES_PER_TICK))	// a large one alone
 			return false;
-		if(!model->second.layersKnown){	// here and not when it is loaded: then there are many at once. The parts of this tick do not know it yet
-			FindLayers(mesh, model->second.vertices, model->second.indices);
-			model->second.layersKnown = true;
+		if(!model->second.layersKnown){	// here and not when it is loaded: then there are many at once
+			FindModelLayers(mesh, &model->second);
 			gLeft -= Min(gLeft, num);
 			return false;
 		}
@@ -400,10 +512,8 @@ CityPreparePlace(gfx::Mesh *mesh, const cVuMatrix &world, const CVuVector &offse
 	if(p->page < 0){
 		if(num > gLeft && gLeft < VERTICES_PER_TICK)
 			return false;
-		if(!model->second.layersKnown){
-			FindLayers(mesh, model->second.vertices, model->second.indices);
-			model->second.layersKnown = true;
-		}
+		if(!model->second.layersKnown)
+			FindModelLayers(mesh, &model->second);
 		if(!PutInPage(p, model->second))
 			return true;
 	}
@@ -416,4 +526,15 @@ void CityPrepare() { gPrepared++; }
 gfx::Mesh *CityPage(int32 page, float *origin) { memcpy(origin, gPages[page].origin, 12); return gPages[page].mesh; }
 int32 CityNumPages() { return gPages.size(); }
 bool CityIsThere(uint32 slot, uint32 version) { return gSlots[slot] == version; }
+uint32 CityPagesVersion() { return gVersion; }
+
+bool
+CityFindSlot(uint32 *slot, gfx::Mesh *mesh, const cVuMatrix &world, const CVuVector &offset)	// false: not in a page
+{
+	const std::unordered_map<uint64, sAtPlace>::const_iterator it = gAtPlaces.find(PlaceKey(mesh, world, offset));
+	if(it == gAtPlaces.end() || it->second.page < 0 || !IsThatPlace(it->second, mesh, world, offset))
+		return false;
+	*slot = it->second.slot;
+	return true;
+}
 uint32 CityTick() { return gTick; }

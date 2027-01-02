@@ -4,6 +4,7 @@
 #include "skel.h"
 #include "audio/audiolib.h"
 #include "audio/host.h"
+#include "pspfiles.h"
 #ifdef LCS_SDL
 #include "sdlsound.h"
 static void SoundLog(const char *text) { PlatformLog("%s\n", text); }
@@ -16,10 +17,10 @@ SoundInit(const char *directory)
 {
 	sNormalFloats normal;	// also for the thread of the device
 #ifdef LCS_SDL
-	const tSkelAudio config = { directory, gRealTime, getenv(GAME_ENV "AUDIO_DEVICE"), getenv(GAME_ENV "WAV"), getenv(GAME_ENV "CALLS"), SoundLog, DiscPath };
+	const tSkelAudio config = { directory, gRealTime, getenv(GAME_ENV "AUDIO_DEVICE"), getenv(GAME_ENV "WAV"), getenv(GAME_ENV "CALLS"), SoundLog, DiscPath, PspSampleTable() };
 	const bool ok = SkelAudioInit(&config);
 #else
-	const tSoundHost config = { directory, getenv(GAME_ENV "WAV"), getenv(GAME_ENV "CALLS"), DiscPath };
+	const tSoundHost config = { directory, getenv(GAME_ENV "WAV"), getenv(GAME_ENV "CALLS"), DiscPath, PspSampleTable() };
 	const bool ok = SoundHostInit(&config);
 #endif
 	if(!ok)

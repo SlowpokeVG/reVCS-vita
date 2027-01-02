@@ -12,6 +12,12 @@ enum { SIMPLE_AT_FIRST = 1 };	// the handhelds
 enum { SIMPLE_AT_FIRST = 0 };
 #endif
 
+#ifdef __vita__
+enum { LAYOUT_AT_FIRST = 3 };	// it has no L2 and no R2: setup C, which was made for it (padlayouts.h)
+#else
+enum { LAYOUT_AT_FIRST = 0 };
+#endif
+
 static struct sSetting {
 	const char *name, *environment;
 	int value, ps2;		// ps2: value for tests (virtual clock)
@@ -32,6 +38,19 @@ static struct sSetting {
 	{ "tvsoftening", GAME_ENV "TVSOFTENING", 0, 0, 1 },
 	{ "colours16bit", GAME_ENV "COLOURS16BIT", 0, 0, 1 },
 	{ "ps2resolution", GAME_ENV "PS2RESOLUTION", 0, 0, 1 },
+	{ "newcamera", GAME_ENV "NEWCAMERA", 2, 0, 2 },
+	{ "panel", GAME_ENV "PANEL", 1, 0, 2 },
+	{ "subtitles", GAME_ENV "SUBTITLES", 1, 0, 1 },
+	{ "invertlook", GAME_ENV "INVERTLOOK", 0, 1, 1 },
+	{ "psptitles", GAME_ENV "PSPTITLES", 1, 1, 1 }, { "psplook", GAME_ENV "PSPLOOK", 0, 0, 1 },
+	{ "layout", GAME_ENV "LAYOUT", LAYOUT_AT_FIRST, 0, 3 },
+	{ "aiming", GAME_ENV "AIMING", 0, 0, 2 },
+	{ "autosave", GAME_ENV "AUTOSAVE", 1, 0, 1 },
+	{ "soundfixes", GAME_ENV "SOUNDFIXES", 1, 0, 1 },
+	{ "enginefixes", GAME_ENV "ENGINEFIXES", 1, 0, 1 },
+	{ "lessrain", GAME_ENV "LESSRAIN", 0, 0, 1 },
+	{ "cutcontent", GAME_ENV "CUTCONTENT", 0, 0, 1 },
+	{ "fpscounter", GAME_ENV "FPSCOUNTER", 0, 0, 1 },
 };
 static char gPath[600];
 static bool gRealTime;
@@ -113,6 +132,16 @@ SetSetting(eSetting which, int value)
 	s.fixed = false;	// the player has decided
 	s.chosen = which == SETTING_SIMPLE;	// the start scripts of the handhelds set the environment every time: from now on that does not count any more
 	Write();
+}
+
+void
+SetSettingForNow(eSetting which, int value)
+{
+	sSetting &s = gSettings[which];
+	if(!IsAllowed(s, value)) return;
+	if(!s.fixed) s.file = s.value;
+	s.value = value;
+	s.fixed = true;
 }
 
 int

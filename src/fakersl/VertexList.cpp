@@ -7,6 +7,9 @@
 #include "draw.h"
 #include "replay.h"
 #include <vector>
+#if defined(__vita__) && defined(REVCS_VITA)
+#include "trace_marks.h"
+#endif
 
 struct sPart { const CVuVector *positions, *normals, *uvs; uint32 numVertices; };	// cVertexList::m_buffer; there is one part
 
@@ -51,50 +54,71 @@ cMatrixState::SetModelMatrix(CMatrix &matrix)
 }
 
 static gfx::Mesh *gMesh;	// of the part that is set
+static const sPart *gPendingPart;	// an offscreen grid needs no upload
 static const sPart *gJoinedPart;	// or this one: drawn at all of its places at once, in world space (short shaders, without reflection)
-static std::vector<gfx::WaterVertex> gJoinedVertices;
+static std::vector<gfx::WaterVertex> gJoinedVertices;	// as many as there ever were
+static uint32 gNumJoined;
+
+#if defined(__vita__) && defined(REVCS_VITA)
+static gfx::Mesh *gStreamed;
+#endif
+
+static void
+FinishMesh(gfx::Mesh *mesh)
+{
+	if(!mesh) return;
+#if defined(__vita__) && defined(REVCS_VITA)
+	if(mesh == gStreamed){
+		if(!IsRecording()) gfx::FlushWaterMesh(mesh);	// else it is not drawn yet
+		gStreamed = nil;
+		return;
+	}
+#endif
+	LaterDestroyMesh(mesh);
+}
+
+static gfx::Mesh *
+UploadWater(const gfx::WaterVertex *vertices, uint32 count, uint32 stripSize)
+{
+#if defined(__vita__) && defined(REVCS_VITA)
+	// A recorded tick is drawn before the next one is recorded, so its mesh
+	// is written again no sooner than in the direct mode.
+	if(revcs::trace::enabled(revcs::trace::WaterMeshes)){
+		gStreamed = gfx::TryStreamWater(vertices, count, stripSize);
+		if(gStreamed) return gStreamed;
+	}
+#endif
+	return gfx::CreateWaterStrips(vertices, count, stripSize);
+}
 
 static gfx::Mesh *
 MakeMesh(const sPart *part)
 {
 	static std::vector<gfx::WaterVertex> vertices;
-	static std::vector<gfx::Half> indices;
 	vertices.resize(part->numVertices);
-	indices.clear();
 	for(uint32 i = 0; i < part->numVertices; i++){
 		gfx::WaterVertex &v = vertices[i];
 		v.position[0] = part->positions[i].x; v.position[1] = part->positions[i].y; v.position[2] = part->positions[i].z;
 		v.uv[0] = part->uvs[i].x; v.uv[1] = part->uvs[i].y;
-		v.normal[0] = v.normal[1] = v.normal[2] = 0.0f;
 		if(part->normals){
 			v.normal[0] = part->normals[i].x; v.normal[1] = part->normals[i].y; v.normal[2] = part->normals[i].z;
-		}
-		if(i >= 2)
-			for(uint32 k = i - 2; k <= i; k++)
-				indices.push_back(k);
+		}else
+			v.normal[0] = v.normal[1] = v.normal[2] = 0.0f;
 	}
-	gfx::Part all = { 0, (gfx::Word)indices.size(), nil };
-	return gfx::CreateMesh(&vertices[0], part->numVertices, &indices[0], indices.size(), &all, 1);
+	return UploadWater(vertices.data(), part->numVertices, part->numVertices);
 }
 
 static void
 DrawJoinedParts()
 {
-	if(gJoinedPart && !gJoinedVertices.empty()){
-		static std::vector<gfx::Half> indices;
-		indices.clear();
-		for(uint32 first = 0; first < gJoinedVertices.size(); first += gJoinedPart->numVertices)
-			for(uint32 i = 2; i < gJoinedPart->numVertices; i++)
-				for(uint32 k = i - 2; k <= i; k++)
-					indices.push_back(first + k);
-		gfx::Part all = { 0, (gfx::Word)indices.size(), nil };
-		gfx::Mesh *mesh = gfx::CreateMesh(&gJoinedVertices[0], gJoinedVertices.size(), &indices[0], indices.size(), &all, 1);
+	if(gJoinedPart && gNumJoined){
+		gfx::Mesh *mesh = UploadWater(gJoinedVertices.data(), gNumJoined, gJoinedPart->numVertices);
 		cVuMatrix world;	// not CMatrix::SetUnity: that leaves the 4th number of each row as it was, and all 16 are used
 		world.SetIdentity();
 		SetWorldMatrix2((CMatrix&)world);
 		DrawMeshPart(mesh, 0);
-		LaterDestroyMesh(mesh);
-		gJoinedVertices.clear();
+		FinishMesh(mesh);
+		gNumJoined = 0;
 	}
 }
 
@@ -104,15 +128,26 @@ void
 SetPart(void *part)
 {
 	DrawJoinedParts();
-	LaterDestroyMesh(gMesh);
+	FinishMesh(gMesh);
 	gMesh = nil;
+	gPendingPart = nil;
 	gJoinedPart = nil;
 	if(((sPart*)part)->numVertices <= 2)
 		return;
 	if(gfx::IsSimple() && ((sPart*)part)->normals == nil)
 		gJoinedPart = (sPart*)part;
 	else
-		gMesh = MakeMesh((sPart*)part);
+		gPendingPart = (sPart*)part;
+}
+
+// Nearly always a tile is only moved. The sum of the four products is the same as one addition then, but for the sign of a zero: that comes out as in the sum if what is added is not a zero with a sign
+static bool
+OnlyMoves(const float *matrix)
+{
+	uint32 m[16];
+	memcpy(m, matrix, sizeof(m));
+	const uint32 one = 0x3F800000, minusZero = 0x80000000;
+	return ((m[0] ^ one) | m[1] | m[2] | m[4] | (m[5] ^ one) | m[6] | m[8] | m[9] | (m[10] ^ one)) == 0 && m[12] != minusZero && m[13] != minusZero && m[14] != minusZero;
 }
 
 void
@@ -120,18 +155,32 @@ DrawPart(cMatrixState *matrix)
 {
 	if(gJoinedPart){
 		const float *m = matrix->m_matrix;
-		if(gJoinedVertices.size() + gJoinedPart->numVertices > 0xFFFF)
+		const uint32 num = gJoinedPart->numVertices;
+		if(gNumJoined + num > 0xFFFF)
 			DrawJoinedParts();
-		for(uint32 i = 0; i < gJoinedPart->numVertices; i++){
-			const CVuVector &p = gJoinedPart->positions[i];
-			gfx::WaterVertex v;
-			for(uint32 k = 0; k < 3; k++)
-				v.position[k] = m[k] * p.x + m[4 + k] * p.y + m[8 + k] * p.z + m[12 + k];
-			v.uv[0] = gJoinedPart->uvs[i].x; v.uv[1] = gJoinedPart->uvs[i].y;
-			v.normal[0] = v.normal[1] = v.normal[2] = 0.0f;
-			gJoinedVertices.push_back(v);
-		}
+		if(gNumJoined + num > gJoinedVertices.size())
+			gJoinedVertices.resize(2 * (gNumJoined + num));
+		gfx::WaterVertex *v = &gJoinedVertices[gNumJoined];
+		gNumJoined += num;
+		const CVuVector *p = gJoinedPart->positions, *uv = gJoinedPart->uvs;
+		if(OnlyMoves(m))
+			for(uint32 i = 0; i < num; i++, v++, p++, uv++){
+				v->position[0] = p->x + m[12]; v->position[1] = p->y + m[13]; v->position[2] = p->z + m[14];
+				v->uv[0] = uv->x; v->uv[1] = uv->y;
+				v->normal[0] = v->normal[1] = v->normal[2] = 0.0f;
+			}
+		else
+			for(uint32 i = 0; i < num; i++, v++, p++, uv++){
+				for(uint32 k = 0; k < 3; k++)
+					v->position[k] = m[k] * p->x + m[4 + k] * p->y + m[8 + k] * p->z + m[12 + k];
+				v->uv[0] = uv->x; v->uv[1] = uv->y;
+				v->normal[0] = v->normal[1] = v->normal[2] = 0.0f;
+			}
 		return;
+	}
+	if(gPendingPart){
+		gMesh = MakeMesh(gPendingPart);
+		gPendingPart = nil;
 	}
 	if(gMesh == nil)
 		return;
@@ -144,6 +193,7 @@ EndParts()
 {
 	DrawJoinedParts();
 	gJoinedPart = nil;
-	LaterDestroyMesh(gMesh);
+	gPendingPart = nil;
+	FinishMesh(gMesh);
 	gMesh = nil;
 }

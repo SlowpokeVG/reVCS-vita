@@ -1,4 +1,5 @@
 #include "types.h"
+#include "../skel/phase.h"
 #include "vector.h"
 #include "world.h"
 #include "vehicle.h"
@@ -11,6 +12,7 @@
 #include "game.h"
 #include "stl.h"
 #include "math_vu.h"
+#include "../extras/gamefixes.h"
 
 #ifndef HALFPI
 #define HALFPI (PI / 2.0f)
@@ -81,6 +83,7 @@ void CCarPathLink::GetDirection(int8 *dirX, int8 *dirY)
 // New in VCS: the search itself is in PathSearch.cpp. The way goes from the start to the target; the first node (the start) is left out
 void CPathFind::DoPathSearch(uint8 type, CVector start, int32 startNodeId, CVector target, CPathNode **nodes, int16 *pNumNodes, int16 maxNumNodes, CVehicle *vehicle, float *pDist, float distLimit, int32 targetNodeId, bool includeDisabled)
 {
+	REVCS_PHASE(Routes);
 	int32 targetNode;
 	if(targetNodeId < 0)
 		targetNode = FindNodeClosestToCoors(target, type, distLimit, includeDisabled);
@@ -110,6 +113,9 @@ void CPathFind::DoPathSearch(uint8 type, CVector start, int32 startNodeId, CVect
 
 	uint16 path[300];
 	tPathRequest request(targetNode, startNodeId, path, 300);
+#ifdef LCS_LIBRW
+	SearchRoads(&request, includeDisabled);	// the same, but not a tenth of the tick for each police car
+#else
 	tSearchNode poolNodes[4096];
 	tSearchNodePool pool(poolNodes, 4096);
 	CPathGraph graph;
@@ -117,6 +123,7 @@ void CPathFind::DoPathSearch(uint8 type, CVector start, int32 startNodeId, CVect
 	CPathSearch search(pool, &graph);
 	search.Start(&request);
 	while(!search.Step(&request));
+#endif
 	if(request.status == tPathRequest::POOL_FULL){
 		*pNumNodes = 0;
 		if(pDist)
@@ -129,7 +136,9 @@ void CPathFind::DoPathSearch(uint8 type, CVector start, int32 startNodeId, CVect
 			*pDist = 100000.0f;
 		return;
 	}
+#ifndef LCS_LIBRW
 	search.GetPath(&request);
+#endif
 	int32 numNodes = FMin((float)maxNumNodes, (float)(request.numNodes - 1));
 	for(int32 i = 0; i < numNodes; i++)
 		nodes[i] = &m_pathNodes[path[i + 1]];
@@ -295,6 +304,7 @@ bool CPathFind::GenerateCarCreationCoors(float x, float y, float dirX, float dir
 				}
 				if(d1 * d2 < 0.0f){
 					// The nodes are on different sides of the spawn distance
+					REPLAY(const float distSq1 = dist1;)
 					dist1 = sqrtf(dist1);	// the next link then compares a root with squares (as in the original)
 					dist2 = sqrtf(dist2);
 					if(m_pathNodes[node1].bWaterPath){
@@ -319,6 +329,7 @@ bool CPathFind::GenerateCarCreationCoors(float x, float y, float dirX, float dir
 						*pPosition = pos;
 						return true;
 					}
+					REPLAY(if(EngineFixes()) dist1 = distSq1;)
 				}
 			}
 		}
@@ -389,6 +400,7 @@ bool CPathFind::GeneratePedCreationCoors(const CVector &centreOfWorld, bool dens
 		if(m_pedNodeCounter >= m_numPedNodesInRange)
 			m_pedNodeCounter = 0;
 		node1 = m_pedNodesInRange[m_pedNodeCounter];
+		REPLAY(if(m_pedNodeCounter + 4 < m_numPedNodesInRange) AHEAD(&m_pathNodes[m_pedNodesInRange[m_pedNodeCounter + 4]]);)
 		CVector nodePos1;
 		m_pathNodes[node1].GetPosition(nodePos1);
 		centre.z = nodePos1.z;
@@ -499,7 +511,8 @@ int32 CPathFind::FindNodeClosestToCoors(CVector coors, uint8 type, float distLim
 				m_pathNodes[node].GetPosition(diff);
 				diff -= coors;
 				float dist = Abs(diff.x) + Abs(diff.y) + 3.0f * Abs(diff.z);
-				if(skateable && !CPopulation::IsSkateable(diff))	// a mistake of the original: not the position but the distance
+				// A mistake of the original: not the position but the distance, so nobody on skates ever had a way and each was removed again
+				if(skateable && !CPopulation::IsSkateable(REPLAY(EngineFixes() ? diff + coors :) diff))
 					continue;
 				if(dist < closestDist){
 					if(dist < SQR(0.1f))

@@ -35,7 +35,7 @@ void PlatformWait();		// until the next event (beginning or end of a vertical bl
 
 // Disc: DiscFiles.cpp
 // Where the time of a long tick went, in microseconds. Replay.cpp sets it to 0 and writes it to the log (LCS_RATE)
-struct sStops { uint64 disc, sound, models, textures; uint32 numReads, numModels, numTextures, longestRead; };	// disc: how long the game waited for reads; longestRead: in the background
+struct sStops { uint64 disc, sound, models, textures; uint32 numReads, numModels, numTextures, longestRead; };	// since the start. disc: how long the game waited for reads; longestRead: in the background, since the last Report (Replay.cpp)
 extern sStops gStops;
 uint64 StopClock();
 // The state of a small device (Linux): once a second a look, for the log a mean since the last time. DeviceState.cpp
@@ -50,6 +50,7 @@ const char *DiscPath(const char *name);	// a file of the disc on this machine, n
 void SoundInit(const char *directory);
 void SampleRpc(uint32 function, const void *send, void *receive);
 void StreamRpc(uint32 function, const void *send, void *receive);
+bool FreshStick(float *stick);	// Input.cpp
 // Pads: Input.cpp. The state is the script of LCS_PAD or, without a script, what WindowPad gives
 void PadScriptInit(const char *file);
 void LeavePicture();		// after each picture: ends the program when SELECT and START are held
@@ -57,6 +58,14 @@ void LeavePicture();		// after each picture: ends the program when SELECT and ST
 void CardDirectory(const char *path);	// CardFiles.cpp
 void CardPicture();
 bool CardIsWriting();	// a file is open for writing
+// The save that the game makes by itself (extras/AutoSave.cpp)
+void CardCatch(uint8 *to, int32 max);	// what is written into the file CARD_MEMORY goes there. nil: no longer
+int32 CardCaught();		// so many bytes, -1: there was no room for all
+enum { OWNSAVE_BUSY, OWNSAVE_DONE, OWNSAVE_FAILED, OWNSAVE_NO_DIRECTORY };
+void CardOwnSave(const char *directory, const char *name, const uint8 *data, int32 size);	// a thread writes it; the data has to stay until it is done
+void CardOwnSaveAgain();	// the same
+int32 CardOwnSaveState();
+const char *CardOwnSaveName();
 // Pictures
 struct sDmaPiece {	// what one tag of a chain sends
 	const uint32 *tag;	// the tag itself; its second half (tag + 2, 8 bytes) is sent before the data when tagSent. nil: a transfer without chain

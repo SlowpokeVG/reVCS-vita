@@ -7,7 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 R, W, VERSION = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2]), sys.argv[3]
-EXTRA = sys.argv[4:]
+EXTRA = sys.argv[4:] + ['-DREVCS_VITA'] + [ '-iquote', HERE + '/platform']
 SDK = os.environ['VITASDK']
 GL, ZLIB = os.environ['REVCS_VITAGL'], os.environ['REVCS_ZLIB']
 BIN = SDK + '/bin/arm-vita-eabi-'
@@ -25,7 +25,7 @@ game = listed('cmake/game_files.txt')
 unwanted = {n + '.cpp' for n in listed('pc/not_linked.txt')} | {n + '.cpp' for n in 'VertexProgram RslLight RslSkin RslMaterial DmaController DrawingBuffers'.split()}
 replaced = {'SdlWindow.cpp', 'SdlInput.cpp', 'SdlSound.cpp', 'DeviceState.cpp', 'EmptyDevice.cpp', 'Crash.cpp', 'shaders.cpp'}	# by revcs-vita/vita
 own = [os.path.relpath(f, R + '/src') for d in ('fakersl', 'rw', 'skel', 'extras') for f in sorted(glob.glob(R + '/src/' + d + '/**/*.cpp', recursive=True))]
-own = [f for f in own if f not in game and '/test/' not in f and '/audio/' not in f and base(f) not in replaced and base(f) not in unwanted]
+own = [f for f in own if f not in game and '/test/' not in f and '/audio/' not in f and '/film/' not in f and base(f) not in replaced and base(f) not in unwanted]
 unwanted |= {base(f) for f in own if f.startswith('fakersl/')}	# those files of the original have a twin there
 original = [f for f in game if f.endswith('.cpp') and base(f) not in unwanted]
 order = {n: i for i, n in enumerate(listed('cmake/ctor_order.txt'))}	# constructors of global variables run in the order of the original
@@ -64,9 +64,13 @@ for f in sorted(glob.glob(R + '/src/libm/*.cpp')): add(f, abi + old + exact + na
 for f in own: add(R + '/src/' + f, abi + new + exact + names + forced + librw + vita + (system if f.startswith(('fakersl/', 'rw/')) else []) + quoted)
 sound = abi + ['-std=gnu++17', '-O3', '-DGAME_ENV="VCS_"', '-iquote', R + '/src/leeds', '-iquote', R + '/src/skel', '-iquote', R + '/src/skel/audio', '-I' + R + '/src/skel', '-DO_CLOEXEC=0', '-DLCS_PC', '-DGTA_VCS']
 for f in sorted(glob.glob(R + '/src/skel/audio/*.cpp')): add(f, sound)
+for f in sorted(glob.glob(R + '/src/skel/film/*.cpp')): add(f, sound + ['-ftree-vectorize', '-ftree-slp-vectorize'])
 V = HERE + '/platform/'
-add(V + 'skel_vita.cpp', new + abi + ['-DREVCS_VITA_VERSION="%s"' % VERSION] + sound[len(abi):] + librw + vita + ['-iquote', R + '/src/rw'], 'vita_skel')
-for f in ('gl3_vita', 'shaders_vita'): add(V + f + '.cpp', new + abi + ['-O2'] + librw + vita + ['-iquote', R + '/src/rw', '-iquote', R + '/src/fakersl', '-DGAME_ENV="VCS_"'], 'vita_' + f)
+revision = subprocess.check_output(['git', 'rev-parse', '--short=12', 'HEAD'], cwd=R, text=True).strip()
+for f in ('skel_vita', 'program_log', 'release_vita'):
+	add(V + f + '.cpp', new + abi + ['-DREVCS_VITA_VERSION="%s"' % VERSION, '-DREVCS_REVISION="%s"' % revision] + sound[len(abi):] + librw + vita + ['-iquote', R + '/src/rw'], 'vita_' + f)
+for f in ('gl3_vita', 'shaders_vita', 'render_threads', 'pass_timers'): add(V + f + '.cpp', new + abi + ['-O2'] + librw + vita + ['-iquote', R + '/src/rw', '-iquote', R + '/src/fakersl', '-iquote', R + '/src/skel', '-DGAME_ENV="VCS_"'], 'vita_' + f)
+add(V + 'fast_mem.cpp', new + abi + ['-fno-builtin'], 'vita_fast_mem')
 rw = R + '/vendor/librw/src/'
 for f in sorted(glob.glob(rw + '*.cpp') + glob.glob(rw + 'd3d/*.cpp') + glob.glob(rw + 'ps2/*.cpp') + [rw + 'gl/gl3.cpp', rw + 'gl/wdgl.cpp', rw + 'lodepng/lodepng.cpp']):
 	add(f, ['-std=gnu++17', '-w', '-O2', '-fno-exceptions', '-fno-rtti', '-fno-strict-aliasing', '-fwrapv'] + librw + vita)
@@ -164,15 +168,17 @@ subprocess.check_call([BIN + 'size', elf])
 def run(tool, *a): subprocess.check_call([SDK + '/bin/' + tool, *a])
 run('vita-elf-create', elf, W + '/reVCS.velf')
 run('vita-make-fself', '-c', W + '/reVCS.velf', W + '/eboot.bin')
-app_version = open(HERE + '/APP_VERSION').read().strip()
+app_version = open(HERE + '/RELEASE_APP_VERSION').read().strip()
 if not re.fullmatch(r'[0-9]{2}\.[0-9]{2}', app_version):
-	sys.exit('vita/APP_VERSION must have the Vita package format NN.NN')
-run('vita-mksfoex', '-s', 'TITLE_ID=REVCS0001', '-s', 'APP_VER=' + app_version, '-d', 'ATTRIBUTE2=12', 'reVCS ' + VERSION, W + '/param.sfo')
+	sys.exit('The version of the package must have the Vita package format NN.NN')
+title, name = 'REVCS0001', 'reVCS'
+run('vita-mksfoex', '-s', 'TITLE_ID=' + title, '-s', 'APP_VER=' + app_version, '-d', 'ATTRIBUTE2=12', name, W + '/param.sfo')
 art = HERE + '/sce_sys/'
 vpk = W + '/reVCS-vita-%s.vpk' % VERSION
 if os.path.exists(vpk): os.remove(vpk)
-pictures = ['icon0.png'] + ['livearea/contents/' + n for n in ('bg.png', 'startup.png', 'template.xml')]
-run('vita-pack-vpk', '-s', W + '/param.sfo', '-b', W + '/eboot.bin', *sum((['-a', art + n + '=sce_sys/' + n] for n in pictures), []), vpk)
+pictures = ['icon0.png', 'pic0.png'] + ['livearea/contents/' + n for n in ('bg.png', 'startup.png', 'template.xml')]
+run('vita-pack-vpk', '-s', W + '/param.sfo', '-b', W + '/eboot.bin', *sum((['-a', art + n + '=sce_sys/' + n] for n in pictures), []),
+	*sum((['-a', f + '=loading/' + os.path.basename(f)] for f in sorted(glob.glob(HERE + '/loading/*.png'))), []), vpk)	# loading_edges.py
 
 # As in tools/quick_rebuild.sh, verify the version in the packed SELF itself.
 with zipfile.ZipFile(vpk) as package:

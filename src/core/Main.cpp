@@ -1,5 +1,6 @@
 // main.cpp (0x21c238-0x21fb38): the loop of the game and what is drawn in each frame
 #include "game.h"
+#include "../skel/phase.h"
 #include "camera.h"
 #include "clouds.h"
 #include "coronas.h"
@@ -76,11 +77,13 @@ void DoRslStuffEndFrame(bool flip);
 void DoRslRenderHorizon();
 void SetLightsWithTimeOfDayColour();
 void DoFade();
+REPLAY(static void DrawSplash(CSprite2d *splash, const CRGBA &colour); RslRaster *GetLoadingEdges(const char *name, float parts[2][5], bool *reach = nil);)
 void DrawLoadingText();
 void gpuFlush();
 void CameraSize(RslCamera *camera, void *rect, float viewWindow, float aspectRatio);
 RslCamera *RslCameraClear(RslCamera *camera, void *colour, int32 mode);	// 0x100740, empty; name after RenderWare
 RslCamera *RslCameraSetFogDistance(RslCamera *camera, float distance);	// 0x100748, empty
+REPLAY(void PlayWaitingMovies();)	// Kernel.cpp
 bool Initialise3D(void *param);	// 0x1F4D80, name after Vice City, the tables call it CColModel::CalculateTrianglePlanes
 bool AttachInput();	// ComponentAttach
 int32 GetScreenX();	// 0x2D9AB0
@@ -319,7 +322,7 @@ void SystemInit()
 	CGame::nastyGame = true;
 	cPreferences::Instance()->SetSubtitles(false);
 	cPreferences::Instance()->SetWidescreen(false);
-	REPLAY(cPreferences::Instance()->SetWidescreen(SettingWide());)
+	REPLAY(cPreferences::Instance()->SetWidescreen(SettingWide()); cPreferences::Instance()->FollowSettings();)
 	TheMemoryCard.Init();
 	CGame::nastyGame = true;
 	CGame::germanGame = false;
@@ -347,6 +350,7 @@ void GameInit(bool onlyRenderer)
 		CreateOffscreenTextures(3, 3, 640, 448, 0, 640, 448, 0, 49);
 		LoadResourceImage();
 	}
+	REPLAY(PlayWaitingMovies();)
 	LoadingScreen(nil, nil, "SCEALE", 0);
 	LoadingScreen(nil, nil, nil, 0);
 }
@@ -486,6 +490,7 @@ void DoFade()
 		colour.g = 255;
 		colour.b = 255;
 		colour.a = CDraw::FadeValue;
+		REPLAY(if(SettingWide()) DrawSplash(splash, CRGBA(255, 255, 255, CDraw::FadeValue)); else)
 		splash->Draw(CRect(0.0f, 0.0f, 480.0f, 272.0f), colour, colour, colour, colour);
 	}else
 		requestSplashScreen = false;
@@ -663,8 +668,44 @@ void UnloadSplash()	// name ours
 		gSplashSprite.m_pTexture = nil;
 		CTexListStore::RemoveTexList(slot);
 	}
+	REPLAY(float parts[2][5]; GetLoadingEdges("", parts);)
 }
 
+REPLAY(
+// The pictures of loading are 4:3. On a wide screen they stand in the middle and the edges of LoadingEdges.cpp beside them, black without those.
+static float SplashX(float x) { return x * (484.0f / 640.0f) + 58.5f + 0.02f; }	// from 117 to 843 of 960 pixels. Places are whole pixels of 640, cut: a little more, so that those stay
+static void DrawSplash(CSprite2d *splash, const CRGBA &colour)
+{
+	float parts[2][5];
+	bool reach = false;
+	RslRaster *edges = GetLoadingEdges(splash->m_pTexture ? splash->m_pTexture->name : "", parts, &reach);
+	for(int32 i = 0; i < 2; i++)
+		CSprite2d::DrawRect(CRect(i ? SplashX(480.0f) : 0.0f, 0.0f, i ? 480.0f : SplashX(0.0f), 272.0f), CRGBA(0, 0, 0, colour.a), true);
+	RslRenderStateSet(rslRENDERSTATEZWRITEENABLE, (void*)false);
+	RslRenderStateSet(rslRENDERSTATEZTESTENABLE, (void*)false);
+	RslRenderStateSet(rslRENDERSTATEVERTEXALPHAENABLE, (void*)true);
+	const float in = 0.5f / 512.0f, out = 1.0f - in;	// the filter would take the other border of the picture at its own. The original hides that outside of the screen
+	if(reach) splash->Draw(CRect(SplashX(0.0f), 0.0f, SplashX(480.0f), 272.0f), colour, in, in, out, in, in, out, out, out);
+	for(int32 i = 0; i < 2 && edges; i++){
+		const float *p = parts[i];
+		CSprite2d::SetVertices(CRect(p[0] * 480.0f + 0.02f, 0.0f, p[1] * 480.0f + 0.02f, 272.0f), colour, colour, colour, colour, p[2], 0.0f, p[3], 0.0f, p[2], p[4], p[3], p[4]);
+		RslRenderStateSet(rslRENDERSTATETEXTURERASTER, edges);
+		Draw2DPrimitive(rslPRIMTYPETRIFAN, CSprite2d::maVertices, 4);
+	}
+	if(!reach) splash->Draw(CRect(SplashX(0.0f), 0.0f, SplashX(480.0f), 272.0f), colour, in, in, out, in, in, out, out, out);	// over the one pixel more that the edges have for the filter
+	RslRenderStateSet(rslRENDERSTATEZWRITEENABLE, (void*)true);
+	RslRenderStateSet(rslRENDERSTATEZTESTENABLE, (void*)true);
+}
+static void DrawWideLoadingBar(float progress)	// in the same place of the picture
+{
+	gHalfColours2D = 0;
+	CSprite2d::DrawRect(CRect(SplashX(34.0f), 248.0f, SplashX(151.0f), 258.0f), CRGBA(0, 0, 0, 204), true);
+	CSprite2d::DrawRect(CRect(SplashX(31.0f), 245.0f, SplashX(148.0f), 255.0f), CRGBA(0, 0, 0, 255), true);
+	CSprite2d::DrawRect(CRect(SplashX(32.0f), 246.0f, SplashX(147.0f), 254.0f), CRGBA(255, 255, 255, 255), true);
+	CSprite2d::DrawRect(CRect(SplashX(32.0f), 246.0f, SplashX(32.0f + progress * 115.0f), 254.0f), CRGBA(237, 130, 180, 255), true);
+	gHalfColours2D = 1;
+}
+)
 const char *GetRandomSplashScreen()
 {
 	if(gNextSplashScreen == -1)
@@ -684,6 +725,7 @@ void ResetLoadingScreenBar() { if(gNumberOfChunksLoaded != 3.0f) gNumberOfChunks
 
 void DrawLoadingBar(float progress)
 {
+	REPLAY(if(SettingWide()){ DrawWideLoadingBar(progress); return; })
 	gHalfColours2D = 0;
 	CSprite2d::DrawRect(CRect(34.0f, 248.0f, 151.0f, 258.0f), CRGBA(0, 0, 0, 204), true);
 	CSprite2d::DrawRect(CRect(31.0f, 245.0f, 148.0f, 255.0f), CRGBA(0, 0, 0, 255), true);
@@ -731,6 +773,7 @@ void LoadingScreen(const char *text1, const char *text2, const char *splash, int
 	WaitForVU1();
 	RslRenderStateSet(rslRENDERSTATEZWRITEENABLE, (void*)false);
 	RslRenderStateSet(rslRENDERSTATEZTESTENABLE, (void*)false);
+	REPLAY(if(SettingWide() && !multiplayer) DrawSplash(splashSprite, white); else)
 	splashSprite->Draw(rect, white);
 	RslRenderStateSet(rslRENDERSTATEZWRITEENABLE, (void*)true);
 	RslRenderStateSet(rslRENDERSTATEZTESTENABLE, (void*)true);
@@ -780,6 +823,7 @@ void LoadingIslandScreen(const char *)
 	CRect rect(0.0f, 0.0f, 480.0f, 272.0f);
 	CRGBA white(255, 255, 255, 255);
 	CSprite2d::DrawRect(CRect(0.0f, 0.0f, 480.0f, 272.0f), CRGBA(0, 0, 0, 255), true);
+	REPLAY(if(SettingWide()) DrawSplash(splashSprite, white); else)
 	splashSprite->Draw(rect, white, white, white, white);
 	DoRslStuffEndFrame(false);
 	if(!DoRslStuffBeginFrame(0, 0, 0, 0, 0, 0, 255))
@@ -814,6 +858,7 @@ inline bool DisplayListHasRoom() { return sDisplayList::BUFFERSIZE - gDisplayLis
 // returns false when the game is to be started again
 bool GameCoreTick()
 {
+	REVCS_PHASE(Game);
 	CdStreamUpdateError();
 	cMainMemoryManager::Instance()->CheckHeap();
 	cSmallHeap::msInstance.CheckHeap();
@@ -824,8 +869,10 @@ bool GameCoreTick()
 	gInGameCore = true;
 	CGame::Process();
 	gInGameCore = false;
-	if(!gbGameRestarted)
+	if(!gbGameRestarted){
+		REVCS_PHASE(Audio);
 		DMAudio.Service();
+	}
 	SetLightsWithTimeOfDayColour();
 	if(gbStartNewGame){
 		TheCamera.Fade(0.0f, FADE_OUT);
@@ -852,6 +899,7 @@ bool GameCoreTick()
 		return false;
 	}
 	if(!gbMultiplayerSplashScreen && !gbLoadingSplash){
+		REVCS_PHASE(BuildScene);
 		if(!cMenu::Instance()->IsActive() && TheCamera.GetScreenFadeStatus() != FADE_2){
 			if(CWeather::LightningFlash && !CCullZones::CamNoRain())
 				DoRslStuffBeginFrame_Setup(255, 255, 255, 255, 255, 255, 255);
@@ -862,11 +910,15 @@ bool GameCoreTick()
 			RslCameraSetFarClipPlane(Scene.camera, 2000.0f);
 			RslCameraSetFogDistance(Scene.camera, pTimeCycle->m_fCurrentFogStart);
 			RenderScene();
+			REVCS_PHASE_SET(Effects);
 			if(DisplayListHasRoom())
 				RenderEffects();
 			RenderDebugShit();
-			if(DisplayListHasRoom())
+			if(DisplayListHasRoom()){
+				REVCS_PHASE(MotionBlur);
 				TheCamera.RenderMotionBlur();
+			}
+			REVCS_PHASE_SET(Hud);
 			Render2dStuff();
 		}else{
 			CDraw::CalculateAspectRatio();
@@ -875,6 +927,7 @@ bool GameCoreTick()
 			RsCameraBeginUpdate(Scene.camera);
 			RslCameraClear(Scene.camera, gColourTop, 2);
 		}
+		REVCS_PHASE_SET(Hud);
 		RenderMenus();
 		DoFade();
 		if(!gbStartNewGame && gbGameRestarted == true){
@@ -886,6 +939,7 @@ bool GameCoreTick()
 		gInGameCore = false;
 		CCredits::Render();
 		gInGameCore = true;
+		REVCS_PHASE_SET(BuildScene);
 		DoRslStuffEndFrame(true);
 	}
 	if(gbStartNewGame){
@@ -909,7 +963,7 @@ void GameStart()
 	CGame::Initialise("CONFIGS\\GTA_VC.DAT");
 	LoadingScreen("Starting Game", nil, nil, 0);
 	MemoryCardVersionCheck();
-	LookForRecentSave();
+		LookForRecentSave();
 	if(b_FoundRecentSavedGameWantToLoad)
 		LoadSplash(GetLevelSplashScreen(CGame::currLevel));
 	CTimer::Update();
@@ -937,6 +991,10 @@ restart:
 
 void RenderScene()
 {
+	REVCS_TIME(Scene);
+#ifdef REVCS_VITA
+	cWorldStream::Instance()->PrepareCityVisibility();
+#endif
 	CClouds::Render();
 	DoRslRenderHorizon();
 	MattRenderScene();
@@ -955,20 +1013,26 @@ void RenderDebugShit() {}
 
 void RenderEffects()
 {
+	REVCS_TIME(Effects);
+	REVCS_PHASE(Effects);
 	if(!DisplayListHasRoom())
 		return;
 	CGlass::Render();
 	if(!DisplayListHasRoom())
 		return;
+	REVCS_PHASE_SET(StaticShad);
 	CShadows::RenderStaticShadows();
 	if(!DisplayListHasRoom())
 		return;
+	REVCS_PHASE_SET(Effects);
 	unk_2C9700();
 	if(!DisplayListHasRoom())
 		return;
+	REVCS_PHASE_SET(StoredShad);
 	CShadows::RenderStoredShadows();
 	if(!DisplayListHasRoom())
 		return;
+	REVCS_PHASE_SET(Effects);
 	CSkidmarks::Render();
 	if(!DisplayListHasRoom())
 		return;
@@ -976,15 +1040,18 @@ void RenderEffects()
 	if(!DisplayListHasRoom())
 		return;
 	DefinedState();
+	REVCS_PHASE_SET(VehDraw);
 	CRenderer::RenderVehicles();
 	if(!DisplayListHasRoom())
 		return;
 	if(!DisplayListHasRoom())
 		return;
+	REVCS_PHASE_SET(City);
 	cWorldStream::Instance()->Render(2);
 	CMattRenderer::Instance()->ResetRenderStates();
 	if(!DisplayListHasRoom())
 		return;
+	REVCS_PHASE_SET(AlphaDraw);
 	CRenderer::RenderAlphaEntities();
 	DefinedState();
 	PS2AlphaFunc(7, 240, 255, true);
@@ -995,7 +1062,9 @@ void RenderEffects()
 	DefinedState();
 	if(!DisplayListHasRoom())
 		return;
+	REVCS_PHASE_SET(Rain);
 	CWeather::RenderRainStreaks();
+	REVCS_PHASE_SET(Effects);
 	CCoronas::RenderSunReflection();
 	gbLighting = false;
 	if(!DisplayListHasRoom())
@@ -1010,18 +1079,23 @@ void RenderEffects()
 	CRopes::Render();
 	if(!DisplayListHasRoom())
 		return;
+	REVCS_PHASE_SET(Coronas);
 	CCoronas::Render();
 	if(!DisplayListHasRoom())
 		return;
+	REVCS_PHASE_SET(ParticleDraw);
 	CParticle::Render();
 	if(!DisplayListHasRoom())
 		return;
+	REVCS_PHASE_SET(Effects);
 	CWeaponEffects::RenderAll();
 	if(!DisplayListHasRoom())
 		return;
+	REVCS_PHASE_SET(Fog);
 	CPointLights::RenderFogEffect();
 	if(!DisplayListHasRoom())
 		return;
+	REVCS_PHASE_SET(Effects);
 	CMovingThings::Render();
 	if(!DisplayListHasRoom())
 		return;

@@ -12,6 +12,7 @@ struct tSkelAudio {
 	const char *wav, *calls;	// files for the sound and for the list of the calls, nil: none
 	void (*log)(const char *text);	// may be nil
 	const char *(*path)(const char *name);	// tSoundHost
+	const struct tPspSample *pspSamples;
 };
 bool SkelAudioInit(const tSkelAudio *config);	// false: the library could not start. A device that does not open is no mistake, see SkelAudioHasDevice
 bool SkelAudioHasDevice();

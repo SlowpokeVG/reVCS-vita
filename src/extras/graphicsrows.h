@@ -4,7 +4,7 @@
 #include "types.h"
 #include "settings.h"
 enum { FIRST_OWN_PREFERENCE = 100 };	// from here on the numbers are ours, not those of the game
-enum { OWN_PS2GRAPHICS = FIRST_OWN_PREFERENCE, OWN_FRAMERATE, OWN_RESOLUTION, OWN_SHAPE, OWN_SCALING, OWN_SHADERS, OWN_SOFTENING, OWN_COLOURS16, OWN_GLOW, OWN_FILTER, OWN_PS2RESOLUTION, OWN_TRAILS, OWN_ORIGINAL };
+enum { OWN_PS2GRAPHICS = FIRST_OWN_PREFERENCE, OWN_FRAMERATE, OWN_RESOLUTION, OWN_SHAPE, OWN_SCALING, OWN_SHADERS, OWN_SOFTENING, OWN_COLOURS16, OWN_GLOW, OWN_FILTER, OWN_PS2RESOLUTION, OWN_TRAILS, OWN_ORIGINAL, OWN_PANEL, OWN_CAMERA, OWN_TITLES, OWN_COUNTER, OWN_LOOK, OWN_LAYOUT, OWN_AIMING, OWN_AUTOSAVE, OWN_SOUNDS, OWN_WEATHER, OWN_CUTCONTENT };
 struct sGraphicsRow {
 	int32 option;
 	const char *label;	// keys of texts, see FindOwnText. nil: one word in the middle that is pressed
@@ -19,6 +19,16 @@ struct sGraphicsPage {
 	int32 num;
 };
 extern const sGraphicsPage gGraphicsPages[NUM_GRAPHICS_PAGES];
+#if defined(__vita__) && !defined(VITA_ROWS)
+#define VITA_ROWS
+#endif
+#ifdef VITA_ROWS	// the page for the display has rows of ours itself. The page "GRAPHICS" would have nothing that does something there
+enum { NUM_DISPLAY_ROWS = 7 };
+extern const sGraphicsRow gDisplayRows[NUM_DISPLAY_ROWS];
+extern const sGraphicsRow gAimingRow;	// in the page for the controls
+#endif
+extern const sGraphicsRow gAutoSaveRow;	// in the page for loading
+extern const sGraphicsRow gSoundsRow, gCutContentRow;	// in the page for the sound
 const sGraphicsRow *FindGraphicsRow(int32 id);	// nil: not one of ours
 bool IsRowDark(const sGraphicsRow &row);		// has no effect just now
 int32 GetOwnPreference(int32 id);

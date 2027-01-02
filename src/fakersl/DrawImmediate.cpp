@@ -7,6 +7,9 @@
 #include "lights.h"
 #include "fakersl.h"
 #include "gameside.h"
+#if defined(REVCS_VITA) && defined(__ARM_NEON)
+#include <arm_neon.h>
+#endif
 
 static inline uint16 GetIndex(const uint16 *indices, uint32 i) { return indices ? indices[i] : i; }
 void InitDisplay();	// 0x29CF80
@@ -21,6 +24,7 @@ static cShader *gShader3D = nil;	// 0x3D71DC
 static void *gFunctions3D[2] = { &Stage3D, (void*)-1 };	// 0x3D71E0
 int32 gClipping2D = false;		// set by CParticle::Render for the smoke types: the GS cannot draw far outside of the picture. No limit here
 int32 gFans2D = false;			// 0x3D71F0, set by CParticle::Render: draw two triangles as a fan
+bool gRain3D = false;			// set by CWeather::RenderRainStreaks: what Draw3DIndexedPrimitive gets now is the rain
 static sLinePoint gLine[2];		// 0x43DEC0
 
 static void Init3D();
@@ -148,17 +152,24 @@ FitLayout(int32 primitive, sScreenVertex *v, uint32 num)
 
 // inPixels: x and y with the origin of the GS (XYOFFSET) already added. Otherwise the vertex lies half a pixel left and above, as the original has it
 static void
-AddVertices2D(int32 primitive, uint32 num, const cVertex2D *vertices, const uint16 *indices, int32 context, int32 inPixels)
+GetOrigin2D(float *x, float *y, int32 context, int32 inPixels)
 {
-	const bool textured = gGSDevice.m_textures[context] != nil;
 	const uint64 offset = GetGsState().context[context].xyoffset;
 	const float offsetX = (float)(uint32)(offset & 0xFFFF) * (1.0f / 16.0f);
 	const float offsetY = (float)(uint32)(offset >> 32 & 0xFFFF) * (1.0f / 16.0f);
 	float scaleX, scaleY;	// half a pixel of those that are there
 	const uint64 frame = GetGsState().context[context].frame;
 	gfx::GetSurfaceScale(GetSurface((uint32)(frame & 0x1FF) << 11, 0, 0, false), &scaleX, &scaleY);
-	const float originX = inPixels ? -offsetX : 2048 - 320 - 0.5f / scaleX - offsetX;
-	const float originY = inPixels ? -offsetY : 2048 - 224 - 0.5f / scaleY - offsetY;
+	*x = inPixels ? -offsetX : 2048 - 320 - 0.5f / scaleX - offsetX;
+	*y = inPixels ? -offsetY : 2048 - 224 - 0.5f / scaleY - offsetY;
+}
+
+static void
+AddVertices2D(int32 primitive, uint32 num, const cVertex2D *vertices, const uint16 *indices, int32 context, int32 inPixels)
+{
+	const bool textured = gGSDevice.m_textures[context] != nil;
+	float originX, originY;
+	GetOrigin2D(&originX, &originY, context, inPixels);
 	sScreenVertex *out = GetScreenVertices(num);
 	for(uint32 i = 0; i != num; i++, out++){
 		const cVertex2D *v = &vertices[GetIndex(indices, i)];
@@ -177,6 +188,75 @@ AddVertices2D(int32 primitive, uint32 num, const cVertex2D *vertices, const uint
 	if(gHudLayout && !inPixels)
 		FitLayout(primitive, gScreenVertices, num);
 	DrawScreenVertices(context, primitive | PRIM_IIP | (textured ? PRIM_TME : 0) | PRIM_ABE, gScreenVertices, num, nil, 0);
+}
+
+// Quads of six indices or vertices each, the first four of them are the corners. For the original every one is a draw, and the state that all of them have was asked for
+// again each time: with 570 particles (a few cars that ram each other) that was a tenth of all the work for a picture, and as much again when it was drawn
+#if defined(REVCS_VITA) && defined(__ARM_NEON)
+// The four corners of one at once, with the same bits: all of it is exact, however it is rounded, but the sum with the origin, and that is made as before
+static inline void
+AddFan2D(gfx::ScreenVertex *out, const cVertex2D *corners, float originX, float originY, uint32x4_t textured, int8x16_t half)
+{
+	const uint32x4x4_t v = vld4q_u32((const uint32_t*)corners);	// u and v, the colour, x and y, z with the sixteenths of x and y
+	const int32x4_t place = vreinterpretq_s32_u32(v.val[2]), sixteen = vdupq_n_s32(15), parts = vreinterpretq_s32_u32(vshrq_n_u32(v.val[3], 24));
+	const float32x4_t x = vcvtq_n_f32_s32(vorrq_s32(vshrq_n_s32(vshlq_n_s32(place, 16), 12), vandq_s32(parts, sixteen)), 4);
+	const float32x4_t y = vcvtq_n_f32_s32(vorrq_s32(vbicq_s32(vshrq_n_s32(place, 12), sixteen), vshrq_n_s32(parts, 4)), 4);
+	const float32x4x2_t deep = vzipq_f32(vcvtq_f32_u32(vandq_u32(v.val[3], vdupq_n_u32(0xFFFFFF))), vdupq_n_f32(255.0f));
+	const float32x4x2_t texture = vzipq_f32(vcvtq_n_f32_u32(vandq_u32(vandq_u32(v.val[0], vdupq_n_u32(0xFFFF)), textured), 15), vcvtq_n_f32_u32(vandq_u32(vshrq_n_u32(v.val[0], 16), textured), 15));
+	const float32x4x2_t colour = vzipq_f32(vdupq_n_f32(1.0f), vreinterpretq_f32_u8(vshlq_u8(vreinterpretq_u8_u32(v.val[1]), half)));
+	out[0].x = vgetq_lane_f32(x, 0) + originX; out[1].x = vgetq_lane_f32(x, 1) + originX; out[2].x = vgetq_lane_f32(x, 2) + originX; out[3].x = vgetq_lane_f32(x, 3) + originX;
+	out[0].y = vgetq_lane_f32(y, 0) + originY; out[1].y = vgetq_lane_f32(y, 1) + originY; out[2].y = vgetq_lane_f32(y, 2) + originY; out[3].y = vgetq_lane_f32(y, 3) + originY;
+	for(uint32 k = 0; k < 2; k++){
+		vst1_f32(&out[2 * k].z, vget_low_f32(deep.val[k])); vst1_f32(&out[2 * k + 1].z, vget_high_f32(deep.val[k]));
+		vst1_f32(&out[2 * k].s, vget_low_f32(texture.val[k])); vst1_f32(&out[2 * k + 1].s, vget_high_f32(texture.val[k]));
+		vst1_f32(&out[2 * k].q, vget_low_f32(colour.val[k])); vst1_f32(&out[2 * k + 1].q, vget_high_f32(colour.val[k]));
+	}
+}
+
+static inline bool
+OneAfterTheOther(const uint16 *indices)	// these four
+{
+	uint32 a, b;
+	memcpy(&a, indices, 4); memcpy(&b, indices + 2, 4);
+	return b - a == 0x00020002 && (a >> 16) - (a & 0xFFFF) == 1;
+}
+#endif
+
+static void
+AddFans2D(uint32 num, const cVertex2D *vertices, const uint16 *indices)
+{
+	const bool textured = gGSDevice.m_textures[0] != nil;
+	const uint32 half = gHalfColours2D ? 1 : 0;
+	const float texture = textured ? 1.0f / 32768.0f : 0.0f;
+	float originX, originY;
+	GetOrigin2D(&originX, &originY, 0, false);
+	gfx::ScreenVertex *out = GetFanVertices(num * 4);
+#if defined(REVCS_VITA) && defined(__ARM_NEON)
+	const uint32x4_t all = vdupq_n_u32(textured ? 0xFFFFFFFF : 0);
+	const int8x16_t down = vreinterpretq_s8_u32(vdupq_n_u32(half ? 0xFFFFFFFF : 0xFF000000));	// shifts to the left: -1 or 0
+	#define ADD_FAN if(!indices || OneAfterTheOther(&indices[i])){ AddFan2D(out, &vertices[indices ? indices[i] : i], originX, originY, all, down); out += 4; continue; }
+#else
+	#define ADD_FAN
+#endif
+	for(uint32 i = 0; i != num * 6; i += 6){
+		ADD_FAN
+		for(uint32 k = 0; k != 4; k++, out++){
+			const cVertex2D &v = vertices[GetIndex(indices, i + k)];
+			out->x = v.x + v.partX * (1.0f / 16.0f) + originX;
+			out->y = v.y + v.partY * (1.0f / 16.0f) + originY;
+			out->z = v.z;
+			out->fog = 255.0f;
+			out->s = v.u * texture;
+			out->t = v.v * texture;
+			out->q = 1.0f;
+			out->colour[0] = v.r >> half;
+			out->colour[1] = v.g >> half;
+			out->colour[2] = v.b >> half;
+			out->colour[3] = v.a >> 1;
+		}
+	}
+	#undef ADD_FAN
+	DrawFanVertices(0, PRIM_IIP | (textured ? PRIM_TME : 0) | PRIM_ABE, num * 4);
 }
 
 // flags: 1 not drawn at all, 2 with indices
@@ -198,7 +278,11 @@ DrawVertices2D(uint32 type, uint32 flags, uint32 numVertices, uint16 *indices, c
 	}
 	if(type == 3 && (uint32)num % 6 == 0 && gFans2D){
 		uint32 numQuads = (uint32)num / 6;
-		for(uint32 i = 0; i != numQuads; i++){
+		if(!gHudLayout){
+			AddFans2D(numQuads, v, indices);
+			return;
+		}
+		for(uint32 i = 0; i != numQuads; i++){	// each at its place
 			AddVertices2D(PRIMTYPE_TRIFAN, 4, v, indices, 0, false);
 			if(indices)
 				indices += 6;
@@ -325,27 +409,45 @@ DrawVertices3D(uint32 primitive, const uint16 *indices, uint32 num)
 		vertices[i].u = (int32)(vertices[i].u * 255.0f) * (1.0f / 255.0f);
 		vertices[i].v = (int32)(vertices[i].v * 255.0f) * (1.0f / 255.0f);
 	}
-	DrawWorldVertices((GetGsState().prim & ~7) | primitive, vertices, num, nil, 0);
+	DrawWorldVertices((GetGsState().prim & ~7) | primitive | (gRain3D ? gfx::PRIM_SHEETS : 0), vertices, num, nil, 0);
+}
+
+// The box around the vertices of a draw; written out in both functions below in the original
+static void
+GetBox3D(RslV4 *box, const uint16 *indices, uint32 num)
+{
+	CVuVector &low = *(CVuVector*)&box[0], &high = *(CVuVector*)&box[1];
+	low = CVuVector(MAX_FLOAT, MAX_FLOAT, MAX_FLOAT, 0.0f);
+	high = CVuVector(-MAX_FLOAT, -MAX_FLOAT, -MAX_FLOAT, 0.0f);
+#if defined(REVCS_VITA) && defined(__ARM_NEON)	// a call of Min and one of Max for every vertex were 2% of a busy tick
+	float32x4_t least = vld1q_f32(&low.x), most = vld1q_f32(&high.x);
+	for(uint32 i = 0; i < num; i++){
+		const float32x4_t pos = vld1q_f32(&gVertices3D[GetIndex(indices, i)].x);	// and its u, which nobody looks at
+		least = vminq_f32(pos, least);	// not vcltq_f32 and vbslq_f32: without -ffast-math GCC makes four comparisons of that, one after the other
+		most = vmaxq_f32(pos, most);
+	}
+	vst1q_f32(&low.x, vsetq_lane_f32(0.0f, least, 3));
+	vst1q_f32(&high.x, vsetq_lane_f32(0.0f, most, 3));
+#else
+	CVuVector pos;
+	pos.w = 0.0f;
+	for(uint32 i = 0; i < num; i++){
+		const cVertex3D &v = gVertices3D[GetIndex(indices, i)];
+		pos.x = v.x;
+		pos.y = v.y;
+		pos.z = v.z;
+		low = Min(pos, low);
+		high = Max(pos, high);
+	}
+#endif
 }
 
 bool
 Draw3DIndexedPrimitive(uint32 type, uint16 *indices, int32 numIndices)
 {
-	CVuVector pos;
 	RslV4 box[2];
-	*(CVuVector*)&box[0] = CVuVector(MAX_FLOAT, MAX_FLOAT, MAX_FLOAT, 0.0f);
-	*(CVuVector*)&box[1] = CVuVector(-MAX_FLOAT, -MAX_FLOAT, -MAX_FLOAT, 0.0f);
-	uint32 i;
 	uint32 num = numIndices;
-	uint16 *index = indices;
-	pos.w = 0.0f;
-	for(i = 0; i < num; i++, index++){
-		pos.x = gVertices3D[*index].x;
-		pos.y = gVertices3D[*index].y;
-		pos.z = gVertices3D[*index].z;
-		*(CVuVector*)&box[0] = Min(pos, *(CVuVector*)&box[0]);
-		*(CVuVector*)&box[1] = Max(pos, *(CVuVector*)&box[1]);
-	}
+	GetBox3D(box, indices, num);
 	int32 visible = TestBound(box, true);
 	if(visible == 0)
 		return true;
@@ -387,18 +489,8 @@ Draw3DIndexedPrimitive(uint32 type, uint16 *indices, int32 numIndices)
 bool
 Draw3DPrimitive(uint32 type)
 {
-	CVuVector pos;
 	RslV4 box[2];
-	*(CVuVector*)&box[0] = CVuVector(MAX_FLOAT, MAX_FLOAT, MAX_FLOAT, 0.0f);
-	*(CVuVector*)&box[1] = CVuVector(-MAX_FLOAT, -MAX_FLOAT, -MAX_FLOAT, 0.0f);
-	pos.w = 0.0f;
-	for(uint32 i = 0; i < gNumVertices3D; i++){
-		pos.x = gVertices3D[i].x;
-		pos.y = gVertices3D[i].y;
-		pos.z = gVertices3D[i].z;
-		*(CVuVector*)&box[0] = Min(pos, *(CVuVector*)&box[0]);
-		*(CVuVector*)&box[1] = Max(pos, *(CVuVector*)&box[1]);
-	}
+	GetBox3D(box, nil, gNumVertices3D);
 	int32 visible = TestBound(box, true);
 	if(visible == 0)
 		return true;

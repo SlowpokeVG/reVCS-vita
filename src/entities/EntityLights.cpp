@@ -7,6 +7,24 @@ inline C2dEffect *Get2dEffect(CBaseModelInfo *mi, int n)
 	return mi->m_2dEffectsID >= 0 ? &Get2dEffects()[mi->m_2dEffectsID + n] : nil;
 }
 
+#ifdef __vita__
+// CEntity::unk_32E750 leaves a light as soon as it is further away than all that comes of it (the corona by its own distance, the light and the shadow by 40 metres),
+// but only after it has read the model and the effect. There are hundreds of such buildings and a handful are near, so the way there is saved by one comparison.
+// A light that hides its building and the glare of the sun work at any distance
+float EffectsReach(CBaseModelInfo *mi)
+{
+	float reach = 0.0f;
+	for(int32 i = 0; i < mi->GetNum2dEffects(); i++){
+		const C2dEffect *effect = Get2dEffect(mi, i);
+		if(effect == nil || effect->type == EFFECT_SUNGLARE || effect->type == EFFECT_LIGHT && effect->light.flags & LIGHTFLAG_HIDE_OBJECT)
+			return 1e18f;
+		if(effect->type == EFFECT_LIGHT)
+			reach = Max(reach, Max(40.0f, effect->light.dist) + effect->pos.Magnitude() * 1.01f + 1.0f);
+	}
+	return reach;
+}
+#endif
+
 // 32e750
 void
 CEntity::unk_32E750()

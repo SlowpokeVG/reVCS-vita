@@ -24,6 +24,10 @@
 #include "audio/spu2.h"
 #include "gl3_vita.h"
 #include "paths.h"
+#include "trace_vita.h"
+#include "draw_thread.h"
+#include "render_threads.h"
+#include "../../src/extras/cheatpresses.h"
 #ifndef REVCS_VITA_VERSION
 #define REVCS_VITA_VERSION "?"
 #endif
@@ -57,12 +61,7 @@ FirstOfAll()
 	SetFloatMode(FLOATS_NORMAL);
 	sceIoMkdir(REVCS_ROOT, 0777);
 	sceIoMkdir(REVCS_ROOT "/saves", 0777);
-	sceIoRemove(REVCS_ROOT "/log-before.txt");
-	sceIoRename(REVCS_ROOT "/log.txt", REVCS_ROOT "/log-before.txt");
-	freopen(REVCS_ROOT "/log.txt", "w", stdout);
-	setvbuf(stdout, nullptr, _IOFBF, 16384);
-	freopen(REVCS_ROOT "/errors.txt", "w", stderr);
-	setvbuf(stderr, nullptr, _IOLBF, 1024);
+	revcs::trace::openLogs();
 	scePowerSetArmClockFrequency(444);
 	scePowerSetBusClockFrequency(222);
 	scePowerSetGpuClockFrequency(222);
@@ -71,12 +70,11 @@ FirstOfAll()
 	fprintf(stderr, "reVCS for the Vita " REVCS_VITA_VERSION ", built " __DATE__ " " __TIME__ "\n");
 	static const char *const settings[][2] = {
 		{ "VCS_DATA", REVCS_ROOT "/disc" }, { "VCS_SAVE", REVCS_ROOT "/saves" }, { "VCS_CARDNAMES", "1" },
-		{ "VCS_SIMPLE", "1" }, { "VCS_SOFTEDGES", "0" }, { "VCS_RATE", "1" }, { "VCS_STATE", "300" },
+		{ "VCS_SIMPLE", "1" }, { "VCS_SOFTEDGES", "0" },
+		{ "VCS_MOVIES", "1" }, { "VCS_STATE", "100000000" },	// no line about the machine every few seconds
 	};
 	for(auto &s : settings) setenv(s[0], s[1], 0);
 	ReadEnvironment();
-	const char *fix = getenv("VCS_FPS_FIX");
-	fprintf(stderr, "vita: real-time FPS fix %s\n", fix && fix[0] == '0' ? "off" : "on");
 	SceIoStat st;
 	char name[300];
 	snprintf(name, sizeof(name), "%s/SYSTEM.CNF", getenv("VCS_DATA"));
@@ -88,47 +86,57 @@ int GameMain(int argc, char **argv);	// Program.cpp: its main has this name here
 int
 main(int argc, char **argv)
 {
+	SetFloatMode(FLOATS_NORMAL);
+	revcs::trace::start();
+	revcs::render::start();
+	revcs::background::start();
 	SetFloatMode(FLOATS_PS2);
 	char *none[] = { (char*)"reVCS", nullptr };
-	return GameMain(1, none);
+	const int status = GameMain(1, none);
+	revcs::background::stop();
+	revcs::render::stop();
+	revcs::trace::stop();
+	return status;
 }
 
 // ----- the screen: librw's device shows the picture (gl3_vita.cpp)
 static bool gOpen;
-static sPadState gPad;
+static sPadState gPad;	// as it was at the last picture, without what the trace UI takes from it
+static bool gPadTaken;	// it took something
 
 void
 WindowInit()
 {
 	gOpen = true;
 	sceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG_WIDE);
-	sceTouchSetSamplingState(SCE_TOUCH_PORT_FRONT, SCE_TOUCH_SAMPLING_STATE_START);
 	gPad.leftX = gPad.leftY = gPad.rightX = gPad.rightY = 128;
 }
 
-static void
-ReadPad()
+static const struct { unsigned int vita; unsigned short pad; } gButtons[] = {
+	{ SCE_CTRL_LTRIGGER, SKELPAD_L1 }, { SCE_CTRL_RTRIGGER, SKELPAD_R1 }, { SCE_CTRL_TRIANGLE, SKELPAD_TRIANGLE }, { SCE_CTRL_CIRCLE, SKELPAD_CIRCLE },
+	{ SCE_CTRL_CROSS, SKELPAD_CROSS }, { SCE_CTRL_SQUARE, SKELPAD_SQUARE }, { SCE_CTRL_SELECT, SKELPAD_SELECT }, { SCE_CTRL_START, SKELPAD_START },
+	{ SCE_CTRL_UP, SKELPAD_UP }, { SCE_CTRL_RIGHT, SKELPAD_RIGHT }, { SCE_CTRL_DOWN, SKELPAD_DOWN }, { SCE_CTRL_LEFT, SKELPAD_LEFT } };
+static unsigned short
+PadButtons(unsigned int vita)
 {
-	static const struct { unsigned int vita; unsigned short pad; } buttons[] = {
-		{ SCE_CTRL_LTRIGGER, SKELPAD_L1 }, { SCE_CTRL_RTRIGGER, SKELPAD_R1 }, { SCE_CTRL_TRIANGLE, SKELPAD_TRIANGLE }, { SCE_CTRL_CIRCLE, SKELPAD_CIRCLE },
-		{ SCE_CTRL_CROSS, SKELPAD_CROSS }, { SCE_CTRL_SQUARE, SKELPAD_SQUARE }, { SCE_CTRL_SELECT, SKELPAD_SELECT }, { SCE_CTRL_START, SKELPAD_START },
-		{ SCE_CTRL_UP, SKELPAD_UP }, { SCE_CTRL_RIGHT, SKELPAD_RIGHT }, { SCE_CTRL_DOWN, SKELPAD_DOWN }, { SCE_CTRL_LEFT, SKELPAD_LEFT } };
+	unsigned short pad = 0;
+	for(auto &b : gButtons) if(vita & b.vita) pad |= b.pad;
+	return pad;
+}
+
+static sPadState
+PeekPad()
+{
 	SceCtrlData c;
 	memset(&c, 0, sizeof(c));
-	if(sceCtrlPeekBufferPositive(0, &c, 1) <= 0) return;
-	sPadState pad = { 0, c.lx, c.ly, c.rx, c.ry };
-	for(auto &b : buttons) if(c.buttons & b.vita) pad.buttons |= b.pad;
-	// what the Vita has no buttons for lies in the corners of the screen: above L2 and R2, below L3 and R3. 1920 x 1088
-	SceTouchData touch;
-	memset(&touch, 0, sizeof(touch));
-	if(sceTouchPeek(SCE_TOUCH_PORT_FRONT, &touch, 1) >= 0)
-		for(unsigned int i = 0; i < touch.reportNum && i < SCE_TOUCH_MAX_REPORT; i++){
-			const int x = touch.report[i].x, y = touch.report[i].y;
-			if(x < 640) pad.buttons |= y < 544 ? SKELPAD_L2 : SKELPAD_L3;
-			else if(x >= 1280) pad.buttons |= y < 544 ? SKELPAD_R2 : SKELPAD_R3;
-		}
-	gPad = pad;
+	sPadState pad = { 0, 128, 128, 128, 128 };
+	if(sceCtrlPeekBufferPositive(0, &c, 1) > 0){
+		pad = { PadButtons(c.buttons), c.lx, c.ly, c.rx, c.ry };
+	}
+	return pad;
 }
+
+static void ReadPad(unsigned) { gPad = PeekPad(); }
 
 void
 WindowPicture()
@@ -137,7 +145,7 @@ WindowPicture()
 	static unsigned int lastVblank, lastPowerTick, pictures;
 	const unsigned int vblank = sceDisplayGetVcount();
 	if(!pictures || vblank != lastVblank){
-		ReadPad();
+		ReadPad(vblank);
 		lastVblank = vblank;
 	}
 	if(!pictures || vblank - lastPowerTick >= 60){
@@ -148,12 +156,56 @@ WindowPicture()
 	if(++pictures % 300 == 0) fflush(stdout);
 }
 
-void WindowExit() { if(gOpen){ gOpen = false; sNormalFloats normal; gfx::Shutdown(); fflush(stderr); } }
-bool WindowPad(int port, sPadState *state) { if(!gOpen || port != 0) return false; *state = gPad; return true; }
+void WindowExit()
+{
+	revcs::draw::stop();
+	revcs::background::stop();
+	revcs::render::stop();
+	revcs::trace::stop();
+	if(gOpen){
+		gOpen = false;
+		sNormalFloats normal;
+		gfx::Shutdown();
+		fflush(stderr);
+	}
+}
+bool
+WindowPad(int port, sPadState *state)	// not gPad: that is as old as the last picture
+{
+	if(!gOpen || port != 0) return false;
+	*state = PeekPad();
+	return true;
+}
+bool
+WindowStick(unsigned char *x, unsigned char *y)
+{
+	SceCtrlData c;
+	if(!gOpen || sceCtrlPeekBufferPositive(0, &c, 1) <= 0) return false;
+	*x = c.rx;
+	*y = c.ry;
+	return true;
+}
+int
+WindowPadHistory(sPadSample *samples, int max)	// the system keeps the last 64 states, one for each refresh of the screen
+{
+	static SceCtrlData c[64];
+	if(!gOpen) return -1;
+	const int num = sceCtrlPeekBufferPositive(0, c, max < 64 ? max : 64);
+	for(int i = 0; i < num; i++) samples[i] = { c[i].timeStamp, PadButtons(c[i].buttons) };
+	return num;
+}
 unsigned short WindowControllers() { return gOpen ? gPad.buttons : 0; }
 void WindowShake(int, bool, unsigned char) {}
 unsigned long long WindowClock() { return sceKernelGetProcessTimeWide() * CYCLES_PER_MS / 1000; }
-void WindowSleep(unsigned long long cycles) { const unsigned int us = cycles * 1000 / CYCLES_PER_MS; if(us) sceKernelDelayThread(us); }
+void WindowSleep(unsigned long long cycles)
+{
+	const unsigned int us = cycles * 1000 / CYCLES_PER_MS;
+	if(!us) return;
+	REVCS_PHASE(Sleep);
+	const auto before = sceKernelGetProcessTimeWide();
+	sceKernelDelayThread(us);
+	revcs::trace::slept(sceKernelGetProcessTimeWide() - before);
+}
 
 // ----- DeviceState.cpp
 double ThreadTime() { return sceKernelGetProcessTimeWide() * 1e-3; }	// the whole time, not only the one that the thread had: there is one thread for each core
@@ -163,6 +215,7 @@ DeviceState()
 {
 	static char text[320];
 	static unsigned int pictures, draws, direct, indices, targets;
+	static float swapMs;
 	rw::gl3::sVitaCounters &v = rw::gl3::gVita;
 	const unsigned int n = v.pictures > pictures ? v.pictures - pictures : 1;
 	SceKernelFreeMemorySizeInfo free;
@@ -171,14 +224,15 @@ DeviceState()
 	sceKernelGetFreeMemorySize(&free);
 	const struct mallinfo m = mallinfo();
 	snprintf(text, sizeof(text), "GL a picture: %u draws (%u direct), %u indices, %u targets, swap %.1f ms; %u textures %.1f MB, %u meshes %.1f MB, %u shaders %.0f ms; heap %.1f MB used, free user %d cdram %d KB",
-		(v.draws - draws) / n, (v.direct - direct) / n, (v.indices - indices) / n, (v.targets - targets) / n, v.swapMs / n, v.textures, v.textureBytes / 1048576.0f, v.meshes, v.meshBytes / 1048576.0f, v.shaders, v.shaderMs,
+		(v.draws - draws) / n, (v.direct - direct) / n, (v.indices - indices) / n, (v.targets - targets) / n, (v.swapMs - swapMs) / n, v.textures, v.textureBytes / 1048576.0f, v.meshes, v.meshBytes / 1048576.0f, v.shaders, v.shaderMs,
 		m.uordblks / 1048576.0f, free.size_user / 1024, free.size_cdram / 1024);
-	pictures = v.pictures; draws = v.draws; direct = v.direct; indices = v.indices; targets = v.targets; v.swapMs = 0.0f;
+	pictures = v.pictures; draws = v.draws; direct = v.direct; indices = v.indices; targets = v.targets; swapMs = v.swapMs;
 	return text;
 }
 
 // ----- sound: as SdlSound.cpp, the device gives the time. The library knows no threads, so it stands under a lock
 enum { DEVICE_FRAMES = 1024, PIECE = 256 };
+namespace film { bool MixSound(short *out, int frames); }
 static int gPort = -1;
 static SceUID gLock = -1, gThread = -1;
 static volatile bool gQuit, gPaused;
@@ -196,6 +250,7 @@ SoundThread(SceSize, void *)
 		const SceUInt64 from = sceKernelGetProcessTimeWide();
 		if(gPaused) memset(out, 0, sizeof(blocks[n]));
 		else for(int i = 0; i < DEVICE_FRAMES; i += PIECE){
+			if(film::MixSound(out + 2 * i, PIECE)) continue;	// the game stands still meanwhile, and the time of its sound
 			sceKernelWaitSema(gLock, 1, nullptr);
 			gDeviceTime += PIECE;
 			SoundHostMix(gDeviceTime, out + 2 * i);
@@ -204,7 +259,9 @@ SoundThread(SceSize, void *)
 		const int volume = gVolume;
 		if(volume != 256) for(int i = 0; i < 2 * DEVICE_FRAMES; i++) out[i] = out[i] * volume >> 8;
 		gBlocks++;
-		gLate += sceKernelGetProcessTimeWide() - from > DEVICE_FRAMES * 1000000ull / 48000;
+		const bool late = sceKernelGetProcessTimeWide() - from > DEVICE_FRAMES * 1000000ull / 48000;
+		gLate += late;
+		revcs::trace::audioBlock(late);
 		sceAudioOutOutput(gPort, out);
 	}
 	return 0;
@@ -214,16 +271,23 @@ bool
 SkelAudioInit(const tSkelAudio *config)
 {
 	gSpuLimiter = config->device;
-	tSoundHost host = { config->data, config->wav, config->calls, config->path };
+	tSoundHost host = { config->data, config->wav, config->calls, config->path, config->pspSamples };
 	if(!SoundHostInit(&host)) return false;
 	if(const char *volume = getenv(GAME_ENV "VOLUME")) SkelAudioSetVolume(atoi(volume));
 	if(!config->device) return true;
 	gPort = sceAudioOutOpenPort(SCE_AUDIO_OUT_PORT_TYPE_MAIN, DEVICE_FRAMES, 48000, SCE_AUDIO_OUT_MODE_STEREO);
 	gLock = sceKernelCreateSema("reVCS sound", 0, 1, 1, nullptr);
-	gThread = gPort < 0 || gLock < 0 ? -1 : sceKernelCreateThread("reVCS sound", SoundThread, 68, 256 * 1024, 0, SCE_KERNEL_CPU_MASK_USER_2, nullptr);
+	const unsigned cores = revcs::trace::enabled(revcs::trace::AudioOne) ? SCE_KERNEL_CPU_MASK_USER_1 :
+		SCE_KERNEL_CPU_MASK_USER_2 | (revcs::trace::enabled(revcs::trace::AudioFlex) ? SCE_KERNEL_CPU_MASK_USER_1 : 0);
+	gThread = gPort < 0 || gLock < 0 ? -1 : sceKernelCreateThread("reVCS sound", SoundThread, 68, 256 * 1024, 0, cores, nullptr);
 	if(gThread < 0 || sceKernelStartThread(gThread, 0, nullptr) < 0){
 		if(config->log) config->log("sound: no device");
 		gThread = -1;
+	}
+	revcs::trace::audioThread(gThread);
+	if(gThread >= 0){
+		if(revcs::trace::enabled(revcs::trace::AudioOne)) revcs::trace::hit(revcs::trace::AudioOne);
+		if(revcs::trace::enabled(revcs::trace::AudioFlex)) revcs::trace::hit(revcs::trace::AudioFlex);
 	}
 	return true;
 }
@@ -232,6 +296,7 @@ bool SkelAudioHasDevice() { return gThread >= 0; }
 int32
 SkelAudioCall(uint64 now, uint32 picture, uint32 server, uint32 command, const void *send, void *receive)
 {
+	REVCS_PHASE(SoundRPC);
 	if(!SkelAudioHasDevice()) return SoundHostCall(now, picture, server, command, send, receive);
 	sceKernelWaitSema(gLock, 1, nullptr);
 	const uint64 start = gDeviceTime;
@@ -264,16 +329,18 @@ SkelAudioShutdown()
 }
 
 // ----- the thread of DiscFiles.cpp waits on these: the conditions of the Vita's pthread have lost a wake-up before (port of the PSP version, 0.31)
-int VitaSemaphore() { return sceKernelCreateSema("reVCS disc", 0, 0, 1000, nullptr); }
+void VitaLowThread() { sceKernelChangeThreadCpuAffinityMask(0, SCE_KERNEL_CPU_MASK_USER_1 | SCE_KERNEL_CPU_MASK_USER_2); sceKernelChangeThreadPriority(0, 181); }	// the calling one: below all others
+void VitaNextVblank() { sceDisplayWaitVblankStart(); }
+int VitaSemaphore() { return sceKernelCreateSema("reVCS files", 0, 0, 1000, nullptr); }
 void VitaSignal(int s) { sceKernelSignalSema(s, 1); }
 void VitaDrain(int s) { sceKernelPollSema(s, 1); }
 void VitaWait(int s, unsigned int us) { sceKernelWaitSema(s, 1, us ? &us : nullptr); }
-static void *(*gStart)(void*);
-static int Started(SceSize, void *) { SetFloatMode(FLOATS_NORMAL); gStart(nullptr); return 0; }
+static int Started(SceSize, void *function) { SetFloatMode(FLOATS_NORMAL); (*(void *(**)(void*))function)(nullptr); return 0; }
 bool
-VitaStartReader(void *(*function)(void*))	// core 1, above everything there: it mostly waits for the card
+VitaStartReader(void *(*function)(void*), const char *name, bool counted)	// core 1, above everything there: it mostly waits for the card
 {
-	gStart = function;
-	const SceUID t = sceKernelCreateThread("reVCS disc", Started, 100, 64 * 1024, 0, SCE_KERNEL_CPU_MASK_USER_1, nullptr);
-	return t >= 0 && sceKernelStartThread(t, 0, nullptr) >= 0;
+	const SceUID t = sceKernelCreateThread(name, Started, 100, 64 * 1024, 0, SCE_KERNEL_CPU_MASK_USER_1, nullptr);
+	if(t < 0 || sceKernelStartThread(t, sizeof(function), &function) < 0) return false;
+	if(counted) revcs::trace::readerThread(t);
+	return true;
 }

@@ -80,19 +80,46 @@ extern "C" float fabsf(float);
 #endif
 #ifdef LCS_LIBRW	// more pixels and more pictures than the PS2: the program with fakersl only
 #define REPLAY(...) __VA_ARGS__	// calls of the functions of src/fakersl/Replay.cpp and DrawImmediate.cpp
+#define AHEAD(address) __builtin_prefetch((const char*)(address))	// asks the memory for a line (32 bytes) that is read soon. Any address may be given. Lists of things that lie anywhere in the memory wait for it at every step otherwise
 void ReplayScene();	// from here to the end of the picture the world is drawn
+void ReplayCut();	// the camera jumps in this tick: there is nothing between it and the last one
+bool ReplaySingle();	// at 30 pictures a second a tick is recorded, too, and has one picture
+bool ReplayIsCut();	// it does. Known when the world is drawn
+void CutsceneMovesStart();	// a cutscene begins: which of its things does the animation put to another place at a cut?
+void CutsceneMovesStep(uint32 ms);	// they go there in one step, with the camera
 void ReplayKey(uintptr key);	// what is drawn next belongs to this thing: any number that is the same in the next tick. 0: to nothing
-void ReplayPart(uintptr key, int32 first);	// many things in one draw: the corners from place first of the index list on are this thing, until the next call. 0, 0: none any more
+void ReplayPart(uintptr key, int32 first, int32 list = 0);	// many things in one draw: the corners from place first of the index list on are this thing, until the next call; key 0: nothing that moves. 0, 0: none any more
+void ReplayParts(int32 list);	// the next draw has the things of this list (0 to 2); those of the one before are forgotten
 void ReplayMoves(uintptr key, const float *position);	// the vertices that follow move with this point; several things may have the same key
 void ReplayMover(const void *thing, const float *matrix, const float *centre, const float *scale);	// cWorldStream: the model that follows can move (street lights, garage doors, bridges). matrix: of the model, 4 x 4; nil: the next ones cannot
 void ReplayFlare(float factor);	// the next sprite lies on the line from the centre of the picture to the last projected point; 1: beside this point and moves with it
 void ReplayFixed();	// the next sprite belongs to the screen (HUD) and to no point of the world
+void ReplayRadar(const float *origin, float angle, float range);	// CRadar: this is what it shows; its mask is drawn next
+void ReplayRadarTile(const float *world);	// the next draw is a tile of its map with these four corners (x, y)
+void ReplayBlip(int32 blip, uint32 version);	// as ReplayKey, for what lies on the map
+void ReplayOnGlass();	// the same, but it moves there by itself, under its ReplayKey: a drop of rain
 void ReplayProjected(const float *world, const float *screen);	// CSprite: this point lies there (x, y, distance)
 void ReplaySprite(float x, float y, int32 index);	// CSprite: number index of the buffer has its centre there; -1: is drawn at once
 void ReplayFlush(int32 num);	// CSprite: so many are drawn now
+void ReplayFlushSome(const uint8 *which, int32 num);	// the same, but these of the buffer and not the first ones
+bool ReplaySortsLight();	// what only adds to the picture may be drawn in any order, see CSprite::TurnTo
 void ReplayFrameTime(uint32 *cycles);	// CTimer: how long the tick is shown
 float ReplayWiden(float window);	// tangent of the half angle of view, with room for the camera of the last tick
 extern bool gReplaying;		// pictures between the ticks are made: nothing may be cut off at the edge
+// The camera behind the player: the stick turns it from picture to picture and not from tick to tick (latecamera.h). Off, or for another camera: nothing changes
+struct sReplayLook {
+	float stick[2];			// as the game read it
+	float side, up, upMore;		// speed for the stick times its amount; upMore: factor for up
+	float turnKept, riseKept, alphaKept;	// what the smoothing keeps of a speed in this tick; the last one: of the way that alpha has to go
+	float low, high;		// limits of alpha
+	float beta, target, alpha;	// result: to be added
+};
+bool ReplayLook(sReplayLook *look, float time);	// false: the game does what the stick says itself. time: of this tick
+float ReplayLookBehind();	// how much of the way that alpha has to go belongs to the stick
+void ReplayLookStop();		// the camera begins anew
+bool ReplayLookMoves();		// the stick turns it or did a moment ago
+void ReplayLookEnd(const float *target, float alpha, const float *reach);	// the camera of the tick is complete and turns around target. reach: how much of the distance is free at its four sides, for LOOK_SIDE. nil: this one is not turned by the stick
+static const float LOOK_SIDE = 0.06f;
 void HudLayout(bool on);	// 2D drawing keeps its shape in windows for which the game has no layout
 void HudPlace(int32 x, int32 y);	// the next group of it stays at this side of the picture: -1 left or top, 0 centre, 1 right or bottom
 bool WideLayoutFits();

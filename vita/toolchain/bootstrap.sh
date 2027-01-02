@@ -33,7 +33,16 @@ checkout() {
     stage=$(mktemp -d "$deps/source.XXXXXXXX")
     git init -q "$stage"
     git -C "$stage" remote add origin "$remote"
-    git -C "$stage" fetch -q --depth=1 --no-tags origin "$commit"
+    # A patch change needs a clean working tree, but not a new network
+    # download. Reuse only committed objects matching the pinned revision.
+    local cached source=origin
+    for cached in "${destination%-*}"-*; do
+      if [[ -d "$cached/.git" && $(git -C "$cached" rev-parse HEAD) == "$commit" ]]; then
+        source=$cached
+        break
+      fi
+    done
+    git -C "$stage" fetch -q --depth=1 --no-tags "$source" "$commit"
     git -C "$stage" checkout -q --detach FETCH_HEAD
     [[ $(git -C "$stage" rev-parse HEAD) == "$commit" ]]
     mv "$stage" "$destination"
@@ -75,19 +84,19 @@ signature=$(python3 - "$here" <<'PY'
 import hashlib, pathlib, sys
 root = pathlib.Path(sys.argv[1])
 print(hashlib.sha256(b''.join((root / name).read_bytes() for name in
-      ('bootstrap.sh', 'lock.json', 'vitagl-direct.patch'))).hexdigest()[:16])
+      ('bootstrap.sh', 'lock.json', 'vitagl-direct.patch', 'vitagl-scenes.patch', 'vitagl-refresh.patch',
+       'vitagl-halves.patch', 'vitagl-display.patch', 'vitagl-safety.patch'))).hexdigest()[:16])
 PY
 )
 graphics="$deps/graphics-$signature"
 if [[ ! -f "$graphics/.ready" ]]; then
   checkout "${locked[2]}" "${locked[3]}" "$deps/vitagl-$signature"
   src="$deps/vitagl-$signature"
-  if ! git -C "$src" apply --reverse --check "$here/vitagl-direct.patch" 2>/dev/null; then
-    git -C "$src" apply --check "$here/vitagl-direct.patch"
-    git -C "$src" apply "$here/vitagl-direct.patch"
-  fi
-  echo 'Building vitaGL a226645 + shader cache + direct patch'
-  if ! make -C "$src" -j"${JOBS:-4}" HAVE_SHADER_CACHE=1 > "$deps/vitagl-build.log" 2>&1; then
+  # Always from the pinned files: each patch is made on top of the ones before
+  git -C "$src" checkout -q -- .
+  for patch in direct scenes refresh halves display safety; do git -C "$src" apply "$here/vitagl-$patch.patch"; done
+  echo 'Building vitaGL a226645 + shader cache + direct, scenes, refresh, halves, display and safety patches'
+  if ! make -C "$src" -j"${JOBS:-4}" HAVE_SHADER_CACHE=1 HAVE_SHARK_LOG=1 NO_SPLASHSCREEN=1 > "$deps/vitagl-build.log" 2>&1; then
     tail -60 "$deps/vitagl-build.log"
     exit 1
   fi

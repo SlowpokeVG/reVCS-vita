@@ -1,5 +1,6 @@
 // CStreaming
 #include "stl.h"
+#include "../skel/phase.h"
 #include "streaming.h"
 #include "vcsmodels.h"
 #include "world.h"
@@ -50,6 +51,7 @@ extern char gString[];
 extern char gPlayerModelName[];	// 0x487408 "plr", name ours: the clothes of the player
 extern int32 gNumBlocksMoved;	// name ours: set by cMemoryManager::Defragment
 extern bool gbLoadingSplash;	// 0x486de4, Main.cpp: cleared by CCamera::Fade
+#include "../extras/cutcontent.h"
 #ifdef LCS_64
 #include "../rw/DiscObjects.h"
 #define CHUNK_ADDRESS(p) cDiscObjects::Address(p)	// a pointer as it stands in a chunk
@@ -464,6 +466,7 @@ void CStreamingData::LoadBigBuildingsWhenNeeded()
 
 void CStreamingData::UpdateZoneModels()
 {
+	REVCS_PHASE(ZoneModels);
 	// wait a few frames after the world stream was busy
 	if(!cWorldStream::Instance()->IsStreamingComplete())
 		gTimeToStreamZoneModels = 3;
@@ -481,6 +484,7 @@ void CStreamingData::UpdateZoneModels()
 
 void CStreamingData::UpdateCollision()
 {
+	REVCS_PHASE(ColStream);
 	if(CCutsceneMgr::GetProcessing())
 		return;
 
@@ -493,6 +497,7 @@ void CStreamingData::UpdateCollision()
 
 bool CStreamingData::ProcessRequests(bool wait, bool priority)
 {
+	REVCS_PHASE(Requests);
 	int32 ids[64];
 	int32 flags[64];
 	int32 result;
@@ -554,6 +559,7 @@ bool CStreamingData::ProcessRequests(bool wait, bool priority)
 
 bool CStreamingData::ConvertBuffer(int32 id, uint8 *buf)
 {
+	REVCS_PHASE(Convert);
 	CStreamingInfo *info = GetInfo(id);
 	int32 size = info->GetCdSize() * CDSTREAM_SECTOR_SIZE;
 	bool success;
@@ -980,6 +986,7 @@ void CStreamingData::LoadSceneCollision(const CVector &pos)
 
 void CStreamingData::LoadScene(const CVector &pos)
 {
+	REVCS_PHASE(SceneLoad);
 	eLevelName level = gpTheZones->GetLevelFromPosition(&pos);
 	if(level == LEVEL_GENERIC)
 		level = CGame::currLevel;
@@ -1140,7 +1147,9 @@ void CStreamingData::StreamVehiclesAndPeds()
 	if(FindPlayerPed() && FindPlayerPed()->m_Wanted.AreFbiRequired()){
 		RequestModel(VCS_MI_FBICAR, STREAMFLAGS_DONT_REMOVE, "FbiCar");
 		RequestModel(VCS_MI_FBI, STREAMFLAGS_DONT_REMOVE, "FbiPed");
+		REPLAY(if(CutContent()) RequestModel(MODEL_FBI_RANCHER, STREAMFLAGS_DONT_REMOVE, "FbiRancher");)
 	}else{
+		REPLAY(if(CutContent()) SetModelIsDeletable(MODEL_FBI_RANCHER);)
 		SetModelIsDeletable(VCS_MI_FBICAR);
 		if(!HasModelLoaded(VCS_MI_FBICAR))
 			SetModelIsDeletable(VCS_MI_FBI);

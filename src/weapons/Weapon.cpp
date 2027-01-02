@@ -52,6 +52,10 @@
 #include "clock.h"
 #include "zones.h"
 #include "garages.h"
+#ifdef LCS_LIBRW
+#include "../extras/padlayouts.h"
+#include "../extras/modernaim.h"
+#endif
 float fHunterAimingAngle = 30.0f;	// 0x3D715C
 float fSeaSparrowAimingAngle = 10.0f;	// 0x3D7160
 // names of the next three are ours (used in CWeapon::FireInstantHit)
@@ -977,7 +981,7 @@ CWeapon::FireInstantHit(CEntity *shooter, CVector *fireSource, CVehicle *vehicle
 		}
 	} else if (shooter->IsPed() && shooterPed->m_pPointGunAt) {
 		CEntity *threatAttack = shooterPed->m_pPointGunAt;
-		if (shooterPed->bAimsFromVehicle || shooterPed->bPlaysAnim414 || shooterPed->m_pedIK.m_flags & CPedIK::GUN_POINTED_SUCCESSFULLY) {
+		if (REPLAY(ModernAiming(shooter) ||) shooterPed->bAimsFromVehicle || shooterPed->bPlaysAnim414 || shooterPed->m_pedIK.m_flags & CPedIK::GUN_POINTED_SUCCESSFULLY) {
 			CVector threatPos = threatAttack->GetPosition();	// not used
 			float inaccuracy = 100.0f - shooterPed->m_wepAccuracy;
 
@@ -2262,7 +2266,7 @@ CWeapon::FireAreaEffect(CEntity *shooter, CVector *fireSource)
 	CVector dir, target;
 	float heading = RADTODEG(shooter->GetForward().Heading());
 
-	if ( shooter == FindPlayerPed() && (TheCamera.Cams[0].Using3rdPersonMouseCam() || ((CPlayerPed*)shooter)->GetFreeAim()) )
+	if ( REPLAY(!ModernAiming(shooter) &&) shooter == FindPlayerPed() && (TheCamera.Cams[0].Using3rdPersonMouseCam() || ((CPlayerPed*)shooter)->GetFreeAim()) )
 	{
 		CVector camSource;
 		TheCamera.Find3rdPersonCamTargetVector(info->m_fRange, source, camSource, target);
@@ -3369,6 +3373,7 @@ bool
 CPed::IsPedDoingDriveByShooting()
 {
 	if (this == FindPlayerPed() && GetWeapon()->m_eWeaponType == WEAPONTYPE_UZI) {
+		REPLAY(if (IsDriveByOn()) return true;)
 		if (TheCamera.Cams[TheCamera.ActiveCam].LookingLeft || TheCamera.Cams[TheCamera.ActiveCam].LookingRight)
 			return true;
 	}

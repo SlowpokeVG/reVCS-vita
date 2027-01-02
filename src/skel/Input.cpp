@@ -2,6 +2,8 @@
 // Script (environment variable LCS_PAD): lines "PICTURE LENGTH BUTTON[+BUTTON...] [LEFTX LEFTY [RIGHTX RIGHTY]]", # for remarks.
 // PICTURE counts from the start of the program; sticks 0 to 255. 
 #include "skel.h"
+#include "../extras/modernaim.h"
+#include "../extras/cheatpresses.h"
 struct sEvent { int32 from, to; sPadState state; };
 static sEvent gEvents[8192];
 static int32 gNumEvents;
@@ -90,6 +92,30 @@ PadState(int32 port)
 	if(!gScripted)	// a run with a script must not depend on who touches the keyboard
 		WindowPad(port, &state);
 	return state;
+}
+
+// The right stick as CPad reads it (Pad.cpp, unk_16f7e8), but at this moment: for the camera between the ticks. false: the pad does not come from the window
+bool
+FreshStick(float *stick)
+{
+	uint8 raw[2];
+	if(gScripted || !WindowStick(&raw[0], &raw[1]))
+		return false;
+	for(int32 i = 0; i < 2; i++){
+		const int32 v = raw[i] - 128;
+		stick[i] = ModernAimStick(raw[i], v < 43 && v >= -42 ? 0 : v > 0 ? (v - 42) * 127 / 85 : (v + 42) * 127 / 85);
+	}
+	return true;
+}
+
+// for the cheats: everything pressed since the last call, in the order in which it was pressed. -1: ask the pad as the game does
+int32
+ReadPadPresses(cPadPresses *presses, char *codes, int32 max)
+{
+	static sPadSample samples[64];
+	if(gScripted) return -1;
+	const int32 num = WindowPadHistory(samples, ARRAY_SIZE(samples));
+	return num <= 0 ? -1 : presses->Read(samples, num, codes, max);
 }
 
 extern "C" {

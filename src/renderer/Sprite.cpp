@@ -66,10 +66,64 @@ CSprite::CalcHorizonCoors()
 	return out.y + 7.0f;
 }
 
+#ifdef LCS_LIBRW
+// The sparks and the fire of an explosion: each of the sprites has one of two textures, in turn, and each change was a draw for the game, for its recording and for the card, more than a hundred
+// of them when a few cars burn. Light adds up to the same in any order, so the buffer may hold several textures, and when it is emptied there is one draw for each
+struct sTurn { RslRaster *raster; int32 first, num; };	// the sprites from number first on have it
+static sTurn gTurns[SPRITEBUFFERSIZE + 1];
+static int32 gNumTurns;	// 0: all of them have the texture that is set
+
+bool
+CSprite::TurnTo(RslRaster *from, RslRaster *to)
+{
+	if(nSpriteBufferIndex == 0 || !ReplaySortsLight()) return false;
+	if(gNumTurns == 0){
+		gTurns[0].raster = from; gTurns[0].first = 0;
+		gNumTurns = 1;
+	}
+	if(gTurns[gNumTurns - 1].first < nSpriteBufferIndex) gTurns[gNumTurns++].first = nSpriteBufferIndex;
+	gTurns[gNumTurns - 1].raster = to;
+	return true;
+}
+
+static void
+EndTurns()
+{
+	if(gNumTurns) RslRenderStateSet(rslRENDERSTATETEXTURERASTER, (void*)gTurns[gNumTurns - 1].raster);	// who asked for the turns has set none
+	gNumTurns = 0;
+}
+
+static void
+DrawTurns()
+{
+	static uint16 indices[SPRITEBUFFERSIZE * 6];
+	uint8 which[SPRITEBUFFERSIZE];
+	for(int32 i = 0; i < gNumTurns; i++) gTurns[i].num = (i + 1 < gNumTurns ? gTurns[i + 1].first : nSpriteBufferIndex) - gTurns[i].first;
+	for(int32 i = 0; i < gNumTurns; i++){
+		RslRaster *const raster = gTurns[i].raster;
+		int32 num = 0;
+		for(int32 k = i; k < gNumTurns; k++){
+			sTurn &turn = gTurns[k];
+			if(turn.raster != raster) continue;
+			for(; turn.num > 0; turn.num--){
+				SetQuadIndices(&indices[num * 6], turn.first * 4);
+				which[num++] = turn.first++;
+			}
+		}
+		if(num == 0) continue;	// was drawn with one before
+		RslRenderStateSet(rslRENDERSTATETEXTURERASTER, (void*)raster);
+		ReplayFlushSome(which, num);
+		Draw2DIndexedPrimitive(rslPRIMTYPETRILIST, SpriteBufferVerts, nSpriteBufferIndex * 4, indices, num * 6);
+	}
+	EndTurns();
+}
+#endif
+
 void
 CSprite::FlushSpriteBuffer()
 {
 	if(gFans2D && gDisplayList.GetFree() < 0x64000){
+		REPLAY(EndTurns();)
 		nSpriteBufferIndex = 0;
 		return;
 	}
@@ -77,9 +131,11 @@ CSprite::FlushSpriteBuffer()
 		REPLAY(ReplayFlush(nSpriteBufferIndex);)
 		if(m_bFlushSpriteBufferSwitchZTest){
 			RslRenderStateSet(rslRENDERSTATEZTESTENABLE, (void*)false);
+			REPLAY(if(gNumTurns) DrawTurns(); else)
 			Draw2DIndexedPrimitive(rslPRIMTYPETRILIST, SpriteBufferVerts, nSpriteBufferIndex * 4, TempBufferRenderIndexList, nSpriteBufferIndex * 6);
 			RslRenderStateSet(rslRENDERSTATEZTESTENABLE, (void*)true);
 		}else
+			REPLAY(if(gNumTurns) DrawTurns(); else)
 			Draw2DIndexedPrimitive(rslPRIMTYPETRILIST, SpriteBufferVerts, nSpriteBufferIndex * 4, TempBufferRenderIndexList, nSpriteBufferIndex * 6);
 		nSpriteBufferIndex = 0;
 	}
@@ -103,6 +159,27 @@ void
 CSprite::RenderBufferedOneXLUSprite(float x, float y, float z, float w, float h, uint8 r, uint8 g, uint8 b, int16 intens, float recipz, uint8 a)
 {
 	m_bFlushSpriteBufferSwitchZTest = 0;
+#ifdef LCS_LIBRW
+	if(gReplaying && cVertex2D::fine){	// nothing is cut off: two places on each axis, and the rest is the same for the four corners. The same vertices as below
+		const int32 left = cVertex2D::Sixteenths(x - w), right = cVertex2D::Sixteenths(x + w), top = cVertex2D::Sixteenths(y - h), bottom = cVertex2D::Sixteenths(y + h);
+		const uint32 colour = (uint32)(r * intens >> 8 & 0xFF) | (uint32)(g * intens >> 8 & 0xFF) << 8 | (uint32)(b * intens >> 8 & 0xFF) << 16 | (uint32)a << 24;
+		const uint32 depth = RslCalcScreenZ(z) >> 4 & 0xFFFFFF;
+		const uint32 low = (uint32)(left >> 4) & 0xFFFF, high = (uint32)(right >> 4) & 0xFFFF, up = (uint32)(top >> 4) << 16, down = (uint32)(bottom >> 4) << 16;
+		const uint32 lowPart = depth | (uint32)(left & 15) << 24, highPart = depth | (uint32)(right & 15) << 24, upPart = (uint32)(top & 15) << 28, downPart = (uint32)(bottom & 15) << 28;
+		const uint32 corners[16] = {	// u and v, colour, x and y, z with the sixteenths
+			0x00000000, colour, low | up, lowPart | upPart,
+			0x80000000, colour, low | down, lowPart | downPart,
+			0x80008000, colour, high | down, highPart | downPart,
+			0x00008000, colour, high | up, highPart | upPart };
+		typedef char isPacked[sizeof(cVertex2D) == 16 ? 1 : -1];
+		memcpy((void*)&SpriteBufferVerts[nSpriteBufferIndex * 4], corners, sizeof(corners));
+		SetQuadIndices(&TempBufferRenderIndexList[nSpriteBufferIndex * 6], nSpriteBufferIndex * 4);
+		ReplaySprite(x, y, nSpriteBufferIndex);
+		if(++nSpriteBufferIndex >= SPRITEBUFFERSIZE)
+			FlushSpriteBuffer();
+		return;
+	}
+#endif
 	float xs[4];
 	float ys[4];
 	float us[4];
@@ -177,6 +254,64 @@ CSprite::RenderBufferedOneXLUSprite(float x, float y, float z, float w, float h,
 	if(nSpriteBufferIndex >= SPRITEBUFFERSIZE)
 		FlushSpriteBuffer();
 }
+
+#ifdef LCS_LIBRW
+const float FARTHEST_GROUND = 200.0f, NEAREST_GROUND = 0.5f;	// no light is so far away, no road so close
+
+int32 CSprite::DepthBefore(float distance, float room) { return (int32)CalcScreenZ(Max(distance - room, NEAREST_GROUND)); }
+
+// How much the direction through a place on the screen goes down or up, for a way of one unit forward: one + perX * x + perY * y
+static struct { float one, perX, perY, height; } gGround;
+
+void
+CSprite::LookAtGround()
+{
+	const CVector forward = TheCamera.GetForward(), right = TheCamera.GetRight(), up = TheCamera.GetUp(), at = TheCamera.GetPosition() + forward * 10.0f;
+	const CVector points[3] = { at, at + right, at + up };
+	float x[3], y[3], z, w;
+	for(int32 i = 0; i < 3; i++)
+		RslCameraProjectPoint(points[i].x + gCurrentViewOffs.x, points[i].y + gCurrentViewOffs.y, points[i].z + gCurrentViewOffs.z, &x[i], &y[i], &z, &w);
+	gGround.perX = right.z / ((x[1] - x[0]) * 10.0f);
+	gGround.perY = up.z / ((y[2] - y[0]) * 10.0f);
+	gGround.one = forward.z - gGround.perX * x[0] - gGround.perY * y[0];
+	gGround.height = TheCamera.GetPosition().z;
+}
+
+void
+CSprite::RenderBufferedOnGround(float ground, float rise, float distance, float x, float y, float w, float h, uint8 r, uint8 g, uint8 b)
+{
+	m_bFlushSpriteBufferSwitchZTest = 0;
+	// 1 / distance of a flat ground goes evenly over the screen, and so does the depth. A little higher, for a kerb and for a road that is not quite flat
+	const float above = Max(gGround.height - ground, 0.1f), room = above - Min(0.25f, above * 0.5f);
+	rise = Min(rise, room * 0.8f / Max(distance, 1.0f));	// not above the camera
+	const float factor = -1.0f / (room - rise * distance);
+	const float perX = gGround.perX * factor, perY = gGround.perY * factor, one = (gGround.one + rise) * factor;
+	const float left = x - w, right = x + w;
+	float top = y - h, bottom = y + h;
+	// Without the part above the horizon and that in front of the glass: the depth has no numbers for them
+	const float least = one + Min(perX * left, perX * right), most = one + Max(perX * left, perX * right);
+	if(perY > 1e-6f){
+		top = Max(top, (1.0f / FARTHEST_GROUND - least) / perY);
+		bottom = Min(bottom, (1.0f / NEAREST_GROUND - most) / perY);
+	}else if(least + perY * bottom < 1.0f / FARTHEST_GROUND || most + perY * top > 1.0f / NEAREST_GROUND)	// the camera looks straight down or lies on its side
+		return;
+	if(top >= bottom) return;
+	const float xs[4] = { left, left, right, right }, ys[4] = { top, bottom, bottom, top };
+	cVertex2D *verts = &SpriteBufferVerts[nSpriteBufferIndex * 4];
+	for(int32 i = 0; i < 4; i++){
+		verts[i].SetX(xs[i]);
+		verts[i].SetY(ys[i]);
+		verts[i].SetZ((int32)CalcScreenZ(1.0f / (one + perX * xs[i] + perY * ys[i])));
+		verts[i].SetRGBA(r * 255 >> 8, g * 255 >> 8, b * 255 >> 8, 255);	// as there with an intensity of 255
+		verts[i].SetU(i < 2 ? 0.0f : 1.0f);
+		verts[i].SetV((ys[i] - (y - h)) / (2.0f * h));
+	}
+	SetQuadIndices(&TempBufferRenderIndexList[nSpriteBufferIndex * 6], nSpriteBufferIndex * 4);
+	ReplaySprite(x, y, nSpriteBufferIndex);
+	if(++nSpriteBufferIndex >= SPRITEBUFFERSIZE)
+		FlushSpriteBuffer();
+}
+#endif
 
 void
 CSprite::RenderOneXLUSprite(float x, float y, float z, float w, float h, uint8 r, uint8 g, uint8 b, int16 intens, float recipz, uint8 a)

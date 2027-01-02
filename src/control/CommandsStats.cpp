@@ -1,5 +1,8 @@
 // Commands of the scripts: Stats. See Script.cpp for the table
 #include "commands.h"
+#ifdef LCS_LIBRW
+#include "../extras/autosave.h"
+#endif
 
 // 1DF PLAYER_MADE_PROGRESS
 int32 CRunningScript::CommandPlayerMadeProgress(int32 command)
@@ -108,6 +111,7 @@ int32 CRunningScript::CommandRegisterMissionPassed(int32 command)
 	CStats::CheckPointReachedSuccessfully();
 	CTheScripts::LastMissionPassedTime = CTimer::GetTimeInMilliseconds();
 	CGameLogic::RemoveShortCutDropOffPointForMission();
+	REPLAY(AutoSaveMissionPassed();)
 	return 0;
 }
 

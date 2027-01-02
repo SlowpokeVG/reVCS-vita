@@ -10,6 +10,28 @@ struct Batch {
 	const Byte *positions, *uvs, *normals, *colours, *weights;
 };
 
+static MeshVertex &Plain(MeshVertex &v) { return v; }
+static MeshVertex &Plain(SkinVertex &v) { return v.v; }
+
+// Both the PS2 and all that this runs on put the lowest byte first; the compiler makes a load and a store of each memcpy
+template<class T>
+static void
+Unpack(T *to, const Batch &b)	// to: num of them, all 0
+{
+	const Word num = b.num;
+	const Byte *p = b.positions;
+	for(Word i = 0; i < num; i++) memcpy(Plain(to[i]).position, p + i * 6, 6);
+	if((p = b.uvs) != 0) for(Word i = 0; i < num; i++) memcpy(Plain(to[i]).uv, p + i * 2, 2);
+	if((p = b.normals) != 0) for(Word i = 0; i < num; i++) memcpy(Plain(to[i]).normal, p + i * 3, 3);
+	if((p = b.colours) != 0)
+		for(Word i = 0; i < num; i++){
+			Half c;
+			memcpy(&c, p + i * 2, 2);
+			const Word colour = (c & 0x1F) << 3 | (c & 0x3E0) << 6 | (c & 0x7C00) << 9 | (Word)(c & 0x8000) << 16;	// 5551 -> 8888
+			memcpy(Plain(to[i]).colour, &colour, 4);
+		}
+}
+
 static bool
 AddBatch(const Batch &b, MeshData *out)
 {
@@ -17,37 +39,33 @@ AddBatch(const Batch &b, MeshData *out)
 		return true;	// too small for a triangle: nothing to draw
 	if(!b.positions)
 		return false;
-	size_t first = out->vertices.size() + out->skinVertices.size();
+	const size_t first = out->vertices.size() + out->skinVertices.size();
 	if(first + b.num > 0xFFFF)
 		return false;
-	for(Word i = 0; i < b.num; i++){
-		MeshVertex v;
-		memset(&v, 0, sizeof(v));
-		for(int k = 0; k < 3; k++)
-			v.position[k] = (short)(b.positions[i * 6 + k * 2] | b.positions[i * 6 + k * 2 + 1] << 8);
-		if(b.uvs){ v.uv[0] = b.uvs[i * 2]; v.uv[1] = b.uvs[i * 2 + 1]; }
-		if(b.normals) for(int k = 0; k < 3; k++) v.normal[k] = (signed char)b.normals[i * 3 + k];
-		if(b.colours){
-			Word c = b.colours[i * 2] | b.colours[i * 2 + 1] << 8;
-			v.colour[0] = (c & 31) << 3; v.colour[1] = (c >> 5 & 31) << 3; v.colour[2] = (c >> 10 & 31) << 3; v.colour[3] = c >> 15 << 7;
-		}
-		if(b.weights){
-			SkinVertex s;
-			s.v = v;
+	if(b.weights){
+		const size_t at = out->skinVertices.size();
+		out->skinVertices.resize(at + b.num);
+		SkinVertex *s = &out->skinVertices[at];
+		Unpack(s, b);
+		for(Word i = 0; i < b.num; i++)
 			for(int k = 0; k < 4; k++){	// the lowest byte is not a part of the weight but bone * 4
 				Word w = Read32(b.weights + i * 16 + k * 4);
-				s.bones[k] = (w & 0xFF) >> 2;
-				memcpy(&s.weights[k], &w, 4);
+				s[i].bones[k] = (w & 0xFF) >> 2;
+				memcpy(&s[i].weights[k], &w, 4);
 			}
-			out->skinVertices.push_back(s);
-		}else
-			out->vertices.push_back(v);
+	}else{
+		const size_t at = out->vertices.size();
+		out->vertices.resize(at + b.num);
+		Unpack(&out->vertices[at], b);
 	}
-	for(Word i = 2; i < b.num; i++){	// the GS does not know a front side; the order still alternates here
-		Word a = first + i - 2, c = first + i - 1;
-		out->indices.push_back((Half)(i & 1 ? c : a));
-		out->indices.push_back((Half)(i & 1 ? a : c));
-		out->indices.push_back((Half)(first + i));
+	const size_t before = out->indices.size();
+	out->indices.resize(before + (b.num - 2) * 3);
+	Half *index = &out->indices[before];
+	for(Word i = 2; i < b.num; i++, index += 3){	// the GS does not know a front side; the order still alternates here
+		const Word a = first + i - 2, c = first + i - 1;
+		index[0] = i & 1 ? c : a;
+		index[1] = i & 1 ? a : c;
+		index[2] = first + i;
 	}
 	out->batches.push_back(b.num);
 	out->hasNormals |= b.normals != 0;

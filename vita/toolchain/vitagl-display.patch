@@ -1,0 +1,89 @@
+diff --git a/source/gxm.c b/source/gxm.c
+index ea969bf..d9d3940 100644
+--- a/source/gxm.c
++++ b/source/gxm.c
+@@ -641,6 +641,57 @@ static inline __attribute__((always_inline)) void scene_end(void) {
+ 	}
+ }
+ 
++GLuint vglGetBackBufferIndex(void) {
++	return gxm_back_buffer_index;
++}
++
++GLboolean vglFramebufferDisplay(GLuint id, GLuint tex_id, GLuint index) {
++	THREAD_SAFE()
++
++	framebuffer *fb = (framebuffer *)id;
++	texture *tex = &texture_slots[tex_id];
++	if (!fb || system_app_mode || msaa_mode != SCE_GXM_MULTISAMPLE_NONE || index >= gxm_display_buffer_count) {
++		return GL_FALSE;
++	}
++
++	// The memory of the display takes the place of the texture's own
++	if (tex->data != gxm_color_surfaces_addr[index]) {
++		gpu_free_texture_data(tex);
++	}
++	vglInitLinearTexture(&tex->gxm_tex, gxm_color_surfaces_addr[index], SCE_GXM_TEXTURE_FORMAT_U8U8U8U8_ABGR, DISPLAY_WIDTH, DISPLAY_HEIGHT, 1);
++	vglSetTexUMode(&tex->gxm_tex, tex->u_mode);
++	vglSetTexVMode(&tex->gxm_tex, tex->v_mode);
++	vglSetTexMinFilter(&tex->gxm_tex, tex->min_filter);
++	vglSetTexMagFilter(&tex->gxm_tex, tex->mag_filter);
++	tex->format = SCE_GXM_TEXTURE_FORMAT_U8U8U8U8_ABGR;
++	tex->data = gxm_color_surfaces_addr[index];
++	tex->mip_count = 1;
++	tex->use_mips = GL_FALSE;
++	tex->status = TEX_VALID;
++	_glFramebufferTexture2D(fb, GL_COLOR_ATTACHMENT0, tex, tex_id);
++
++	// The scenes of one frame use its depth buffer one after the other, as those of the default framebuffer do
++	if (fb->depthbuffer_state & DEPTHBUFFER_READY) {
++		mark_depth_stencil_as_dirty(&fb->depthbuffer);
++	}
++	fb->depthbuffer = gxm_depth_stencil_surface;
++	fb->depthbuffer_state |= DEPTHBUFFER_READY | DEPTHBUFFER_WANTS_STENCIL;
++	if (fb == active_write_fb || fb == in_use_framebuffer) {
++		dirty_framebuffer = GL_TRUE;
++	}
++	return GL_TRUE;
++}
++
++// A scene that draws into a buffer of the display waits until that one is not shown any more, and the display waits for the scene
++static inline __attribute__((always_inline)) SceGxmSyncObject *get_display_sync(const void *data) {
++	for (int i = 0; i < gxm_display_buffer_count; i++) {
++		if (gxm_color_surfaces_addr[i] == data) {
++			return gxm_sync_objects[i];
++		}
++	}
++	return NULL;
++}
++
+ void scene_reset(void) {
+ 	scene_not_flushed = GL_TRUE;
+ 	
+@@ -755,9 +806,9 @@ void scene_reset(void) {
+ #ifdef RECYCLE_RENDERTARGETS
+ 			fbo_rt->last_frame = vgl_framecount;
+ #endif
+-			int r = sceGxmBeginScene(gxm_context, 0, fbo_rt->rt, NULL, NULL, NULL, &active_write_fb->colorbuffer, &active_write_fb->depthbuffer);
++			int r = sceGxmBeginScene(gxm_context, 0, fbo_rt->rt, NULL, NULL, get_display_sync(active_write_fb->tex->data), &active_write_fb->colorbuffer, &active_write_fb->depthbuffer);
+ #else
+-			int r = sceGxmBeginScene(gxm_context, 0, active_write_fb->target, NULL, NULL, NULL, &active_write_fb->colorbuffer, &active_write_fb->depthbuffer);
++			int r = sceGxmBeginScene(gxm_context, 0, active_write_fb->target, NULL, NULL, get_display_sync(active_write_fb->tex->data), &active_write_fb->colorbuffer, &active_write_fb->depthbuffer);
+ #endif	
+ #ifdef LOG_ERRORS
+ 			if (r) {
+diff --git a/source/vitaGL.h b/source/vitaGL.h
+index 324ceb6..d6f7c7e 100644
+--- a/source/vitaGL.h
++++ b/source/vitaGL.h
+@@ -1381,6 +1381,10 @@ void vglDirectDrawU16(GLuint vertex_buffer, GLuint index_buffer, GLuint first, G
+ // drawn. If its next scene is not open yet, it begins with 1.0 and 0 and does not
+ // read them from memory (vglSetFramebufferStoreLoadMode with load).
+ void vglInvalidateFramebufferDepth(GLuint id);
++// The framebuffer and the texture attached to it get the memory of the display buffer with that number, and the depth buffer of the default framebuffer.
++// What is drawn there when it is the back buffer is shown by the next swap without a copy. Neither may be deleted, resized or uploaded to any more
++GLboolean vglFramebufferDisplay(GLuint framebuffer, GLuint texture, GLuint index);
++GLuint vglGetBackBufferIndex(void);
+ 
+ // For a profiler, on the thread that owns GL. begins: a GXM scene has begun, 0 is
+ // the screen. ends: it is about to end. The card writes value to address when the

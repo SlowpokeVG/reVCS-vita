@@ -18,6 +18,13 @@
 #include "waterlevel.h"
 #include "ZoneCull.h"
 #include "preferences.h"
+#ifdef LCS_LIBRW
+#include "../extras/padlayouts.h"
+#include "../extras/modernaim.h"
+#endif
+#ifdef REVCS_VITA
+#include "../skel/window.h"
+#endif
 
 inline int32 ModelIndexOf(const CEntity *entity) { return entity->GetModelIndex(); }	// name ours
 #define PLAYER (CWorld::Players[CWorld::PlayerInFocus].m_pPed)
@@ -690,7 +697,8 @@ void CCam::Process()
 				if(((CVehicle*)CamTargetEntity)->GetVehicleAppearance() == VEHICLE_APPEARANCE_PLANE)
 					bIsPlane = CamTargetEntity->GetModelIndex() != 198;	// only this one can look left and right
 			}
-			if(CPad::GetPad(0)->GetLookBehindForCar()){
+			CPad *pad = CPad::GetPad(0);
+			if(pad->GetLookBehindForCar()){
 				LookBehind();
 				if(DirectionWasLooking != LOOKING_BEHIND)
 					TheCamera.m_bJust_Switched = true;
@@ -699,15 +707,27 @@ void CCam::Process()
 				if(DirectionWasLooking != LOOKING_FORWARD)
 					TheCamera.m_bJust_Switched = true;
 				DirectionWasLooking = LOOKING_FORWARD;
-			}else if(CPad::GetPad(0)->GetLookLeft()){
+			}else if(REPLAY((Mode == MODE_1STPERSON || PadLayout() != LAYOUT_C) &&) pad->GetLookLeft()){
 				LookRight(false);
 				if(DirectionWasLooking != LOOKING_LEFT)
 					TheCamera.m_bJust_Switched = true;
 				DirectionWasLooking = LOOKING_LEFT;
-			}else if(CPad::GetPad(0)->GetLookRight()){
+			}else if(REPLAY((Mode == MODE_1STPERSON || PadLayout() != LAYOUT_C) &&) pad->GetLookRight()){
 				LookRight(true);
-				if(DirectionWasLooking != LOOKING_RIGHT)
+				if(DirectionWasLooking != LOOKING_RIGHT){
 					TheCamera.m_bJust_Switched = true;
+#ifdef REVCS_VITA
+					static uint32 lastRightLook;
+					const uint32 now = CTimer::GetTimeInMilliseconds();
+					if(!lastRightLook || now - lastRightLook >= 1000){
+						lastRightLook = now;
+						PlatformLog("camera: look-right time=%u mode=%d vehicle=%d stick=%d,%d L1=%d R2=%d\n",
+						            now, pad->Mode, CamTargetEntity->GetModelIndex(),
+						            pad->GetLeftStickX(), pad->GetLeftStickY(),
+						            pad->NewState.LeftShoulder1, pad->NewState.RightShoulder2);
+					}
+#endif
+				}
 				DirectionWasLooking = LOOKING_RIGHT;
 			}else{
 				if(DirectionWasLooking != LOOKING_FORWARD)
@@ -733,6 +753,7 @@ void CCam::Process()
 
 void FindSplinePathPositionFloat(float *out, float *spline, uint32 time, uint32 &marker);	// not in Cam.cpp
 void FindSplinePathPositionVector(CVector *out, float *spline, uint32 time, uint32 &marker);
+REPLAY(void AlignPathCuts(CCamPathSplines *path); bool PassedPathCut(const CCamPathSplines *path, const uint32 *before, const uint32 *now);)
 
 // 27aea0
 void CCam::Process_1stPerson(const CVector &cameraTarget, float targetOrientation, float, float)
@@ -1083,10 +1104,12 @@ void CCam::Process_FlyBy(const CVector &, float, float, float)
 		ArrayMarkerUp = 5;
 		ArrayMarkerFOV = 5;
 		PsuedoFOV = FirstFOVValue = TheCamera.m_arrPathArray[0].m_arr_PathData[2];
+		REPLAY(AlignPathCuts(TheCamera.m_arrPathArray); ReplayCut();)
 	}else
 		m_fTimeElapsedFloat = CCutsceneMgr::Instance()->GetCutsceneTimeInMilleseconds();
 
 	uint32 uiTime = m_fTimeElapsedFloat;
+	REPLAY(const uint32 markers[] = { ArrayMarkerFOV, ArrayMarkerUp, ArrayMarkerSource, ArrayMarkerFront };)
 	if(uiTime < m_uiFinishTime){
 		TheCamera.m_fPositionAlongSpline = (float)uiTime / m_uiFinishTime;
 
@@ -1108,6 +1131,8 @@ void CCam::Process_FlyBy(const CVector &, float, float, float)
 		while((TheCamera.m_arrPathArray[0].m_arr_PathData[ArrayMarkerFOV] - TheCamera.m_arrPathArray[0].m_arr_PathData[1]) * 1000.0f <= uiTime)
 			ArrayMarkerFOV += 4;
 		FindSplinePathPositionFloat(&PsuedoFOV, TheCamera.m_arrPathArray[0].m_arr_PathData, uiTime, ArrayMarkerFOV);
+		REPLAY(const uint32 now[] = { ArrayMarkerFOV, ArrayMarkerUp, ArrayMarkerSource, ArrayMarkerFront };
+		if(PassedPathCut(TheCamera.m_arrPathArray, markers, now)) ReplayCut();)
 
 		m_cvecTargetCoorsForFudgeInter = Front;
 		Front = Front - Source;
@@ -1130,6 +1155,8 @@ void CCam::Process_FlyBy(const CVector &, float, float, float)
 		Up.z = Sin(UpAngle);
 		FindSplinePathPositionFloat(&PsuedoFOV, TheCamera.m_arrPathArray[0].m_arr_PathData, uiTime, ArrayMarkerFOV);
 		TheCamera.m_fPositionAlongSpline = 1.0f;
+		REPLAY(const uint32 now[] = { ArrayMarkerFOV + 4, ArrayMarkerUp + 4, ArrayMarkerSource + 10, ArrayMarkerFront + 10 };	// the last key is shown
+		if(PassedPathCut(TheCamera.m_arrPathArray, markers, now)) ReplayCut();)
 		ArrayMarkerSource = 0;
 		ArrayMarkerFront = 0;
 		ArrayMarkerUp = 0;
@@ -1776,6 +1803,7 @@ void CCam::Process_AimWeapon(const CVector &cameraTarget, float, float, float)
 	float TargetFOV = DEFAULT_FOV;
 	if(player->GetWeapon()->m_eWeaponType == WEAPONTYPE_RUGER || player->GetWeapon()->m_eWeaponType == WEAPONTYPE_M4)
 		TargetFOV = 50.0f;
+	REPLAY(if(TargetFOV == 50.0f && ModernAiming(player)) TargetFOV = 58.0f;)	// he walks meanwhile
 
 	if(TheCamera.m_uiTransitionState == 0){
 		if(ResetStatics)
@@ -1827,6 +1855,7 @@ void CCam::Process_AimWeapon(const CVector &cameraTarget, float, float, float)
 	CVector unused2(0.0f, 0.0f, 0.0f);
 	float HeightDiff = cameraTarget.z;
 	TargetCoors = GetFreeAimPositionAbovePlayer(player);
+	REPLAY(const bool modern = ModernAiming(player); if(modern){ ModernAimView(this, (CPlayerPed*)player, &TargetCoors); m_bResetAimTarget = true; }else ModernAimCameraGone();)	// SETTING_AIMING: beta and alpha as well
 	if(m_bResetAimTarget){
 		m_vecAimTarget = TargetCoors;
 		m_bResetAimTarget = false;
@@ -1838,6 +1867,7 @@ void CCam::Process_AimWeapon(const CVector &cameraTarget, float, float, float)
 	m_vecAimTarget = TargetCoors;
 	HeightDiff = TargetCoors.z - HeightDiff;
 
+	REPLAY(if(modern) AlphaSpeed = BetaSpeed = 0.0f; else)
 	if(player->m_pPointGunAt){
 		CVector AimPos(0.0f, 0.0f, 0.0f);
 		if(player->m_pPointGunAt->IsPed() && weaponInfo->m_eWeaponFire != 0)
@@ -2095,6 +2125,11 @@ float gFollowCarSpeed = 0.0f;			// 3d6ee8
 static const float FOLLOWCAR_HELI_HEIGHT = 0.6f;		// 3d6d48
 static const float FOLLOWCAR_VIEWPLANE_MULT = 1.1f;		// 3d6dd0
 
+#ifdef LCS_LIBRW
+static float gFollowPedPitch;
+float FollowPedPitch() { return gFollowPedPitch; }
+#endif
+
 // 281e90
 void CCam::Process_FollowPed_SA(const CVector &cameraTarget, float, float, float)
 {
@@ -2119,7 +2154,7 @@ void CCam::Process_FollowPed_SA(const CVector &cameraTarget, float, float, float
 
 	bool Blocked;
 	bool StickMoved = false;
-	if(pad->NewState.LeftShoulder1 || (int16)Abs(pad->NewState.RightStickX) + (int16)Abs(pad->NewState.RightStickY) > 0)
+	if(pad->GetTurnsBehind() || (int16)Abs(pad->NewState.RightStickX) + (int16)Abs(pad->NewState.RightStickY) > 0)
 		StickMoved = true;
 	bool Moving = player->m_vecMoveSpeed.Magnitude() > 0.0f ? true : false;
 
@@ -2212,16 +2247,20 @@ void CCam::Process_FollowPed_SA(const CVector &cameraTarget, float, float, float
 		}
 		BetaSpeed = 0.0f;
 		AlphaSpeed = 0.0f;
+		REPLAY(ReplayLookStop();)
 		Distance = 1000.0f;
 		if(!TheCamera.m_bJustCameOutOfGarage)
 			Alpha = 0.0f;
+		REPLAY(const bool aimed = !TheCamera.m_bCamDirectlyBehind && !TheCamera.m_bCamDirectlyInFront && ModernAimLeft(&Beta, &Alpha);)	// he looks on to where he aimed
 		Front = CVector(-Cos(Beta) * Cos(Alpha), -Sin(Beta) * Cos(Alpha), Sin(Alpha));
 		unk_220[0] = TargetCoors - DistMax * Front;
 		unk_260[0] = CTimer::GetTimeInMilliseconds();
 		unk_220[1] = TargetCoors - BaseDist * Front;
+		REPLAY(if(aimed) Alpha -= AlphaOver; else)
 		if(!TheCamera.m_bJustCameOutOfGarage)
 			Alpha = -AlphaOver;
 	}
+	REPLAY(ModernAimCameraGone(); gFollowPedPitch = AlphaOver;)
 
 	Front = TargetCoors - unk_220[0];
 	Front.Normalise();
@@ -2319,7 +2358,8 @@ void CCam::Process_FollowPed_SA(const CVector &cameraTarget, float, float, float
 		TargetAlpha = -AlphaMin;
 
 	float Damping = Pow(gFollowPedData[area].alphaDamping, CTimer::GetTimeStep());
-	Change = (1.0f - Damping) * (TargetAlpha - Alpha);
+	Change = (1.0f - Damping) * (TargetAlpha - Alpha REPLAY(- ReplayLookBehind()));
+	REPLAY(const float AlphaKept = Damping;)
 	BetaMax = gFollowPedData[area].alphaMaxSpeed * CTimer::GetTimeStep();
 	if(Change > BetaMax)
 		Change = BetaMax;
@@ -2339,6 +2379,16 @@ void CCam::Process_FollowPed_SA(const CVector &cameraTarget, float, float, float
 	LookLeftRight *= FOV;
 	LookUpDown *= FOV;
 	Damping = Pow(gFollowPedData[area].stickDamping, CTimer::GetTimeStep());
+#ifdef LCS_LIBRW
+	const float AlphaSpeedKept = tickScale != 1.0f ? Pow(1.0f - Pow(Damping, 1.0f / tickScale), tickScale) : 1.0f - Damping;
+	sReplayLook Look = { { (float)pad->NewState.RightStickX, (float)pad->NewState.RightStickY },
+		-(AIMWEAPON_STICK_SENS * AIMWEAPON_STICK_SENS / 14.0f / 80.0f) * FOV, (CPad::bInvertLook4Pad ? -0.6f : 0.6f) * (AIMWEAPON_STICK_SENS * AIMWEAPON_STICK_SENS / 14.0f / 80.0f) * FOV, 1.0f,
+		Damping, AlphaSpeedKept, AlphaKept, -AlphaMin, AlphaMax, 0.0f, 0.0f, 0.0f };
+	if(pad->ArePlayerControlsDisabled() || FindPlayerTrain())
+		Look.side = Look.up = 0.0f;
+	if(ReplayLook(&Look, CTimer::GetTimeStep()))
+		LookLeftRight = LookUpDown = 0.0f;
+#endif
 	BetaInput += LookLeftRight;
 	BetaMax = gFollowPedData[area].stickMaxSpeed;
 	if(BetaInput > BetaMax)
@@ -2350,6 +2400,7 @@ void CCam::Process_FollowPed_SA(const CVector &cameraTarget, float, float, float
 		BetaSpeed = 0.0f;
 	if(!Using3rdPersonMouseCam())
 		Beta += BetaSpeed * CTimer::GetTimeStep();
+	REPLAY(Beta += Look.beta;)
 	Beta = CGeneral::LimitRadianAngle(Beta);
 	if(Beta < 0.0f)
 		Beta += TWOPI;
@@ -2369,6 +2420,7 @@ void CCam::Process_FollowPed_SA(const CVector &cameraTarget, float, float, float
 		AlphaSpeed = 0.0f;
 	TargetAlpha += AlphaSpeed * CTimer::GetTimeStep();
 	Alpha += Change;
+	REPLAY(TargetAlpha += Look.target; Alpha += Look.alpha;)
 	if(Alpha > AlphaMax){
 		Alpha = AlphaMax;
 		AlphaSpeed = 0.0f;
@@ -2553,6 +2605,7 @@ void CCam::Process_FollowCar_SA(const CVector &cameraTarget, float, float, float
 		}
 		BetaSpeed = 0.0f;
 		AlphaSpeed = 0.0f;
+		REPLAY(ReplayLookStop();)
 		Distance = 1000.0f;
 		Front = CVector(-Cos(Beta) * Cos(Alpha), -Sin(Beta) * Cos(Alpha), Sin(Alpha));
 		unk_220[0] = TargetCoors - DistMax * Front;
@@ -2596,6 +2649,12 @@ void CCam::Process_FollowCar_SA(const CVector &cameraTarget, float, float, float
 	else if(TargetBeta < Beta - PI)
 		TargetBeta += TWOPI;
 	float BetaInput = (TargetBeta - Beta) / MaxA(CTimer::StepFloor(1.0f), CTimer::GetTimeStep());
+#ifdef LCS_LIBRW	// setup C: while he shoots to the side the camera does not swing back behind the car
+	static float SideAngle;	// of the camera to the car, in the last tick
+	const float Heading = Atan2(-car->fx, car->fy);
+	if(DriveByHoldsCamera())
+		BetaInput = CGeneral::LimitRadianAngle(Heading + SideAngle - Beta) / MaxA(CTimer::StepFloor(1.0f), CTimer::GetTimeStep());
+#endif
 
 	float TargetAlpha = Asin(MaxA(MinA(Front.z, 1.0f), -1.0f));
 	if(Length < Dist && DistMin < Dist)
@@ -2642,7 +2701,8 @@ void CCam::Process_FollowCar_SA(const CVector &cameraTarget, float, float, float
 		TargetAlpha = -gFollowCarData[index].alphaMin;
 
 	float Damping = Pow(gFollowCarData[index].alphaDamping, CTimer::GetTimeStep());
-	Change = (1.0f - Damping) * (TargetAlpha - Alpha);
+	Change = (1.0f - Damping) * (TargetAlpha - Alpha REPLAY(- ReplayLookBehind()));
+	REPLAY(const float AlphaKept = Damping;)
 	MaxSpeed = gFollowCarData[index].alphaMaxSpeed * CTimer::GetTimeStep();
 	if(Change > MaxSpeed)
 		Change = MaxSpeed;
@@ -2661,6 +2721,18 @@ void CCam::Process_FollowCar_SA(const CVector &cameraTarget, float, float, float
 		LookUpDown = 0.0f;
 		LookLeftRight = 0.0f;
 	}
+#ifdef LCS_LIBRW
+	const float StickKept = Pow(gFollowCarData[index].stickDamping, CTimer::GetTimeStep()), StickMult = gFollowCarData[index].stickMult;
+	sReplayLook Look = { { (float)pad->NewState.RightStickX, (float)pad->NewState.RightStickY },
+		-(AIMWEAPON_STICK_SENS * AIMWEAPON_STICK_SENS / 14.0f / 80.0f) * FOV * StickMult,
+		(CPad::bInvertLook4Pad ? -0.6f : 0.6f) * (AIMWEAPON_STICK_SENS * AIMWEAPON_STICK_SENS / 14.0f / 80.0f) * FOV * StickMult, 0.5f,
+		StickKept, StickKept, AlphaKept, -gFollowCarData[index].alphaMin, AlphaMax, 0.0f, 0.0f, 0.0f };
+	if(pad->ArePlayerControlsDisabled() || DirectionWasLooking != LOOKING_FORWARD || car->GetModelIndex() == MI_RHINO)
+		Look.side = Look.up = 0.0f;
+	const float Behind = ReplayLookBehind();
+	if(ReplayLook(&Look, CTimer::GetTimeStep()))
+		LookLeftRight = LookUpDown = 0.0f;
+#endif
 
 	if((index == 0 || index == 1) && Abs(float(pad->GetSteeringUpDown())) > 125.0f && Abs(float(pad->GetSteeringLeftRight())) < 20.0f &&
 	   car->pDriver && car->pDriver->GetPedState() == PED_DRIVING){
@@ -2695,11 +2767,13 @@ void CCam::Process_FollowCar_SA(const CVector &cameraTarget, float, float, float
 	if(Abs(BetaSpeed) < FOLLOWCAR_BETA_EPS)
 		BetaSpeed = 0.0f;
 	Beta += BetaSpeed * CTimer::GetTimeStep();
+	REPLAY(Beta += Look.beta;)
 	if(TheCamera.m_bJustCameOutOfGarage)
 		Beta = CGeneral::GetATanOfXY(Front.x, Front.y) + PI;
 	Beta = CGeneral::LimitRadianAngle(Beta);
 	if(Beta < 0.0f)
 		Beta += TWOPI;
+	REPLAY(SideAngle = CGeneral::LimitRadianAngle(Beta - Heading);)
 
 	if(index < 3 && TargetAlpha < Alpha && Length >= Dist){
 		int wheels = 0;
@@ -2708,7 +2782,7 @@ void CCam::Process_FollowCar_SA(const CVector &cameraTarget, float, float, float
 		else if(car->m_vehType == VEHICLE_TYPE_BIKE)
 			wheels = ((CBike*)car)->m_nWheelsOnGround;
 		if(wheels > 1)
-			LookUpDown += (TargetAlpha - Alpha) * FOLLOWCAR_ALPHA_RETURN;
+			LookUpDown += (TargetAlpha - Alpha REPLAY(- Behind)) * FOLLOWCAR_ALPHA_RETURN;
 	}
 	AlphaSpeed = Damping * AlphaSpeed + (1.0f - Damping) * LookUpDown;
 	if(LookUpDown > 0.0f)
@@ -2721,6 +2795,7 @@ void CCam::Process_FollowCar_SA(const CVector &cameraTarget, float, float, float
 		AlphaSpeed = 0.0f;
 	TargetAlpha += AlphaSpeed * CTimer::GetTimeStep();
 	Alpha += Change;
+	REPLAY(TargetAlpha += Look.target; Alpha += Look.alpha;)
 	if(Alpha > AlphaMax){
 		Alpha = AlphaMax;
 		AlphaSpeed = 0.0f;

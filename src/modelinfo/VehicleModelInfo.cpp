@@ -9,6 +9,7 @@
 #include "palette.h"
 #ifdef LCS_LIBRW
 #include "native.h"
+#include "../extras/gamefixes.h"
 #else
 extern "C" { char *strstr(const char *, const char *); int strncmp(const char *, const char *, size_t); }
 #endif
@@ -758,8 +759,10 @@ CVehicleModelInfo::SetVehicleColour(const CRGBA &col1, const CRGBA &col2)
 {
 	RslMaterial **matp;
 
+	// LoadModel makes the alpha 0 so that the new materials, white in the file, get their colour. Nothing looks at it here, in the PSP version neither: a car stayed white if its colour
+	// was that of the last one before the model was thrown out, or black as the first one. All cars of the FBI are black in CarCtrl.cpp and were white
 	matp = m_materials1;
-	if(!(col1.r == m_currentColour1.r && col1.g == m_currentColour1.g && col1.b == m_currentColour1.b)){
+	if(!(col1.r == m_currentColour1.r && col1.g == m_currentColour1.g && col1.b == m_currentColour1.b) REPLAY(|| (m_currentColour1.a == 0 && EngineFixes()))){
 		for(; *matp; matp++){
 			RslMaterialSetRed(*matp, col1.r);
 			RslMaterialSetGreen(*matp, col1.g);
@@ -767,7 +770,7 @@ CVehicleModelInfo::SetVehicleColour(const CRGBA &col1, const CRGBA &col2)
 		}
 		m_currentColour1 = col1;
 	}
-	if(!(col2.r == m_currentColour2.r && col2.g == m_currentColour2.g && col2.b == m_currentColour2.b)){
+	if(!(col2.r == m_currentColour2.r && col2.g == m_currentColour2.g && col2.b == m_currentColour2.b) REPLAY(|| (m_currentColour2.a == 0 && EngineFixes()))){
 		matp = m_materials2;
 		for(; *matp; matp++){
 			RslMaterialSetRed(*matp, col2.r);

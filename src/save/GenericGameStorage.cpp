@@ -30,6 +30,7 @@
 #include "preferences.h"
 #ifdef LCS_LIBRW
 #include "../extras/settings.h"
+#include "../extras/autosave.h"
 #endif
 
 extern "C" { char *strncat(char *dst, const char *src, size_t n); int strncmp(const char *, const char *, size_t); char *strcat(char *, const char *); }
@@ -253,7 +254,6 @@ void LoadSaveData(const SaveDataType *data)
 	cPreferences::Instance()->SetScreenOffsetX(data->m_nScreenOffsetX);
 	cPreferences::Instance()->SetScreenOffsetY(data->m_nScreenOffsetY);
 	cPreferences::Instance()->SetWidescreen(data->m_bWideScreen);
-	REPLAY(if(SettingAdapt()) cPreferences::Instance()->SetWidescreen(SettingWide());)	// belongs to the machine, not to the game that was saved
 	RsSetScreenOffset(cPreferences::Instance()->GetScreenOffsetX(), cPreferences::Instance()->GetScreenOffsetY());
 	cPreferences::Instance()->SetMusicVolume(data->m_nMusicVolume);
 	cPreferences::Instance()->SetEffectsVolume(data->m_nSfxVolume);
@@ -261,6 +261,7 @@ void LoadSaveData(const SaveDataType *data)
 	cPreferences::Instance()->SetMono(data->m_bMono != 0);
 	CPad::GetPad(0)->Mode = data->m_nPadMode;
 	CPad::bInvertLook4Pad = data->m_bInvertLook;
+	REPLAY(cPreferences::Instance()->FollowSettings();)	// belongs to the machine, not to the game that was saved
 	cPreferences::Instance()->SetTrails(data->m_bTrails != 0);
 	cPreferences::Instance()->SetUseVibration(data->m_bUseVibration != 0);
 	CVehicle::bAllTaxisHaveNitro = data->m_bAllTaxisHaveNitro;
@@ -431,6 +432,7 @@ error:
 		ClearLoadBuffer();
 		return false;
 	}
+	REPLAY(if(file != CARD_MEMORY))	// not in the middle of a game: a press would be lost
 	CPad::FixPadsAfterSave();
 	if(work_buff)
 		FreeSaveBuffer(work_buff);
@@ -528,6 +530,7 @@ void DoGameSpecificStuffBeforeSave()
 	CPlayerPed *player = FindPlayerPed();
 	player->m_fCurrentStamina = player->m_fMaxStamina;
 	MusicManager.ResetMusicAfterReload();
+	REPLAY(AutoSaveNotNeeded();)
 }
 
 void RemoveInvalidCharacters(char *name)

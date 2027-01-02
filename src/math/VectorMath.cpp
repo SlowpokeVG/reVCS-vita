@@ -2,6 +2,7 @@
 #include "matrix.h"
 #include "rsl.h"
 
+#ifndef LCS_LIBRW	// matrix.h
 void
 CQuaternion::Set(float x_, float y_, float z_, float w_)
 {
@@ -10,6 +11,7 @@ CQuaternion::Set(float x_, float y_, float z_, float w_)
 	z = z_;
 	w = w_;
 }
+#endif
 
 void
 CMatrix::SetTranslateOnly(float x, float y, float z)	// 0x104568
@@ -58,31 +60,32 @@ TRANSFORM_POINTS(TransformPoints__FP9CVuVectoriRC7CMatrixPC5RslV3i)	// 0x39DFE0
 TRANSFORM_POINTS(TransformPoints__FP9CVuVectoriRC7CMatrixPC7CVectori)	// 0x39E050
 
 #else
+// The matrix is read once, as in the original: out could be a part of it for all that the compiler knows, and then it would be read again for each point
+template<class T>
 static inline void
-TransformPoint(CVuVector *out, const CMatrix &mat, const RslV3 *in)
+TransformAll(CVuVector *out, int32 n, const CMatrix &mat, const T *in, int32 stride)
 {
-	float x = in->x, y = in->y, z = in->z;
-	out->x = mat.rx * x + mat.fx * y + mat.ux * z + mat.px;
-	out->y = mat.ry * x + mat.fy * y + mat.uy * z + mat.py;
-	out->z = mat.rz * x + mat.fz * y + mat.uz * z + mat.pz;
+	const float rx = mat.rx, ry = mat.ry, rz = mat.rz, fx = mat.fx, fy = mat.fy, fz = mat.fz, ux = mat.ux, uy = mat.uy, uz = mat.uz, px = mat.px, py = mat.py, pz = mat.pz;
+	do{
+		const float x = in->x, y = in->y, z = in->z;
+		out->x = rx * x + fx * y + ux * z + px;
+		out->y = ry * x + fy * y + uy * z + py;
+		out->z = rz * x + fz * y + uz * z + pz;
+		out++;
+		in = (const T*)((const uint8*)in + stride);
+	}while(--n != 0);
 }
 
 void
 TransformPoints(CVuVector *out, int32 n, const CMatrix &mat, const RslV3 *in, int32 stride)
 {
-	do{
-		TransformPoint(out++, mat, in);
-		in = (const RslV3*)((const uint8*)in + stride);
-	}while(--n != 0);
+	TransformAll(out, n, mat, in, stride);
 }
 
 void
 TransformPoints(CVuVector *out, int32 n, const CMatrix &mat, const CVector *in, int32 stride)
 {
-	do{
-		TransformPoint(out++, mat, (const RslV3*)in);
-		in = (const CVector*)((const uint8*)in + stride);
-	}while(--n != 0);
+	TransformAll(out, n, mat, in, stride);
 }
 #endif
 

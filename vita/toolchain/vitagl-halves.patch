@@ -1,0 +1,41 @@
+diff --git a/Makefile b/Makefile
+index 1f01568..8f49240 100644
+--- a/Makefile
++++ b/Makefile
+@@ -12,7 +12,7 @@ PREFIX  = arm-vita-eabi
+ CC      = $(PREFIX)-gcc
+ CXX     = $(PREFIX)-g++
+ AR      = $(PREFIX)-gcc-ar
+-CFLAGS  = -g -Wl,-q -O3 -ffast-math -mtune=cortex-a9 -mfpu=neon -Wno-incompatible-pointer-types -Wno-stringop-overflow -mfp16-format=ieee \
++CFLAGS  = -g -Wl,-q -O3 -ffast-math -mtune=cortex-a9 -mfpu=neon-fp16 -Wno-incompatible-pointer-types -Wno-stringop-overflow -mfp16-format=ieee \
+ 	-DVGL_GIT_HASH='"$(shell git rev-parse --short HEAD)"' -Isource
+ ASFLAGS = $(CFLAGS)
+ 
+diff --git a/source/utils/gxm_utils.c b/source/utils/gxm_utils.c
+index b667a6f..91ada79 100644
+--- a/source/utils/gxm_utils.c
++++ b/source/utils/gxm_utils.c
+@@ -20,6 +20,7 @@
+  * gxm_utils.c:
+  * Utilities for GXM api usage
+  */
++#include <arm_neon.h>
+ #include "../shared.h"
+ #include <stdio.h>
+ #include <stddef.h>
+@@ -436,7 +437,14 @@ void vglSetUniformData(uint8_t *uniformBuffer, const SceGxmParameterType t, cons
+ 			}
+ 			break;
+ 		case SCE_GXM_PARAMETER_TYPE_F16:
+-			if (input_type == SCE_GXM_PARAMETER_TYPE_F32) {
++			if (input_type == SCE_GXM_PARAMETER_TYPE_F32 && componentCount == 4) {
++				// A row at a time, the processor knows how. Same bits as the library's conversion
++				const float *src = (const float *)sourceData;
++				uint16_t *dst = (uint16_t *)uniformBuffer;
++				for (uint32_t i = 0; i < count; i++) {
++					vst1_u16(dst + i * 4, vreinterpret_u16_f16(vcvt_f16_f32(vld1q_f32(src + i * 4))));
++				}
++			} else if (input_type == SCE_GXM_PARAMETER_TYPE_F32) {
+ 				decode_unif_component_simple(4, float, __fp16)
+ 			} else {
+ 				decode_unif_component_simple(4, int32_t, __fp16)

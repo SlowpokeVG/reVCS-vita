@@ -671,6 +671,7 @@ CCutsceneMgr::SetupCutsceneToStart()
 	m_running = true;
 	m_iSkipFadeTime = 0;
 	m_bSkipping = false;
+	REPLAY(CutsceneMovesStart();)
 	return true;
 }
 
@@ -711,6 +712,7 @@ CCutsceneMgr::Update_overlay()
 	if(m_running){
 		m_cutsceneTimer += CTimer::GetTimeStepNonClippedInSeconds();
 		uint32 time = GetCutsceneTimeInMilleseconds();
+		REPLAY(CutsceneMovesStep(time);)
 		if(m_currTextOutput < m_numTextOutput && m_pData->m_iTextStartTime[m_currTextOutput] < time){
 			CMessages::AddMessageJumpQ(TheText.Get(m_pData->m_cTextOutput[m_currTextOutput].key), m_pData->m_iTextDuration[m_currTextOutput], 1, false, true);
 			m_currTextOutput++;

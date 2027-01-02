@@ -2,6 +2,7 @@
 // one method each; the table that leads to them is in scripttable.h
 #include "commands.h"
 #include "script.h"
+#include "../skel/phase.h"
 #include "world.h"
 #include "pools.h"
 #include "timer.h"
@@ -45,6 +46,7 @@
 #include "memorycard.h"
 #include "render.h"
 
+
 #define ANGLED_AREA_MARGIN 0.2f	// name ours
 #define DEFAULT_SCREEN_WIDTH 640.0f
 #define DEFAULT_SCREEN_HEIGHT 448.0f
@@ -53,6 +55,9 @@ extern int16 nThreatReactionRangeMultiplier, nEnterCarRangeMultiplier;
 extern float gParticleValue556;	// 0x489EC4, name ours: script command 0x556, 0.1 or 1.0
 extern CPad Pads[2];
 #include "scripttable.h"
+#ifdef LCS_LIBRW
+#include "../extras/padlayouts.h"
+#endif
 
 // initialised data (0x3CF0F0)
 int32 gScriptsFile = -1;
@@ -476,8 +481,70 @@ bool CStuckCarCheck::HasCarBeenStuckForAWhile(int32 id, CRunningScript *script)
 	return false;
 }
 
+#ifdef REVCS_VITA
+// SCR-1. The tag is already decoded. Avoid rewinding and re-reading it
+// for scalar operands. Array indices still use the checked interpreter.
+static inline int32 *ScalarArgument(CRunningScript *script, int32 type, uint32 *ip)
+{
+	if(!revcs::trace::enabled(revcs::trace::ScriptArgs)) return nil;
+	int32 *result;
+	if(type >= ARGUMENT_LOCAL && type < ARGUMENT_LOCAL_ARRAY)
+		result = &script->m_anLocalVariables[script->m_nLocalsPointer + type - ARGUMENT_LOCAL];
+	else if(type >= ARGUMENT_GLOBAL && type < ARGUMENT_GLOBAL_ARRAY){
+		const uint32 index = ((type - ARGUMENT_GLOBAL) << 8) + CTheScripts::Read1UByteFromScript(ip);
+		result = (int32*)&CTheScripts::ScriptSpace[index * 4];
+	}else if(type >= ARGUMENT_TIMER && type < ARGUMENT_LOCAL)
+		result = &script->m_anLocalVariables[LOCAL_TIMERS_START + type - ARGUMENT_TIMER];
+	else
+		return nil;
+	revcs::trace::hit(revcs::trace::ScriptArgs);
+	return result;
+}
+#endif
+
+#ifdef REVCS_VITA
+// CollectParameters with the place in the script in a register: the scripts of a tick read some 2400 arguments
+static int32 CollectAtOnce(CRunningScript *script, uint32 *pIp, int count, int32 *params)
+{
+	const uint8 *const space = CTheScripts::ScriptSpace, *at = space + *pIp;
+	while(count--){
+		const uint32 type = *at++;
+		int32 value;
+		if(type >= ARGUMENT_TIMER){
+			if(type - ARGUMENT_GLOBAL < ARGUMENT_GLOBAL_ARRAY - ARGUMENT_GLOBAL)
+				memcpy(&value, space + ((type - ARGUMENT_GLOBAL) << 8 | *at++) * 4, 4);
+			else if(type - ARGUMENT_LOCAL < ARGUMENT_LOCAL_ARRAY - ARGUMENT_LOCAL)
+				value = script->m_anLocalVariables[script->m_nLocalsPointer + type - ARGUMENT_LOCAL];
+			else{
+				*pIp = at - 1 - space;
+				value = *GetPointerToScriptVariable(script, pIp);
+				at = space + *pIp;
+			}
+		}else switch(type){
+		case ARGUMENT_END: *pIp = at - space; return count;
+		case ARGUMENT_INT_ZERO:
+		case ARGUMENT_FLOAT_ZERO: value = 0; break;
+		case ARGUMENT_INT8: value = (int8)*at++; break;
+		case ARGUMENT_INT16: value = at[0] | (int8)at[1] << 8; at += 2; break;
+		case ARGUMENT_FLOAT_1BYTE: value = *at++ << 24; break;
+		case ARGUMENT_FLOAT_2BYTES: value = at[0] << 16 | at[1] << 24; at += 2; break;
+		case ARGUMENT_FLOAT_3BYTES: value = at[0] << 8 | at[1] << 16 | at[2] << 24; at += 3; break;
+		case ARGUMENT_STRING: value = at - space; at += strlen((const char*)at) + 1; break;	// the place of the text in the script
+		default: memcpy(&value, at, 4); at += 4; break;	// ARGUMENT_INT32, ARGUMENT_FLOAT
+		}
+		*params++ = value;
+	}
+	*pIp = at - space;
+	return 0;
+}
+#endif
+
 int32 CRunningScript::CollectParameters(uint32 *pIp, int count, int32 *params)
 {
+#ifdef REVCS_VITA
+	if(revcs::trace::enabled(revcs::trace::LeanTick))
+		return CollectAtOnce(this, pIp, count, params);
+#endif
 	while(count--){
 		uint32 ip = *pIp;
 		int32 type = CTheScripts::Read1UByteFromScript(pIp);
@@ -517,6 +584,12 @@ int32 CRunningScript::CollectParameters(uint32 *pIp, int count, int32 *params)
 			*pIp += strlen((char*)&CTheScripts::ScriptSpace[*pIp]) + 1;
 			break;
 		default:
+#ifdef REVCS_VITA
+			if(int32 *scalar = ScalarArgument(this, type, pIp)){
+				*params = *scalar;
+				break;
+			}
+#endif
 			*pIp = ip;
 			*params = *GetPointerToScriptVariable(pIp, 0);
 			break;
@@ -555,6 +628,9 @@ int32 CRunningScript::CollectNextParameterWithoutIncreasingPC(uint32 ip)
 	case ARGUMENT_FLOAT:
 		return CTheScripts::Read4BytesFromScript(&ip);
 	}
+#ifdef REVCS_VITA
+	if(int32 *scalar = ScalarArgument(this, type, &ip)) return *scalar;
+#endif
 	ip = start;
 	return *GetPointerToScriptVariable(&ip, 0);
 }
@@ -937,6 +1013,7 @@ void CRunningScript::Process()
 }
 
 PC_ONLY(bool SkipNilHandle(CRunningScript *script, int32 command);)
+PC_ONLY(extern int16 gNilHandleRows[1400];)	// row + 1 of a command that has handles
 int32 CRunningScript::ProcessOneCommand()
 {
 	int32 command = CTheScripts::Read2BytesFromScript(&m_nIp);
@@ -945,7 +1022,7 @@ int32 CRunningScript::ProcessOneCommand()
 	else
 		m_bNotFlag = false;
 	command &= 0x7FFF;
-	PC_ONLY(if(SkipNilHandle(this, command)) return 0;)	// a handle that names nothing: the original uses the nil pointer (src/skel/NilHandles.cpp)
+	PC_ONLY(if(gNilHandleRows[0] == 0 || ((uint32)command < ARRAY_SIZE(gNilHandleRows) && gNilHandleRows[command] > 0)) if(SkipNilHandle(this, command)) return 0;)	// a handle that names nothing: the original uses the nil pointer (src/skel/NilHandles.cpp)
 	tScriptCommand handler = ScriptCommands[command];
 	int8 result = -1;
 	if(handler)
@@ -1907,6 +1984,7 @@ void CRunningScript::DoDeatharrestCheck()
 int16 CRunningScript::GetPadState(uint16 pad, uint16 button)
 {
 	CPad *pPad = CPad::GetPad(pad);
+	REPLAY(if(PadLayout() && (button == 5 || button == 7)) return button == 5 ? pPad->GetDPadLeft() : pPad->GetDPadRight();)	// L2 and R2: the arms of the robot in DIA_C3
 	switch(button){
 	case 0: return pPad->GetLeftStickX();
 	case 1: return pPad->GetLeftStickY();

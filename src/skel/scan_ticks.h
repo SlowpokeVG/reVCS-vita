@@ -1,17 +1,25 @@
 // Enumerate slice numbers, never run an entire script or physics frame twice.
 #pragma once
 #include "timer.h"
+#include "phase.h"
 
 class ScanTicks {
 	unsigned last, count;
 public:
 	static bool active() {
+#ifdef REVCS_VITA
+		if(!revcs::trace::enabled(revcs::trace::AiTicks)) return false;
+#endif
 		return CTimer::IsFrameRateFixEnabled();
 	}
 	ScanTicks() : last(CTimer::GetFrameCounter()), count(1) {
 		if(active()){
 			last = CTimer::GetTickCounter();
 			count = CTimer::GetTickCount();
+#ifdef REVCS_VITA
+			if(count != 1 || last != CTimer::GetFrameCounter())
+				revcs::trace::hit(revcs::trace::AiTicks);
+#endif
 		}
 	}
 	bool any() const { return count != 0; }

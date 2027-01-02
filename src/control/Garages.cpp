@@ -94,6 +94,7 @@ CGarages::Init()
 	MessageEndTime = 0;
 	MessageStartTime = 0;
 	PlayerInGarage = false;
+	BombsAreFree = false;
 	RespraysAreFree = false;
 	CarsCollected = 0;
 	BankVansCollected = 0;

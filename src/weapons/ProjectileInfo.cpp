@@ -386,6 +386,20 @@ void CProjectileInfo::Update()
 				continue;
 			}
 			if(info->m_eWeaponType == WEAPONTYPE_TEARGAS && CTimer::GetTimeInMilliseconds() > info->m_nExplosionTime - 19500){
+#ifdef LCS_LIBRW
+				// Three puffs in a tick are 270 of them at a time, each over half of the picture or more when the player stands near, and that stops the Vita's card.
+				// One in every other tick, in turn to the three sides and as dense as six of them over each other, looks the same.
+				static int32 puffs;
+				for(uint32 n = ParticleEmitter::ticks(); n != 0; n--)
+					if(++puffs % 2 == 0){
+						const int32 side = puffs / 2 % 3;
+						CParticle *puff = CParticle::AddParticle(PARTICLE_TEARGAS, projectile->GetPosition(), CVector(side == 0 ? 0.2f : side == 1 ? -0.2f : 0.0f, 0.0f, 0.0f));
+						if(puff){
+							puff->m_nAlpha = 235;
+							puff->m_nFadeAlphaTimer = 2;
+						}
+					}
+#else
 				CVector dir;	// the size is read from dir.z (0.0) in the original
 				dir.x = 0.2f;
 				dir.y = tearGasOffset;
@@ -399,6 +413,7 @@ void CProjectileInfo::Update()
 				dir.y = tearGasOffset;
 				dir.z = 0.0f;
 				ParticleEmitter().add(PARTICLE_TEARGAS, projectile->GetPosition(), dir, nil, dir.z, 0, 0, 0, 0);
+#endif
 				if(CTimer::GetTimeInMilliseconds() & 0x200)
 					CWorld::SetPedsChoking(projectile->GetPosition().x, projectile->GetPosition().y, projectile->GetPosition().z, 6.0f, info->m_pSource);
 			}
@@ -427,6 +442,7 @@ void CProjectileInfo::Update()
 					RemoveProjectile(info, projectile, true);
 				CWorld::bIncludeDeadPeds = includeDeadPeds;
 				CWorld::pIgnoreEntity = nil;
+				REPLAY(if(info->m_bInUse))	// else RemoveProjectile has just deleted it
 				projectile->SetMoveSpeed(CVector(projectile->GetMoveSpeed().x * 1.07f, projectile->GetMoveSpeed().y * 1.07f, projectile->GetMoveSpeed().z * 1.07f));	// after the delete, in the original too
 			}else if(info->m_eWeaponType == WEAPONTYPE_MOLOTOV){
 				CVector pos = projectile->GetPosition();

@@ -17,6 +17,10 @@ inline const CompressedVector &GetVertex(const CompressedVector *verts, uint16 o
 struct CColTrianglePlane { struct { int16 x, y, z; } normal; int16 dist; uint8 dir;
 	uint128 Unpack() const { uint128 q; UNPACK_4_INT16(q, this); return q; }
 	 void GetNormal(CVector &n) const { n.x = normal.x * (1.0f / 4096); n.y = normal.y * (1.0f / 4096); n.z = normal.z * (1.0f / 4096); } float CalcPoint(const CVector &v, const CVector &n) const { return DotProduct(v, n) - dist * (1.0f / 128); } void Set(const CompressedVector *v, CColTriangle &tri); };
+#ifdef __vita__
+struct CColTriangleBox { int16 low[4], high[4]; } __attribute__((aligned(8)));	// around the corners of a triangle. high: the other way round (~), so that one comparison is enough; the fourth: not looked at
+void MakeTriangleBoxes(CColTriangleBox *boxes, const CompressedVector *verts, const CColTriangle *tris, const CColTrianglePlane *planes, int32 num);	// pc/vu0.cpp. Three more than num
+#endif
 struct CColDisk : CBox { int16 firstTriangle, lastTriangle; };	// name taken from SA's collision format. In fact a bounding box around a run of triangles (last one included)
 struct VuTriangleData { uint128 v0, v1, v2, plane; };	// 16-bit coordinates, one per word
 struct VuTriangle : VuTriangleData { uint128 unk_40[2]; };	// the last 32 bytes are never touched, but all stack frames except that of TestSphereTriangle have them
@@ -40,6 +44,9 @@ class CColModel { public:
 	CColTrianglePlane *trianglePlanes;	// 0x50 ok
 	float GetWidth() const { return boundingBox.max.x - boundingBox.min.x; } float GetLength() const { return boundingBox.max.y - boundingBox.min.y; } float GetHeight() const { return boundingBox.max.z - boundingBox.min.z; }
 	CColTrianglePlane *GetTrianglePlanes() { return trianglePlanes; }	// name ours; without it the compiler strength-reduces the index of the plane in the loops of CollisionVu.cpp
+#ifdef __vita__
+	CColTriangleBox *GetTriangleBoxes() { return (CColTriangleBox*)((uintptr)(GetLinkPos() + 1) + 7 & ~(uintptr)7); }	// one for each plane, behind the link pointer
+#endif
 	CColModel(); ~CColModel();
 	CColModel &operator=(const CColModel &other);
 	void CalculateTrianglePlanes(); void RemoveTrianglePlanes(); void SetLinkPtr(CLink<CColModel*> *lptr); CLink<CColModel*> *GetLinkPtr(); CLink<CColModel*> **GetLinkPos() { uintptr p = (uintptr)&trianglePlanes[numTriangles]; p = (p + sizeof(void*) - 1) & ~(uintptr)(sizeof(void*) - 1); return (CLink<CColModel*>**)p; } void RemoveCollisionVolumes(); };

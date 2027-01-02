@@ -21,6 +21,7 @@ static const signed char pipeShaders[][2] = {	// stages, how: GetMeshShader
 	{ 65, 7 },
 	{ 129, 1 },
 	{ 129, 3 },
+	{ 129, 4 },
 	{ 129, 5 },
 	{ 129, 7 },
 };

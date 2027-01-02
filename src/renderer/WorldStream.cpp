@@ -1,5 +1,11 @@
 // cWorldStream: reads the sectors of the level resource around the camera and draws them
+#include "../extras/psplook.h"
 #include "lights.h"
+#include "../skel/phase.h"
+#ifdef REVCS_VITA
+#include "render_jobs.h"
+#include "window.h"
+#endif
 #include "worldstream.h"
 #include "texturematrix.h"
 #include "world.h"
@@ -20,6 +26,7 @@
 
 namespace base { template<> void cSingleton<cWorldStream>::CreateInstance(); }
 #ifdef LCS_LIBRW
+#include "halffloat.h"
 #include "worldmodels.h"	// fakersl: native objects in sResource::allocation instead of display lists
 #undef FLT_MAX
 inline void FreeModel(void *model) { DestroyWorldResource(model); }
@@ -35,7 +42,6 @@ void gpuFlush();
 float HalfToFloat(uint16 half);	// 0x1459D8, name ours
 void AreaCallback(cUmdRequest *request);	// 0x2413F8, names of these ours
 void SectorCallback(cUmdRequest *request);	// 0x241440
-void ScaleV4(RslV4 *v, float scale);	// 0x2BB658, names of these ours
 void SetTextureScale(float u, float v);	// 0x1FE3C8
 uint16 FloatToHalf(float value);	// 0x145A28, name ours
 class cGuList { public: int32 unk_0[6]; cGuList(); };	// 0x192E80
@@ -93,6 +99,7 @@ sResource *cWorldStream::CheckResource(sResource *resource)
 
 void cWorldStream::DeleteLater(void *model)
 {
+	REPLAY(CityChanged();)
 	m_deleted[m_deletedIndex] = model;
 	m_deletedIndex = m_deletedIndex + 1 & m_deletedSize - 1;
 }
@@ -496,6 +503,7 @@ void SetTextureScale(float u, float v)
 
 void cWorldStream::Update()
 {
+	REVCS_PHASE(SectorUpdate);
 	FinishedList();
 	Validate();
 	if(m_level == nil)
@@ -543,8 +551,15 @@ void cWorldStream::Update()
 			_STL::swap(m_stream, m_next);
 		}
 	}
+#ifdef LCS_LIBRW
+	if(!m_current->loaded && nextDist < FLT_MAX || nextDist < currentDist && MayChangeSector(m_next, currentDist))
+#else
 	if(nextDist < currentDist || !m_current->loaded && nextDist < FLT_MAX)
+#endif
 		SwapToStreamedSector();
+#if defined(LCS_LIBRW) && defined(REVCS_VITA)
+	SectorsAreUpdated();
+#endif
 	if(streamDist < nextDist)
 		return;
 	if(m_interior && m_current->x > 0 && m_current->loaded)
@@ -797,6 +812,7 @@ void cWorldStream::SwapToStreamedSector()
 		}
 	}
 	m_current->active = true;
+	REPLAY(CityChanged();)
 	if(newArea){
 		UseArea(m_currentArea->GetData(), areaY << 16 | areaX);
 		m_currentArea->active = true;
@@ -922,7 +938,8 @@ void AlphaFuncReset()	// 0x23E498
 
 void PS2SetDecal(bool on) {}	// 0x2006D8, empty in this version; name ours
 
-void PS2SetDepthOffset(float offset)	// name ours
+// Not for the compiler to work out: it rounds to the nearest and the game's floats towards zero, and one offset would be two that differ in their last bit (two views for Replay.cpp)
+REPLAY(__attribute__((noinline, noclone))) void PS2SetDepthOffset(float offset)	// name ours
 {
 	if(offset == 0.0f)
 		EnableDepthOffset(false);
@@ -937,6 +954,7 @@ inline void cWorldStream::SetDecal(bool on) { m_decal = on; PS2SetDecal(on); }
 
 inline void cWorldStream::SetupPass(int32 pass)
 {
+	REPLAY(EndKeptRun();)
 	PS2AlphaFunc(GU_GEQUAL, 16, 255, false);
 	switch(pass){
 	case 0:
@@ -969,6 +987,7 @@ inline void cWorldStream::SetupPass(int32 pass)
 
 inline void cWorldStream::FinishPass(int32 pass)
 {
+	REPLAY(EndKeptRun();)
 	switch(pass){
 	case 0:
 		SetDecal(false);
@@ -1039,20 +1058,111 @@ void cWorldStream::AddSorted(sInstance *instance, int32 pass, int32 alpha, bool 
 	}
 }
 
-inline void cWorldStream::RenderIfVisible(sInstance *instance)
+namespace {
+enum StaticVisibility { CheckVisibility, Outside, Visible };
+
+static bool SphereVisible(const uint16 *bound)
 {
-	if(gDisplayList.GetFree() <= 0x12BFF)
-		return;
-	RslV4 bound;
-	bound.x = HalfToFloat(instance->bound[0]);
-	bound.y = HalfToFloat(instance->bound[1]);
-	bound.z = HalfToFloat(instance->bound[2]);
-	bound.w = HalfToFloat(instance->bound[3]);
-	if(TheCamera.IsSphereVisible(CVector(bound.x, bound.y, bound.z), bound.w)){
-		if(instance == gSkipInstance)
-			return;
-		RenderInstance(instance);
+#ifdef LCS_LIBRW
+	float sphere[4];
+	UnpackHalves4(sphere, bound);
+	return TheCamera.IsSphereVisible(CVector(sphere[0], sphere[1], sphere[2]), sphere[3]);
+#else
+	const CVector center(HalfToFloat(bound[0]), HalfToFloat(bound[1]), HalfToFloat(bound[2]));
+	return TheCamera.IsSphereVisible(center, HalfToFloat(bound[3]));
+#endif
+}
+
+#ifdef REVCS_VITA
+struct CitySphere {
+	uint16 bound[4];
+	uint8 visibility;
+};
+
+enum { MaxCitySpheres = 8192 };
+struct CityVisibility {
+	CitySphere spheres[MaxCitySpheres];
+	CCameraSphereView view;
+	const sInstance *first, *end; // compared on the game thread, never read by the worker
+	unsigned count, fp;
+} cityVisibility;
+bool cityRequested;
+
+bool StaticSphere(const sInstance &instance)
+{
+	return !instance.matrix && instance.GetId() >= WORLDSTREAM_NUM_ANIMATED;
+}
+
+void TestCitySpheres()
+{
+	for(unsigned i = 0; i < cityVisibility.count; ++i){
+		CitySphere &s = cityVisibility.spheres[i];
+		if(s.visibility == CheckVisibility) continue;
+		float sphere[4];
+		UnpackHalves4(sphere, s.bound);
+		s.visibility = cityVisibility.view.IsVisible(CVector(sphere[0], sphere[1], sphere[2]), sphere[3]) ? Visible : Outside;
 	}
+}
+
+const CitySphere *ReadCityVisibility(const sInstance *first, const sInstance *end)
+{
+	using namespace revcs::render;
+	if(!revcs::trace::enabled(revcs::trace::ParallelCity)) return nil;
+	if(cityRequested && ready(CityJob) && cityVisibility.first == first && cityVisibility.end == end &&
+	   cityVisibility.fp == (FloatMode() & 0x07ff0000) && TheCamera.MatchesSphereView(cityVisibility.view)){
+		revcs::trace::hit(revcs::trace::ParallelCity);
+		return cityVisibility.spheres;
+	}
+	late(CityJob);
+	return nil;
+}
+
+uint8 PreparedVisibility(const sInstance &instance, const CitySphere &sphere)
+{
+	if(sphere.visibility == CheckVisibility || !StaticSphere(instance) ||
+	   memcmp(instance.bound, sphere.bound, sizeof(instance.bound)) != 0)
+		return CheckVisibility;
+	return sphere.visibility;
+}
+#endif
+}
+
+#ifdef REVCS_VITA
+void cWorldStream::PrepareCityVisibility()
+{
+	using namespace revcs::render;
+	cityRequested = false;
+	if(!revcs::trace::enabled(revcs::trace::ParallelCity) || !reusable(CityJob) ||
+	   !m_current || m_current->x <= 0 || !m_current->sectors[0] ||
+	   (mFade > 0 && m_next->x > 0)) return;
+	const sSector &sector = *m_current->sectors[0];
+	const sInstance *first = sector.passes[0], *end = sector.passes[6];
+	if(!first || !end || end <= first || end - first > MaxCitySpheres) return;
+
+	TheCamera.CaptureSphereView(cityVisibility.view);
+	cityVisibility.first = first;
+	cityVisibility.end = end;
+	cityVisibility.count = end - first;
+	cityVisibility.fp = FloatMode() & 0x07ff0000;
+	for(unsigned i = 0; i < cityVisibility.count; ++i){
+		const sInstance &instance = first[i];
+		CitySphere &sphere = cityVisibility.spheres[i];
+		sphere.visibility = CheckVisibility;
+		if(instance.hidden || !StaticSphere(instance)) continue;
+		memcpy(sphere.bound, instance.bound, sizeof(sphere.bound));
+		sphere.visibility = Visible; // mark an input for the worker
+	}
+	prepare(CityJob, TestCitySpheres);
+	cityRequested = true;
+}
+#endif
+
+inline void cWorldStream::RenderIfVisible(sInstance *instance, uint8 visibility)
+{
+	if(gDisplayList.GetFree() <= 0x12BFF || visibility == Outside)
+		return;
+	if((visibility == Visible || SphereVisible(instance->bound)) && instance != gSkipInstance)
+		RenderInstance(instance);
 }
 
 inline void cWorldStream::AddSorted(sDynamicItem *item)
@@ -1082,6 +1192,7 @@ inline void cWorldStream::RenderDynamics(int32 pass)
 
 inline void SetCurrentViewOffset(const CVector &offset)	// name ours
 {
+	REPLAY(EndKeptRun();)
 	SetViewOffset(offset);
 	gCurrentViewOffs = offset;
 }
@@ -1108,6 +1219,7 @@ void cWorldStream::Render(int32 pass)
 		sInstance *end = m_current->sectors[0]->passes[WORLDSTREAM_NUM_PASSES];
 		for(sInstance *inst = m_current->sectors[0]->passes[0]; inst != end; inst++)
 			inst->ownMatrix[14] += diff;
+		REPLAY(CityChanged();)
 		m_current->height = -gCurrentViewOffs.z;
 	}
 
@@ -1174,8 +1286,10 @@ void cWorldStream::Render(int32 pass)
 	}
 	cGuList list;	// not used
 	gWorldAmbient = ToByte(pTimeCycle->m_fCurrentAmbientRed) << 16 | ToByte(pTimeCycle->m_fCurrentAmbientGreen) << 8 | ToByte(pTimeCycle->m_fCurrentAmbientBlue);
+	REPLAY(if(IsPspLook()) gWorldAmbient = gWorldAmbient & 0xFF00 | gWorldAmbient >> 16 | (gWorldAmbient & 0xFF) << 16;)	// the PSP version has red and blue the wrong way round here, and its city looks paler for it
 	SetAmbient(gWorldAmbient >> 16, gWorldAmbient >> 8, gWorldAmbient, 1, 1);
 	SetDiffuse(gWorldDiffuse >> 16, gWorldDiffuse >> 8, gWorldDiffuse);
+	REPLAY(if(IsPspLook()) for(int32 i = 0; i < 3; i++) GetDisplayState()->material->diffuse[i] *= 2.0f;)	// the PSP doubles the light of the vertices with this in it, the PS2 halves this first
 	EnableTextureMapping(1);
 	SetVertexFormat(13);
 	SetMaterialColour(0x80FFFFFF);
@@ -1295,15 +1409,35 @@ void cWorldStream::Render(int32 pass)
 		ResetPassState();
 	}else{
 		Validate();
-		sInstance *inst = m_current->sectors[0]->passes[firstPass];
+		const sSector &sector = *m_current->sectors[0];
+		sInstance *inst = sector.passes[firstPass];
+#ifdef REVCS_VITA
+		const CitySphere *visibility = firstPass < 6 ? ReadCityVisibility(sector.passes[0], sector.passes[6]) : nil;
+#endif
 		for(int32 i = firstPass; i < lastPass; i++){
 			if(i < 6)
 				SetupPass(i);
-			sInstance *end = m_current->sectors[0]->passes[i + 1];
+			sInstance *end = sector.passes[i + 1];
 			if(i < 6){
-				for(; inst != end; inst++)
+#ifdef REVCS_VITA
+				const bool merge = i < 5 && DirectCityPassEnabled();
+				if(visibility || merge){
+					for(; inst != end; inst++){
+						REPLAY(__builtin_prefetch(inst + 3);)
+						if(inst->hidden) continue;
+						if(merge) SetDirectCityModel(StaticSphere(*inst));
+						const uint8 result = visibility ?
+						    PreparedVisibility(*inst, visibility[inst - sector.passes[0]]) : CheckVisibility;
+						RenderIfVisible(inst, result);
+					}
+					if(merge) SetDirectCityModel(false);
+				}else
+#endif
+				for(; inst != end; inst++){
+					REPLAY(__builtin_prefetch(inst + 3);)
 					if(!inst->hidden)
 						RenderIfVisible(inst);
+				}
 			}else{
 				for(; inst != end; inst++)
 					if(!inst->hidden)
@@ -1331,6 +1465,7 @@ void cWorldStream::Render(int32 pass)
 					SetCurrentViewOffset(currentOffset);
 			}
 			if(sorted->alpha != alpha){
+				REPLAY(EndKeptRun();)
 				alpha = sorted->alpha;
 				GetDisplayState()->material->SetAlpha(alpha);
 				alphaRef = ClampInt(alpha - 16, 0, 240);
@@ -1418,6 +1553,9 @@ inline void EndList(uint8 *tag) { *(uint64*)tag = 0x60000000; ((uint32*)tag)[2] 
 
 #ifdef LCS_LIBRW
 static gfx::Mesh *gWorldMesh;	// the vertices of `model`
+#ifdef REVCS_VITA
+static const sCityMaterial *gWorldMaterials;
+#endif
 #endif
 
 bool cWorldStream::RenderModel(sModelData *model, bool clip)
@@ -1432,19 +1570,21 @@ bool cWorldStream::RenderModel(sModelData *model, bool clip)
 	bool ambientChanged = false;
 #ifdef LCS_LIBRW
 	sWorldStrips strips(gWorldMesh);
+#ifdef REVCS_VITA
+	const bool native = gWorldMaterials && !gDirectCityModel && revcs::trace::enabled(revcs::trace::NativeCity);
+#endif
 #endif
 
 	while(strip != end){
 		if(clip){
 			RslV4 bound[2];
-			bound[0].x = strip->boundMin[0];
-			bound[0].y = strip->boundMin[1];
-			bound[0].z = strip->boundMin[2];
-			bound[1].x = strip->boundMax[0];
-			bound[1].y = strip->boundMax[1];
-			bound[1].z = strip->boundMax[2];
-			ScaleV4(&bound[0], 1.0f / 32768.0f);
-			ScaleV4(&bound[1], 1.0f / 32768.0f);
+			const float scale = 1.0f / 32768.0f;
+			bound[0].x = strip->boundMin[0] * scale;
+			bound[0].y = strip->boundMin[1] * scale;
+			bound[0].z = strip->boundMin[2] * scale;
+			bound[1].x = strip->boundMax[0] * scale;
+			bound[1].y = strip->boundMax[1] * scale;
+			bound[1].z = strip->boundMax[2] * scale;
 			bound[0].w = 1.0f;
 			bound[1].w = 1.0f;
 			int32 visible = TestBound(bound, 1);
@@ -1464,16 +1604,33 @@ bool cWorldStream::RenderModel(sModelData *model, bool clip)
 #ifdef LCS_LIBRW
 			if(!strips.DrawKept(strip, strip - model->strips, resource)){
 				RslRaster *raster = GetWorldTexture(resource);
-				device->Flush();
-				device->SetWrap(texture->GetWrapU(), texture->GetWrapV());
-				float u = HalfToFloat(strip->uvScale[0]) * 2.0f;
-				float v = HalfToFloat(strip->uvScale[1]) * 2.0f;
-				if(texture->IsScrolling())
-					SetTextureScroll(texture, m_scroll1, m_scroll2, u, v, &lastMode, &matrixChanged, &ambientChanged);
-				else
-					SetTextureScale(u, v);
-				SetTexture((C_Texture*)raster, 1.0f);
-				TakeGSRegisters();	// a model can have more than a hundred strips
+#ifdef REVCS_VITA
+				const sCityMaterial *m = gWorldMaterials ? &gWorldMaterials[strip - model->strips] : nil;
+				if(m && m->tex0 && !strip->decal && !texture->IsScrolling() &&
+				   m->flags == (uint32)texture->flags && IS_ADDRESS(raster) && !((uintptr)raster & 3)){
+					BindCityMaterial(*m, raster, native);
+					if(native && strips.DrawNative(strip - model->strips)){
+						data += strip->size;
+						strip++;
+						continue;
+					}
+				}else{
+					if(m) revcs::trace::hit(revcs::trace::CityFallbacks);
+					strips.constantsReady = false;
+#endif
+					device->Flush();
+					device->SetWrap(texture->GetWrapU(), texture->GetWrapV());
+					float u = HalfToFloat(strip->uvScale[0]) * 2.0f;
+					float v = HalfToFloat(strip->uvScale[1]) * 2.0f;
+					if(texture->IsScrolling())
+						SetTextureScroll(texture, m_scroll1, m_scroll2, u, v, &lastMode, &matrixChanged, &ambientChanged);
+					else
+						SetTextureScale(u, v);
+					SetTexture((C_Texture*)raster, 1.0f);
+					TakeGSRegisters();	// a model can have more than a hundred strips
+#ifdef REVCS_VITA
+				}
+#endif
 				strips.Start(strip, strip - model->strips, resource);
 			}
 #else
@@ -1513,14 +1670,18 @@ bool cWorldStream::RenderModel(sModelData *model, bool clip)
 				}
 			}
 #endif
-		}else
+		}else{
 			SetTexture(nil, 1.0f);
+#if defined(REVCS_VITA) && defined(LCS_LIBRW)
+			strips.constantsReady = false;
+#endif
+		}
 		if(strip->decal){
 			PS2SetDepthOffset(m_depthOffset + 2.0f);
 			SetDecal(true);
 		}
 #ifdef LCS_LIBRW
-		strips.Draw(strip - model->strips);
+		strips.Draw(strip - model->strips, !strip->decal);
 #else
 		DrawStrip(data, strip->size >> 4);
 #endif
@@ -1548,6 +1709,39 @@ bool cWorldStream::RenderModel(sModelData *model, bool clip)
 	return matrixChanged | ambientChanged;
 }
 
+#ifdef LCS_LIBRW
+// The model is kept (Replay.cpp), only the state is not the one that was remembered last. All its strips have that of the first one, and all its decals that of the first of them: set as in
+// RenderModel, and nothing is drawn. part, decal: these two, -1: not needed
+void cWorldStream::StartKept(const sModelData *model, int32 part, int32 decal)
+{
+	sWorldStrips strips(gWorldMesh);
+	cGSDevice *device = &gGSDevice;
+	for(int32 k = 0; k < 2; k++){
+		const int32 i = k == 0 ? part : decal;
+		if(i < 0)
+			continue;
+		const sModelStrip *strip = &model->strips[i];
+		sResource *resource = &m_level->resources[strip->texture];
+		sLevelTexture *texture = (sLevelTexture*)resource->data;
+		device->SetShaderConstantArrayVec4F(strip->unk_A);
+		device->Flush();
+		device->SetWrap(texture->GetWrapU(), texture->GetWrapV());
+		SetTextureScale(HalfToFloat(strip->uvScale[0]) * 2.0f, HalfToFloat(strip->uvScale[1]) * 2.0f);
+		SetTexture((C_Texture*)GetWorldTexture(resource), 1.0f);
+		TakeGSRegisters();
+		if(k == 0)
+			strips.SetUp(false);
+		else{
+			PS2SetDepthOffset(m_depthOffset + 2.0f);
+			SetDecal(true);
+			strips.SetUp(true);
+			PS2SetDepthOffset(m_depthOffset);
+			SetDecal(false);
+		}
+	}
+}
+#endif
+
 void cWorldStream::RenderInstance(sInstance *instance)
 {
 	if(gDisplayList.GetFree() <= 0x12BFF)
@@ -1556,6 +1750,8 @@ void cWorldStream::RenderInstance(sInstance *instance)
 		return;
 	if(instance->resource == 0)
 		return;
+	REPLAY(if(DrawKeptAgain(instance)) return;)
+	REPLAY(EndKeptRun();)
 	sResource *resource = m_level->GetResource(instance->resource);
 	sModelData *model = (sModelData*)resource->data;
 	if(model == nil)
@@ -1578,18 +1774,33 @@ void cWorldStream::RenderInstance(sInstance *instance)
 #ifdef LCS_LIBRW
 	gGSDevice.Flush();
 	gWorldMesh = GetWorldMesh(resource);
-	still.drawn = true;
+#ifdef REVCS_VITA
+	gWorldMaterials = gWorldMesh && StaticSphere(*instance) && !IsRecording() &&
+		revcs::trace::enabled(revcs::trace::PrecompiledMaterials) ? GetCityMaterials(resource) : nil;
 #endif
+	if(still.needs.part >= 0 || still.needs.decal >= 0){
+		StartKept(model, still.needs.part, still.needs.decal);
+		if(still.DrawStarted())
+			return;
+	}
+	still.drawn = true;
+	if(visible == 2){
+		RenderModel(model, !still.WantsAll());
+		return;
+	}
+#else
 	if(visible == 2){
 		RenderModel(model, true);
 		return;
 	}
+#endif
 	if(CDraw::ms_fFOV < 60.0f){
 		RenderModel(model, false);
 		return;
 	}
 #ifdef LCS_LIBRW	// nothing is recorded. As in the original below, a model that cannot be recorded (scrolling texture) is drawn twice: the attempt stays in the display list
-	if(RenderModel(model, false))
+	const uint32 before = GetNumRecorded();
+	if(RenderModel(model, false) && !RecordAgain(before))
 		RenderModel(model, false);
 	gGSDevice.Flush();
 #else

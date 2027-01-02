@@ -1,5 +1,6 @@
 // Game.cpp: start, restart and the frame of the game
 #include "game.h"
+#include "../skel/phase.h"
 #include "accident.h"
 #include "colstore.h"
 #include "camera.h"
@@ -91,6 +92,9 @@ extern bool b_FoundRecentSavedGameWantToLoad;
 extern bool gbLoadCancelled;		// 3da198, name ours
 extern bool4 gMemoryStickLoadOK;	// 0x486DF0
 #include "empirehud.h"
+#ifdef LCS_LIBRW
+#include "../extras/autosave.h"
+#endif
 void unk_3B99C0();	// empty
 void unk_1AAA90();
 void unk_3A6858();	// empty
@@ -446,9 +450,13 @@ CGame::InitialiseWhenRestarting()
 void
 CGame::Process()
 {
+	REVCS_TIME(Game);
+	REVCS_PHASE(Game);
 	if(gbGameRestarted){
+		REVCS_PHASE(Scripts);
 		CTheScripts::StartTestScript();
 		CTheScripts::Process();
+		REVCS_PHASE_SET(Streaming);
 		TheCamera.Process();
 		CStreaming::LoadScene(TheCamera.GetPosition());
 		AudioManager.m_bIsPaused = FALSE;	// 433d19
@@ -457,9 +465,11 @@ CGame::Process()
 		gbGameRestarted = false;
 	}
 
+	REVCS_PHASE_SET(Input);
 	CPad::UpdatePads();
 	if(cVolatileRam::msInstance.m_lockWanted == true && !cVolatileRam::msInstance.m_locked)
 		cVolatileRam::msInstance.Lock(false);
+	REVCS_PHASE_SET(Game);
 	CCutsceneMgr::Instance()->Update();
 	if(!CCutsceneMgr::Instance()->IsCutsceneProcessing() && !CTimer::m_CodePause)
 	{
@@ -470,6 +480,7 @@ CGame::Process()
 		cMenu::Instance()->Process();
 	}
 	if(!gbGameRestarted && !gMemoryStickLoadOK){
+		REVCS_PHASE(Streaming);
 		gpTheZones->Update();
 		GetTimeInMicroseconds();	// not used
 		CStreaming::Update();
@@ -480,15 +491,23 @@ CGame::Process()
 	if(CTimer::m_UserPause || CTimer::m_CodePause)
 		return;
 
+#ifdef REVCS_VITA
+	// Count active simulation updates, excluding menus and interpolated pictures.
+	revcs::trace::tick();
+#endif
 	CSprite2d::InitPerFrame();
 	CRecordDataForGame::SaveOrRetrieveDataForThisFrame();
 	CRecordDataForChase::SaveOrRetrieveDataForThisFrame();
 	CPad::DoCheats();
 	if(!gbClockStopped)
 		CClock::Update();
-	if(!gbGameRestarted)
+	if(!gbGameRestarted){
+		REVCS_PHASE(Weather);
 		CWeather::Update();
+	}
+	REVCS_PHASE_SET(Scripts);
 	CTheScripts::Process();
+	REVCS_PHASE_SET(Game);
 	if(!gbGameRestarted){
 		CScriptPaths::Update();
 		unk_3A6860();
@@ -500,13 +519,17 @@ CGame::Process()
 		CGlass::Update();
 	}
 	CEventList::Update();
+	REVCS_PHASE_SET(ParticleSim);
 	CParticle::Update();
+	REVCS_PHASE_SET(Effects);
 	gFireManager.Update();
 	if(!gbGameRestarted){
+		REVCS_PHASE(Population);
 		GetTimeInMicroseconds();	// not used
 		CPopulation::Update(true);
 		uint32 time = CTimer::GetCyclesPerFrame() / CTimer::GetCyclesPerMillisecond();	// not used
 	}
+	REVCS_PHASE_SET(Game);
 	CWeapon::UpdateWeapons();
 	if(!CCutsceneMgr::Instance()->IsRunning())
 		CTheCarGenerators::Process();
@@ -525,17 +548,22 @@ CGame::Process()
 	CRopes::Update();
 	pTimeCycle->Update();
 	CCullZones::Update();
-	if(!gbGameRestarted && !gbWantToRestart)
+	if(!gbGameRestarted && !gbWantToRestart){
+		REVCS_PHASE(Camera);
 		TheCamera.Process();
+	}
 	CGameLogic::Update();
+	REPLAY(ProcessAutoSave();)
 	CFerrisWheel::Update();
 	if(!gbGameRestarted){
+		REVCS_PHASE(Effects);
 		CCoronas::DoSunAndMoon();
 		CCoronas::Update();
 		CShadows::UpdateStaticShadows();
 		CShadows::UpdatePermanentShadows();
 		gPhoneInfo.Update();
 	}
+	REVCS_PHASE_SET(Traffic);
 	CCarCtrl::GenerateRandomCars();
 	CRoadBlocks::GenerateRoadBlocks();
 	CCarCtrl::RemoveDistantCars();

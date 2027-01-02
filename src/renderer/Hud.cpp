@@ -1,5 +1,8 @@
 // CHud: health, money, clock, weapon, radar frame, help text, subtitles and big messages. Names after Vice City
 #include "hud.h"
+#ifdef LCS_LIBRW
+#include "../extras/autosave.h"
+#endif
 #include "net2d.h"
 #include "font.h"
 #include "text.h"
@@ -398,6 +401,7 @@ CHud::Draw()
 			DrawSubtitles();
 			REPLAY(HudPlace(-1, -1);)
 			DrawHelpText();
+			REPLAY(HudPlace(1, 1); DrawAutoSaveDisk();)
 			REPLAY(HudPlace(0, 0);)
 			DrawMissionPassed();
 			DrawBigMessage7();

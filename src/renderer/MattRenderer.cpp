@@ -12,6 +12,7 @@
 #include "coronas.h"
 #include "render.h"
 #include "display.h"
+#include "../skel/phase.h"
 
 extern bool4 gbLighting;
 inline void SetLighting(bool on) { gbLighting = on; }
@@ -80,14 +81,17 @@ CMattRenderer::RenderBoatMasks()
 	}
 }
 
-// not behind a black screen
+static bool WaterOnScreen()
+{
+	const int32 fade = TheCamera.GetScreenFadeStatus();
+	return fade != FADE_NONE && !(fade == FADE_IN && TheCamera.m_fFLOATingFade > 240.0f);
+}
+
 void
 CMattRenderer::RenderWater()
 {
-	if(TheCamera.GetScreenFadeStatus() == FADE_NONE)
-		return;
-	if(TheCamera.GetScreenFadeStatus() == FADE_IN && TheCamera.m_fFLOATingFade > 240.0f)
-		return;
+	REVCS_PHASE(Water);
+	if(!WaterOnScreen()) return;
 	gbLighting = false;
 	RenderBoatMasks();
 	StartWater();
@@ -107,6 +111,7 @@ CMattRenderer::RenderWater()
 void
 CMattRenderer::Render()
 {
+	REVCS_PHASE(Visibility);
 	CWorld::AdvanceCurrentScanCode();
 	m_numFrames++;
 	ResetRenderStates();
@@ -114,14 +119,26 @@ CMattRenderer::Render()
 	cWorldStream::Instance()->SetViewMatrix();
 	cWorldStream::Instance()->ClearForFrame();
 	CRenderer::ConstructRenderList();
+	REVCS_PHASE_SET(City);
 	cWorldStream::Instance()->Render(0);
+#ifdef REVCS_VITA
+	// The city has had its first chance to use CPU1. Give far water the
+	// rest of the opaque scene before its results are needed.
+	CWaterLevel::PrepareFarVisibility(WaterOnScreen());
+#endif
+	REVCS_PHASE_SET(PreRender);
 	ResetRenderStates();
 	SetLighting(true);
 	CRenderer::PreRender();
+	REVCS_PHASE_SET(Reflections);
 	CCoronas::RenderReflections();
+	REVCS_PHASE_SET(City);
 	cWorldStream::Instance()->Render(1);
+	REVCS_PHASE_SET(Roads);
 	CRenderer::RenderRoads();
+	REVCS_PHASE_SET(Entities);
 	CRenderer::RenderEverythingBarRoads();
+	REVCS_PHASE_SET(Fading);
 	CRenderer::RenderFadingInEntities();
 }
 

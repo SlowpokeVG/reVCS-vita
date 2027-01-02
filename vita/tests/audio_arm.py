@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Compare SPU2 output and state in a Vita ELF against the stock scalar mixer.
+"""Compare SPU2 output and state in a Vita ELF against the mixer that takes one frame after the other.
 
 Execute the same generated ADPCM blocks, key events and register writes on both
-ARM routines. No game files or sound device are used. --count measures executed
-instructions for the steady part of each case, not wall time or console FPS.
+ARM routines; the mixer of the ELF gets pieces of random length. No game files or
+sound device are used. --count measures executed instructions, not wall time or
+console FPS.
 """
 import argparse
 import math
@@ -22,7 +23,8 @@ from unicorn.arm_const import (UC_CPU_ARM_CORTEX_A9, UC_ARM_REG_FPEXC,
 
 
 class Mixer:
-    def __init__(self, path):
+    def __init__(self, path, reference=False):
+        self.reference = reference
         cpu = self.cpu = Uc(UC_ARCH_ARM, UC_MODE_THUMB)
         cpu.ctl_set_cpu_model(UC_CPU_ARM_CORTEX_A9)
         cpu.reg_write(UC_ARM_REG_FPEXC, 1 << 30)
@@ -37,6 +39,8 @@ class Mixer:
         self.end = self.ram + 0x210000
         cpu.mem_map(self.ram, self.end - self.ram)
         cpu.mem_write(self.spu, struct.pack('<I', self.ram))
+        if not reference:  # tSpu::size, behind the others; the reference has none
+            cpu.mem_write(self.spu + 4 + 48*120 + 16, struct.pack('<I', 0x200000))
         # Same weights for the two ELFs, including the quantization in SpuInit.
         for i in range(256):
             w = [math.exp(-1.56 * (k - 1 - i / 256)**2) for k in range(4)]
@@ -50,7 +54,7 @@ class Mixer:
         cpu.reg_write(UC_ARM_REG_R1, b)
         cpu.reg_write(UC_ARM_REG_SP, self.end - 256)
         cpu.reg_write(UC_ARM_REG_LR, (self.end - 4) | 1)
-        cpu.emu_start(self.sym[name] | 1, self.end - 4, count=100000)
+        cpu.emu_start(self.sym[name] | 1, self.end - 4, count=10000000)
         assert cpu.reg_read(UC_ARM_REG_PC) == self.end - 4, name
 
     def setup(self, voices, limiter):
@@ -76,13 +80,41 @@ class Mixer:
         for core in range(2):
             self.call('_Z8SpuKeyOnij', core, (1 << (voices//2)) - 1)
 
-    def tick(self):
+    def tick(self):  # one frame: only the reference has it
         at = self.end - 128
         self.call('_Z7SpuTickPiS_', at, at + 4)
-        return self.cpu.mem_read(at, 8)
+        return struct.pack('<2H', *(x & 0xffff for x in struct.unpack('<2I', self.cpu.mem_read(at, 8))))
+
+    def mix(self, frames):
+        self.call('_Z11SpuUntilIrqi', frames, 0)
+        frames = self.cpu.reg_read(UC_ARM_REG_R0)
+        at = self.ram + 0x208000
+        self.call('_Z6SpuMixPsi', at, frames)
+        return frames, bytes(self.cpu.mem_read(at, 4 * frames))
+
+    def irq(self, address=None):
+        at = self.spu + 4 + 48*120 + 8
+        if address is not None:
+            self.cpu.mem_write(at, struct.pack('<I??', address, True, False))
+        return struct.unpack('<I??', self.cpu.mem_read(at, 6))
 
     def state(self):
-        return self.cpu.mem_read(self.spu, 0x1694)
+        """What the next frames depend on. A voice that is off starts anew."""
+        result = [bytes(self.cpu.mem_read(self.spu + 4 + 48*120, 14))]
+        for i in range(48):
+            v = bytes(self.cpu.mem_read(self.spu + 4 + i*120, 120))
+            fraction, envelope, phase, wait = struct.unpack_from('<Iiii', v, 104)
+            if phase == 0:
+                result.append(envelope)
+                continue
+            if self.reference:  # samples, index, history
+                index = struct.unpack_from('<i', v, 92)[0]
+                line = v[96:104] + v[36 + 2*index:92]
+            else:  # the last four of the block before and the block, index
+                index = struct.unpack_from('<i', v, 100)[0]
+                line = v[36 + 2*index:100]
+            result.append((v[:10], v[12:36], line, index, fraction, envelope, phase, wait))
+        return result
 
     def begin_count(self):
         def record(cpu, address, length, user):
@@ -96,25 +128,38 @@ class Mixer:
 
 
 def compare(stock, candidate, count):
+    rng = random.Random(9124)
     for voices, limiter in ((0, True), (2, True), (10, True), (48, True), (48, False)):
-        old, new = Mixer(stock), Mixer(candidate)
+        old, new = Mixer(stock, reference=True), Mixer(candidate)
         for mixer in (old, new):
             mixer.setup(voices, limiter)
-        for tick in range(384):
-            for mixer in (old, new):
-                if count and tick == 32:
-                    mixer.begin_count()
-                if count and tick == 96:
-                    mixer.end_count()
-                if voices and tick in (180, 324):
-                    mixer.call('_Z9SpuKeyOffij', tick == 180, 0xffffff)
-                if voices and tick == 250:
-                    mixer.call('_Z8SpuKeyOnij', 1, 0x90000003)  # high bits ignored
-            assert new.tick() == old.tick(), ('PCM mismatch', voices, limiter, tick)
-            assert new.state() == old.state(), ('SPU state mismatch', voices, limiter, tick)
-        result = f'SPU2: {voices} voices, limiter {limiter}, PCM and state match'
+            if count:
+                mixer.begin_count()
+        at = irqs = pieces = 0
+        events = [('_Z9SpuKeyOffij', 0, 0xffffff), ('_Z8SpuKeyOnij', 1, 0x90000003),  # high bits ignored
+                  ('_Z9SpuKeyOffij', 1, 0xffffff), ('_Z8SpuKeyOnij', 0, 0xffffff & ((1 << voices//2) - 1))]
+        while at < 1536:
+            frames, sound = new.mix(rng.choice((1, 2, 3, 4, 5, 7, 31, 64, 200, 256)))
+            for i in range(frames):
+                assert old.tick() == sound[4*i:4*i + 4], ('PCM mismatch', voices, limiter, at + i)
+                assert old.irq()[2] <= (i == frames - 1), ('an interrupt inside a piece', voices, at + i, frames)
+            assert new.state() == old.state(), ('SPU state mismatch', voices, limiter, at)
+            at += frames
+            pieces += 1
+            irqs += old.irq()[2]
+            if old.irq()[2] or rng.random() < 0.1:
+                address = (24 + rng.randrange(max(voices//2, 1)))*256 + rng.randrange(5)*16
+                old.irq(address), new.irq(address)
+            if voices and rng.random() < 0.15:
+                for mixer in (old, new):
+                    mixer.call(*events[0])
+                events.append(events.pop(0))
         if count:
-            result += f' (ARM instructions over ticks 32–95: {old.count} -> {new.count})'
+            for mixer in (old, new):
+                mixer.end_count()
+        result = f'SPU2: {voices} voices, limiter {limiter}, {at} frames in {pieces} pieces, {irqs} interrupts, PCM and state match'
+        if count:
+            result += f' (ARM instructions a frame: {old.count//at} -> {new.count//at})'
         print(result)
 
 
@@ -174,12 +219,12 @@ if __name__ == '__main__':
         stock = Path(temporary) / 'scalar.elf'
         root = Path(__file__).resolve().parents[2]
         compiler = Path(os.environ['VITASDK']) / 'bin/arm-vita-eabi-g++'
-        subprocess.run([compiler, '-U__vita__', '-O3', '-fwrapv', '-ffp-contract=off',
+        subprocess.run([compiler, '-O3', '-fwrapv', '-ffp-contract=off',
                         '-mcpu=cortex-a9', '-mfpu=neon', '-mfloat-abi=hard',
                         '-fno-tree-vectorize', '-fno-tree-slp-vectorize',
                         *[f'-ffixed-s{i}' for i in range(26, 32)],
                         '-ffunction-sections', '-fdata-sections', '-nostdlib',
                         '-Wl,--gc-sections,-e,_Z7SpuTickPiS_,-u,_Z8SpuKeyOnij,-u,_Z9SpuKeyOffij',
-                        root / 'src/skel/audio/spu2.cpp', '-o', stock], check=True)
+                        root / 'vita/tests/spu_reference.cpp', '-o', stock], check=True)
         compare(stock, args.elf, args.count)
         timing(args.elf)

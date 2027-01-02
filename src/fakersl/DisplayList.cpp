@@ -2,6 +2,7 @@
 // The waiting is that of the original, because the time of the game depends on it: 30 pictures a second at most
 #include "draw.h"
 #include "replay.h"
+#include "../skel/phase.h"
 #include "../core/timer.h"
 
 void WaitForVBlank();
@@ -59,7 +60,14 @@ sDisplayList::EndFrame()
 {
 	FlushState();
 	const bool shown = ReplayTick();	// that takes its time itself
+#ifdef REVCS_VITA
 	if(!shown){
+		REVCS_PHASE(SectorPrep);
+		PrepareDirectly();
+	}
+#endif
+	if(!shown){
+		REVCS_PHASE(Limiter);
 		// A slow frame may have crossed both blanks already. Poll the real
 		// clock before deciding whether we still need to wait for one.
 		if(CTimer::IsFrameRateFixEnabled())
@@ -72,8 +80,10 @@ sDisplayList::EndFrame()
 	m_vblanks = 0;
 	m_ready = m_building;
 	if(!shown){
+		sPictureSurfaces surfaces;
 		ReplayOnce();
-		ShowPicture();
+		GetPictureSurfaces(&surfaces);
+		ShowPicture(surfaces);
 	}
 	NextPicture();
 	m_building = -1;
@@ -81,9 +91,3 @@ sDisplayList::EndFrame()
 	m_inFrame = 0;
 }
 
-uint32
-sDisplayList::GetUsed()
-{
-	uint8 *buffer = m_buffers[m_building];
-	return m_current - buffer + 16 + (buffer + BUFFERSIZE - m_end);
-}

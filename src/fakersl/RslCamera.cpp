@@ -20,6 +20,9 @@ int32 GetDrawnPictureAddress();
 int32 GetScreenX();
 void ResetGsContexts(uint32 picturePage, uint32 depthPage);
 void UpdateViewProjection();
+#ifdef GTA_VCS
+void SetViewMatrix(const CVuVector *axes, const CVuVector *position, const CVector &offset);	// the original has no offset; the replay has to know it (draw.h: sView)
+#endif
 
 void
 SetViewOffset(const CVector &offset)
@@ -27,11 +30,7 @@ SetViewOffset(const CVector &offset)
 	RslMatrix *m = RslNodeGetLTM(RslCameraGetNode(Scene.camera));
 	CVuVector position(m->pos.x + offset.x, m->pos.y + offset.y, m->pos.z + offset.z, 1.0f);
 	CVuVector axes[3] = { CVuVector(-m->right.x, -m->right.y, -m->right.z, 0.0f), CVuVector(m->up.x, m->up.y, m->up.z, 0.0f), CVuVector(m->at.x, m->at.y, m->at.z, 0.0f) };
-#ifndef GTA_VCS
 	SetViewMatrix(axes, &position, offset);
-#else /* GTA_VCS */
-	SetViewMatrix(axes, &position);
-#endif /* GTA_VCS */
 	UpdateViewProjection();
 }
 

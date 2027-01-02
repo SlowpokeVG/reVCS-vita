@@ -1,0 +1,96 @@
+diff --git a/source/gxm.c b/source/gxm.c
+index 6d0b241..ea969bf 100644
+--- a/source/gxm.c
++++ b/source/gxm.c
+@@ -50,6 +50,8 @@ void *gxm_color_surfaces_addr[DISPLAY_MAX_BUFFER_COUNT]; // Display color surfac
+ SceGxmSyncObject *gxm_sync_objects[DISPLAY_MAX_BUFFER_COUNT]; // Display sync objects
+ unsigned int gxm_front_buffer_index = 0; // Display front buffer id
+ unsigned int gxm_back_buffer_index; // Display back buffer id
++static void (*vgl_swap_cb)(GLuint tag, GLboolean shown) = NULL; // See vglSetSwapCallback
++static GLuint vgl_swap_tag = 0; // Of the next swap
+ static void (*vgl_display_cb)(void *framebuf) = NULL; // Additional custom callback used inside display queue callback
+ 
+ static void *gxm_shader_patcher_buffer_addr; // Shader PAtcher buffer memblock starting address
+@@ -275,6 +277,9 @@ static void display_queue_callback(const void *callbackData) {
+ 	if (vgl_display_cb) {
+ 		vgl_display_cb(cb_data->addr);
+ 	}
++	if (vgl_swap_cb) {
++		vgl_swap_cb(cb_data->tag, GL_FALSE);
++	}
+ 
+ 	// Setting sceDisplay framebuffer
+ 	sceDisplaySetFrameBuf(&display_fb, SCE_DISPLAY_SETBUF_NEXTFRAME);
+@@ -283,6 +288,9 @@ static void display_queue_callback(const void *callbackData) {
+ 	if (vsync_interval) {
+ 		sceDisplayWaitVblankStartMulti(vsync_interval);
+ 	}
++	if (vgl_swap_cb) {
++		vgl_swap_cb(cb_data->tag, GL_TRUE);
++	}
+ }
+ 
+ static void garbage_collect(int slot) {
+@@ -1031,6 +1039,7 @@ void vglSwapBuffers(GLboolean has_commondialog) {
+ #endif
+ 		struct display_queue_callback_data queue_cb_data;
+ 		queue_cb_data.addr = gxm_color_surfaces_addr[gxm_back_buffer_index];
++		queue_cb_data.tag = vgl_swap_tag;
+ #ifdef HAVE_PROFILING
+ 		tick = sceKernelGetProcessTimeLow();
+ #endif
+@@ -1121,6 +1130,14 @@ void vglSetDisplayCallback(void (*cb)(void *framebuf)) {
+ 	vgl_display_cb = cb;
+ }
+ 
++void vglSetSwapCallback(void (*cb)(GLuint tag, GLboolean shown)) {
++	vgl_swap_cb = cb;
++}
++
++void vglSetSwapTag(GLuint tag) {
++	vgl_swap_tag = tag;
++}
++
+ void vglSetupShaderPatcher(uint32_t buffer_mem_size, uint32_t vertex_usse_mem_size, uint32_t fragment_usse_mem_size) {
+ 	shader_patcher_buffer_size = buffer_mem_size;
+ 	shader_patcher_vertex_usse_size = vertex_usse_mem_size;
+diff --git a/source/shared.h b/source/shared.h
+index 8e15c31..bb31a9f 100644
+--- a/source/shared.h
++++ b/source/shared.h
+@@ -134,7 +134,7 @@ extern void *fragment_usse_ring_buffer_addr[GXM_CONTEXTS_NUM]; // fragment USSE
+ extern SceGxmShaderPatcher *gxm_shader_patcher; // sceGxmShaderPatcher shader patcher instance
+ 
+ // sceDisplay callback data struct
+-struct display_queue_callback_data { void *addr; };
++struct display_queue_callback_data { void *addr; GLuint tag; };
+ 
+ // Texture object status enum
+ enum {
+diff --git a/source/splashscreen.c b/source/splashscreen.c
+index c890df9..0c0d2ef 100644
+--- a/source/splashscreen.c
++++ b/source/splashscreen.c
+@@ -6495,6 +6495,7 @@ int splashscreen_thread(unsigned int args, void *arg) {
+ 		// Sending new frame to display queue
+ 		struct display_queue_callback_data queue_cb_data;
+ 		queue_cb_data.addr = gxm_color_surfaces_addr[gxm_back_buffer_index];
++		queue_cb_data.tag = 0;
+ 		sceGxmDisplayQueueAddEntry(gxm_sync_objects[gxm_front_buffer_index], gxm_sync_objects[gxm_back_buffer_index], &queue_cb_data);
+ 		gxm_front_buffer_index = gxm_back_buffer_index;
+ 		gxm_back_buffer_index = (gxm_back_buffer_index + 1) % gxm_display_buffer_count;
+diff --git a/source/vitaGL.h b/source/vitaGL.h
+index 865f5da..324ceb6 100644
+--- a/source/vitaGL.h
++++ b/source/vitaGL.h
+@@ -1272,6 +1272,10 @@ void vglSetDisplayBufferCount(int count);
+ 
+ // Setup a callback executed everytime a new frame is sent to the display. Useful to setup a CPU rendered overlay on-screen.
+ void vglSetDisplayCallback(void (*cb)(void *framebuf));
++// Called on the thread of the display queue twice for each swap, with the tag that was set last before it: when the GPU is done with the
++// picture and the one before it is on the screen (not returning keeps the picture waiting), and once it is on the screen itself
++void vglSetSwapCallback(void (*cb)(GLuint tag, GLboolean shown));
++void vglSetSwapTag(GLuint tag);
+ 
+ // Setup the fragment ring buffer size of sceGxm. Must be called before vglInit*. Default value: SCE_GXM_DEFAULT_FRAGMENT_RING_BUFFER_SIZE.
+ void vglSetFragmentBufferSize(uint32_t size);

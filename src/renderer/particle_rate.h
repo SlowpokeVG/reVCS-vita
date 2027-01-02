@@ -2,11 +2,15 @@
 #pragma once
 #include "particle.h"
 #include "timer.h"
+#include "../skel/phase.h"
 
 struct ParticleEmitter {
 	uint32 count;
 
 	static bool active() {
+#ifdef REVCS_VITA
+		if(!revcs::trace::enabled(revcs::trace::ParticleRate)) return false;
+#endif
 		return CTimer::IsFrameRateFixEnabled() && !CTimer::GetIsPaused();
 	}
 	static uint32 ticks() { return active() ? CTimer::GetTickCount() : 1; }
@@ -36,6 +40,9 @@ struct ParticleEmitter {
 				counter = 0;
 				++count;
 			}
+#ifdef REVCS_VITA
+		if(n != 1 && interval > 1) revcs::trace::hit(revcs::trace::ParticleRate);
+#endif
 	}
 
 	void add(tParticleType type, const CVector &pos, const CVector &dir, CEntity *entity = nil,
@@ -46,6 +53,9 @@ struct ParticleEmitter {
 	void add(tParticleType type, const CVector &pos, const CVector &dir, CEntity *entity, float size,
 	         const RslRGBA &color, int32 speed = 0, int32 rotation = 0, int32 frame = 0, int32 life = 0) const {
 		if(!count){
+#ifdef REVCS_VITA
+			revcs::trace::hit(revcs::trace::ParticleRate);
+#endif
 			return;
 		}
 		CParticle *p = CParticle::AddParticle(type, pos, dir, entity, size, color, speed, rotation, frame, life);
@@ -75,5 +85,8 @@ struct ParticleEmitter {
 		q->m_nRotation += p.m_nRotationStep;
 		q->m_pNext = system.m_pParticles;
 		system.m_pParticles = q;
+#ifdef REVCS_VITA
+		revcs::trace::hit(revcs::trace::ParticleRate);
+#endif
 	}
 };

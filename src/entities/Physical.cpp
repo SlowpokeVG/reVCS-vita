@@ -1,4 +1,8 @@
 #include "netmessages.h"
+#include "../skel/phase.h"
+#if defined(__ARM_NEON) && defined(REVCS_VITA)
+#include <arm_neon.h>
+#endif
 #include "../core/fps_experiments.h"
 #include "effects.h"
 #include "particle.h"
@@ -15,6 +19,7 @@
 #include "surface.h"
 #include "pedfight.h"
 #include "script.h"
+#include "../extras/gamefixes.h"
 
 class CCarCtrl { public: static void JoinCarWithRoadSystem(CVehicle *vehicle); static void SwitchVehicleToRealPhysics(CVehicle *vehicle); };
 
@@ -280,7 +285,8 @@ void CPhysical::ApplyTurnForce(float jx, float jy, float jz, float px, float py,
 
 void CPhysical::ApplyMoveSpeed()
 {
-	if(bIsFrozen || bUnkE8_63){
+	// the original also stops a thing whose speed is not a number
+	if(bIsFrozen || bUnkE8_63 || GetMoveSpeed() != GetMoveSpeed()){
 		SetMoveSpeed(0.0f, 0.0f, 0.0f);
 	}else{
 		float vz = GetMoveSpeed().z;
@@ -612,6 +618,7 @@ finish:
 
 bool CPhysical::CheckCollision()
 {
+	REVCS_PHASE(CheckCol);
 	bCollisionProcessed = false;
 	CWorld::AdvanceCurrentScanCode();
 	for(CEntryInfoNode *node = m_entryInfoList.first; node; node = node->next)
@@ -1087,8 +1094,10 @@ bool CPhysical::ApplyCollision(CPhysical *B, CColPoint &colpoint, float &impulse
 					pointposB *= 0.8f;
 				if(CWorld::bNoMoreCollisionTorque){	// applied to A in the original too, not to B
 					speedVecB = forceB * -0.3f;
-					A->ApplyFrictionMoveForce(speedVecB);
-					A->ApplyFrictionTurnForce(speedVecB, pointposB);
+					CPhysical *C = A;
+					REPLAY(if(EngineFixes()) C = B;)
+					C->ApplyFrictionMoveForce(speedVecB);
+					C->ApplyFrictionTurnForce(speedVecB, pointposB);
 				}
 			}
 			if(!A->bInfiniteMass){
@@ -1485,6 +1494,73 @@ void CPhysical::SendMuliVehicleCollision(CEntity *ent, CColPoint *colpoints, flo
 	}
 }
 
+#ifdef LCS_LIBRW
+// The walk over everybody around: 7000 steps in a tick where thirty cars and forty people are in one place, and nine of ten are not near. In four lanes, which round otherwise
+// than the game does; within MARGIN of the border the game's own question is asked
+struct sAround {
+#if defined(__ARM_NEON) && defined(REVCS_VITA)
+	float32x4_t centre;
+	float32x2_t radii;
+	bool lean;
+	CEntity *const *own;	// whom this one goes through at the moment (m_pCollidingEntity)
+	sAround(CPhysical *A, const CVector &c) : centre(vld1q_f32(&c.x)), radii(vdup_n_f32(c.w)), lean(revcs::trace::enabled(revcs::trace::LeanTick))
+	{
+		static CEntity *const nobody = nil;
+		const float MARGIN = 0.0625f;
+		radii = vset_lane_f32(c.w + MARGIN, radii, 0); radii = vset_lane_f32(c.w - MARGIN, radii, 1);
+		own = A->IsObject() ? &((CObject*)A)->m_pCollidingEntity : A->IsPed() ? &((CPed*)A)->m_pCollidingEntity : &nobody;
+	}
+	inline __attribute__((always_inline)) uint64 Beyond(CEntity *entity) const	// two numbers that are positive if it is farther than with the margin, and than without
+	{
+		const CMatrix &m = entity->GetMatrix();
+		const float32x4_t s = vld1q_f32(&entity->GetColModel()->boundingSphere.center.x);	// and the radius
+		const float32x4_t d = vsubq_f32(vmlaq_lane_f32(vmlaq_lane_f32(vmlaq_lane_f32(vld1q_f32(m.f[3]), vld1q_f32(m.f[0]), vget_low_f32(s), 0), vld1q_f32(m.f[1]), vget_low_f32(s), 1), vld1q_f32(m.f[2]), vget_high_f32(s), 0), centre);
+		const float32x4_t squares = vmulq_f32(d, d);
+		const float32x2_t dist = vadd_f32(vpadd_f32(vget_low_f32(squares), vget_low_f32(squares)), vdup_lane_f32(vget_high_f32(squares), 0));
+		const float32x2_t both = vmax_f32(vadd_f32(radii, vdup_lane_f32(vget_high_f32(s), 1)), vdup_n_f32(0.0f));
+		return vget_lane_u64(vreinterpret_u64_f32(vsub_f32(dist, vmul_f32(both, both))), 0);
+	}
+	bool IsNear(CEntity *entity, const CVector &c) const
+	{
+		if(lean){
+			const uint64 beyond = Beyond(entity);
+			if((int32)beyond > 0) return false;
+			if((int32)(beyond >> 32) < 0) return true;
+		}
+		return ::IsNear(entity, c, c.w);
+	}
+	// From here on the first one with whom the walk has something to do: everybody who may be near, and of the others only whom this one goes through, or who goes through this one
+	inline __attribute__((always_inline)) CPtrNode *Next(CPtrNode *node, CPhysical *A) const
+	{
+		if(!lean)
+			return node;
+		const uint32 scanCode = CWorld::GetCurrentScanCode();
+		for(CPtrNode *next; node; node = next){
+			CPhysical *B = (CPhysical*)node->item;
+			next = node->next;
+			if(next){
+				const char *item = (const char*)next->item;
+				AHEAD(item + 0x40); AHEAD(item); AHEAD(item + 0x20); AHEAD(next->next);
+			}
+			if(B->m_scanCode == scanCode || !B->bUsesCollision || B == A)
+				continue;
+			if((int32)Beyond(B) > 0 && B != *own){
+				const uint32 type = B->GetType();
+				if(!(type == ENTITY_TYPE_OBJECT && ((CObject*)B)->m_pCollidingEntity == A) && !(type == ENTITY_TYPE_PED && ((CPed*)B)->m_pCollidingEntity == A))
+					continue;
+			}
+			return node;
+		}
+		return nil;
+	}
+#else
+	sAround(CPhysical*, const CVector&) {}
+	bool IsNear(CEntity *entity, const CVector &c) const { return ::IsNear(entity, c, c.w); }
+	CPtrNode *Next(CPtrNode *node, CPhysical*) const { return node; }
+#endif
+};
+#endif
+
 bool CPhysical::ProcessCollisionSectorList(CPtrList *lists)
 {
 	static CColPoint aColPoints[MAX_COLLISION_POINTS];
@@ -1500,6 +1576,7 @@ bool CPhysical::ProcessCollisionSectorList(CPtrList *lists)
 
 	center = A->GetMatrix() * CVector(A->GetColModel()->boundingSphere.center);
 	center.w = A->GetBoundRadius() + 1.0f;
+	REPLAY(const sAround around(this, center);)
 	if(A->Is7()){
 		numLists = ENTITYLIST_PEDS_OVERLAP;
 		lists++;
@@ -1508,6 +1585,7 @@ bool CPhysical::ProcessCollisionSectorList(CPtrList *lists)
 	for(; numLists--; lists++){
 		CPtrNode *node = lists->first;
 		while(node){
+			REPLAY(if(!(node = around.Next(node, A))) break;)
 			CPhysical *B = (CPhysical*)node->item;
 			CObject *Bobj = (CObject*)B;
 			CPed *Bped = (CPed*)B;
@@ -1517,7 +1595,11 @@ bool CPhysical::ProcessCollisionSectorList(CPtrList *lists)
 				continue;
 
 			bool isTouching = true;
+#ifdef LCS_LIBRW
+			if(B->bUsesCollision && B->m_scanCode != CWorld::GetCurrentScanCode() && B != A && (isTouching = around.IsNear(B, center))){
+#else
 			if(B->bUsesCollision && B->m_scanCode != CWorld::GetCurrentScanCode() && B != A && (isTouching = B->GetIsTouching(center, center.w))){
+#endif
 				bool skipCollision = false;
 				bool altCollision = false;
 				A->bSkipLineCol = false;

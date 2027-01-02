@@ -2,6 +2,8 @@
 // (In this folder and not in fakersl: the game frees the rows, so they have to come from its heap.)
 // ours take the place, the letters and the colours of their rows from the page for the display, which gets two rows that lead to them
 #include "menupage.h"
+#include "custommenuitems.h"
+#include "memorycard.h"
 #include "menuitem.h"
 #include "menu.h"
 #include "preferences.h"
@@ -94,12 +96,177 @@ GoUpAndDown(cMenuItem *item, const char *up, const char *down)
 	Go(item, TRIGGER_DOWN_PRESSED, ACTION_HIGHLIGHT_ELEMENT_BY_NAME, down);
 }
 
-// Two rows that lead to our pages. Those of the game for the wide screen and the trails are in these pages, so they go. The first and the last row stay where they were
+// A row of ours, which looks like one of the game
+static cOwnMenuItem *
+MakeRow(const sGraphicsRow &r, const char *name, const cMultiStateMenuItem *like)
+{
+	enum { WIDTH = 220 };
+	cOwnMenuItem *row = new cOwnMenuItem;
+	CopyLook(row, like);
+	row->m_row = &r;
+	row->m_bright = row->m_colour;
+	row->m_brightFocus = row->m_focusColour;
+	row->m_name = _STL::string(name);
+	row->m_option = r.option;
+	if(r.label){
+		row->m_width = WIDTH;
+		char label[16];
+		strcpy(label, r.label);
+		memcpy(label, "own_", 4);	// with a colon, see FindOwnText
+		row->m_label = _STL::string(label);
+		Go(row, TRIGGER_LEFT_PRESSED, ACTION_PREV_MENU_STATE, name);
+		Go(row, TRIGGER_RIGHT_PRESSED, ACTION_NEXT_MENU_STATE, name);
+	}
+	for(uint32 k = 0; k < ARRAY_SIZE(r.choices) && r.choices[k]; k++){
+		row->m_choices.push_back(_STL::string(r.choices[k]));
+		row->m_numChoices++;
+	}
+	return row;
+}
+
+#ifdef VITA_ROWS
+// The page for the controls: our setups instead of those of the PS2, which need L2 and R2 (padlayouts.h), and below that the aiming
+static void
+AddControlRows(cMenuPage *page)
+{
+	enum { ROW = 13, NUM = 5 };
+	static const char *const rows[NUM] = { "Config_MI", "own_aiming", "Controller_Display_MI", "Invert_MI", "VibrationMode" };
+	cMultiStateMenuItem *setup = FindRow(page, rows[0]);
+	if(setup == nil)
+		return;
+	setup->m_option = OWN_LAYOUT;
+	setup->m_choices.erase_elements();
+	setup->m_choices.push_back(_STL::string("OWN_LA"));
+	setup->m_choices.push_back(_STL::string("OWN_LB"));
+	setup->m_choices.push_back(_STL::string("OWN_LC"));
+	setup->m_numChoices = 3;
+	for(int32 i = 2; i < NUM; i++)
+		if(page->FindItem(_STL::string(rows[i])) == nil)
+			return;
+	cOwnMenuItem *aiming = MakeRow(gAimingRow, rows[1], setup);
+	aiming->m_width = setup->m_width;
+	Go(aiming, TRIGGER_CANCEL_PRESSED, ACTION_FOCUS_TO_MASTER_PAGE, "");
+	page->AddItem(aiming);
+	setup->m_y -= ROW;	// the title stands beside
+	for(int32 i = 0; i < NUM; i++)
+		GoUpAndDown(MenuCast<cMenuItem>(page->FindItem(_STL::string(rows[i]))), rows[(i + NUM - 1) % NUM], rows[(i + 1) % NUM]);
+}
+#endif
+
+// The page for the sound: two rows above the name of the station, and the three rows of the game move up to make room
+static void
+AddSoundsRow(cMenuPage *page)
+{
+	enum { NUM = 6, OWN = 4 };
+	static const char *const rows[NUM] = { "RADIO_STATION_MI", "Music_Volume_MI", "Sfx_Volume_MI", "MONO_STEREO", "own_sounds", "own_cut" };
+	cMultiStateMenuItem *last = FindRow(page, rows[OWN - 1]);
+	for(int32 i = 0; i < OWN; i++)
+		if(page->FindItem(_STL::string(rows[i])) == nil)
+			return;
+	if(last == nil)
+		return;
+	cMenuItem *first = MenuCast<cMenuItem>(page->FindItem(_STL::string(rows[1])));
+	const int32 bottom = last->m_y, top = first->m_y - (bottom - first->m_y) * 3 / 8;
+	for(int32 i = OWN; i < NUM; i++){
+		cOwnMenuItem *row = MakeRow(i == OWN ? gSoundsRow : gCutContentRow, rows[i], last);
+		row->m_width = last->m_width;
+		row->m_y = top + (bottom - top) * (i - 1) / (NUM - 2);
+		Go(row, TRIGGER_CANCEL_PRESSED, ACTION_FOCUS_TO_MASTER_PAGE, "");
+		page->AddItem(row);
+	}
+	for(int32 i = 1; i < OWN; i++)
+		MenuCast<cMenuItem>(page->FindItem(_STL::string(rows[i])))->m_y = top + (bottom - top) * (i - 1) / (NUM - 2);
+	for(int32 i = 0; i < NUM; i++)
+		GoUpAndDown(MenuCast<cMenuItem>(page->FindItem(_STL::string(rows[i]))), rows[(i + NUM - 1) % NUM], rows[(i + 1) % NUM]);
+}
+
+// The page for loading: below its three rows
+static void
+AddAutoSaveRow(cMenuPage *page)
+{
+	enum { ROW = 20, NUM = 4 };
+	static const char *const rows[NUM] = { "LoadGame_MI", "NewGame_MI", "DeleteGame_MI", "own_autosave" };
+	for(int32 i = 0; i < NUM - 1; i++)
+		if(FindRow(page, rows[i]) == nil)
+			return;
+	const cMultiStateMenuItem *last = FindRow(page, rows[NUM - 2]);
+	cOwnMenuItem *row = MakeRow(gAutoSaveRow, rows[NUM - 1], last);
+	row->m_y = last->m_y + ROW;
+	Go(row, TRIGGER_LEFT_PRESSED, ACTION_PREV_MENU_STATE, rows[NUM - 1]);
+	Go(row, TRIGGER_RIGHT_PRESSED, ACTION_NEXT_MENU_STATE, rows[NUM - 1]);
+	Go(row, TRIGGER_OK_PRESSED, ACTION_NEXT_MENU_STATE, rows[NUM - 1]);
+	Go(row, TRIGGER_CANCEL_PRESSED, ACTION_FOCUS_TO_MASTER_PAGE, "");
+	page->AddItem(row);
+	for(int32 i = 0; i < NUM; i++)
+		GoUpAndDown(FindRow(page, rows[i]), rows[(i + NUM - 1) % NUM], rows[(i + 1) % NUM]);
+}
+
+// The lists for loading and deleting: the slot of the auto save below the eight of the player
+static void
+AddAutoSaveSlot(cMenuPage *page, const char *question)
+{
+	enum { LAST_Y = 173 };	// the row behind it, "Cancel", is at 186
+	static const char NAME[] = "SaveSlot9";
+	cMenuItem *slots[MAX_SLOTS];
+	char name[] = "SaveSlot1";
+	for(int32 i = 0; i < MAX_SLOTS - 1; i++, name[8]++)
+		if((slots[i] = MenuCast<cMenuItem>(page->FindItem(_STL::string(name)))) == nil)
+			return;
+	cMenuItem *cancel = MenuCast<cMenuItem>(page->FindItem(_STL::string("Cancel"))), *like = slots[MAX_SLOTS - 2];
+	if(cancel == nil)
+		return;
+	cMenuItem *slot = slots[MAX_SLOTS - 1] = new cSaveSlotMenuItem(MAX_SLOTS);
+	slot->m_name = _STL::string(NAME);
+	slot->m_x = like->m_x;
+	slot->m_width = like->m_width;
+	slot->m_height = like->m_height;
+	slot->m_scale = like->m_scale;
+	slot->m_bVisible = like->m_bVisible;
+	slot->m_colour = like->m_colour;
+	slot->m_focusColour = like->m_focusColour;
+	slot->unk_58 = like->unk_58;
+	slot->m_fontScale = like->m_fontScale;
+	slot->m_justify = like->m_justify;
+	slot->unk_64 = like->unk_64;
+	slot->m_font = like->m_font;
+	Go(slot, TRIGGER_OK_PRESSED, ACTION_SET_ACTIVE_PAGE_IF_SLOT_VALID, question);
+	Go(slot, TRIGGER_CANCEL_PRESSED, ACTION_SET_ACTIVE_PAGE, "LOAD_PAGE");
+	page->AddItem(slot);
+	const int32 top = slots[0]->m_y;
+	for(int32 i = 0; i < MAX_SLOTS; i++)
+		slots[i]->m_y = top + ((LAST_Y - top) * i + (MAX_SLOTS - 1) / 2) / (MAX_SLOTS - 1);
+	GoUpAndDown(like, "SaveSlot7", NAME);
+	GoUpAndDown(slot, "SaveSlot8", "Cancel");
+	GoUpAndDown(cancel, NAME, "SaveSlot1");
+}
+
+// Rows that lead to our pages. Those of the game for the wide screen and the trails are in these pages, so they go. The first and the last row stay where they were.
+// The Vita: what it has of the page "GRAPHICS" stands here itself
 void
 AddOwnRows(cMenuPage *page)
 {
+#ifdef VITA_ROWS
+	static const char *const rows[] = { "Brightness_MI", "Subtitles_MI", "RADAR_MODE_MI", "HUD_MODE_MI", "own_display_0", "own_display_1", "own_display_2", "own_display_3", "own_display_4", "own_display_5",
+		"own_display_6",
+		RowOfPage(PAGE_PS2GRAPHICS), LAST };
+	enum { FIRST_PAGE = PAGE_PS2GRAPHICS };
+#else
 	static const char *const rows[] = { "Brightness_MI", "Subtitles_MI", "RADAR_MODE_MI", "HUD_MODE_MI", RowOfPage(PAGE_GRAPHICS), RowOfPage(PAGE_PS2GRAPHICS), LAST };
+	enum { FIRST_PAGE = PAGE_GRAPHICS };
+#endif
 	enum { NUM_KEPT = 4, NUM = ARRAY_SIZE(rows) };
+#ifdef VITA_ROWS
+	if(strncmp(page->m_name.c_str(), "CONTROLS_PAGE", 13) == 0)
+		AddControlRows(page);
+#endif
+	if(strcmp(page->m_name.c_str(), "LOAD_PAGE") == 0)
+		AddAutoSaveRow(page);
+	if(strcmp(page->m_name.c_str(), "AUDIO_PAGE") == 0)
+		AddSoundsRow(page);
+	if(strcmp(page->m_name.c_str(), "LOAD_GAME_SLOT_PAGE") == 0)
+		AddAutoSaveSlot(page, "YESNO_LOAD_GAME_PAGE");
+	if(strcmp(page->m_name.c_str(), "DELETE_GAME_SLOT_PAGE") == 0)
+		AddAutoSaveSlot(page, "YESNO_DELETE_GAME_PAGE");
 	if(strcmp(page->m_name.c_str(), DISPLAY) != 0)
 		return;
 	const cMultiStateMenuItem *last = FindRow(page, LAST);
@@ -108,7 +275,7 @@ AddOwnRows(cMenuPage *page)
 			return;
 	if(last == nil)
 		return;
-	for(int32 i = 0; i < NUM_GRAPHICS_PAGES; i++){
+	for(int32 i = FIRST_PAGE; i < NUM_GRAPHICS_PAGES; i++){
 		cMultiStateMenuItem *entry = new cMultiStateMenuItem;
 		CopyLook(entry, last);
 		entry->m_name = _STL::string(RowOfPage(i));
@@ -118,6 +285,14 @@ AddOwnRows(cMenuPage *page)
 		Go(entry, TRIGGER_CANCEL_PRESSED, ACTION_FOCUS_TO_MASTER_PAGE, "");
 		page->AddItem(entry);
 	}
+#ifdef VITA_ROWS
+	static_assert(NUM == NUM_KEPT + NUM_DISPLAY_ROWS + 2, "a name for each row");
+	for(int32 i = 0; i < NUM_DISPLAY_ROWS; i++){
+		cOwnMenuItem *row = MakeRow(gDisplayRows[i], rows[NUM_KEPT + i], FindRow(page, "Subtitles_MI"));
+		Go(row, TRIGGER_CANCEL_PRESSED, ACTION_FOCUS_TO_MASTER_PAGE, "");
+		page->AddItem(row);
+	}
+#endif
 	RemoveRow(page, "wide_scr_MI");
 	RemoveRow(page, "Trails_MI");
 	const int32 top = page->FindItem(_STL::string(rows[0]))->m_y, height = last->m_y - top;
@@ -141,7 +316,7 @@ RowName(int32 page, int32 i)
 cMenuPage *
 MakeOwnPage(int32 which)
 {
-	enum { TOP = 44, BOTTOM = 192, WIDTH = 220 };
+	enum { TOP = 44, BOTTOM = 192 };
 	const sGraphicsPage &g = gGraphicsPages[which];
 	cMenuPage *page = new cMenuPage("DspPg_US");
 	cMultiStateMenuItem *normal = FindRow(page, "Subtitles_MI"), *centred = FindRow(page, LAST), *title = FindRow(page, "UnNamed Asset4");
@@ -152,27 +327,8 @@ MakeOwnPage(int32 which)
 	cOwnMenuItem *rows[MAX_GRAPHICS_ROWS];
 	for(int32 i = 0; i < g.num; i++){
 		const sGraphicsRow &r = g.rows[i];
-		cOwnMenuItem *row = rows[i] = new cOwnMenuItem;
-		CopyLook(row, r.label ? normal : centred);
-		row->m_row = &r;
-		row->m_bright = row->m_colour;
-		row->m_brightFocus = row->m_focusColour;
-		row->m_name = _STL::string(RowName(which, i));
+		cOwnMenuItem *row = rows[i] = MakeRow(r, RowName(which, i), r.label ? normal : centred);
 		row->m_y = TOP + (BOTTOM - TOP) * i / (g.num - 1);
-		row->m_option = r.option;
-		if(r.label){
-			row->m_width = WIDTH;
-			char label[16];
-			strcpy(label, r.label);
-			memcpy(label, "own_", 4);	// with a colon, see FindOwnText
-			row->m_label = _STL::string(label);
-			Go(row, TRIGGER_LEFT_PRESSED, ACTION_PREV_MENU_STATE, RowName(which, i));
-			Go(row, TRIGGER_RIGHT_PRESSED, ACTION_NEXT_MENU_STATE, RowName(which, i));
-		}
-		for(uint32 k = 0; k < ARRAY_SIZE(r.choices) && r.choices[k]; k++){
-			row->m_choices.push_back(_STL::string(r.choices[k]));
-			row->m_numChoices++;
-		}
 		GoUpAndDown(row, RowName(which, (i + g.num - 1) % g.num), RowName(which, (i + 1) % g.num));
 		Go(row, TRIGGER_CANCEL_PRESSED, ACTION_SET_ACTIVE_PAGE, DISPLAY);
 		Go(row, TRIGGER_CANCEL_PRESSED, ACTION_HIGHLIGHT_ELEMENT_BY_NAME, RowOfPage(which));

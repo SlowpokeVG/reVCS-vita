@@ -105,6 +105,7 @@ enum { VEHMODEL_PREDATOR = 219 };
 
 enum { ASSOC_SCRIPTED = 0x40000 };	// flag of CAnimBlendAssociation, name ours: played by the script
 bool IsVehicleNilOrWrecked(CVehicle *pVehicle);	// 0x3D0370, name ours
+void PlaceScriptCar(CRunningScript *script, CVehicle *pCar, float x, float y, float z);
 void SetCarCoordinates(CRunningScript *script, CVehicle *pVehicle, float x, float y, float z, bool bDontAddHeight);	// 0x3D0C80, name ours
 void InitMissionChar(CPed *pPed);	// 0x412088, name ours
 void SetCharCoordinates(CRunningScript *script, CPed *pPed, float x, float y, float z, const char *scriptName, bool bDontAddHeight);	// 0x4126B0, name ours

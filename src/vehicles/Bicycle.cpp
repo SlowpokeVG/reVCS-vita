@@ -445,7 +445,7 @@ CBicycle::ProcessJump()
 	if(GetStatus() == STATUS_PLAYER && pDriver && pDriver->IsPlayer()){
 		CPad *pad = CPad::GetPad(0);
 		bool pressed = false;
-		if(pad->GetLeftShoulder1JustDown())
+		if(pad->HopJustDown())
 			pressed = true;
 		if(pressed && !pad->ArePlayerControlsDisabled() && m_fJumpTimer == 0.0f){
 			m_fJumpTimer += CTimer::GetTimeStep();
@@ -455,7 +455,7 @@ CBicycle::ProcessJump()
 		}
 
 		if(m_fJumpTimer > 0.0f){
-			bool held = pad->NewState.LeftShoulder1 != 0;
+			bool held = pad->GetHop();
 			if(pad->ArePlayerControlsDisabled()){
 				m_fJumpTimer = 0.0f;
 				if(assoc){

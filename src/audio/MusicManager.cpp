@@ -203,12 +203,31 @@ void cMusicManager::SetRadioChannelByScript(uint8 station, int32 pos)
 		if(station < NO_TRACK){
 			m_bRadioSetByScript = TRUE;
 			m_nRadioStationScript = station;
-			if(pos != -1){
-				m_nRadioPosition = pos % m_aTracks[station].m_nLength;
-				m_aTracks[station].m_nPosition = pos;
-			}else
-				m_nRadioPosition = pos;
+			const uint32 length = m_aTracks[station].m_nLength;
+			m_nRadioPosition = pos >= 0 && length != 0 ? (int32)((uint32)pos % length) : -1;
+#ifdef REVCS_VITA
+			printf("audio: script radio station %u requested offset %d queued %d\n", station, pos, m_nRadioPosition);
+#endif
 		}
+	}
+}
+
+void cMusicManager::SetUpScriptedRadioTrack(CVehicle *vehicle)
+{
+	if(UsesNoRadio(vehicle))
+		m_nFrontendTrack = RADIO_OFF;
+	else if(UsesPoliceRadio(vehicle))
+		m_nFrontendTrack = STREAMED_SOUND_RADIO_POLICE;
+	else{
+		m_nFrontendTrack = m_nRadioStationScript;
+		vehicle->m_nRadioStation = m_nRadioStationScript;
+	}
+	// Ambience uses its saved cursor and can be replaced by the current zone.
+	// Only a real radio station keeps a pending exact seek during the restart.
+	if(m_nRadioPosition >= 0 && m_nFrontendTrack >= NUM_RADIOS){
+		m_aTracks[m_nFrontendTrack].m_nPosition = m_nRadioPosition;
+		m_aTracks[m_nFrontendTrack].m_nLastPosCheckTimer = 0;
+		m_nRadioPosition = -1;
 	}
 }
 
@@ -615,18 +634,7 @@ void cMusicManager::ServiceGameMode()
 				}
 			}
 			if(m_bRadioSetByScript){
-				if(UsesNoRadio(vehicle))
-					m_nFrontendTrack = RADIO_OFF;
-				else if(UsesPoliceRadio(vehicle))
-					m_nFrontendTrack = STREAMED_SOUND_RADIO_POLICE;
-				else{
-					m_nFrontendTrack = m_nRadioStationScript;
-					vehicle->m_nRadioStation = m_nRadioStationScript;
-				}
-				if(m_nRadioPosition != -1){
-					m_aTracks[m_nFrontendTrack].m_nPosition = m_nRadioPosition;
-					m_aTracks[m_nFrontendTrack].m_nLastPosCheckTimer = 0;
-				}
+				SetUpScriptedRadioTrack(vehicle);
 				gNumRetunePresses = 0;
 				gRetuneCounter = 0;
 				m_bSetNextStation = FALSE;
@@ -674,19 +682,9 @@ void cMusicManager::ServiceGameMode()
 		}else{
 			if(vehicle){
 				if(m_bRadioSetByScript){
-					if(UsesNoRadio(vehicle))
-						m_nFrontendTrack = RADIO_OFF;
-					else if(UsesPoliceRadio(vehicle))
-						m_nFrontendTrack = STREAMED_SOUND_RADIO_POLICE;
-					else{
-						m_nFrontendTrack = m_nRadioStationScript;
-						vehicle->m_nRadioStation = m_nRadioStationScript;
-					}
-					if(m_nRadioPosition != -1){
-						m_aTracks[m_nFrontendTrack].m_nPosition = m_nRadioPosition;
-						m_aTracks[m_nFrontendTrack].m_nLastPosCheckTimer = 0;
-					}
-					m_bRadioSetByScript = FALSE;
+					SetUpScriptedRadioTrack(vehicle);
+					if(m_nRadioPosition < 0)
+						m_bRadioSetByScript = FALSE;
 				}else{
 					m_nFrontendTrack = GetCarTuning();
 					if(m_nFrontendTrack < NUM_RADIOS)
@@ -881,7 +879,14 @@ void cMusicManager::ServiceTrack(CVehicle *veh, CPed *ped)
 	static bool8 bRadioStatsRecorded = FALSE;
 	static bool8 bRadioStatsRecorded2 = FALSE;
 	uint8 volume;
-	if(!m_bTrackChangeStarted)
+	if(!veh && m_bTrackChangeStarted && m_nNextTrack == m_nRadioStationScript && m_nRadioPosition >= 0){
+		m_bTrackChangeStarted = FALSE;
+		m_bVerifyNextTrackStartedToPlay = FALSE;
+		if(!m_bRadioSetByScript)
+			m_nRadioPosition = -1;
+	}
+	const bool scriptedRequest = veh && m_bRadioSetByScript;
+	if(!m_bTrackChangeStarted || scriptedRequest)
 		m_nNextTrack = m_nFrontendTrack;
 	if(gRetuneCounter != 0 || m_bSetNextStation){
 		if(cMusicStreamer::IsFilePlaying()){
@@ -900,12 +905,18 @@ void cMusicManager::ServiceTrack(CVehicle *veh, CPed *ped)
 		bRadioStatsRecorded = FALSE;
 		m_nPlayingTrack = NO_TRACK;
 	}
-	if(m_nNextTrack != m_nPlayingTrack || m_bRadioSetByScript){
+	const bool scriptedRadio = veh && m_nNextTrack == m_nRadioStationScript && m_nRadioPosition >= 0;
+	if(m_nNextTrack != m_nPlayingTrack || scriptedRequest || scriptedRadio){
 		m_bTrackChangeStarted = TRUE;
 		cMusicStreamer::SetVolumeAndPan(0, 63, 30, FALSE, FALSE);
 		if(!AudioManager.OnAudioTick(2))
 			return;
-		m_bRadioSetByScript = FALSE;
+		if(scriptedRequest){
+			m_bVerifyNextTrackStartedToPlay = FALSE;
+			m_bRadioSetByScript = FALSE;
+			if(m_nNextTrack != m_nRadioStationScript)
+				m_nRadioPosition = -1;
+		}
 		if(!m_bVerifyNextTrackStartedToPlay && cMusicStreamer::IsFilePlaying()){
 			if(m_nPlayingTrack != NO_TRACK && !bRadioStatsRecorded2){
 				m_aTracks[m_nPlayingTrack].m_nPosition = SampleManager.GetStreamedFilePosition();
@@ -913,11 +924,21 @@ void cMusicManager::ServiceTrack(CVehicle *veh, CPed *ped)
 				bRadioStatsRecorded2 = TRUE;
 				RecordRadioStats();
 			}
+			// A script can retune the station already playing. Keep servicing
+			// the transition while the asynchronous stop is in flight.
+			if(m_nPlayingTrack == m_nNextTrack)
+				m_nPlayingTrack = NO_TRACK;
 			cMusicStreamer::SetVolumeAndPan(0, 63, 30, FALSE, FALSE);
 			cMusicStreamer::StopFile(false);
 		}else{
 			bRadioStatsRecorded2 = FALSE;
 			if(cMusicStreamer::IsFilePlaying()){
+				if(scriptedRadio){
+#ifdef REVCS_VITA
+					printf("audio: script radio accepted station %u offset %d\n", (uint8)m_nNextTrack, m_nRadioPosition);
+#endif
+					m_nRadioPosition = -1;
+				}
 				m_nPlayingTrack = m_nNextTrack;
 				m_bVerifyNextTrackStartedToPlay = FALSE;
 				m_bTrackChangeStarted = FALSE;
@@ -928,8 +949,10 @@ void cMusicManager::ServiceTrack(CVehicle *veh, CPed *ped)
 						veh->m_nRadioStation = m_nPlayingTrack;
 				}
 			}else{
-				uint32 pos = GetTrackStartPos(m_nNextTrack);
 				if(m_nNextTrack != NO_TRACK){
+					const uint32 pos = scriptedRadio ? (uint32)m_nRadioPosition : GetTrackStartPos(m_nNextTrack);
+					if(m_nPlayingTrack == m_nNextTrack)
+						m_nPlayingTrack = NO_TRACK;
 					cMusicStreamer::PlayFile(unk_4, m_nNextTrack, pos, false, 1);
 					if((m_nFrontendTrack >= STREAMED_SOUND_CITY_AMBIENT && m_nFrontendTrack <= 30) || m_bInAmbientZone){
 						ComputeAmbienceVol(TRUE, volume);
@@ -1058,6 +1081,9 @@ void cMusicManager::PreloadCutSceneMusic(uint8 track)
 			cMusicStreamer::StopFileNow(false);
 			DelayThread(1000);
 		}
+#ifdef REVCS_VITA
+		printf("audio: cutscene preload track %u\n", track);
+#endif
 		cMusicStreamer::PlayFile(unk_4, track, 0, true, 1);
 		cMusicStreamer::SetVolumeAndPan(MAX_VOLUME, 63, 30, TRUE, FALSE);
 		m_nPlayingTrack = track;
@@ -1075,6 +1101,9 @@ void cMusicManager::PlayPreloadedCutSceneMusic()
 			m_nFrontendTrack = NO_TRACK;
 			m_nPlayingTrack = NO_TRACK;
 		}
+#ifdef REVCS_VITA
+		printf("audio: cutscene start requested for track %u\n", m_nPlayingTrack);
+#endif
 		cMusicStreamer::PlayPreLoadedFile();
 	}
 }

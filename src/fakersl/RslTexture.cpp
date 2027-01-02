@@ -88,33 +88,48 @@ struct sDiscTexture { uint32 unk_0, unk_4, data, flags; };	// VCS: two words in 
 #endif /* GTA_VCS */
 struct sDiscRslTexture { uint32 raster, list, next, prev; char name[32], mask[32]; int32 refCount; };
 
-RslRaster *
-NativeRaster(const void *pixels, uint32 flags)
+void
+GetTextureData(gfx::TextureData *d, const void *pixels, uint32 flags)
 {
-	gfx::TextureData d;
-	d.pixels = pixels;
-	d.logWidth = flags & 63;
-	d.logHeight = flags >> 6 & 63;
-	d.depth = flags >> 12 & 63;
-	d.numLevels = flags >> 20 & 15;	// the large picture counts as well
-	if(d.numLevels < 1) d.numLevels = 1;
-	d.swizzled = flags >> 24;
-	uint32 size = (d.depth << (d.logWidth + d.logHeight)) >> 3, all = 0;
-	for(uint32 i = 0; i < d.numLevels; i++)
+	d->pixels = pixels;
+	d->logWidth = flags & 63;
+	d->logHeight = flags >> 6 & 63;
+	d->depth = flags >> 12 & 63;
+	d->numLevels = flags >> 20 & 15;	// the large picture counts as well
+	if(d->numLevels < 1) d->numLevels = 1;
+	d->swizzled = flags >> 24;
+	uint32 size = (d->depth << (d->logWidth + d->logHeight)) >> 3, all = 0;
+	for(uint32 i = 0; i < d->numLevels; i++)
 		all += size >> 2 * i;
-	d.palette = (const uint8*)pixels + all;
+	d->palette = (const uint8*)pixels + all;
+}
+
+template<class T> static RslRaster *
+MakeRaster(const T &data, uint32 flags)
+{
 	gfx::sWorkTime time(gfx::gWork.textures);
 	gfx::gWork.numTextures++;
 	const uint64 from = StopClock();
-	RslRaster *raster = gfx::CreateTexture(d);
+	RslRaster *raster = gfx::CreateTexture(data);
 	gStops.textures += StopClock() - from;
 	gStops.numTextures++;
 	gfx::TextureInfo *info = gfx::GetTextureInfo(raster);
-	info->depth = d.depth;
+	info->depth = flags >> 12 & 63;
 	info->wrapU = flags >> 18 & 1;
 	info->wrapV = flags >> 19 & 1;
 	return raster;
 }
+
+RslRaster *
+NativeRaster(const void *pixels, uint32 flags)
+{
+	gfx::TextureData d;
+	GetTextureData(&d, pixels, flags);
+	return MakeRaster(d, flags);
+}
+#ifdef REVCS_VITA
+RslRaster *NativeRaster(gfx::PreparedTexture *prepared, uint32 flags) { return MakeRaster(prepared, flags); }
+#endif
 
 RslTexList *
 NativeTexList(const void *data, void *chunk, void (*callback)(const void *, RslTexture *))

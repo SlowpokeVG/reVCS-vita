@@ -35,19 +35,25 @@ Say(CRunningScript *script, const sNilRow &row, const char *handle, uint32 ip)
 		handle[1] - '0' + 1, (handle[0] | 0x20) == 'p' ? "ped" : (handle[0] | 0x20) == 'v' ? "vehicle" : "object", ScriptParams[handle[1] - '0'], handle[0] & 0x20 ? "command left out" : "command runs all the same (the original does not always use it)"); fflush(stdout);
 }
 
+int16 gNilHandleRows[1400];	// row + 1; the first one tells that the table is made
 bool
 SkipNilHandle(CRunningScript *script, int32 command)	// true: the command is done
 {
-	static int16 index[1400];	// row + 1
+	int16 *index = gNilHandleRows;
 	if(index[0] == 0){ index[0] = -1; for(uint32 i = 0; i < ARRAY_SIZE(aRows); i++) index[aRows[i].command] = i + 1; }
-	if((uint32)command >= ARRAY_SIZE(index) || index[command] <= 0) return false;
+	if((uint32)command >= ARRAY_SIZE(gNilHandleRows) || index[command] <= 0) return false;
 	const sNilRow &row = aRows[index[command] - 1];
 	uint32 ip = script->m_nIp;	// the parameters are read again by the command itself if it runs
-	script->CollectParameters(&ip, row.numParams);
+	int32 last = 0;
+	for(const char *h = row.handles; *h; h += 2) if(h[1] - '0' > last) last = h[1] - '0';
+	if(last >= row.numParams) last = row.numParams - 1;
+	script->CollectParameters(&ip, last + 1);	// those behind the last handle only if one names nothing
 	const char *nothing = nil;
 	for(const char *h = row.handles; *h; h += 2)
 		if(NamesNothing(h[0], ScriptParams[h[1] - '0']) && (nothing == nil || !(nothing[0] & 0x20))) nothing = h;	// small letters count first
 	if(nothing == nil) return false;
+	ip = script->m_nIp;
+	script->CollectParameters(&ip, row.numParams);
 	Say(script, row, nothing, script->m_nIp - 2);
 	if(!(nothing[0] & 0x20)) return false;
 	script->m_nIp = ip;

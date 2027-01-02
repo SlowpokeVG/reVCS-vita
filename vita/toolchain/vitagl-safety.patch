@@ -1,0 +1,192 @@
+diff --git a/source/framebuffers.c b/source/framebuffers.c
+index fed8e34..940a7fb 100644
+--- a/source/framebuffers.c
++++ b/source/framebuffers.c
+@@ -1013,7 +1013,7 @@ void glBlitNamedFramebuffer(GLuint readFramebuffer, GLuint drawFramebuffer, GLin
+ 	}
+ 
+ 	void *vertex_buffer;
+-	sceGxmReserveVertexDefaultUniformBuffer(gxm_context, &vertex_buffer);
++	vgl_reserve_vertex_uniforms(&vertex_buffer);
+ 	vglSetUniformData((uint8_t *)vertex_buffer + blit_position_offset, SCE_GXM_PARAMETER_TYPE_F32, 0, 1, 4, &position.x, SCE_GXM_PARAMETER_TYPE_F32);
+ 	vglSetUniformData((uint8_t *)vertex_buffer + blit_texcoord_offset, SCE_GXM_PARAMETER_TYPE_F32, 0, 1, 4, &texcoord.x, SCE_GXM_PARAMETER_TYPE_F32);
+ 
+diff --git a/source/gxm.c b/source/gxm.c
+index d9d3940..2df3c9b 100644
+--- a/source/gxm.c
++++ b/source/gxm.c
+@@ -158,6 +158,22 @@ razor_results razor_metrics;
+ GLboolean has_razor_live = GL_FALSE; // Flag for live metrics support with sceRazor
+ #endif
+ 
++// What the card refuses. Without a render target no scene begins, outside of a scene there is no room for uniforms, and the library went on with an address
++// that nobody had written: 0.37 of the port wrote the corners of a clear over gxm_context that way. Now such a scene stays empty and the program is told why
++uint8_t vgl_no_uniforms[64 * 1024] __attribute__((aligned(16)));
++
++static void (*refused_cb)(const char *what, int error);
++void vglSetRefusedCallback(void (*cb)(const char *what, int error)) {
++	refused_cb = cb;
++}
++
++int vgl_refused(int error, const char *what) {
++	if (error && refused_cb) {
++		refused_cb(what, error);
++	}
++	return error;
++}
++
+ static inline __attribute__((always_inline)) int setup_render_target(SceGxmRenderTarget **rt, int w, int h, int refs, SceGxmMultisampleMode samples) {
+ 	SceGxmRenderTargetParams renderTargetParams;
+ 	vgl_memset(&renderTargetParams, 0, sizeof(SceGxmRenderTargetParams));
+@@ -326,6 +342,25 @@ void drain_garbage_collector(void) {
+ #endif
+ }
+ 
++// The render targets of deleted framebuffers, at once. A process has room for 48, and the collector comes only after some swaps. Nothing else of the garbage
++// goes here: the draw that is being made may still need its part of it
++static void purge_render_targets(void) {
++	sceGxmFinish(gxm_context);
++#ifndef HAVE_SINGLE_THREADED_GC
++	sceKernelWaitSema(gc_mutex[1], FRAME_PURGE_MAX_PENDING, NULL);
++#endif
++	for (int slot = 0; slot < FRAME_PURGE_SLOTS; slot++) {
++		for (int i = 0; i < FRAME_PURGE_RENDERTARGETS_LIST_SIZE && frame_rt_purge_list[slot][i]; i++) {
++			sceGxmDestroyRenderTarget(frame_rt_purge_list[slot][i]);
++			frame_rt_purge_list[slot][i] = NULL;
++		}
++	}
++	frame_rt_purge_idx = 0;
++#ifndef HAVE_SINGLE_THREADED_GC
++	sceKernelSignalSema(gc_mutex[1], FRAME_PURGE_MAX_PENDING);
++#endif
++}
++
+ // Garbage collector
+ #if defined(HAVE_PTHREAD) && !defined(HAVE_SINGLE_THREADED_GC)
+ void garbage_collector(void *arg) {
+@@ -628,13 +663,23 @@ void vglSetSceneCallbacks(void (*begins)(GLuint framebuffer), void (*ends)(vglNo
+ static inline __attribute__((always_inline)) void scene_end(void) {
+ 	// Ends current gxm scene
+ 	query_fence.value++;
++	SceGxmNotification vertices = {NULL, 0}, pixels = {NULL, 0};
+ 	if (scene_ends) {
+ 		vglNotification words[2] = {};
+ 		scene_ends(&words[0], &words[1]);
+-		SceGxmNotification vertices = {words[0].address, words[0].value}, pixels = {words[1].address, words[1].value};
+-		sceGxmEndScene(gxm_context, vertices.address ? &vertices : NULL, pixels.address ? &pixels : &query_fence);
+-	} else {
+-		sceGxmEndScene(gxm_context, NULL, &query_fence);
++		vertices = (SceGxmNotification){words[0].address, words[0].value};
++		pixels = (SceGxmNotification){words[1].address, words[1].value};
++	}
++	if (!pixels.address) {
++		pixels = query_fence;
++	}
++	if (vgl_refused(sceGxmEndScene(gxm_context, vertices.address ? &vertices : NULL, &pixels), "a scene does not end")) {
++		// It had not begun, so the card writes nothing, and who waits for these numbers would wait for ever
++		sceGxmFinish(gxm_context);
++		if (vertices.address) {
++			*vertices.address = vertices.value;
++		}
++		*pixels.address = pixels.value;
+ 	}
+ 	if (system_app_mode && vsync_interval) {
+ 		sceDisplayWaitVblankStartMulti(vsync_interval);
+@@ -744,6 +789,7 @@ void scene_reset(void) {
+ 				gxm_sync_objects[gxm_back_buffer_index],
+ 				&gxm_color_surfaces[gxm_back_buffer_index],
+ 				&gxm_depth_stencil_surface);
++			vgl_refused(r, "no scene for the display");
+ #ifdef LOG_ERRORS
+ 			if (r) {
+ 				vgl_log("%s:%d Scene reset failed due to sceGxmBeginScene erroring (%s) on display.\n", __FILE__, __LINE__, get_gxm_error_literal(r));
+@@ -781,6 +827,14 @@ void scene_reset(void) {
+ 				active_write_fb->target = (SceGxmRenderTarget *)get_free_render_target(active_write_fb->width, active_write_fb->height, VGL_FRAMEBUFFER_MSAA(active_write_fb));
+ #else
+ 				int r = setup_render_target(&active_write_fb->target, active_write_fb->width, active_write_fb->height, gxm_fbo_rt_size, VGL_FRAMEBUFFER_MSAA(active_write_fb));
++				if (r) {
++					vgl_refused(r, "no render target, those of deleted framebuffers go now");
++					purge_render_targets();
++					r = setup_render_target(&active_write_fb->target, active_write_fb->width, active_write_fb->height, gxm_fbo_rt_size, VGL_FRAMEBUFFER_MSAA(active_write_fb));
++					if (vgl_refused(r, "still no render target")) {
++						active_write_fb->target = NULL;
++					}
++				}
+ #ifdef LOG_ERRORS
+ 				if (r) {
+ 					vgl_log("%s:%d Failed to create a rendertarget of size %dx%d for framebuffer 0x%08X (%s).\n", __FILE__, __LINE__, active_write_fb->width, active_write_fb->height, active_write_fb, get_gxm_error_literal(r));
+@@ -810,6 +864,7 @@ void scene_reset(void) {
+ #else
+ 			int r = sceGxmBeginScene(gxm_context, 0, active_write_fb->target, NULL, NULL, get_display_sync(active_write_fb->tex->data), &active_write_fb->colorbuffer, &active_write_fb->depthbuffer);
+ #endif	
++			vgl_refused(r, "no scene for a framebuffer");
+ #ifdef LOG_ERRORS
+ 			if (r) {
+ 				vgl_log("%s:%d Scene reset failed due to sceGxmBeginScene erroring (%s) on framebuffer 0x%08X.\n", __FILE__, __LINE__, get_gxm_error_literal(r), active_write_fb);
+diff --git a/source/misc.c b/source/misc.c
+index 933dc08..254e53a 100644
+--- a/source/misc.c
++++ b/source/misc.c
+@@ -689,11 +689,11 @@ void glClear(GLbitfield mask) {
+ 	sceGxmSetVertexProgram(gxm_context, clear_vertex_program_patched);
+ 	sceGxmSetFragmentProgram(gxm_context, is_fbo_float ? clear_fragment_program_float_patched : clear_fragment_program_patched);
+ 
+-	sceGxmReserveVertexDefaultUniformBuffer(gxm_context, &vbuffer);
++	vgl_reserve_vertex_uniforms(&vbuffer);
+ 	sceGxmSetUniformDataF(vbuffer, clear_position, 0, 4, &clear_vertices->x);
+ 	sceGxmSetUniformDataF(vbuffer, clear_depth, 0, 1, &clear_depth_value);
+ 
+-	sceGxmReserveFragmentDefaultUniformBuffer(gxm_context, &fbuffer);
++	vgl_reserve_fragment_uniforms(&fbuffer);
+ 	sceGxmSetUniformDataF(fbuffer, clear_color, 0, 4, &clear_rgba_val.r);
+ 
+ 	// Disable fragment program if not clearing color buffer. Depth and stencil clears are unaffected.
+diff --git a/source/shared.h b/source/shared.h
+index bb31a9f..9fda830 100644
+--- a/source/shared.h
++++ b/source/shared.h
+@@ -312,6 +312,18 @@ extern int NEW_DISPLAY_HEIGHT; // Requested new display height in pixels
+ extern char vgl_shader_cache_path[256];
+ #endif
+ 
++// Where uniforms go when there is no scene, see gxm.c
++extern uint8_t vgl_no_uniforms[];
++int vgl_refused(int error, const char *what); // Tells the program of an error of the card
++#define vgl_reserve_vertex_uniforms(to) \
++	if (__builtin_expect(sceGxmReserveVertexDefaultUniformBuffer(gxm_context, (to)) != 0, 0)) { \
++		*(to) = vgl_no_uniforms; \
++	}
++#define vgl_reserve_fragment_uniforms(to) \
++	if (__builtin_expect(sceGxmReserveFragmentDefaultUniformBuffer(gxm_context, (to)) != 0, 0)) { \
++		*(to) = vgl_no_uniforms; \
++	}
++
+ extern GLboolean prim_is_non_native; // Flag for when a primitive not supported natively by sceGxm is used
+ 
+ // Translates a GL primitive enum to its sceGxm equivalent
+diff --git a/source/tests.c b/source/tests.c
+index 454ec48..adb4f97 100644
+--- a/source/tests.c
++++ b/source/tests.c
+@@ -344,7 +344,7 @@ void update_scissor_test() {
+ 		0, 0);
+ 
+ 	void *vertex_buffer;
+-	sceGxmReserveVertexDefaultUniformBuffer(gxm_context, &vertex_buffer);
++	vgl_reserve_vertex_uniforms(&vertex_buffer);
+ 	vglSetUniformData((uint8_t *)vertex_buffer + clear_position_offset, SCE_GXM_PARAMETER_TYPE_F32, 0, 1, 4, scissor_test_state ? &scissor_test_vertices->x : &clear_vertices->x, SCE_GXM_PARAMETER_TYPE_F32);
+ 	vglSetUniformData((uint8_t *)vertex_buffer + clear_depth_offset, SCE_GXM_PARAMETER_TYPE_F32, 0, 1, 1, &scissor_depth, SCE_GXM_PARAMETER_TYPE_F32);
+ 
+diff --git a/source/vitaGL.h b/source/vitaGL.h
+index d6f7c7e..788b6b9 100644
+--- a/source/vitaGL.h
++++ b/source/vitaGL.h
+@@ -1384,6 +1384,8 @@ void vglInvalidateFramebufferDepth(GLuint id);
+ // The framebuffer and the texture attached to it get the memory of the display buffer with that number, and the depth buffer of the default framebuffer.
+ // What is drawn there when it is the back buffer is shown by the next swap without a copy. Neither may be deleted, resized or uploaded to any more
+ GLboolean vglFramebufferDisplay(GLuint framebuffer, GLuint texture, GLuint index);
++// Called with every error of the card that leaves a scene without its picture, on the thread that draws
++void vglSetRefusedCallback(void (*cb)(const char *what, int error));
+ GLuint vglGetBackBufferIndex(void);
+ 
+ // For a profiler, on the thread that owns GL. begins: a GXM scene has begun, 0 is

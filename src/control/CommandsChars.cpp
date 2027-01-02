@@ -1,5 +1,8 @@
 // Commands of the scripts: Chars. See Script.cpp for the table
 #include "commands.h"
+#ifdef LCS_LIBRW
+#include "../extras/modernaim.h"
+#endif
 
 // Called for every ped that a script creates: marks the members of five of the gangs, name ours
 void InitMissionChar(CPed *pPed)
@@ -1779,6 +1782,7 @@ int32 CRunningScript::CommandIsPlayerTargettingChar(int32 command)
 	pPed = CPools::GetPedPool()->GetAt(ScriptParams[1]);
 	bResult = false;
 	CEntity *pTarget = pPlayerPed->m_pPointGunAt;
+	REPLAY(pTarget = ModernAimTarget(pPlayerPed);)
 	if(pTarget && pTarget->IsPed())
 		bResult = pTarget == pPed;
 	UpdateCompareFlag(bResult != false);
@@ -1795,6 +1799,7 @@ int32 CRunningScript::CommandIsPlayerTargettingObject(int32 command)
 	pObject = CPools::GetObjectPool()->GetAt(ScriptParams[1]);
 	bResult = false;
 	CEntity *pTarget = pPlayerPed->m_pPointGunAt;
+	REPLAY(pTarget = ModernAimTarget(pPlayerPed);)
 	if(pTarget && pTarget->IsObject())
 		bResult = pTarget == pObject;
 	UpdateCompareFlag(bResult != false);
@@ -3118,6 +3123,7 @@ int32 CRunningScript::CommandGetCharCharIsTargetting(int32 command)
 	ScriptParams[0] = -1;
 	if(pPed){
 		CEntity *pTarget = pPed->m_pPointGunAt;
+		REPLAY(pTarget = ModernAimTarget(pPed);)
 		if(pTarget && pTarget->IsPed())
 			ScriptParams[0] = CPools::GetPedPool()->GetIndex((CPed*)pTarget);
 	}

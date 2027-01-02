@@ -27,6 +27,29 @@ def hooks(m):
     return hook
 
 
+def record_queue(m, hook):
+    commands = []
+
+    def reserve(execute, size):
+        address = 0x10090000 + len(commands) * 8192
+        assert 0 < size <= 8192
+        commands.append((execute, address))
+        return address
+
+    hook('_ZN5revcs3gpu7reserveEPFvPKvEj', 2, reserve)
+    m.put(m.symbols['_ZN5revcs3gpu7runningE'], 'B', 1)
+
+    def play():
+        count = len(commands)
+        for execute, address in commands:
+            m.symbols['queuedCommand'] = execute
+            m.call('queuedCommand', address)
+        commands.clear()
+        return count
+
+    return play
+
+
 def check(path):
     m = Machine(path)
     cpu, sym = m.cpu, m.symbols
@@ -93,7 +116,6 @@ def check(path):
 
     m.put(sym['cur_program'], 'I', 1)
     m.put(sym['legacy_pool_size'], 'I', 0)
-    m.put(sym['is_splashscreen_active'], 'B', 0)
     m.put(sym['unif_pool'], 'I', pool)
     m.put(texunit + 12, 'BB', 1, 2)
     m.put(sym['texture_units'] + 2 * 172 + 160, 'I', 3)
@@ -133,6 +155,59 @@ def check(path):
     assert draw(21, 5, 9) == [('EndScene',), ('BeginScene',)] + programs, events
     print('direct draw: uniforms, U16 offsets, usage tracking, storage and scene changes OK')
 
+    # A linked program has its own bank of eight optional GXM variants.
+    bank, stats = 0x10020000, 0x10020100
+    patches = []
+
+    def fragment(handle, ident, fmt, msaa, blend, linked, out):
+        patches.append((m.read(blend), fmt, msaa))
+        m.put(out, 'I', 0xf100 + len(patches))
+        return 1 if m.read(blend) == 99 else 0
+
+    hook('sceGxmShaderPatcherCreateFragmentProgram', 7, fragment)
+
+    def variant(blend, floating=0):
+        m.put(sym['blend_info'], 'I', blend)
+        m.put(sym['is_fbo_float'], 'B', floating)
+        return draw(22, 0, 6)
+
+    def counters():
+        m.call('vglTakeFragmentStats', stats, stats + 4)
+        return m.read(stats), m.read(stats + 4)
+
+    m.call('vglSetFragmentVariants', 0)
+    for blend in (1, 2, 1):
+        variant(blend)
+    assert counters() == (0, 3)
+    m.put(p + 420, 'I', bank)
+    m.call('vglSetFragmentVariants', 1)
+    patches.clear()
+    for blend, floating, target in [(2, 0, 1), (1, 0, 2), (2, 0, 1), (2, 1, 3), (2, 0, 1)]:
+        assert variant(blend, floating) == [('SetFragmentProgram', 0xf100 + target)]
+    assert not variant(2)
+    assert patches == [(2, 1, 0), (1, 1, 0), (2, 5, 0)]
+    assert counters() == (2, 3) and counters() == (0, 0)
+    # A failed patch neither draws with the last program nor poisons the key.
+    m.put(sym['blend_info'], 'I', 99)
+    events.clear()
+    m.call('vglDirectDrawU16', vertex, index, 0, 6)
+    assert not events and not variant(2) and counters() == (0, 1)
+    for blend in range(3, 9):
+        variant(blend)
+    assert variant(2) == [('SetFragmentProgram', 0xf101)]
+    variant(8)
+    assert counters() == (1, 7) and m.read(bank + 8 * 12) == 0
+
+    releases = []
+    hook('sceGxmFinish', 0, lambda: releases.append('finish'))
+    hook('sceGxmShaderPatcherReleaseVertexProgram', 2, lambda *_: 0)
+    hook('sceGxmShaderPatcherReleaseFragmentProgram', 2, lambda _, prog: releases.append(prog))
+    hook('vgl_free', 1, lambda _: 0)
+    m.call('glDeleteProgram', 1)
+    assert releases == ['finish'] + [0xf100 + i for i in (1, 2, 3, 5, 6, 7, 8, 9)]
+    assert not m.read(p + 420)
+    print('GXM fragment variants: blend, target, hits, failed patch, capacity and retirement OK')
+
 
 def packets(path):
     """Run the game's two actual mesh submitters, with GL calls captured."""
@@ -165,8 +240,14 @@ def packets(path):
     states.clear()
     m.call(page, mesh, index, 13, 60)
     assert not states and calls[-1] == ('direct', 42, 43, 13, 60), calls
-    m.put(mesh + 48, 'I', layout + 256)  # changed layout must fall back
-    m.call(simple, mesh, part)
+    notes = []
+    hook('fprintf', 4, lambda *args: notes.append(args))
+    m.put(mesh + 48, 'I', layout + 256)  # changed layout must fall back, and say so once
+    m.put(layout + 256, 'I16xI', 3, 32)
+    for _ in range(3):
+        m.call(simple, mesh, part)
+    assert len(notes) == 1 and notes[0][2:] == (7, 32), notes
+    del calls[4:]
     m.put(mesh + 48, 'I', layout)
     m.put(data + 64 * 24 + 28, 'B', 1)  # tex1
     m.call(page, mesh, index, 13, 60)
@@ -176,7 +257,234 @@ def packets(path):
     assert calls[5:] == [('direct', 42, 41, 9, 12)], calls
     print('mesh submission: VBO, alternate IBO, layout reuse, GL fallback and return OK')
 
+    play = record_queue(m, hook)
+    cpu = m.cpu
+    hook('sceClibMemcpy', 3, lambda dst, src, size: cpu.mem_write(dst, bytes(cpu.mem_read(src, size))) or dst)
+    hook('glUniform4fv', 3, lambda loc, rows, src:
+         calls.append(('uniform', loc, struct.unpack('<%df' % (rows * 4), cpu.mem_read(src, rows * 16)))))
+    values = 0x10080000
+    registry = m.symbols[gl + '15uniformRegistryE']
+    m.put(registry, '6I', 1, 0, 1, 1, 2, values)
+    m.put(data, '5iI', 55, 56, 1, 2, 0, 0)
+    m.put(data + 64 * 24, '2I', 1, 1)
+
+    changes = m.symbols[gl + 'L15gUniformChangesE']
+
+    def set_uniform(value):  # as setUniform
+        m.put(registry + 12, 'I', m.read(registry + 12) + 1)
+        m.put(changes, 'I', m.read(changes) + 1)
+        m.put(values, '8f', *value)
+
+    first, second = tuple(range(8)), tuple(range(8, 16))
+    calls.clear()
+    set_uniform(first)
+    m.call(simple, mesh, part)
+    set_uniform(second)
+    m.put(data + 64 * 24 + 28, 'B', 1)  # use the fallback array route next
+    m.call(page, mesh, index, 13, 60)
+    assert not calls, calls
+
+    # Consume after the producer has reused all source data and returned.
+    m.put(values, '8f', *([-1.0] * 8))
+    for addr in (mesh + 40, mesh + 44, index + 40, part, part + 24):
+        m.put(addr, 'I', 0)
+    assert play() == 4  # one for the direct draw; uniforms, index binding and draw for the other
+    assert calls == [('uniform', 55, first[:4]), ('uniform', 56, first), ('direct', 42, 41, 9, 12),
+                     ('uniform', 55, second[:4]), ('uniform', 56, second), ('GL', 4, 60, 0x1403, 26)], calls
+    print('queued mesh submission: batched uniform bytes, handles and draw order survive producer reuse')
+
+    # A draw for which everything is new, and one after it for which nothing is: a command each, with the calls of the ordinary way
+    states = calls
+    for name, argc in (('glUseProgram', 1), ('glBindTexture', 2), ('glBlendEquationSeparate', 2), ('glBlendFuncSeparate', 4)):
+        hook(name, argc, lambda *args, key=name: calls.append((key, *args)))
+    other, other_data, raster = [0x10036000 + i * 4096 for i in range(3)]
+    m.put(data + 64 * 24 + 28, 'B', 0)
+    cpu.mem_write(other_data, bytes(cpu.mem_read(data, 2048)))
+    m.put(other, 'I12xI', 8, other_data)
+    m.put(mesh + 40, 'II', 41, 42)
+    m.put(part, 'I20xI', 12, 18)
+    m.put(m.symbols[gl + '18nativeRasterOffsetE'], 'I', 64)
+    m.put(raster + 64 + 16, 'I', 77)  # Gl3Raster::texid
+    m.put(m.symbols[gl + 'L8gCurrentE'], 'I', raster)
+    m.put(m.symbols[gl + 'L14gActiveTextureE'], 'I', 0)
+    m.put(m.symbols[gl + 'L6gBlendE'], 'B', 1)
+    m.put(m.symbols[gl + 'L6gStateE'] + 6 * 4, '4I', 5, 6, 1, 0)  # source, inverse source alpha; depth is tested, not written
+
+    def twice(value):
+        calls.clear()
+        m.put(m.symbols[gl + '13currentShaderE'], 'I', other)
+        m.put(m.symbols[gl + 'L8gProgramE'], 'I', 7)
+        m.put(m.symbols[gl + 'L6gBoundE'], 'I', 0)
+        m.put(m.symbols[gl + 'L6gDirtyE'], 'I', 3)
+        set_uniform(value)
+        m.call(simple, mesh, part)
+        m.call(simple, mesh, part)
+
+    twice(first)
+    assert not calls and play() == 2
+    queued = calls[:]
+    assert queued == [('glUseProgram', 8), ('glEnable', 0x0be2), ('glBlendEquationSeparate', 0x8006, 0x8006),
+                      ('glBlendFuncSeparate', 0x0302, 0x0303, 0x0302, 0x0303), ('glEnable', 0x0b71), ('glDepthFunc', 0x0203),
+                      ('glDepthMask', 0), ('glBindTexture', 0x0de1, 77), ('uniform', 55, first[:4]), ('uniform', 56, first)] + \
+        [('direct', 42, 41, 9, 12)] * 2, queued
+    m.put(m.symbols['_ZN5revcs3gpu7runningE'], 'B', 0)
+    twice(first)
+    assert calls == queued, calls
+    print('one command for each mesh: program, blending, depth, texture and uniforms in the order of the ordinary way')
+
+
+def bone_uploads(path):
+    """Switch shader programs and poses, then replay after the source is gone."""
+    m = Machine(path)
+    cpu, sym, hook = m.cpu, m.symbols, hooks(m)
+    gl = '_ZN2rw3gl3'
+    mesh, part, values, pose, a, b = [0x10040000 + 8192 * i for i in range(6)]
+    m.put(mesh + 16, 'I', 4)
+    m.put(part, 'I', 3)
+    registry = sym[gl + '15uniformRegistryE']
+    m.put(registry, '6I', 1, 0, 3, 1, 64, values)
+    for loc, shader in enumerate((a, b)):
+        data = shader + 128
+        m.put(shader, 'I12xI', 7 + loc, data)
+        m.put(data, '5iI', 55 + loc, -1, 256, 0, 0, 0)
+        m.put(data + 64 * 24, '2Ii', 1, 1, -1)
+    for name in ('glEnable', 'glDisable', 'glDepthMask', 'glDepthFunc', 'glBindBuffer', 'glDrawElements'):
+        hook(name, 0, lambda: 0)
+    hook('sceClibMemcpy', 3, lambda d, s, n: cpu.mem_write(d, bytes(cpu.mem_read(s, n))) or d)
+    hook('sceClibMemcmp', 3, lambda a, b, n: cpu.mem_read(a, n) != cpu.mem_read(b, n))
+    uploads = []
+    hook('glUniform4fv', 3, lambda loc, rows, src: uploads.append((loc, bytes(cpu.mem_read(src, rows*16)))))
+    play = record_queue(m, hook)
+    set_bones = next(name for name in sym if name.startswith('_ZN') and 'VitaSetBones' in name)
+    reference = bytearray(4096)
+    expected = []
+
+    def draw(shader, value, matrices, expected_matrices):
+        data = bytes([value]) * (64 * matrices)
+        cpu.mem_write(pose, data)
+        reference[:min(4096, len(data))] = data[:4096]
+        m.call(set_bones, 0, pose, matrices, 0)  # no number
+        assert cpu.mem_read(values, 4096) == reference
+        m.put(sym[gl + '13currentShaderE'], 'I', shader)
+        m.call(gl + '15drawInst_simpleEPNS0_18InstanceDataHeaderEPNS0_12InstanceDataE', mesh, part)
+        if expected_matrices:
+            expected.append((55 + (shader == b), bytes(reference[:64*expected_matrices])))
+
+    draw(a, 1, 64, 64)
+    draw(a, 2, 12, 12)
+    draw(a, 2, 12, 0)
+    draw(b, 3, 5, 64)   # new program
+    draw(a, 4, 6, 64)   # missed a pose
+    draw(a, 5, 30, 30)
+    draw(a, 6, 65, 64)  # bounded by uniform capacity
+    draw(a, 0, 0, 0)
+    assert not uploads
+    cpu.mem_write(values, bytes(4096))
+    play()
+    assert uploads == expected
+    print('Bone uploads: 12/64 and 30/64 poses, full refresh on shader changes, tail and queued data OK')
+
+
+def texture_units(path):
+    m = Machine(path)
+    hook, sym = hooks(m), m.symbols
+    gl = '_ZN2rw3gl3'
+    shader, data, mesh, part = [0x10020000 + 4096 * i for i in range(4)]
+    m.put(sym[gl + '13currentShaderE'], 'I', shader)
+    m.put(shader, 'I12xI', 7, data)
+    m.put(data + 64 * 24 + 8, 'i', -1)
+    m.put(mesh + 16, 'I', 4)
+    m.put(part, 'I', 3)
+    m.put(sym[gl + '18nativeRasterOffsetE'], 'I', 64)
+    current = sym[gl + 'L8gCurrentE']
+    rasters = [0x10060000 + 256 * i for i in range(5)]
+    for i, raster in enumerate(rasters):
+        m.put(raster + 64 + 16, 'I', 21 + i)
+
+    calls = []
+    hook('glActiveTexture', 1, lambda unit: calls.append(('active', unit)))
+    hook('glBindTexture', 2, lambda target, texid: calls.append(('bind', texid)))
+    for name in ('glEnable', 'glDisable', 'glDepthMask', 'glDepthFunc', 'glBindBuffer', 'glDrawElements'):
+        hook(name, 0, lambda: 0)
+    simple = gl + '15drawInst_simpleEPNS0_18InstanceDataHeaderEPNS0_12InstanceDataE'
+    for raster in rasters[:2]:
+        m.put(current, 'I', raster)
+        m.call(simple, mesh, part)
+    m.put(current + 4, 'I', rasters[2])
+    m.put(data + 64 * 24 + 28, 'B', 1)
+    m.call(simple, mesh, part)
+    assert calls == [('active', 0x84c0), ('bind', 21), ('bind', 22), ('active', 0x84c1), ('bind', 23)], calls
+
+    calls.clear()
+    play = record_queue(m, hook)
+    for raster in rasters[3:]:
+        m.put(current, 'I', raster)
+        m.call(simple, mesh, part)
+    assert not calls
+    play()
+    assert calls == [('active', 0x84c0), ('bind', 24), ('bind', 25)], calls
+    print('texture units: redundant selections skipped on both draw paths, unit switches preserved')
+
+
+def immediate(path):
+    m = Machine(path)
+    hook, sym, cpu = hooks(m), m.symbols, m.cpu
+    gl = '_ZN2rw3gl3'
+    shader, data, attr, vertices, indices = [0x10020000 + 4096 * i for i in range(5)]
+    m.put(sym[gl + '13currentShaderE'], 'I', shader)
+    m.put(sym[gl + '18im2dOverrideShaderE'], 'I', shader)
+    m.put(shader, 'I12xI', 7, data)
+    m.put(data + 64 * 24 + 8, 'i4xI', -1, 3)
+    m.put(attr, '12I', 0, 0x1406, 0, 2, 16, 0, 1, 0x1406, 0, 2, 16, 8)
+    source = struct.pack('<12f', *range(12))
+    faces = struct.pack('<3H', 0, 2, 1)
+    cpu.mem_write(vertices, source)
+    cpu.mem_write(indices, faces)
+
+    commands, arrays, waits = [], {}, []
+
+    def draw(mode, count, kind, elements):
+        assert (mode, count, kind) == (4, 3, 0x1403)
+        assert arrays[1] == arrays[0] + 8
+        commands.append(('draw', bytes(cpu.mem_read(arrays[0], len(source))), bytes(cpu.mem_read(elements, len(faces)))))
+
+    for name in ('glEnable', 'glDisable', 'glDepthMask', 'glDepthFunc'):
+        hook(name, 0, lambda: 0)
+    hook('sceClibMemset', 3, lambda dst, v, size: cpu.mem_write(dst, bytes([v & 255]) * size) or dst)
+    hook('sceClibMemcpy', 3, lambda dst, src, size: cpu.mem_write(dst, bytes(cpu.mem_read(src, size))) or dst)
+    hook('glBindBuffer', 2, lambda target, value: commands.append(('bind', target, value)))
+    hook('glVertexAttribPointer', 6, lambda at, n, typ, norm, stride, ptr: arrays.update({at: ptr}))
+    hook('glEnableVertexAttribArray', 1, lambda at: commands.append(('enable', at)))
+    hook('glDrawElements', 4, draw)
+    hook('_ZN5revcs3gpu4waitEv', 0, lambda: waits.append(True))
+
+    submit = gl + '32im2DRenderIndexedPrimitiveCustomENS_13PrimitiveTypeEPNS0_10AttribDescEiPviS4_i'
+    args = (3, attr, 2, vertices, 3, indices, 3)
+    m.call(submit, *args)
+    assert commands == [('bind', 0x8892, 0), ('bind', 0x8893, 0), ('enable', 0), ('enable', 1),
+                        ('draw', source, faces)], commands
+
+    play = record_queue(m, hook)
+    commands.clear()
+    m.call(submit, *args)
+    assert not waits and not commands, 'small client draw must not wait for the worker'
+    cpu.mem_write(attr, bytes(48))
+    cpu.mem_write(vertices, bytes(len(source)))
+    cpu.mem_write(indices, bytes(len(faces)))
+    play()
+    assert commands == [('bind', 0x8892, 0), ('bind', 0x8893, 0), ('draw', source, faces)], commands
+
+    # Unsupported layout must take the original blocking path.
+    m.put(attr, '12I', 0, 0x1406, 0, 2, 16, 0, 1, 0x1406, 0, 2, 20, 8)
+    m.call(submit, *args)
+    assert len(waits) == 1
+    print('queued immediate draw: copied attributes, vertices and indices; packed fallback waits')
+
 
 if __name__ == '__main__':
     check(sys.argv[1])
     packets(sys.argv[1])
+    bone_uploads(sys.argv[1])
+    texture_units(sys.argv[1])
+    if '_ZN5revcs5trace11experimentsE' in Machine(sys.argv[1]).symbols:
+        immediate(sys.argv[1])  # the way without streamDraws: the build for playing has no switch to turn that off

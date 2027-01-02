@@ -12,12 +12,20 @@
 #include <time.h>
 #include "winfiles.h"
 #include "skel.h"
+#include "phase.h"
 #ifdef __vita__
 #include <errno.h>
 #include "disc_cache.h"
 #endif
 
 sStops gStops;
+#ifdef REVCS_VITA
+revcs::trace::Stops revcs::trace::readStops()
+{
+	return {gStops.numReads, (unsigned)gStops.disc, (unsigned)gStops.sound,
+		(unsigned)gStops.models, (unsigned)gStops.textures};
+}
+#endif
 uint64 StopClock() { timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint64)t.tv_sec * 1000000 + t.tv_nsec / 1000; }
 
 enum { SECTOR = 2048, MAX_FILES = 512, MAX_CHANNELS = 16 };
@@ -110,6 +118,24 @@ AddDirectory(const char *first, const char *second, const char *name)	// one of 
 
 void DiscInit(const char *directory, const char *second) { AddDirectory(directory, second, ""); PlatformLog("disc: %d files, %u sectors\n", gNumFiles, gNextLsn); }
 
+// A file from elsewhere, behind those of the disc
+bool
+DiscAdd(const char *name, const char *path)
+{
+	struct stat st;
+	if(gNumFiles == MAX_FILES || stat(path, &st) < 0 || !S_ISREG(st.st_mode))
+		return false;
+	sFile &f = gFiles[gNumFiles++];
+	snprintf(f.name, sizeof(f.name), "%s", name);
+	snprintf(f.path, sizeof(f.path), "%s", path);
+	f.directory = false;
+	f.fd = -1;
+	f.size = st.st_size;
+	f.lsn = gNextLsn;
+	gNextLsn += (f.size + SECTOR - 1) / SECTOR + 1;
+	return true;
+}
+
 static int32
 DiscIndex(const char *name)
 {
@@ -137,11 +163,59 @@ VitaAudioOpen(const char *name, uint32 *size)
 	return i;
 }
 
+// The program of the sound says when the drive of the PS2 would begin with a read, and comes for the data when it would have finished, at least 50 ms
+// later. The card reads in between, in a thread of its own. At that moment it was too late: 256 KB of music every 7.2 seconds, read under the lock of
+// the sound, and the game and the sound both stood still for 20 ms
+int VitaSemaphore(); void VitaSignal(int); void VitaWait(int, unsigned int us); void VitaDrain(int); bool VitaStartReader(void *(*)(void*), const char *name, bool counted);	// skel_vita.cpp
+enum { AHEAD_BYTES = 0x40000 };	// the largest one: half of the memory of the music
+enum { AHEAD_OFF, AHEAD_FREE, AHEAD_WANTED, AHEAD_DONE };
+static struct { int32 state, file; uint32 offset, bytes; int32 got; uint8 *data; int start, end; } gAhead;	// state: only the thread takes it from WANTED to DONE
+
+static void
+ReadAhead()
+{
+	static VitaReadCache<4> files;
+	if(__atomic_load_n(&gAhead.state, __ATOMIC_ACQUIRE) != AHEAD_WANTED) return;
+	const int fd = files.get(gFiles[gAhead.file].path);
+	gAhead.got = fd < 0 ? -1 : (int32)pread(fd, gAhead.data, gAhead.bytes, gAhead.offset);
+	__atomic_store_n(&gAhead.state, AHEAD_DONE, __ATOMIC_RELEASE);
+	VitaSignal(gAhead.end);
+}
+static void *AheadThread(void *) { while(true){ VitaWait(gAhead.start, 0); ReadAhead(); } return nil; }
+
+void
+VitaAudioWillRead(int32 file, uint32 offset, uint32 bytes)
+{
+	if(gAhead.state == AHEAD_OFF){
+		static bool tried;
+		if(tried || !gRealTime) return;
+		tried = true;
+		gAhead.start = VitaSemaphore(); gAhead.end = VitaSemaphore();
+		gAhead.data = (uint8*)malloc(AHEAD_BYTES);
+		if(gAhead.start < 0 || gAhead.end < 0 || gAhead.data == nil || !VitaStartReader(AheadThread, "reVCS sound files", false)){ PlatformLog("audio: no thread for the files, the sound waits for each read\n"); return; }
+		gAhead.state = AHEAD_FREE;
+	}
+	if(file < 0 || file >= gNumFiles || gFiles[file].directory || bytes > AHEAD_BYTES) return;
+	if(__atomic_load_n(&gAhead.state, __ATOMIC_ACQUIRE) == AHEAD_WANTED) return;	// still at one that nobody has come for
+	VitaDrain(gAhead.end);
+	gAhead.file = file; gAhead.offset = offset; gAhead.bytes = bytes;
+	__atomic_store_n(&gAhead.state, AHEAD_WANTED, __ATOMIC_RELEASE);
+	VitaSignal(gAhead.start);
+}
+
 int32
 VitaAudioRead(int32 file, uint32 offset, void *buffer, uint32 bytes)
 {
 	static VitaReadCache<4> audio;
 	if(file < 0 || file >= gNumFiles || gFiles[file].directory) return 0;
+	if(gAhead.state >= AHEAD_WANTED && gAhead.file == file && gAhead.offset == offset && gAhead.bytes == bytes){
+		while(__atomic_load_n(&gAhead.state, __ATOMIC_ACQUIRE) == AHEAD_WANTED) VitaWait(gAhead.end, 100000);
+		gAhead.state = AHEAD_FREE;
+		if(gAhead.got >= 0){
+			memcpy(buffer, gAhead.data, gAhead.got);
+			return gAhead.got;
+		}
+	}
 	const char *path = gFiles[file].path;
 	int fd = audio.get(path);
 	if(fd < 0){
@@ -220,8 +294,6 @@ static struct {
 } gReader = { PTHREAD_MUTEX_INITIALIZER, PTHREAD_COND_INITIALIZER, PTHREAD_COND_INITIALIZER, false, false, false, -1, 0, nil, 0, 0, 0 };
 static int32 gSlow;
 #ifdef __vita__
-int VitaSemaphore(); void VitaSignal(int); void VitaWait(int, unsigned int us); bool VitaStartReader(void *(*)(void*));	// skel_vita.cpp
-void VitaDrain(int);
 static int gReadStart, gReadEnd;
 static const char *gReadPath;
 static int gOpenError;
@@ -291,11 +363,14 @@ UseReader()
 	if(state < 0){
 		const char *slow = getenv(GAME_ENV "DISCSLOW");
 		state = gRealTime;
+#ifdef REVCS_VITA
+		if(revcs::trace::enabled(revcs::trace::SyncDisc)) state = 0;
+#endif
 		gSlow = slow ? atoi(slow) : 0;
 #ifdef __vita__
 		if(state){
 			gReadStart = VitaSemaphore(); gReadEnd = VitaSemaphore();
-			if(gReadStart < 0 || gReadEnd < 0 || !VitaStartReader(ReaderThread)){ PlatformLog("disc: no thread, the game waits for each read\n"); state = 0; }
+			if(gReadStart < 0 || gReadEnd < 0 || !VitaStartReader(ReaderThread, "reVCS disc", true)){ PlatformLog("disc: no thread, the game waits for each read\n"); state = 0; }
 		}
 		return state != 0;
 #endif
@@ -465,6 +540,10 @@ DiscUpdate()
 			CheckMemory(r);
 			const uint64 from = StopClock();
 			if(gSlow > 0 && gRealTime) usleep(gSlow * 1000);
+			REVCS_PHASE(DiscWait);
+#ifdef REVCS_VITA
+			if(revcs::trace::enabled(revcs::trace::SyncDisc)) revcs::trace::hit(revcs::trace::SyncDisc);
+#endif
 			ReadSectors(r.sector, r.buffer, Bytes(r));
 			gStops.disc += StopClock() - from;
 		}
@@ -508,6 +587,7 @@ DiscRpc(uint32 function, const void *send, void *receive)
 		const uint64 from = StopClock();
 		const bool wait = UseReader() && gChannels[r->channel].busy;
 		while(gChannels[r->channel].busy){
+			REVCS_PHASE(DiscWait);
 			if(wait) ReaderDone(2000);
 			PlatformAdvance(gEnd > gNow ? gEnd - gNow : 1);
 		}

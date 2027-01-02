@@ -1,4 +1,5 @@
 #include "coronas.h"
+#include "../extras/psplook.h"
 #include "timer.h"
 #include "general.h"
 #include "timecycle.h"
@@ -133,6 +134,11 @@ void CCoronas::Update()
 			aCoronas[i].Update();
 }
 
+#ifdef LCS_LIBRW
+static float gTrailDistance[NUMCORONAS][6];	// beside prevX and prevY. The game draws the trails over everything and looks only every two seconds whether something hides the light: so they shone through walls
+static uint32 CoronaKey(const CRegisteredCorona &c) { return c.id * 0x9E3779B1u ^ (uint32)(uintptr)&c; }	// the ids are neighbours as the addresses are: without the factor two lights could have the same key
+#endif
+
 void CCoronas::Render()
 {
 	int16 i;
@@ -146,6 +152,7 @@ void CCoronas::Render()
 
 	const int32 ticks = CTimer::GetTickCount();
 	for(i = 0; i < NUMCORONAS; i++){
+		REPLAY(for(uint32 line = 0; line < sizeof(CRegisteredCorona); line += 32) AHEAD((const char*)&aCoronas[i + 2] + line);)
 		// Keep six ticks of history. A missed sample repeats the latest
 		// position without another shift of all six arrays.
 		for(int16 j = 5; ticks && j > 0; j--){
@@ -156,6 +163,7 @@ void CCoronas::Render()
 			aCoronas[i].prevGreen[j] = aCoronas[i].prevGreen[src];
 			aCoronas[i].prevBlue[j] = aCoronas[i].prevBlue[src];
 			aCoronas[i].hasValue[j] = aCoronas[i].hasValue[src];
+			REPLAY(gTrailDistance[i][j] = gTrailDistance[i][src];)
 		}
 		aCoronas[i].hasValue[0] = false;
 
@@ -165,7 +173,7 @@ void CCoronas::Render()
 
 		CVector spriteCoors;
 		float spritew, spriteh;
-		REPLAY(ReplayKey((uintptr)&aCoronas[i] ^ aCoronas[i].id << 8);)
+		REPLAY(ReplayKey(CoronaKey(aCoronas[i]));)
 		if(CSprite::CalcScreenCoors(aCoronas[i].coors, &spriteCoors, &spritew, &spriteh, true)){
 			aCoronas[i].offScreen = false;
 
@@ -188,6 +196,7 @@ void CCoronas::Render()
 				if(aCoronas[i].sightClear){
 					aCoronas[i].prevX[0] = (int32)spriteCoors.x;
 					aCoronas[i].prevY[0] = (int32)spriteCoors.y;
+					REPLAY(gTrailDistance[i][0] = spriteCoors.z;)
 					aCoronas[i].prevRed[0] = aCoronas[i].red;
 					aCoronas[i].prevGreen[0] = aCoronas[i].green;
 					aCoronas[i].prevBlue[0] = aCoronas[i].blue;
@@ -306,6 +315,7 @@ void CCoronas::Render()
 	RslRenderStateSet(rslRENDERSTATETEXTURERASTER, 0);
 
 	REPLAY(ReplayKey(0);)
+	REPLAY(RslRenderStateSet(rslRENDERSTATEZTESTENABLE, (void *)true);)
 	// streaks
 	for(i = 0; i < NUMCORONAS; i++){
 		if(aCoronas[i].id == 0 || aCoronas[i].drawStreak != 1)
@@ -322,7 +332,8 @@ void CCoronas::Render()
 			vertexbufferX[1].SetPos(aCoronas[i].prevX[j + 1], aCoronas[i].prevY[j + 1]);
 			vertexbufferX[0].SetRGBA((alpha1 * aCoronas[i].prevRed[j]) >> 8, (alpha1 * aCoronas[i].prevGreen[j]) >> 8, (alpha1 * aCoronas[i].prevBlue[j]) >> 8, 255);
 			vertexbufferX[1].SetRGBA((alpha2 * aCoronas[i].prevRed[j + 1]) >> 8, (alpha2 * aCoronas[i].prevGreen[j + 1]) >> 8, (alpha2 * aCoronas[i].prevBlue[j + 1]) >> 8, 255);
-			REPLAY(ReplayKey(((uintptr)&aCoronas[i] ^ aCoronas[i].id << 8) + 2 + j);)
+			REPLAY(vertexbufferX[0].SetZ(CSprite::DepthBefore(gTrailDistance[i][j], 0.5f)); vertexbufferX[1].SetZ(CSprite::DepthBefore(gTrailDistance[i][j + 1], 0.5f));)	// not behind its own vehicle
+			REPLAY(ReplayKey(CoronaKey(aCoronas[i]) + 2 + j);)
 			Draw2DLine(vertexbufferX, 2, 0, 1);
 			REPLAY(ReplayKey(0);)
 		}
@@ -332,6 +343,37 @@ void CCoronas::Render()
 	RslRenderStateSet(rslRENDERSTATEZTESTENABLE, (void *)true);
 	RslRenderStateSet(rslRENDERSTATEZWRITEENABLE, (void *)true);
 }
+
+#ifdef LCS_LIBRW
+static struct sRoad { float rise, lift; } gRoads[NUMCORONAS];	// beside heightAboveRoad: how much the road rises from below the light to the camera, for a unit of the way, and how far it is above that line
+
+static sRoad
+LookAlongRoad(const CVector &light, float road)
+{
+	enum { MOST = 8 };
+	const float WAY = 0.8f, APART = 6.0f, STEP = 1.0f, KERB = 0.15f;
+	const float x = TheCamera.GetPosition().x - light.x, y = TheCamera.GetPosition().y - light.y, length = Max(Sqrt(x * x + y * y), 1.0f);
+	sRoad r = { 0.0f, 0.0f };
+	if(length > MOST * APART / WAY)	// no reflection is drawn from there
+		return r;
+	const int32 num = Max((int32)(length * (WAY / APART)) + 1, 3);
+	const float part = WAY / num;
+	float heights[MOST + 1], last = road;
+	int32 i;
+	for(i = 0; i < num; i++){
+		CColPoint point;
+		CEntity *entity;
+		// From a step above the place before: what is higher is a wall, and the line begins in it
+		if(CWorld::ProcessVerticalLine(CVector(light.x + x * part * (i + 1), light.y + y * part * (i + 1), last + STEP), last - 3.0f * STEP, point, entity, true, false, false, false, true, false, 0))
+			last = point.GetPoint().z;
+		heights[i] = last - road;
+	}
+	r.rise = Max(heights[num - 1] / (length * WAY), 0.0f);
+	for(i = 0; i < num; i++)
+		r.lift = Max(r.lift, heights[i] - r.rise * length * part * (i + 1) - KERB);
+	return r;
+}
+#endif
 
 void CCoronas::RenderReflections()
 {
@@ -353,6 +395,9 @@ void CCoronas::RenderReflections()
 		RslRenderStateSet(rslRENDERSTATESRCBLEND, (void *)rslBLENDONE);
 		RslRenderStateSet(rslRENDERSTATEDESTBLEND, (void *)rslBLENDONE);
 		RslRenderStateSet(rslRENDERSTATETEXTURERASTER, RslTextureGetRaster(gpCoronaTexture[TYPE_REFLECT]));
+		// The game draws them over the ground without a test, and then the houses over them. Here equal parts of the city are one draw, where the first of them was, and big sprites
+		// wait until the end: then they shone on the walls. With the depth of the road the order does not matter
+		REPLAY(RslRenderStateSet(rslRENDERSTATEZTESTENABLE, (void *)true); CSprite::LookAtGround();)
 
 		for(i = 0; i < NUMCORONAS; i++){
 			if(aCoronas[i].id == 0 ||
@@ -365,10 +410,12 @@ void CCoronas::RenderReflections()
 				if(CTimer::TickMatches(0xF, i) &&
 				   CWorld::ProcessVerticalLine(aCoronas[i].coors, -1000.0f, point, entity, true, false, false, false, true, false, 0))
 					aCoronas[i].heightAboveRoad = aCoronas[i].coors.z - point.GetPoint().z;
+				REPLAY(if(CTimer::TickMatches(0xF, i)) gRoads[i] = LookAlongRoad(aCoronas[i].coors, aCoronas[i].coors.z - aCoronas[i].heightAboveRoad);)
 			}else{
 				if(CWorld::ProcessVerticalLine(aCoronas[i].coors, -1000.0f, point, entity, true, false, false, false, true, false, 0)){
 					aCoronas[i].heightAboveRoad = aCoronas[i].coors.z - point.GetPoint().z;
 					aCoronas[i].renderReflection = true;
+					REPLAY(gRoads[i] = LookAlongRoad(aCoronas[i].coors, aCoronas[i].coors.z - aCoronas[i].heightAboveRoad);)
 				}
 			}
 
@@ -380,7 +427,7 @@ void CCoronas::RenderReflections()
 					coors = aCoronas[i].coors;
 					coors.z -= 2.0f * heightAboveRoad;
 
-					REPLAY(ReplayKey((uintptr)&aCoronas[i] ^ aCoronas[i].id << 8 ^ 1);)
+					REPLAY(ReplayKey(CoronaKey(aCoronas[i]) ^ 1);)
 					if(CSprite::CalcScreenCoors(coors, &spriteCoors, &spritew, &spriteh, true)){
 						float drawDist = FMin(aCoronas[i].drawDist * 0.75f, 55.0f);
 						if(spriteCoors.z < drawDist){
@@ -398,6 +445,11 @@ void CCoronas::RenderReflections()
 							float alpha = aCoronas[i].fadeAlpha * Quotient(1.0f / 20.0f, 255.0f);
 							int16 intensity = (int32)(distanceFade * heightFade * alpha);
 
+#ifdef LCS_LIBRW
+							CSprite::RenderBufferedOnGround(aCoronas[i].coors.z - heightAboveRoad + gRoads[i].lift, gRoads[i].rise, spriteCoors.z, spriteCoors.x, spriteCoors.y,
+								aCoronas[i].size * spritew * 0.75f, aCoronas[i].size * 2.0f * spriteh,
+								(aCoronas[i].red * intensity) >> 8, (aCoronas[i].green * intensity) >> 8, (aCoronas[i].blue * intensity) >> 8);
+#else
 							CSprite::RenderBufferedOneXLUSprite(spriteCoors.x, spriteCoors.y, GetNearScreenZ(),
 								aCoronas[i].size * spritew * 0.75f,
 								aCoronas[i].size * 2.0f * spriteh,
@@ -405,6 +457,7 @@ void CCoronas::RenderReflections()
 								(aCoronas[i].green * intensity) >> 8,
 								(aCoronas[i].blue * intensity) >> 8,
 								255, 1.0f / RslCameraGetNearClipPlane(Scene.camera), 255);
+#endif
 						}
 					}
 				}
@@ -660,13 +713,14 @@ void CCoronas::DoSunAndMoon()
 	if(pTimeCycle->GetSunDirection().z > -0.2f && pTimeCycle->m_ExtraColourInter == 0.0f){
 		RegisterCorona(SUN_CORE,
 			pTimeCycle->m_nCurrentSunCoreRed, pTimeCycle->m_nCurrentSunCoreGreen, pTimeCycle->m_nCurrentSunCoreBlue, 255,
-			sunCoors, 10.64f * pTimeCycle->m_fCurrentSunSize, 999999.88f,
+			sunCoors, REPLAY(IsPspLook() ? (10.0f + (CTimer::GetFrameCounter() * 97 & 0xFF) * 0.005f) * pTimeCycle->m_fCurrentSunSize :) 10.64f * pTimeCycle->m_fCurrentSunSize,	// on the PSP it trembles a little
+			 999999.88f,
 			TYPE_STAR, FLARE_NONE, REFLECTION_OFF, LOSCHECK_OFF, STREAK_OFF, 0.0f);
 
 		if(pTimeCycle->GetSunDirection().z > 0.0f && CGame::currArea == 0)
 			RegisterCorona(SUN_CORONA,
 				pTimeCycle->m_nCurrentSunCoronaRed, pTimeCycle->m_nCurrentSunCoronaGreen, pTimeCycle->m_nCurrentSunCoronaBlue, 255,
-				sunCoors, SunCoronaSize * pTimeCycle->m_fCurrentSunSize, 999999.88f,
+				sunCoors, (REPLAY(IsPspLook() ? 25.0f :) SunCoronaSize) * pTimeCycle->m_fCurrentSunSize, 999999.88f,
 				TYPE_STAR, FLARE_SUN, REFLECTION_OFF, LOSCHECK_ON, STREAK_OFF, 0.0f, false, 1.5f, true);
 	}
 

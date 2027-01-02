@@ -3,6 +3,7 @@
 #include "timer.h"
 #include "animblend.h"
 #include "types.h"
+#include "../skel/phase.h"
 
 #define WATER_TWOPI 6.283f	// 2 * 3.1415, not the TWOPI of the other files
 #define WATER_ANGLE ((CTimer::GetTimeInMilliseconds() & 4095) * (WATER_TWOPI / 4096.0f))
@@ -56,6 +57,7 @@ void CWaterSurface::Suspend() {}
 void
 CWaterSurface::CalcWaves(float wind)
 {
+	REVCS_PHASE(WaterWaves);
 	wind += fWaveWindOffset;
 	if(wind > 1.0f)
 		wind = 1.0f;
@@ -91,7 +93,9 @@ CWaterSurface::CalcWaves(float wind)
 
 	tSurfaceVertex *vertex = m_vertices[m_current];
 	int32 n = 0;
-	for(int32 i = 0; i < SURFACE_POINTS; i++)
+	REPLAY(WaterBlock &model = *CWaterLevel::msWavyWaterModel;)
+	for(int32 i = 0; i < SURFACE_POINTS; i++){
+		REPLAY(const sWaterRow places(model, model.m_apPositions[model.m_nCurrent], i);)
 		for(int32 j = 0; j < SURFACE_POINTS; j++){
 			int32 x = 0, y = 0;
 			if(i != SURFACE_POINTS - 1)
@@ -105,14 +109,27 @@ CWaterSurface::CalcWaves(float wind)
 			z += ripple[d];
 			vertex->z = z;
 			vertex++;
+#ifdef LCS_LIBRW
+			places.SetZ(j, z);
+#else
 			CWaterLevel::msWavyWaterModel->SelectVertex(i, j);
 			CWaterLevel::msWavyWaterModel->SetPositionComponent(z, 2);
+#endif
 		}
+	}
 
+#ifdef REVCS_VITA
+	const tNoise *tile = nil;
+	if(revcs::trace::enabled(revcs::trace::WaveNoiseCache)){
+		tile = gpWaterNoise->SampleWaveTile();
+		revcs::trace::hit(revcs::trace::WaveNoiseCache);
+	}
+#endif
 	float fx = 0.0f;
 	float fStep = 1.0f / 16.0f;
 	vertex = m_vertices[m_current];
 	for(int32 i = 0; i < SURFACE_POINTS; i++){
+		REPLAY(const sWaterRow normals(model, model.m_apNormals[model.m_nCurrent], i), uvs(model, model.m_apUVs[model.m_nCurrent], i);)
 		float fy = 0.0f;
 		for(int32 j = 0; j < SURFACE_POINTS; j++, fy += 1.0f / 16.0f){
 			tSurfaceVertex *first = &vertex[i * SURFACE_POINTS];
@@ -145,13 +162,27 @@ CWaterSurface::CalcWaves(float wind)
 			norm.y = cur->normal.y;
 			norm.z = cur->normal.z;
 			norm.w = 1.0f;
+#ifndef LCS_LIBRW
 			CWaterLevel::msWavyWaterModel->SelectVertex(i, j);
-			tNoise noise = gpWaterNoise->Get(fx, fy);
+#endif
+			tNoise noise =
+#ifdef REVCS_VITA
+				tile ? tile[(i % (SURFACE_POINTS - 1)) * (SURFACE_POINTS - 1) + j % (SURFACE_POINTS - 1)] :
+#endif
+				gpWaterNoise->Get(fx, fy);
 			norm.x += fNoiseNormalScale * noise.x;
 			norm.y += fNoiseNormalScale * noise.y;
 			((CVector&)norm).Normalise();
+#ifdef LCS_LIBRW
+			if(model.m_bLit){
+				normals.SetXY(j, norm.x, norm.y);
+				normals.SetZ(j, norm.z);
+			}
+			uvs.SetXY(j, i / 16.0f + TEXTURE_ADDU + fNoiseUVScale * noise.z, j / 16.0f + TEXTURE_ADDV + fNoiseUVScale * noise.w);
+#else
 			CWaterLevel::msWavyWaterModel->SetNormal(norm.x, norm.y, norm.z);
 			CWaterLevel::msWavyWaterModel->SetUV(i / 16.0f + TEXTURE_ADDU + fNoiseUVScale * noise.z, j / 16.0f + TEXTURE_ADDV + fNoiseUVScale * noise.w);
+#endif
 		}
 		fx += fStep;
 	}

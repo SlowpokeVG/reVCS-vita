@@ -27,6 +27,8 @@
 #include "text.h"
 #include "pools.h"
 #include "preferences.h"
+#include "../extras/gamefixes.h"
+#include "../extras/cutcontent.h"
 class CGame { public: static int32 currArea; };	// see MusicManager.cpp
 
 void cAudioManager::PostInitialiseGameSpecificSetup()
@@ -243,7 +245,8 @@ void cAudioManager::ProcessExplosions(int32)
 			case EXPLOSION_GRENADE: case EXPLOSION_ROCKET: case 9: case 10:
 				m_sQueueSample.m_MaxDistance = 200.0f;
 				maxDistSquared = 200.0f * 200.0f;
-				m_sQueueSample.m_nSampleIndex = 137;
+				m_sQueueSample.m_nSampleIndex = 137;	// that of a car
+				REPLAY(m_sQueueSample.m_nSampleIndex = FixedSample(137, 138);)
 				m_sQueueSample.m_nFrequency = RandomDisplacement(1000) + 19000;
 				m_sQueueSample.m_nPriority = 0;
 				m_sQueueSample.m_nBankIndex = SFX_BANK_0;
@@ -570,8 +573,8 @@ void cAudioManager::ProcessOneShotScriptObject(uint8 sound)
 		m_sQueueSample.m_nPriority = 3; m_sQueueSample.m_fSpeedMultiplier = 0.0f; vol = m_anRandomTable[2] % 30 + 60; m_sQueueSample.m_bReflections = TRUE; m_sQueueSample.m_bIs2D = FALSE;
 		break;
 	case 85:
-		m_sQueueSample.m_MaxDistance = 60.0f; maxDistSquared = 60.0f * 60.0f; m_sQueueSample.m_nSampleIndex = 65; m_sQueueSample.m_nBankIndex = SFX_BANK_0;
-		m_sQueueSample.m_nFrequency = SampleManager.GetSampleBaseFrequency(65); m_sQueueSample.m_nFrequency += RandomDisplacement(m_sQueueSample.m_nFrequency >> 4);
+		m_sQueueSample.m_MaxDistance = 60.0f; maxDistSquared = 60.0f * 60.0f; m_sQueueSample.m_nSampleIndex = 65; REPLAY(m_sQueueSample.m_nSampleIndex = PspSound(65, PSP_HIT_BALL);) m_sQueueSample.m_nBankIndex = SFX_BANK_0;
+		m_sQueueSample.m_nFrequency = SampleManager.GetSampleBaseFrequency(m_sQueueSample.m_nSampleIndex); m_sQueueSample.m_nFrequency += RandomDisplacement(m_sQueueSample.m_nFrequency >> 4);
 		m_sQueueSample.m_nPriority = 5; m_sQueueSample.m_fSpeedMultiplier = 0.0f; vol = m_anRandomTable[2] % 30 + 60; m_sQueueSample.m_bReflections = TRUE; m_sQueueSample.m_bIs2D = FALSE;
 		break;
 	case 86:
@@ -717,6 +720,7 @@ void cAudioManager::ProcessWeather(int32 id)
 	if(m_asAudioEntities[id].m_AudioEvents > 0 && m_asAudioEntities[id].m_awAudioEvent[0] == SOUND_LIGHTNING){
 		if(m_asAudioEntities[id].m_afVolume[0] < 10.0f){
 			m_sQueueSample.m_nSampleIndex = 137;
+			REPLAY(m_sQueueSample.m_nSampleIndex = FixedSample(137, 138);)
 			m_sQueueSample.m_nBankIndex = SFX_BANK_0;
 			m_sQueueSample.m_nFrequency = RandomDisplacement(700) + 3500;
 			m_sQueueSample.m_nVolume = (int32)(m_asAudioEntities[id].m_afVolume[0] * 2.0f) + 65;
@@ -1617,8 +1621,8 @@ void cAudioManager::ProcessMissionAudioSlot(uint8 slot)
 				nCheckPlayingDelay[slot] = AudioCountdown(nCheckPlayingDelay[slot]);
 				if(!SampleManager.GetChannelUsedFlag(channel + index)) return;
 				nCheckPlayingDelay[slot] = 0;
-			}
-			m_bIsMissionAudioPlaying[slot] = TRUE;
+			}else
+				m_bIsMissionAudioPlaying[slot] = TRUE;
 		}
 	}
 }

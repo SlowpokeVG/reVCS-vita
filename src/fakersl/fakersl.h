@@ -36,6 +36,9 @@ enum { PRIMTYPE_LINE = 1, PRIMTYPE_LINESTRIP = 2, PRIMTYPE_TRIANGLE = 3, PRIMTYP
 // primitive: as in the register PRIM: type, PRIM_IIP, PRIM_TME, PRIM_FGE, PRIM_ABE; the bit for the context is ignored, the argument counts.
 // indices: nil for 0, 1, 2 ...  The data is copied.
 void DrawScreenVertices(int32 context, uint32 primitive, const sScreenVertex *vertices, uint32 numVertices, const uint16 *indices, uint32 numIndices);
+// Many fans of four vertices, one after the other: they are written to where the first function says, and all are drawn by the second. primitive: only the bits
+gfx::ScreenVertex *GetFanVertices(uint32 num);
+void DrawFanVertices(int32 context, uint32 primitive, uint32 num);
 
 // Vertices in space with the current world, view and projection matrix (Draw3DIndexedPrimitive). Colours: 0x80 is 1.0
 void DrawWorldVertices(uint32 primitive, const cVertex3D *vertices, uint32 numVertices, const uint16 *indices, uint32 numIndices);

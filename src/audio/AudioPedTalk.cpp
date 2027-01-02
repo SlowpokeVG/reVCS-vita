@@ -1,5 +1,6 @@
 // cAudioManager: choice of the comments of the pedestrians. The phrases of the single models and characters are in PedTalk.cpp
 #include "audiomanager.h"
+#include "../extras/cutcontent.h"
 #include "ped.h"
 #include "pedtalk.h"
 #include "timer.h"
@@ -129,6 +130,7 @@ uint32 cAudioManager::GetPlayerTalkSfx(CPed *ped, uint16 sound)
 		if(cooldown != 0){ if(++cooldown == 4) cooldown = 0; return NO_SAMPLE; }
 		cooldown = 1;
 	}
+	REPLAY(if(sound == SOUND_PED_MUGGING && CutContent()){ const uint32 phrase = MoneyPhrase(ped, unk_7910, m_nPlayerMood); if(phrase) return phrase; })
 	if(sound == SOUND_PED_BURNING){
 		GetPhrase(sfx, ped->m_lastComment, 3279, 19);
 		return sfx;

@@ -10,6 +10,47 @@
 #include "font.h"
 #include "messages.h"
 #include "pad.h"
+#ifdef LCS_LIBRW
+#include "../extras/padlayouts.h"
+#include "../extras/padpicture.h"
+#include "../fakersl/replay.h"
+
+// The setups A, B and C: the Vita instead of the pad of the PS2, and the texts for its buttons
+static RslRaster *gPadPicture;
+static void
+DrawPadLayout(cControlPadMenuItem *item)
+{
+	static const struct sLabel { int32 button; bool right; float y; } labels[] = {
+		{ PADBUTTON_L, false, PADPICTURE_L_Y }, { PADBUTTON_UP, false, PADPICTURE_DPAD_Y - 6.8f }, { PADBUTTON_SIDES, false, PADPICTURE_DPAD_Y }, { PADBUTTON_DOWN, false, PADPICTURE_DPAD_Y + 6.8f },
+		{ PADBUTTON_LEFTSTICK, false, PADPICTURE_STICK_Y }, { PADBUTTON_R, true, PADPICTURE_L_Y }, { PADBUTTON_SQUARE, true, PADPICTURE_SQUARE_Y },
+		{ PADBUTTON_TRIANGLE, true, PADPICTURE_DPAD_Y - PADPICTURE_BUTTON_STEP }, { PADBUTTON_CIRCLE, true, PADPICTURE_DPAD_Y }, { PADBUTTON_CROSS, true, PADPICTURE_DPAD_Y + PADPICTURE_BUTTON_STEP },
+		{ PADBUTTON_RIGHTSTICK, true, PADPICTURE_STICK_Y }, { PADBUTTON_START, true, PADPICTURE_START_Y }, { PADBUTTON_SELECT, true, PADPICTURE_SELECT_Y },
+	};
+	const bool car = !cPreferences::Instance()->Get2C();
+	const float left = item->m_x + (item->m_width - PADPICTURE_WIDTH) / 2, top = item->m_y + 23.0f, right = left + PADPICTURE_WIDTH, unit = PADPICTURE_PIXELS_PER_MM / 2;
+	if(gPadPicture == nil)
+		gPadPicture = MakePadPicture();
+	item->SetTextState();
+	if(gPadPicture){
+		RslRenderStateSet(rslRENDERSTATETEXTURERASTER, gPadPicture);
+		CSprite2d::DrawRect(CRect(left, top, right, top + PADPICTURE_HEIGHT), CRGBA(255, 255, 255, 255));
+	}
+	const cColour colour = CFont::GetColour();
+	for(uint32 i = 0; i < ARRAY_SIZE(labels); i++){
+		const sLabel &l = labels[i];
+		uint16 *string = TheText.Get(PadLayoutLabel(l.button, car));
+		const float y = top + PADPICTURE_TOP + l.y * unit - 4.5f;
+		CFont::SetJustify(l.right ? TEXT_LEFT : TEXT_RIGHT);
+		const float x = l.right ? right + 4.0f : left - 4.0f - CFont::GetLineWidth(string, nil, 0, cTextRect(0.0f, 0.0f, 478.0f, 270.0f), true);
+		CFont::PrintString(string, x, y, colour, cTextRect(x, y, l.right ? 478.0f : left - 4.0f, y + 10.0f), false);
+	}
+	for(int32 i = 0; const char *key = PadLayoutHint(i, car); i++){	// on the screen of the machine
+		const float y = top + PADPICTURE_TOP + 20.0f * unit + 11.0f * i;
+		CFont::SetJustify(TEXT_CENTRE);
+		CFont::PrintString(TheText.Get(key), left, y, colour, cTextRect(left, y, right, y + 10.0f), false);
+	}
+}
+#endif
 
 cControlPadMenuItem::cControlPadMenuItem()
 	: m_dictionary(""), m_textureName(""), m_texture(nil), m_numConfigs(1), m_config(0) {}
@@ -18,6 +59,7 @@ cControlPadMenuItem::~cControlPadMenuItem()
 {
 	if(m_texture)
 		m_texture = nil;
+	REPLAY(LaterDestroyTexture(gPadPicture); gPadPicture = nil;)
 	for(uint32 i = 0; i < m_pictures.size(); i++){
 		sPadPicture picture = m_pictures[i];	// a copy: the change is lost
 		if(picture.texture)
@@ -30,6 +72,7 @@ cControlPadMenuItem::~cControlPadMenuItem()
 void
 cControlPadMenuItem::Draw()
 {
+	REPLAY(if(PadLayout()){ DrawPadLayout(this); return; })
 	SetTextState();
 	RslRenderStateSet(rslRENDERSTATETEXTURERASTER, m_texture->raster);
 	CRect padRect(m_x, m_y, m_x + m_width, m_y + m_height);

@@ -74,6 +74,11 @@ void Vu0SphereToTriangle(const CVuVector &sphere, const CVuVector &v0, const CVu
 // model vertices. With contact=false only the hit flag is valid.
 bool Vu0LineToModelTriangle(const CVuVector &p0, const CVuVector &p1, const CompressedVector *verts, const CColTriangle &tri, const CColTrianglePlane &plane, bool contact);
 bool Vu0SphereToModelTriangle(const CVuVector &sphere, const CompressedVector *verts, const CColTriangle &tri, const CColTrianglePlane &plane, bool contact);
+// Many spheres and lines against the same triangles, those that the sphere around all of them touches: the same answers as from one test after the other (pc/vu0.cpp)
+void ForgetReadyTriangles();
+int32 FindReadyTriangles(const CVuVector &sphere, const CompressedVector *verts, const CColTriangle *tris, const CColTrianglePlane *planes, const CColTriangleBox *boxes, int32 first, int32 last);
+bool SphereToReadyTriangles(const CVuVector &sphere, const CColSphere &original, CColPoint &contact);
+bool LineToReadyTriangles(const CVuVector &p0, const CVuVector &p1, CColPoint &contact, float &nearest);
 #endif
 // itof0, muli. The normal is scaled with 0.00024414, not with exactly 1/4096
 inline CVuVector VuScale(const uint128 &q, float xyz, float w)

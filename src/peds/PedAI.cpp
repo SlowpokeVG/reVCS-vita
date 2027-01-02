@@ -1,5 +1,6 @@
 // PedAI.cpp. Follows Vice City, adapted to the LCS code; state of every function: notes/progress.md
 #include "ped.h"
+#include "../skel/phase.h"
 #include "pedfight.h"
 #include "animation.h"
 #include "modelinfo.h"
@@ -911,6 +912,7 @@ CPed::RestorePreviousObjective()
 void
 CPed::ProcessObjective()
 {
+	REVCS_PHASE(Objective);
 	if (bClearObjective && (IsPedInControl() || GetPedState() == PED_DRIVING)) {
 		ClearObjective();
 		bClearObjective = false;

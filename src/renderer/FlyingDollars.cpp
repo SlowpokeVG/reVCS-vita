@@ -198,6 +198,7 @@ void cFlyingDollars::Render()
 		TempVertexBuffer[TempBufferVerticesStored + 2].SetV(1.0f);
 		TempVertexBuffer[TempBufferVerticesStored + 3].SetU(1.0f);
 		TempVertexBuffer[TempBufferVerticesStored + 3].SetV(1.0f);
+		REPLAY(ReplayPart((uintptr)&m_dollars[i], TempBufferIndicesStored);)
 		uint16 first = TempBufferVerticesStored;
 		for(uint8 j = 0; j < 6; j++)
 			TempBufferRenderIndexList[TempBufferIndicesStored + j] = m_indices[j] + first;
@@ -213,6 +214,7 @@ void cFlyingDollars::Render()
 		Draw3DIndexedPrimitive(rslPRIMTYPETRILIST, TempBufferRenderIndexList, TempBufferIndicesStored);
 		Draw3DEnd();
 	}
+	REPLAY(ReplayPart(0, 0);)
 	RslRenderStateSet(rslRENDERSTATEFOGENABLE, (void*)FALSE);
 	RslRenderStateSet(rslRENDERSTATEZWRITEENABLE, (void*)FALSE);
 	RslRenderStateSet(rslRENDERSTATEVERTEXALPHAENABLE, (void*)TRUE);

@@ -6,6 +6,10 @@
 #include "../extras/settings.h"
 #include "gameside.h"
 #include "replay.h"
+#include "../skel/phase.h"
+#ifdef REVCS_VITA
+#include <stdio.h>
+#endif
 
 enum { CLEAR_DEPTH = 1, CLEAR_COLOUR = 2 };
 enum { CAUSE_VBLANK = 2, CAUSE_VBLANK_END = 3 };
@@ -14,6 +18,7 @@ void ResetGsContexts(uint32 picturePage, uint32 depthPage);	// Display.cpp
 void PlatformShowPicture();
 void PlatformWait();
 extern bool gRealTime;
+extern uint32 gNumPictures;	// Program.cpp
 
 struct sScreen {
 	int32 drawnPage, depthPage, freePage;
@@ -154,24 +159,48 @@ PictureSize(int32 scale, gfx::Word *width, gfx::Word *height, gfx::Word *shownWi
 	}
 	*shownWidth = w;
 	*shownHeight = h;
+	if(SettingPs2(SETTING_PS2RESOLUTION)){
+		*width = FAKERSL_PICTURE_WIDTH;
+		*height = FAKERSL_PICTURE_HEIGHT;
+		return true;
+	}
 	switch(scale){
 	case SCALE_HALF: w = w / 2 & ~1; h = h / 2 & ~1; break;
 	case SCALE_THREE_QUARTERS: w = w * 3 / 4 & ~1; h = h * 3 / 4 & ~1; break;
-	}
-	if(SettingPs2(SETTING_PS2RESOLUTION)){
-		w = FAKERSL_PICTURE_WIDTH;
-		h = FAKERSL_PICTURE_HEIGHT;
 	}
 	*width = w;
 	*height = h;
 	return true;
 }
 
+// Where the window has no size to follow: the Vita, whose picture is stretched over the whole screen at the end
+static void
+OwnSize(gfx::Word *width, gfx::Word *height)
+{
+#ifdef __vita__
+	static const gfx::Word sizes[3][2] = { { FAKERSL_PICTURE_WIDTH, FAKERSL_PICTURE_HEIGHT }, { 960, 544 }, { 480, 272 } };
+	const gfx::Word *size = sizes[GetSetting(SETTING_PANEL)];
+	*width = size[0];
+	*height = size[1];
+#endif
+}
+
+#ifdef REVCS_VITA
+static void ApplyTraceScale(gfx::Word &w, gfx::Word &h)
+{
+	w = w * 3 / 4 & ~1u;
+	h = h * 3 / 4 & ~1u;
+}
+#endif
+
 void
 GetPictureSize(int32 scale, uint32 *width, uint32 *height)
 {
 	gfx::Word w = FAKERSL_PICTURE_WIDTH, h = FAKERSL_PICTURE_HEIGHT, shownWidth, shownHeight;
-	PictureSize(scale, &w, &h, &shownWidth, &shownHeight);
+	if(!PictureSize(scale, &w, &h, &shownWidth, &shownHeight)) OwnSize(&w, &h);
+#ifdef REVCS_VITA
+	if(revcs::trace::enabled(revcs::trace::Scale75)) ApplyTraceScale(w, h);
+#endif
 	*width = w;
 	*height = h;
 }
@@ -180,8 +209,19 @@ GetPictureSize(int32 scale, uint32 *width, uint32 *height)
 static void
 FollowWindow()
 {
-	gfx::Word w, h, shownWidth, shownHeight;
-	if(!PictureSize(GetSetting(SETTING_SCALE), &w, &h, &shownWidth, &shownHeight))
+	gfx::Word w = FAKERSL_PICTURE_WIDTH, h = FAKERSL_PICTURE_HEIGHT, shownWidth, shownHeight;
+	const bool hasWindowSize = PictureSize(GetSetting(SETTING_SCALE), &w, &h, &shownWidth, &shownHeight);
+	if(!hasWindowSize) OwnSize(&w, &h);
+#ifdef REVCS_VITA
+	if(revcs::trace::enabled(revcs::trace::Scale75)){
+		ApplyTraceScale(w, h);
+		revcs::trace::hit(revcs::trace::Scale75);
+	}
+	// The Vita has no SDL window. Size its existing internal raster
+	// independently of the final fullscreen blit and aspect ratio.
+	if(!hasWindowSize) SetPictureRaster(w, h);
+#endif
+	if(!hasWindowSize)
 		return;
 	gfx::Output o;
 	memset(&o, 0, sizeof(o));
@@ -200,14 +240,23 @@ FollowWindow()
 	SetPictureRaster(w, h);
 }
 
+void
+GetPictureSurfaces(sPictureSurfaces *out)
+{
+	out->drawn = GetPicture(gScreen.drawnPage);
+	out->shown = GetPicture(0);
+	out->number = gNumPictures;
+}
+
 // Shows the picture that was drawn: once for a tick, or several times (Replay.cpp)
 void
-ShowPicture(int32 part)
+ShowPicture(const sPictureSurfaces &surfaces, int32 part)
 {
-	gfx::Surface *drawn = GetPicture(gScreen.drawnPage), *shown = GetPicture(0);
+	REVCS_PHASE(Present);
+	gfx::Surface *drawn = surfaces.drawn, *shown = surfaces.shown;
 	if(gfx::ShowSurface(drawn, shown)) drawn = shown;
 	else CopyToShownPicture(drawn, shown);
-	SavePicture(drawn, part);
+	SavePicture(drawn, surfaces.number, part);
 	gfx::EndFrame(drawn, gRealTime);
 }
 
@@ -219,7 +268,23 @@ NextPicture()
 		gfx::SetEffects(effects = WantedEffects());
 	FollowWindow();
 	gfx::Surface *drawn = GetPicture(gScreen.drawnPage);
+#ifdef REVCS_VITA
+	if(drawn){
+		static gfx::Word lastWidth, lastHeight;
+		gfx::Word w, h;
+		gfx::GetRasterSize(drawn, &w, &h);
+		if(w != lastWidth || h != lastHeight){
+			printf("trace: scene raster %ux%u (logical %dx%d, scale75=%d)\n", w, h,
+			       gScreen.width, gScreen.height, revcs::trace::enabled(revcs::trace::Scale75));
+			lastWidth = w;
+			lastHeight = h;
+		}
+	}
+#endif
 	ResetGsContexts(gScreen.drawnPage, gScreen.depthPage);
+#ifdef REVCS_VITA
+	revcs::trace::nextTick();	// all pictures of the last one are shown and nothing of the next is drawn yet
+#endif
 	BeginRecording();
 	SubmitClear(drawn, (gScreen.clear & CLEAR_COLOUR) != 0, (gScreen.clear & CLEAR_DEPTH) != 0);
 	PlatformShowPicture();

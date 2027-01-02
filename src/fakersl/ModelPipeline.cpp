@@ -14,6 +14,7 @@
 #endif /* GTA_VCS */
 #include "native.h"
 #include "replay.h"
+#include "../skel/phase.h"
 
 #include "gameside.h"
 bool gbForceEnvOff = false, gGlassCarsCheat = false;
@@ -82,13 +83,53 @@ SetReflectionRegisters(const cLightingStage *stage)
 void
 DrawMeshPart(gfx::Mesh *mesh, uint32 part)
 {
-	gfx::Constants constants;
+	gfx::Constants own, &constants = *PlaceForConstants(&own);
 	sShaderStages stages = GetShaderStages(GetCurrentShader());
 	FillConstants(&constants, stages);
 	SubmitMesh(MakeGfxState(0, GetPrimitiveBits(0)), stages.bits & ~(gfx::STAGE_REFLECTION | gfx::STAGE_FADE), constants, mesh, part);
 	if(stages.environment){
 		SetReflectionRegisters(stages.environment);
 		SubmitMesh(MakeGfxState(1, GetPrimitiveBits(1)), stages.bits, constants, mesh, part);
+	}
+}
+
+// Models have some four parts, and between two of them only the texture and the colour of the material change: all else is worked out for the first one
+static struct { int32 mesh; uint32 colour; sShaderStages stages; } gPartBefore;	// mesh: its number in the recording, -1: none
+
+static void
+DrawModelPart(gfx::Mesh *mesh, uint32 part)
+{
+	const sShaderStages &stages = gPartBefore.stages;
+	const int32 before = gPartBefore.mesh;
+	if(before < 0){
+		gPartBefore.stages = GetShaderStages(GetCurrentShader());
+		gfx::Constants own, &constants = *PlaceForConstants(&own);
+		FillConstants(&constants, stages);
+		SubmitMesh(MakeGfxState(0, GetPrimitiveBits(0)), stages.bits & ~(gfx::STAGE_REFLECTION | gfx::STAGE_FADE), constants, mesh, part);
+		gPartBefore.mesh = LastMesh();
+#ifdef REVCS_VITA
+		if(!revcs::trace::enabled(revcs::trace::LeanTick))
+			gPartBefore.mesh = -1;
+#endif
+		if(gPartBefore.mesh < 0){	// drawn at once, or each part for itself
+			if(stages.environment){
+				SetReflectionRegisters(stages.environment);
+				SubmitMesh(MakeGfxState(1, GetPrimitiveBits(1)), stages.bits, constants, mesh, part);
+			}
+			return;
+		}
+	}else{
+		gfx::Constants *other = nil;
+		const bool same = !HasNextPartOther(MeshConstants(before), gPartBefore.colour);
+		NextPartState(SubmitNextPart(before, stages.bits & ~(gfx::STAGE_REFLECTION | gfx::STAGE_FADE), mesh, part, same ? nil : &other));
+		if(other)
+			NextPartConstants(other, stages, gPartBefore.colour);
+		gPartBefore.mesh = LastMesh();
+	}
+	gPartBefore.colour = GetMaterialColour();
+	if(stages.environment){
+		SetReflectionRegisters(stages.environment);
+		SubmitSecondPass(MakeGfxState(1, GetPrimitiveBits(1)), stages.bits);
 	}
 }
 
@@ -106,10 +147,10 @@ DrawElementMesh(RslGeometry *geometry, uint32 i, int32 times)
 		SetTexture((C_Texture*)raster, 1.0f);
 		EnableTextureMapping(1);
 		while(times--)
-			DrawMeshPart(mesh, i);
+			DrawModelPart(mesh, i);
 	}else{
 		EnableTextureMapping(0);
-		DrawMeshPart(mesh, i);
+		DrawModelPart(mesh, i);
 	}
 }
 
@@ -117,9 +158,11 @@ static void
 DrawReflectingMeshes(RslGeometry *geometry)
 {
 	gfx::Mesh *mesh = (gfx::Mesh*)geometry->instData;
+	gPartBefore.mesh = -1;
 	bool shaderSet = false;
 	for(uint32 i = 0; i < mesh->numMeshes; i++){
 		RslMaterial *material = mesh->inst[i].material;
+		if(i + 1 < mesh->numMeshes) AHEAD(mesh->inst[i + 1].material);
 		if((RslMaterialGetEffects(material) & 2) == 0)
 			continue;
 #ifndef GTA_VCS
@@ -139,11 +182,14 @@ static void
 DrawOtherMeshes(RslGeometry *geometry, cShader *shader, int32 times)
 {
 	gfx::Mesh *mesh = (gfx::Mesh*)geometry->instData;
+	gPartBefore.mesh = -1;
 	SetShader(shader);
 	for(uint32 i = 0; i < mesh->numMeshes; i++)
 		if((RslMaterialGetEffects(mesh->inst[i].material) & 2) == 0)
 			DrawElementMesh(geometry, i, times);
 }
+
+uint32 gBoneSets;	// a number for the bones of the model that is drawn now, always even: those of Replay.cpp are odd
 
 static void
 SetBones(RslElement *element, RslSkin *skin, const sGeometryPlugin *data)
@@ -159,12 +205,14 @@ SetBones(RslElement *element, RslSkin *skin, const sGeometryPlugin *data)
 	if(numBones > gfx::MAX_BONES)
 		numBones = gfx::MAX_BONES;
 	for(int32 i = 0; i < numBones; i++){
+		AHEAD(&bones[i + 2]); AHEAD((const char*)&bones[i + 2] + 32); AHEAD(&skinToBone[i + 2]); AHEAD((const char*)&skinToBone[i + 2] + 32);
 		CMatrix bone;
 		bone = *(CMatrix*)&bones[i] * *(CMatrix*)&skinToBone[i];
 		bone.Translate(Multiply3x3(bone, *(const CVector*)&data->position));
 		bone.GetRight() *= data->scale.x;
 		bone.GetForward() *= data->scale.y;
 		bone.GetUp() *= data->scale.z;
+		bone.rw = bone.uw = bone.fw = 0.0f;	// the product does not fill them
 		bone.pw = 1.0f;
 		bone.px += gCurrentViewOffs.x;
 		bone.py += gCurrentViewOffs.y;
@@ -172,6 +220,7 @@ SetBones(RslElement *element, RslSkin *skin, const sGeometryPlugin *data)
 		RslMatrixCopy(&matrices[i], (RslMatrix*)&bone);
 	}
 	GetDisplayState()->skin->SetMatrices(matrices, numBones, false);
+	if((gBoneSets += 2) == 0) gBoneSets = 2;
 }
 
 static void

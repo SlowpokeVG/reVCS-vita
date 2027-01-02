@@ -232,6 +232,7 @@ void CPopulation::ManagePopulation()
 		poolSize = dummyPool->GetSize();
 		for(i = frameMod32 * poolSize / 32; i < poolSize * (frameMod32 + 1) / 32; i++){
 			CDummy *dummy = dummyPool->GetSlot(i);
+			REPLAY(AHEAD((const char*)dummyPool->GetSlot(i + 3) + 0x20);)
 			if(dummy){
 				vecDist = dummy->GetPosition() - playerPos;
 				dist = vecDist.Magnitude();
@@ -1008,6 +1009,7 @@ CPed *CPopulation::AddPedInCar(CVehicle *car, bool isDriver)
 		model = COP_SWAT;
 		break;
 	case MI_FBICAR:
+	REPLAY(case MI_CAR_268:)
 		pedType = PEDTYPE_COP;
 		model = COP_FBI;
 		break;

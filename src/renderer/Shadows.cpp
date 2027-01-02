@@ -722,6 +722,12 @@ float CShadows::CastPlayerShadowSectorList(CPtrList &list, float startX, float s
 	} \
 }
 
+#ifdef LCS_LIBRW
+// The limit for a stored coordinate that says the same as `coordinate * (1.0f / 128) > limit`, and as `< limit`. No limit at all (a NaN) lets nothing through, as there
+static inline int32 StoredAbove(float limit) { limit *= 128.0f; return limit < 40000.0f ? limit > -40000.0f ? (int32)floorf(limit) : -40000 : 40000; }
+static inline int32 StoredBelow(float limit) { limit *= 128.0f; return limit > -40000.0f ? limit < 40000.0f ? (int32)ceilf(limit) : 40000 : -40000; }
+#endif
+
 float CShadows::CastShadowEntityXY(CEntity *entity, float startX, float startY, float endX, float endY, CVector *pos, float frontX, float frontY, float sideX, float sideY, float z)
 {
 	static CVector List[2][10];	// 0x6FB690
@@ -757,6 +763,10 @@ float CShadows::CastShadowEntityXY(CEntity *entity, float startX, float startY, 
 	float maxY = Max(Max(Points[0].y, Points[1].y), Max(Points[2].y, Points[3].y));
 	float maxZ = pos->z - entity->GetPosition().z;
 
+#ifdef LCS_LIBRW
+	const int32 storedMinX = StoredAbove(minX), storedMinY = StoredAbove(minY), storedMinZ = StoredAbove(maxZ - z);
+	const int32 storedMaxX = StoredBelow(maxX), storedMaxY = StoredBelow(maxY), storedMaxZ = StoredBelow(maxZ);
+#endif
 	int32 numDisks = colModel->numTriangles == 0 ? 0 : colModel->numDisks;
 	for(int32 i = 0; i < numDisks; i++){
 		CColDisk &disk = colModel->disks[i];
@@ -764,10 +774,25 @@ float CShadows::CastShadowEntityXY(CEntity *entity, float startX, float startY, 
 		CVector diskMax = disk.max;
 		if(minX <= diskMax.x && minY <= diskMax.y && diskMin.x <= maxX && diskMin.y <= maxY){
 			for(int32 t = disk.firstTriangle; t <= disk.lastTriangle; t++){
+				CVector normal;
+				CompressedVector *vertices = colModel->vertices;
+				CColTriangle &tri = colModel->triangles[t];
+#ifdef LCS_LIBRW
+				// The same tests on the numbers as they are stored, in 1 / 128 of a metre: nearly all triangles go here
+				if(Abs((int32)colModel->trianglePlanes[t].normal.z) >= 410){	// 0.1 * 4096 = 409.6
+					const CompressedVector &a = GetVertex(vertices, tri.a), &b = GetVertex(vertices, tri.b), &c = GetVertex(vertices, tri.c);
+					if((a.x > storedMinX || b.x > storedMinX || c.x > storedMinX) &&
+					   (a.x < storedMaxX || b.x < storedMaxX || c.x < storedMaxX) &&
+					   (a.y > storedMinY || b.y > storedMinY || c.y > storedMinY) &&
+					   (a.y < storedMaxY || b.y < storedMaxY || c.y < storedMaxY) &&
+					   (a.z < storedMaxZ || b.z < storedMaxZ || c.z < storedMaxZ) &&
+					   (a.z > storedMinZ || b.z > storedMinZ || c.z > storedMinZ)){
+						a.Get(pointA);
+						b.Get(pointB);
+						c.Get(pointC);
+						colModel->trianglePlanes[t].GetNormal(normal);
+#else
 				if(Abs(colModel->trianglePlanes[t].normal.z * (1.0f / 4096)) > 0.1f){
-					CVector normal;
-					CompressedVector *vertices = colModel->vertices;
-					CColTriangle &tri = colModel->triangles[t];
 					GetVertex(vertices, tri.a).Get(pointA);
 					GetVertex(vertices, tri.b).Get(pointB);
 					GetVertex(vertices, tri.c).Get(pointC);
@@ -778,6 +803,7 @@ float CShadows::CastShadowEntityXY(CEntity *entity, float startX, float startY, 
 					   (pointA.y < maxY || pointB.y < maxY || pointC.y < maxY) &&
 					   (pointA.z < maxZ || pointB.z < maxZ || pointC.z < maxZ) &&
 					   (pointA.z > maxZ - z || pointB.z > maxZ - z || pointC.z > maxZ - z)){
+#endif
 						distance += pos->z - ((pointA.z + pointB.z + pointC.z) / 3.0f + entity->GetPosition().z);
 						numGroundTriangles++;
 						List[0][0].x = Points[0].x;

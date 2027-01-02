@@ -7,10 +7,16 @@
 #include "draw.h"
 #include "native.h"
 #include "replay.h"
+#include "../skel/phase.h"
+#ifdef REVCS_VITA
+#include "../skel/window.h"
+#include "citymaterial.h"
+#endif
 
 void VuSetPlanes(uint32 program, const cVuMatrix *planes);	// VuMath.cpp: the tests of visibility
 void VuSetMatrix(uint32 program, const cVuMatrix *matrix);
 void VuTestSphere(uint32 program, const CVuVector *sphere, int32 *outside, int32 *inside);
+int32 VuClassifySphere(uint32 program, const CVuVector *sphere);
 void VuTestBox(uint32 program, const CVuVector *box, int32 *outside, int32 *inside);
 enum { VU0_TEST_SPHERE = 0x180, VU0_TEST_SPHERE2 = 0x182, VU0_TEST_BOX = 0x19D, VU0_TEST_BOX2 = 0x19F, VU0_SET_PLANES = 0x1C6, VU0_SET_VIEW = 0x1D3, VU0_SET_WORLD = 0x1D7 };	// addresses there
 void InitCharTables();
@@ -25,6 +31,7 @@ tGSRegister gaGSRegisters[256];
 static sGsState gGs;
 static uint64 gTex0[2], gTex1[2];
 static bool gTex0Dirty[2], gTex1Dirty[2];	// changed since the last draw: only then the registers are written again
+static bool gGsChanged = true;	// anything that GetGsState makes gGs from, but for the queue of the registers
 static gfx::Texture *gTexture[2];
 static uint32 gTextureAddress[2] = { 0xFFFFFFFF, 0xFFFFFFFF };	// of a picture in the memory of the GS; address 0 is one as well
 static const uint32 NO_PICTURE = 0xFFFFFFFF;
@@ -42,11 +49,21 @@ static const RslMatrix *gWorldPtr;
 static CVuVector gViewAxes[3], gViewPosition, gViewOffset;
 static sFrustum gFrustum = { 1.0f, 1.0f, 10.0f, 1000.0f };
 static sDisplayRect gViewport = { 0.0f, 0.0f, 640.0f, 480.0f };
+static uint64 gViewportScissor = 479ULL << 48 | 639 << 16;	// all of it
 static float gViewportOffsetX = 1728.0f, gViewportOffsetY = 1824.0f;
 static RslV2 gGuardBand;
 static float gDepthNear[2] = { 0.01f, 0.01f }, gDepthFar[2] = { 0.99f, 0.99f };	// second value: with offset
 static int32 gDepthOffset, gDepthBits = 24;
 static uint32 gCullingDirty = 7;	// 1 projection, 2 view, 4 world
+static uint32 gCameraSerial, gWorldSerial = 1;	// numbers for what GetView and GetWorldMatrix say
+static bool gCameraDirty = true, gWorldDirty = true;	// something of it was set, maybe to the same
+static void MatrixChanged(uint32 bits)
+{
+	gCullingDirty |= bits;
+	if(bits & 3) gCameraDirty = true;
+	if(bits & 4) gWorldDirty = true;
+}
+
 static int32 gVisibility;
 static int32 gTextureSpace;
 bool cVertex2D::fine;
@@ -61,6 +78,7 @@ InitDisplay()
 	gDefaultShader->End();
 	gWorldMatrix.SetIdentity();
 	gViewMatrix.SetIdentity();
+	MatrixChanged(7);
 	gIdentity.SetIdentity();
 	gTextureMatrix.Set(1.0f, 0.0f, 1.0f, 0.0f);
 	SetPositionRange(1.0f, 1.0f, 1.0f);
@@ -91,7 +109,7 @@ SetWorldMatrix2(CMatrix &matrix)
 		printf("MATRIX not filled: %g %g %g %g from %p\n", gWorldMatrix.right.w, gWorldMatrix.up.w, gWorldMatrix.at.w, gWorldMatrix.pos.w, __builtin_return_address(0));
 #endif
 	gWorldPtr = nil;
-	gCullingDirty |= 4;
+	MatrixChanged(4);
 }
 
 void
@@ -105,7 +123,7 @@ SetClipMatrix(const CMatrix *matrix, const CVector *viewOffset)
 	gWorldMatrix.right.w = gWorldMatrix.up.w = gWorldMatrix.at.w = 0.0f;
 	gWorldMatrix.pos.w = 1.0f;
 	gWorldPtr = nil;
-	gCullingDirty |= 4;
+	MatrixChanged(4);
 }
 
 void
@@ -114,35 +132,27 @@ SetWorldMatrix(const RslMatrix *matrix)
 	if(matrix != gWorldPtr){	// as in the original: the same matrix with other contents is not noticed
 		gWorldPtr = matrix;
 		gWorldMatrix = *(const cVuMatrix*)matrix;
-		gCullingDirty |= 4;
+		MatrixChanged(4);
 	}
 }
 
 void SetSkinWorldMatrix() { SetWorldMatrix((const RslMatrix*)&gIdentity); }
 
 void
-#ifndef GTA_VCS
 SetViewMatrix(const CVuVector *axes, const CVuVector *position, const CVector &offset)	// offset: in position already. (Not gCurrentViewOffs: cWorldStream::Render sets that afterwards)
-#else /* GTA_VCS */
-SetViewMatrix(const CVuVector *axes, const CVuVector *position)
-#endif /* GTA_VCS */
 {
 	cVuMatrix rotation, translation;
 	for(int32 i = 0; i < 3; i++)
 		gViewAxes[i] = CVuVector(axes[i].x, axes[i].y, axes[i].z, 0.0f);
 	gViewPosition = CVuVector(position->x, position->y, position->z, 1.0f);
-#ifndef GTA_VCS
 	gViewOffset = CVuVector(offset.x, offset.y, offset.z, 0.0f);
-#else /* GTA_VCS */
-	gViewOffset = CVuVector(gCurrentViewOffs.x, gCurrentViewOffs.y, gCurrentViewOffs.z, 0.0f);
-#endif /* GTA_VCS */
 	rotation.SetIdentity();
 	translation.SetTranslate((const CVector&)(const RslV3&)(*position * -1.0f));
 	rotation.SetRow(1, axes[0].x, axes[0].y, axes[0].z, 0.0f);
 	rotation.SetRow(2, axes[1].x, axes[1].y, axes[1].z, 0.0f);
 	rotation.SetRow(3, axes[2].x, axes[2].y, axes[2].z, 0.0f);
 	gViewMatrix = rotation * translation;
-	gCullingDirty |= 2;
+	MatrixChanged(2);
 }
 
 void
@@ -153,7 +163,17 @@ SetProjection(float width, float height, float nearZ, float farZ)
 	gFrustum.nearZ = nearZ;
 	gFrustum.farZ = farZ;
 	gProjectionMatrix.SetProjection(nearZ, farZ, width, height);
-	gCullingDirty |= 1;
+	MatrixChanged(1);
+}
+
+static uint64
+ScissorBits(const sDisplayRect *rect)
+{
+	uint32 x0 = (uint32)(rect->x);
+	uint32 y0 = (uint32)(rect->y);
+	uint32 x1 = (uint32)(rect->x + rect->w - 1.0f);
+	uint32 y1 = (uint32)(rect->y + rect->h - 1.0f);
+	return (uint64)y1 << 48 | (uint64)y0 << 32 | (uint64)x1 << 16 | x0;
 }
 
 void
@@ -175,19 +195,27 @@ SetViewport(const sDisplayRect *rect, int32 depthBits, float offsetX, float offs
 	float y = offsetY + rect->y + rect->h * 0.5f;
 	gGuardBand.x = rect->w * 0.5f / (x < 2048.0f ? x : 4096.0f - x);
 	gGuardBand.y = rect->h * 0.5f / (y < 2048.0f ? y : 4096.0f - y);
+	gViewportScissor = ScissorBits(rect);
 	SetScissor(0, rect);
 	SetScissor(1, rect);
-	gCullingDirty |= 1;
+	MatrixChanged(1);
 }
 
+// SetViewport with the rectangle that is there: only two numbers of its matrix can be others, and the planes of the picture (UpdateCulling) do not know them.
+// Every decal of the city does it four times
 static void
-UpdateViewport()
+UpdateDepths()
 {
-#ifdef GTA_VCS
-	SetViewport(&gViewport, gDepthBits, gViewportOffsetX, gViewportOffsetY);
-#else
-	SetViewport(&gViewport, gViewportOffsetX, gViewportOffsetY, gDepthBits);
-#endif
+	const float maxZ = (1 << gDepthBits) - 1;
+	const float nearZ = -gDepthNear[gDepthOffset] * maxZ + maxZ, farZ = -gDepthFar[gDepthOffset] * maxZ + maxZ;
+	const float from = nearZ * (1.0f / 16.0f), to = farZ * (1.0f / 16.0f);	// see SetViewport and cVuMatrix::SetViewport
+	gViewportMatrix.pos.z = (from + to) * 0.5f;
+	gViewportMatrix.at.z = (to - from) * 0.5f;
+	gCameraDirty = true;
+	if(gNumGSRegisters || gGs.context[0].scissor != gViewportScissor || gGs.context[1].scissor != gViewportScissor){
+		SetGSRegister((uint64)GS_SCISSOR_1, gViewportScissor);
+		SetGSRegister((uint64)GS_SCISSOR_2, gViewportScissor);
+	}
 }
 
 void
@@ -195,14 +223,14 @@ SetDepthRange(float nearZ, float farZ)
 {
 	gDepthNear[1] = nearZ;
 	gDepthFar[1] = farZ;
-	UpdateViewport();
+	UpdateDepths();
 }
 
 void
 EnableDepthOffset(bool on)
 {
 	gDepthOffset = on ? 1 : 0;
-	UpdateViewport();
+	UpdateDepths();
 }
 
 void
@@ -217,6 +245,54 @@ SetPositionRange(float x, float y, float z)	// positions are 16 bit numbers for 
 }
 
 const cVuMatrix &GetWorldMatrix() { return gWorldMatrix; }
+uint32
+GetWorldSerial()
+{
+	if(gWorldDirty){
+		static cVuMatrix last;
+		if(memcmp((void*)&gWorldMatrix, (void*)&last, sizeof(last)) != 0){
+			last = gWorldMatrix;
+			if(++gWorldSerial == 0) gWorldSerial = 1;
+		}
+		gWorldDirty = false;
+	}
+	return gWorldSerial;
+}
+
+static bool
+IsSameView(const sView &a, const sView &b)	// asked for some 150 times in a tick, and most of them differ: in one of these numbers as a rule
+{
+	const uint32 *x = (const uint32*)&a, *y = (const uint32*)&b;
+	const uint32 depth = offsetof(sView, viewport.at.z) / 4, limit = offsetof(sView, viewport.pos.z) / 4, position = offsetof(sView, position) / 4, offset = offsetof(sView, offset) / 4;
+	if(x[depth] != y[depth] || x[limit] != y[limit] || x[position] != y[position] || x[offset] != y[offset])
+		return false;
+	return memcmp((void*)&a, (void*)&b, sizeof(a)) == 0;
+}
+
+uint32
+GetCameraSerial()
+{
+	TakeGSRegisters();	// XYOFFSET may be one of them
+	if(gCameraDirty){	// one that was there a moment ago gets its number back: the water and the city take turns
+		static struct { sView view; uint32 serial; } known[8];
+		static uint32 next, newest;
+		sView now;
+		static_assert(sizeof(sView) == 40 * sizeof(float), "GetView fills all of it");
+		GetView(&now);
+		uint32 i = 0;
+		while(i < ARRAY_SIZE(known) && !(known[i].serial && IsSameView(now, known[i].view)))
+			i++;
+		if(i == ARRAY_SIZE(known)){
+			i = next++ % ARRAY_SIZE(known);
+			known[i].view = now;
+			if(++newest == 0) newest = 1;
+			known[i].serial = newest;
+		}
+		gCameraSerial = known[i].serial;
+		gCameraDirty = false;
+	}
+	return gCameraSerial;
+}
 
 cVuMatrix
 GetPictureMatrix(int32 context)
@@ -262,12 +338,17 @@ GetScreenMatrix(cVuMatrix *out, const sView &v)
 }
 
 void
-GetPointMatrix(cVuMatrix *toScreen, float *limit, float *factor, const sView &v)
+GetPointViewport(cVuMatrix *out)
 {
-	cVuMatrix projection, viewport;
-	projection.SetProjection(v.nearZ, v.farZ, v.width, v.height);
 	float maxZ = (1 << gDepthBits) - 1;
-	viewport.SetViewport(-gDepthNear[0] * maxZ + maxZ, -gDepthFar[0] * maxZ + maxZ, &gViewport, 0.0f, 0.0f);
+	out->SetViewport(-gDepthNear[0] * maxZ + maxZ, -gDepthFar[0] * maxZ + maxZ, &gViewport, 0.0f, 0.0f);
+}
+
+void
+GetPointMatrix(cVuMatrix *toScreen, float *limit, float *factor, const sView &v, const cVuMatrix &viewport)
+{
+	cVuMatrix projection;
+	projection.SetProjection(v.nearZ, v.farZ, v.width, v.height);
 	cVuMatrix all = viewport * projection;
 	*limit = all.at.z;
 	*factor = all.pos.z;
@@ -323,8 +404,8 @@ void Draw3DSetTextureMatrix(const cTextureMatrix *matrix) { gTextureMatrix = *ma
 void
 SetDirty(uint32 flags)	// everything else counts as sent
 {
-	if(flags & DIRTY_TEX0) gTex0Dirty[0] = true;
-	if(flags & DIRTY_TEX1) gTex1Dirty[0] = true;
+	if(flags & DIRTY_TEX0) gTex0Dirty[0] = gGsChanged = true;
+	if(flags & DIRTY_TEX1) gTex1Dirty[0] = gGsChanged = true;
 }
 
 extern "C" int strncmp(const char *a, const char *b, size_t n) throw();
@@ -353,7 +434,11 @@ SetFogRange(float start, float end)
 void
 SetPrimitive(int32 context, uint32 bits)
 {
-	gPrimitive[context] = context == 0 ? bits & ~PRIM_CTXT : bits | PRIM_CTXT;
+	const uint32 primitive = context == 0 ? bits & ~PRIM_CTXT : bits | PRIM_CTXT;
+	if(gPrimitive[context] != primitive){
+		gPrimitive[context] = primitive;
+		gGsChanged = true;
+	}
 }
 
 void
@@ -374,11 +459,7 @@ SetFogColour(uint32 colour)	// the register has red in the lowest byte
 void
 SetScissor(int32 context, const sDisplayRect *rect)
 {
-	uint32 x0 = (uint32)(rect->x);
-	uint32 y0 = (uint32)(rect->y);
-	uint32 x1 = (uint32)(rect->x + rect->w - 1.0f);
-	uint32 y1 = (uint32)(rect->y + rect->h - 1.0f);
-	SetGSRegister((uint64)(context == 0 ? GS_SCISSOR_1 : GS_SCISSOR_2), (uint64)y1 << 48 | (uint64)y0 << 32 | (uint64)x1 << 16 | x0);
+	SetGSRegister((uint64)(context == 0 ? GS_SCISSOR_1 : GS_SCISSOR_2), ScissorBits(rect));
 }
 
 void
@@ -403,7 +484,7 @@ ChangeTex0(int32 context, uint64 mask, uint64 bits)
 {
 	if((gTex0[context] & mask) != bits){
 		gTex0[context] = gTex0[context] & ~mask | bits;
-		gTex0Dirty[context] = true;
+		gTex0Dirty[context] = gGsChanged = true;
 	}
 }
 
@@ -412,7 +493,7 @@ ChangeTex1(int32 context, uint64 mask, uint64 bits)
 {
 	if((gTex1[context] & mask) != bits){
 		gTex1[context] = gTex1[context] & ~mask | bits;
-		gTex1Dirty[context] = true;
+		gTex1Dirty[context] = gGsChanged = true;
 	}
 }
 
@@ -448,11 +529,11 @@ SetTextureInMemory(int32 context, uint32 format, uint32 bufferWidth, uint32 logW
 	gTexture[context] = nil;
 	gTextureAddress[context] = address;
 	gTex0[context] = gTex0[context] & ~0x7FFFFFFFFULL | (uint64)logHeight << 30 | (uint64)alpha << 34 | (uint64)logWidth << 26 | (uint64)format << 20 | (uint64)bufferWidth << 14 | address >> 6;
-	gTex0Dirty[context] = true;
+	gTex0Dirty[context] = gGsChanged = true;
 	SetTextureMipmaps(context, 1);
 }
 
-void ResetGSState() { gTexture[0] = gTexture[1] = nil; gTextureAddress[0] = gTextureAddress[1] = NO_PICTURE; }
+void ResetGSState() { gTexture[0] = gTexture[1] = nil; gTextureAddress[0] = gTextureAddress[1] = NO_PICTURE; gGsChanged = true; }
 void SetTextureScissor(int32 address) { gTextureSpace = address; }
 int32 GetTextureScissor() { return gTextureSpace; }
 
@@ -460,6 +541,8 @@ int32 GetTextureScissor() { return gTextureSpace; }
 void
 TakeGSRegisters()
 {
+	if(gNumGSRegisters == 0)
+		return;
 	for(int32 i = 0; i < gNumGSRegisters; i++){
 		uint64 value = gaGSRegisters[i].value;
 		uint32 reg = gaGSRegisters[i].reg;
@@ -468,7 +551,10 @@ TakeGSRegisters()
 		case GS_TEX0_1: case GS_TEX0_2: c[reg - GS_TEX0_1].tex0 = value; break;
 		case GS_CLAMP_1: case GS_CLAMP_2: c[reg - GS_CLAMP_1].clamp = value; break;
 		case GS_TEX1_1: case GS_TEX1_2: c[reg - GS_TEX1_1].tex1 = value; break;
-		case 0x18: case 0x19: c[reg - 0x18].xyoffset = value; break;
+		case 0x18: case 0x19:
+			if(c[reg - 0x18].xyoffset != value) gCameraDirty = true;
+			c[reg - 0x18].xyoffset = value;
+			break;
 		case GS_FOGCOL: gGs.fogColour = value; break;
 		case GS_SCISSOR_1: case GS_SCISSOR_2: c[reg - GS_SCISSOR_1].scissor = value; break;
 		case GS_ALPHA_1: case GS_ALPHA_2: c[reg - GS_ALPHA_1].alpha = value; break;
@@ -480,17 +566,37 @@ TakeGSRegisters()
 	gNumGSRegisters = 0;
 }
 
+static uint32 gSurfacesVersion = 1;	// another one: GetSurface may answer something else
+struct sFoundSurface { uint32 address, version; gfx::Surface *surface; };
+
+static inline gfx::Surface *
+FindSurface(sFoundSurface *last, uint32 address, bool make)
+{
+	if(last->version != gSurfacesVersion || last->address != address){
+		last->surface = GetSurface(address, 0, 0, make);
+		last->address = address;
+		last->version = gSurfacesVersion;
+	}
+	return last->surface;
+}
+
 const sGsState &
 GetGsState()
 {
+	static sFoundSurface found[2];
+	static uint32 version;
 	TakeGSRegisters();
+	if(!gGsChanged && version == gSurfacesVersion)
+		return gGs;
+	gGsChanged = false;
+	version = gSurfacesVersion;
 	gGs.prim = gPrimitive[0];	// for DrawWorldVertices
 	for(int32 i = 0; i < 2; i++){
 		if(gTex0Dirty[i]) gGs.context[i].tex0 = gTex0[i];
 		if(gTex1Dirty[i]) gGs.context[i].tex1 = gTex1[i];
 		gTex0Dirty[i] = gTex1Dirty[i] = false;
 		gGs.context[i].texture = gTexture[i];
-		gGs.context[i].surface = gTextureAddress[i] != NO_PICTURE ? GetSurface(gTextureAddress[i], 0, 0, false) : nil;
+		gGs.context[i].surface = gTextureAddress[i] != NO_PICTURE ? FindSurface(&found[i], gTextureAddress[i], false) : nil;
 	}
 	return gGs;
 }
@@ -529,6 +635,7 @@ SetPictureRaster(uint32 width, uint32 height)
 		return;
 	gRasterWidth = width;
 	gRasterHeight = height;
+	gSurfacesVersion++;
 	cVertex2D::fine = width != FAKERSL_PICTURE_WIDTH || height != FAKERSL_PICTURE_HEIGHT;
 	for(uint32 i = 0; i < ARRAY_SIZE(gSurfaces); i++)
 		if(gSurfaces[i].surface && gSurfaces[i].width >= LARGE_PICTURE){	// made again when it is needed
@@ -549,6 +656,7 @@ GetSurface(uint32 address, uint32 width, uint32 height, bool make)
 	if(width == 0 && s == nil)
 		return nil;
 	if(width && (s == nil || !s->current)){
+		gSurfacesVersion++;
 		if(s == nil){
 			s = end < &gSurfaces[ARRAY_SIZE(gSurfaces)] ? end : end - 1;
 			if(s->surface)
@@ -563,9 +671,11 @@ GetSurface(uint32 address, uint32 width, uint32 height, bool make)
 				other->current = false;
 		s->current = true;
 	}
-	if(make && s->surface == nil)
+	if(make && s->surface == nil){
 		s->surface = s->width < LARGE_PICTURE ? gfx::CreateSurface(s->width, s->height) :
 			gfx::CreateSurface(s->width, s->height, false, s->width * gRasterWidth / FAKERSL_PICTURE_WIDTH, s->height * gRasterHeight / FAKERSL_PICTURE_HEIGHT);
+		gSurfacesVersion++;
+	}
 	return s->surface;
 }
 
@@ -581,22 +691,21 @@ MakeGfxState(int32 context, uint32 primitive)
 	s.texture = c.texture;
 	s.textureSurface = c.surface;
 	uint32 page = c.frame & 0x1FF, width = (c.frame >> 16 & 63) * 64;
-	s.target = GetSurface(page << 11, 0, 0, true);
+	static sFoundSurface found;
+	s.target = FindSurface(&found, page << 11, true);
 	if(s.target == nil && width)	// the register was written directly
 		s.target = GetSurface(page << 11, width, width == FAKERSL_PICTURE_WIDTH ? (uint32)FAKERSL_PICTURE_HEIGHT : width, true);
 	return s;
 }
 
-// Everything that the parts of the city take from the state but the matrix of the model and the texture. keep: remember it; otherwise: is it the same?
+// Everything that the parts of the city take from the state but the matrix of the model and the texture. Is it the same as last time? keep: remember it
 bool
 IsSameCityState(bool keep)
 {
 	struct sCityState {
-		cVuMatrix view, projection, viewport;
-		CVuVector axes[3], position, offset;
-		uint64 test, alpha, zbuf, frame, scissor, xyoffset, tex0, tex1, fogColour;
-		float ambient[4], diffuse[4], maximum[4], fogScale, fogOffset, nearZ, farZ, width, height;
-		uint32 prim, colour;
+		uint64 test, alpha, zbuf, frame, scissor, tex0, tex1, fogColour;
+		float ambient[4], diffuse[4], maximum[4], fogScale, fogOffset;
+		uint32 camera, prim, colour;
 		cShader *shader;
 	};
 	static sCityState last;
@@ -605,11 +714,8 @@ IsSameCityState(bool keep)
 	const sGsState &gs = GetGsState();
 	const sGsContext &c = gs.context[0];
 	const sShaderStages stages = GetShaderStages(GetCurrentShader());
-	s.view = gViewMatrix; s.projection = gProjectionMatrix; s.viewport = gViewportMatrix;
-	for(int32 i = 0; i < 3; i++)
-		s.axes[i] = gViewAxes[i];
-	s.position = gViewPosition; s.offset = gViewOffset;
-	s.test = c.test; s.alpha = c.alpha; s.zbuf = c.zbuf; s.frame = c.frame; s.scissor = c.scissor; s.xyoffset = c.xyoffset;
+	s.camera = GetCameraSerial();
+	s.test = c.test; s.alpha = c.alpha; s.zbuf = c.zbuf; s.frame = c.frame; s.scissor = c.scissor;
 	s.tex0 = c.tex0 & ~0x7FFFFFFFFull; s.tex1 = c.tex1 & 0x1E0;	// as gfx::FindBase
 	s.fogColour = gs.fogColour;
 	if(stages.material){
@@ -618,66 +724,98 @@ IsSameCityState(bool keep)
 		memcpy(s.maximum, stages.material->colour, 16);
 	}
 	s.fogScale = gFogScale; s.fogOffset = gFogOffset;
-	s.nearZ = gFrustum.nearZ; s.farZ = gFrustum.farZ; s.width = gFrustum.width; s.height = gFrustum.height;
 	s.prim = GetPrimitiveBits(0);
 	s.colour = gMaterialColour;
 	s.shader = GetCurrentShader();
-	if(keep){
+	const bool same = memcmp((const void*)&last, (const void*)&s, sizeof(s)) == 0;
+	if(keep && !same)
 		last = s;
-		return true;
-	}
-	return memcmp((const void*)&last, (const void*)&s, sizeof(s)) == 0;
+	return same;
 }
 
-void
-FillConstants(gfx::Constants *c, const sShaderStages &stages)
+static void
+FillColours(gfx::Constants *c, const sShaderStages &stages)	// all that depends on the colour of the material
 {
-	memset(c, 0, sizeof(*c));
-	// most draws have the matrices of the one before, or at least its camera
-	static struct { cVuMatrix viewport, projection, view, world; uint64 offset; } last;
-	static cVuMatrix camera, product;
-	const uint64 offset = GetGsState().context[0].xyoffset;
-	const bool sameCamera = last.offset == offset && memcmp((void*)&last.view, (void*)&gViewMatrix, 64) == 0 &&
-		memcmp((void*)&last.projection, (void*)&gProjectionMatrix, 64) == 0 && memcmp((void*)&last.viewport, (void*)&gViewportMatrix, 64) == 0;
-	if(!sameCamera){
-		last.offset = offset; last.view = gViewMatrix; last.projection = gProjectionMatrix; last.viewport = gViewportMatrix;
-		camera = GetPictureMatrix(0) * gViewMatrix;
-	}
-	if(!sameCamera || memcmp((void*)&last.world, (void*)&gWorldMatrix, 64) != 0){
-		last.world = gWorldMatrix;
-		product = camera * gWorldMatrix;
-	}
-	memcpy(c->toScreen, &product, sizeof(c->toScreen));
-	memcpy(c->positionScale, &gPositionScale, 12);
-	memcpy(c->positionOffset, &gPositionOffset, 12);
-	memcpy(c->uv, gTextureMatrix.m, sizeof(c->uv));
-	c->fogScale = gFogScale;
-	c->fogOffset = gFogOffset;
-	c->nearZ = gFrustum.nearZ;
-	c->farZ = gFrustum.farZ;
 	for(int32 i = 0; i < 4; i++)
 		c->colour[i] = gMaterialColour >> 8 * i & 0xFF;
-	if(stages.material){
-		memcpy(c->ambient, stages.material->ambient, 16);	// with alpha
-		memcpy(c->diffuse, stages.material->diffuse, 16);
-		memcpy(c->maximum, stages.material->colour, 16);
-	}
-	CVuVector axes[3] = { gWorldMatrix.right, gWorldMatrix.up, gWorldMatrix.at };
-	for(int32 i = 0; i < 3 && (stages.lights || stages.environment); i++)
-		Normalise3(axes[i]);
 	if(stages.lights){
 		const cLightState *l = stages.lights;
-		for(int32 axis = 0; axis < 3; axis++)
-			for(int32 light = 0; light < 4; light++)
-				c->lightDirs[axis][light] = (axes[axis].x * (&l->m_dirs[0].x)[light] + axes[axis].y * (&l->m_dirs[1].x)[light] + axes[axis].z * (&l->m_dirs[2].x)[light]) / 128.0f;
+		for(int32 light = 0; light < 4; light++)
+			c->lightColours[light][3] = 0.0f;
+		c->lightAmbient[3] = 0.0f;
 		for(int32 k = 0; k < 3; k++){
 			float factor = c->colour[k] * 0.00196078f;	// 128 is 1.0, and the lights go to 255
 			for(int32 light = 0; light < 4; light++)
 				c->lightColours[light][k] = (&l->m_colours[light].x)[k] * factor;
 			c->lightAmbient[k] = (&l->m_ambient.x)[k] * factor;
-			c->lightMaximum[k] = (&l->m_material.x)[k];
 		}
 	}
+}
+
+void
+FillConstants(gfx::Constants *c, const sShaderStages &stages)
+{
+	// most draws have the matrices of the one before, or at least its camera
+	static uint32 lastCamera, lastWorld;
+	static struct { uint32 serial; cVuMatrix matrix; } cameras[4];	// the city and its decals take turns
+	static cVuMatrix product;
+	const uint32 cameraSerial = GetCameraSerial(), worldSerial = GetWorldSerial();
+#ifdef REVCS_VITA
+	if(!revcs::trace::enabled(revcs::trace::UniformMatrixCache))
+		lastCamera = cameras[cameraSerial % ARRAY_SIZE(cameras)].serial = 0;
+	else if(lastCamera == cameraSerial && lastWorld == worldSerial)
+		revcs::trace::hit(revcs::trace::UniformMatrixCache);
+#endif
+	if(lastCamera != cameraSerial || lastWorld != worldSerial){
+		cVuMatrix &camera = cameras[cameraSerial % ARRAY_SIZE(cameras)].matrix;
+		if(cameras[cameraSerial % ARRAY_SIZE(cameras)].serial != cameraSerial){
+			camera = GetPictureMatrix(0) * gViewMatrix;
+			cameras[cameraSerial % ARRAY_SIZE(cameras)].serial = cameraSerial;
+		}
+		product = camera * gWorldMatrix;
+	}
+	lastCamera = cameraSerial; lastWorld = worldSerial;
+	memcpy(c->toScreen, &product, sizeof(c->toScreen));
+	memcpy(c->positionScale, &gPositionScale, 12);
+	memcpy(c->positionOffset, &gPositionOffset, 12);
+	c->positionScale[3] = c->positionOffset[3] = 0.0f;
+	memcpy(c->uv, gTextureMatrix.m, sizeof(c->uv));
+	c->fogScale = gFogScale;
+	c->fogOffset = gFogOffset;
+	c->nearZ = gFrustum.nearZ;
+	c->farZ = gFrustum.farZ;
+	if(stages.material){
+		memcpy(c->ambient, stages.material->ambient, 16);	// with alpha
+		memcpy(c->diffuse, stages.material->diffuse, 16);
+		memcpy(c->maximum, stages.material->colour, 16);
+	}else
+		memset(c->ambient, 0, offsetof(gfx::Constants, lightDirs) - offsetof(gfx::Constants, ambient));
+	static CVuVector axes[3];
+	static uint32 axesWorld;
+	if((stages.lights || stages.environment) && axesWorld != worldSerial){
+		axesWorld = worldSerial;
+		axes[0] = gWorldMatrix.right; axes[1] = gWorldMatrix.up; axes[2] = gWorldMatrix.at;
+		for(int32 i = 0; i < 3; i++)
+			Normalise3(axes[i]);
+	}
+	if(stages.lights){
+		const cLightState *l = stages.lights;
+		static struct { uint32 world; CVuVector from[3]; float dirs[3][4]; } last;	// the parts of a model
+		if(last.world != worldSerial || memcmp((void*)last.from, (void*)l->m_dirs, sizeof(last.from)) != 0){
+			last.world = worldSerial;
+			memcpy((void*)last.from, (void*)l->m_dirs, sizeof(last.from));
+			for(int32 axis = 0; axis < 3; axis++)
+				for(int32 light = 0; light < 4; light++)
+					last.dirs[axis][light] = (axes[axis].x * (&l->m_dirs[0].x)[light] + axes[axis].y * (&l->m_dirs[1].x)[light] + axes[axis].z * (&l->m_dirs[2].x)[light]) / 128.0f;
+		}
+		memcpy(c->lightDirs, last.dirs, sizeof(last.dirs));
+		for(int32 k = 0; k < 3; k++)
+			c->lightMaximum[k] = (&l->m_material.x)[k];
+		c->lightMaximum[3] = 0.0f;
+	}else
+		memset(c->lightDirs, 0, offsetof(gfx::Constants, reflection) - offsetof(gfx::Constants, lightDirs));
+	FillColours(c, stages);
+	memset(c->reflection, 0, offsetof(gfx::Constants, bones) - offsetof(gfx::Constants, reflection));
 	if(stages.environment){
 		const CVuVector *view = stages.environment->m_axes;
 		for(int32 axis = 0; axis < 3; axis++)
@@ -689,11 +827,40 @@ FillConstants(gfx::Constants *c, const sShaderStages &stages)
 		c->fadeColour[0] = f->r; c->fadeColour[1] = f->g; c->fadeColour[2] = f->b;
 		c->fade[0] = f->slope; c->fade[1] = f->offset; c->fade[2] = f->unk_18; c->fade[3] = f->unk_1C;
 	}
+	c->bones = nil; c->numBones = 0; c->boneSerial = 0;
 	if(stages.skin && stages.skin->matrices[0]){
 		c->bones = (const float*)stages.skin->matrices[0];
 		c->numBones = stages.skin->numMatrices;
+		extern uint32 gBoneSets;
+		c->boneSerial = gBoneSets;
 	}
 }
+
+// The next part of a model: since the last one only its texture (SetTexture, SetTextureScale) and SetMaterialColour can have changed something. constants: nil if they are the same
+void
+NextPartState(gfx::State *s)
+{
+	const sGsContext &c = GetGsState().context[0];
+	s->clamp = c.clamp; s->tex0 = c.tex0; s->tex1 = c.tex1;
+	s->texture = c.texture; s->textureSurface = c.surface;
+	s->prim = gPrimitive[0];
+}
+
+bool
+HasNextPartOther(const gfx::Constants &before, uint32 colourBefore)
+{
+	return gMaterialColour != colourBefore || memcmp(before.uv, gTextureMatrix.m, sizeof(before.uv)) != 0;
+}
+
+void
+NextPartConstants(gfx::Constants *c, const sShaderStages &stages, uint32 colourBefore)	// c: a copy of those before
+{
+	memcpy(c->uv, gTextureMatrix.m, sizeof(c->uv));
+	if(gMaterialColour != colourBefore)
+		FillColours(c, stages);
+}
+
+uint32 GetMaterialColour() { return gMaterialColour; }
 
 // ----- visibility
 void BeginBatch() { gCullingDirty = 7; }
@@ -747,6 +914,10 @@ IsSphereInFrustum(const CVuVector *sphere, int32 mode)
 	int32 outside, inside;
 	if(gCullingDirty)
 		UpdateCulling();
+#ifdef REVCS_VITA
+	if(sphere->w >= 0.0f)
+		return gVisibility = VuClassifySphere(mode == 0 ? VU0_TEST_SPHERE : VU0_TEST_SPHERE2, sphere);
+#endif
 	VuTestSphere(mode == 0 ? VU0_TEST_SPHERE : VU0_TEST_SPHERE2, sphere, &outside, &inside);
 	if((inside & 0x3F) == 0x3F)
 		return gVisibility = 1;
@@ -755,19 +926,42 @@ IsSphereInFrustum(const CVuVector *sphere, int32 mode)
 	return gVisibility = (inside & 0xFC0) == 0xFC0 ? 1 : 2;
 }
 
+#ifdef REVCS_VITA
+void VuCopyWorldPlanes(cVuMatrix *planes);
+int32 VuClassifyBox(uint32 program, const CVuVector *box);
+#endif
+
+static inline int32 BoxVisibility(int32 outside, int32 inside)
+{
+	if((inside & 0x3F) == 0x3F) return 1;
+	if((outside & 0x3F) != 0x3F) return 0;
+	return (inside & 0xFC0) == 0xFC0 ? 1 : 2;
+}
+
 int32
 TestBound(const RslV4 *bound, int32 isBox)
 {
 	int32 outside, inside;
 	if(gCullingDirty)
 		UpdateCulling();
-	VuTestBox(isBox == 0 ? VU0_TEST_BOX : VU0_TEST_BOX2, (const CVuVector*)bound, &outside, &inside);
-	if((inside & 0x3F) == 0x3F)
-		return gVisibility = 1;
-	if((outside & 0x3F) != 0x3F)
-		return gVisibility = 0;
-	return gVisibility = (inside & 0xFC0) == 0xFC0 ? 1 : 2;
+	const uint32 program = isBox == 0 ? VU0_TEST_BOX : VU0_TEST_BOX2;
+#ifdef REVCS_VITA
+	if(revcs::trace::enabled(revcs::trace::FastBoxCull)){
+		revcs::trace::hit(revcs::trace::FastBoxCull);
+		return gVisibility = VuClassifyBox(program, (const CVuVector*)bound);
+	}
+#endif
+	VuTestBox(program, (const CVuVector*)bound, &outside, &inside);
+	return gVisibility = BoxVisibility(outside, inside);
 }
+
+#ifdef REVCS_VITA
+void CaptureWorldCullPlanes(cVuMatrix *planes)
+{
+	if(gCullingDirty & 3) UpdateCulling();
+	VuCopyWorldPlanes(planes);
+}
+#endif
 
 // ----- the texture unit (cGSDevice)
 cGSDevice gGSDevice;
@@ -821,6 +1015,29 @@ cGSDevice::SetRegion(int32 u, int32 v, int32 minU, int32 maxU, int32 minV, int32
 	}
 }
 
+// A GS flush invalidates texture state on every city strip. The camera's
+// mip scale usually stays constant across all those flushes. Cache only
+// the pure calculation, still applying each strip's bias to TEX1.
+static int32 MipmapLog(float factor)
+{
+#ifdef REVCS_VITA
+	if(revcs::trace::enabled(revcs::trace::MeshPassCache)){
+		static uint32 lastBits, lastMode = ~0u;
+		static int32 value;
+		const uint32 mode = FloatMode() & (FLOATS_NORMAL ^ FLOATS_PS2);
+		uint32 bits;
+		memcpy(&bits, &factor, sizeof(bits));
+		if(bits != lastBits || mode != lastMode){
+			value = Log2(factor) * 16.0f;
+			lastBits = bits;
+			lastMode = mode;
+		}
+		return value;
+	}
+#endif
+	return Log2(factor) * 16.0f;
+}
+
 void
 cGSDevice::SetShaderConstantArrayVec4F(int32 bias)
 {
@@ -828,7 +1045,7 @@ cGSDevice::SetShaderConstantArrayVec4F(int32 bias)
 		m_mipmapBias = bias;
 		if(gMipmapFactor != m_mipmapFactor){
 			m_mipmapFactor = gMipmapFactor;
-			m_mipmapFactorLog = Log2(gMipmapFactor) * 16.0f;
+			m_mipmapFactorLog = MipmapLog(gMipmapFactor);
 		}
 		SetMipmapBias(0, 0, bias + m_mipmapFactorLog, 0);
 	}
@@ -846,9 +1063,39 @@ cGSDevice::SetTextureStage(C_Texture *texture, int32 stage, int32 isOpaque)
 	gTexture[stage] = (gfx::Texture*)texture;
 	gTextureAddress[stage] = NO_PICTURE;
 	gTex0[stage] = gTex0[stage] & ~(0x7FFFFFFFFULL) | (uint64)info->logHeight << 30 | (uint64)(isOpaque == 0) << 34 | (uint64)info->logWidth << 26 | (uint64)(info->depth == 8 ? 0x13 : 0x14) << 20;
-	gTex0Dirty[stage] = true;
+	gTex0Dirty[stage] = gGsChanged = true;
 	SetTextureMipmaps(stage, info->numLevels);
 }
+
+#ifdef REVCS_VITA
+void
+BindCityMaterial(const sCityMaterial &m, gfx::Texture *texture, bool native)
+{
+	// Equivalent to Flush / SetWrap / SetTextureScale / SetTexture followed
+	// by TakeGSRegisters. The caller has applied this strip's live mip bias.
+	gGSDevice.Flush();
+	if(native){
+		if(gNumGSRegisters) TakeGSRegisters();
+		gGSDevice.m_wrapU = m.clamp & 1;
+		gGSDevice.m_wrapV = m.clamp >> 2;
+		gGs.context[0].clamp = m.clamp;
+	}else{
+		gGSDevice.SetWrap(m.clamp & 1, m.clamp >> 2);
+		TakeGSRegisters();
+	}
+	// Preserve the texture matrix for subsequent draws, including non-city
+	// objects that inherit state. The original static matrix has zero padding.
+	gTextureMatrix.Set(m.u, m.offsetU, m.v, m.offsetV);
+	for(int i = 0; i < 3; ++i) gTextureMatrix.m[i][3] = 0.0f;
+	gGSDevice.m_textures[0] = (C_Texture*)texture;
+	gTexture[0] = texture;
+	gTextureAddress[0] = NO_PICTURE;
+	gTex0[0] = (gTex0[0] & ~0x7FFFFFFFFULL) | ((uint64)m.tex0 << 20);
+	gTex0Dirty[0] = gGsChanged = true;
+	ChangeTex1(0, 7 << 2, m.mip);
+	revcs::trace::hit(revcs::trace::PrecompiledMaterials);
+}
+#endif
 
 void
 cGSDevice::FlushTextures()

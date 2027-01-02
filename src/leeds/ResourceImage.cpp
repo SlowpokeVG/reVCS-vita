@@ -23,6 +23,9 @@
 #include "handling.h"
 #include "surface.h"
 #include "timecycle.h"
+#ifdef LCS_LIBRW
+#include "../extras/psplook.h"
+#endif
 #include "weather.h"
 #include "population.h"
 #include "particle.h"
@@ -280,6 +283,9 @@ bool LoadResourceImage()
 	*(sTimeCycleCopy*)pTimeCycle = *(sTimeCycleCopy*)image->timeCycle;
 	CPopulation::ms_pPedGroups = image->pedGroups;
 	*(void**)&mod_ParticleSystemManager = image->particleSystemMgr;
+#ifdef LCS_LIBRW
+	PspLookInit((CTimeCycle*)image->timeCycle);
+#endif
 	SetWeaponTables(image->weaponTables);
 	if(!gbInitialisingLanguage)
 		CHud::Instance()->Initialise(image->hudTextures);

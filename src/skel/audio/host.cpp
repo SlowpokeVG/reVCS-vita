@@ -163,9 +163,10 @@ SoundHostInit(const tSoundHost *host)
 #ifdef __vita__
 	extern int32 VitaAudioOpen(const char *, uint32 *);
 	extern int32 VitaAudioRead(int32, uint32, void *, uint32);
-	tAudioConfig config = { VitaAudioOpen, VitaAudioRead, Message, 0, 0, nil };
+	extern void VitaAudioWillRead(int32, uint32, uint32);
+	tAudioConfig config = { VitaAudioOpen, VitaAudioRead, Message, 0, 0, VitaAudioWillRead, host->pspSamples };
 #else
-	tAudioConfig config = { OpenFile, ReadFile, Message, 0, 0, WillRead };
+	tAudioConfig config = { OpenFile, ReadFile, Message, 0, 0, WillRead, host->pspSamples };
 #endif
 	return AudioInit(&config);
 }

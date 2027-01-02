@@ -203,6 +203,8 @@ static void
 SyncTree(RslNode *node, int32 flags)
 {
 	while(node){
+		const char *after = (const char*)(node->child ? node->child : node->next);
+		AHEAD(after); AHEAD(after + 32); AHEAD(after + 64); AHEAD(after + 96); AHEAD(after + 128);
 		int32 nodeFlags = flags | node->object.privateFlags;
 		if(nodeFlags & RslNode::SUBTREESYNCLTM){
 			RslMatrixMultiply(&node->ltm, &node->matrix, &RslNodeGetParent(node)->ltm);

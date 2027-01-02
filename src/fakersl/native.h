@@ -3,6 +3,7 @@
 // original, because the sizes, the order and the gaps there decide what is loaded and thrown out; the contents are not used again.
 #pragma once
 #include "rsl.h"
+namespace gfx { struct TextureData; struct PreparedTexture; }
 
 // The objects that the original makes with new while the game runs (instances of models) lie in its main heap; those of librw do not. What is free in the
 // heap decides what the streaming loads and throws out, so a block of the size of the original's object is taken for each: made and freed with it.
@@ -31,6 +32,10 @@ inline sTexListPlugin *GetTexListPlugin(const RslTexList *list) { return PLUGINO
 // data: behind the header of the chunk, after cRelocatableChunk::Fixup
 RslTexList *NativeTexList(const void *data, void *chunk, void (*callback)(const void *from, RslTexture *to) = nil);
 RslRaster *NativeRaster(const void *pixels, uint32 flags);	// C_Texture of the original: data and flags
+void GetTextureData(gfx::TextureData *data, const void *pixels, uint32 flags);
+#ifdef REVCS_VITA
+RslRaster *NativeRaster(gfx::PreparedTexture *prepared, uint32 flags);	// takes its pixels. It was made from GetTextureData
+#endif
 void RslTexListDestroy(RslTexList *list);
 
 // Models. The reader remembers what has been made already, so two pointers to one object of the chunk stay pointers to one object.

@@ -22,6 +22,7 @@
 #include "darkel.h"
 #include "netped.h"
 #include "weaponeffects.h"
+#include "../extras/cutcontent.h"
 class CMessages { public: static void AddBigMessage(uint16 *text, uint32 time, uint16 style); };
 class CCranes { public: static bool IsThisCarBeingCarriedByAnyCrane(CVehicle *car); };
 class CRemote { public: static void TakeRemoteControlledCarFromPlayer(bool blowUp); };
@@ -89,6 +90,7 @@ void CPlayerInfo::Clear()
 
 void CPlayerInfo::Process()
 {
+	REPLAY(CutContentTick();)
 	// Unused taxi feature. Gives you a dollar for every second with a passenger. Can be toggled via 0x29A opcode.
 	bool startTaxiTimer = true;
 	if(m_bUnusedTaxiThing && m_pPed->InVehicle()){

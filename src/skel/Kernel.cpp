@@ -18,7 +18,13 @@ static int32 (*gHandlers[4])(int32);	// for the causes 2 and 3
 static int32 gDisabled;
 
 void PlatformLog(const char *format, ...) { va_list_ a; __builtin_va_start(a, format); vfprintf(stderr, format, a); __builtin_va_end(a); fflush(stderr); }
-void PlatformFail(const char *format, ...) { fflush(stdout); fprintf(stderr, "PLATFORM: "); va_list_ a; __builtin_va_start(a, format); vfprintf(stderr, format, a); __builtin_va_end(a); fprintf(stderr, "\n"); abort(); }
+#ifdef REVCS_VITA
+namespace revcs::log { void now(); }
+static void LogNow() { revcs::log::now(); }
+#else
+static void LogNow() {}
+#endif
+void PlatformFail(const char *format, ...) { LogNow(); fflush(stdout); fprintf(stderr, "PLATFORM: "); va_list_ a; __builtin_va_start(a, format); vfprintf(stderr, format, a); __builtin_va_end(a); fprintf(stderr, "\n"); abort(); }
 
 // In the PC program everything the game may touch is in one block: its code and data, with the heaps in them; and the stack
 bool
@@ -230,10 +236,31 @@ void __main() {}	// the constructors have run already
 #endif
 }
 
-// Movies are skipped
+// The films at the start, in real time (film/). The game wants them before it opens its window (on the PS2 they had the screen for themselves), so they wait
+// until GameInit has opened it. LCS_MOVIES: 0 or 1, otherwise only where there is sound
 void MoviePlayerOpen() {}
 void MoviePlayerClose() {}
-void PlayMovie(const char *name, int32 x, int32 y) { PlatformLog("movie %s skipped\n", name); }
+static const char *gMovies[4];
+static int32 gNumMovies;
+void PlayMovie(const char *name, int32 x, int32 y) { if(gNumMovies < 4) gMovies[gNumMovies++] = name; }
+#ifdef GTA_VCS
+#include "../extras/settings.h"
+namespace film { bool Play(const char *file, bool wide); }
+bool SkelAudioHasDevice();
+void
+PlayWaitingMovies()
+{
+	const char *wanted = getenv(GAME_ENV "MOVIES");
+	const bool play = gRealTime && (wanted ? *wanted == '1' : SkelAudioHasDevice()), wide = SettingWide();
+	for(int32 i = 0; i < gNumMovies; i++){
+		const char *colon = strchr(gMovies[i], ':'), *file = DiscPath(colon ? colon + 1 : gMovies[i]);
+		sNormalFloats normal;
+		if(!play || file == nil || !film::Play(file, wide)) PlatformLog("movie %s skipped\n", gMovies[i]);
+	}
+	gNumMovies = 0;
+	if(play) PlatformResume();
+}
+#endif
 
 // The memory that the linker script of the PS2 leaves free: LCS 0x673168, VCS 0x74DF54 to 0x1FE0000. In our own data, so that it lies below 0x10000000 (addresses in tags for the DMA controller).
 // It begins and ends at the same place within 1 KB as on the PS2: cMemoryManager::Init cuts the end of a heap down to a whole KB, so what is left for the streaming, and with it

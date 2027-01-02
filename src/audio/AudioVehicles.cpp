@@ -17,6 +17,8 @@
 #include "weather.h"
 #include "world.h"
 #include "ZoneCull.h"
+#include "../extras/gamefixes.h"
+#include "../extras/cutcontent.h"
 class CGame { public: static int32 currArea; };	// see MusicManager.cpp
 extern "C" float sinf(float x);
 #define Clamp2(v, center, radius) ((v) > (center) ? Min(v, (center) + (radius)) : Max(v, (center) - (radius)))
@@ -36,6 +38,11 @@ static const struct { int32 m_nIdle, m_nRev; } aEngineSamples[] = {	// 0x4A9538,
 	{ 55, 78 }, { 57, 80 }, { 55, 78 }, { 52, 74 }, { 52, 74 }, { 52, 74 }, { 52, 74 }, { 52, 74 },
 	{ 66, 89 }, { 211, 212 }, { 53, 75 }, { 62, 85 }, { 65, 77 }, { 63, 86 }, { 65, 88 }, { 65, 88 },
 };
+#ifdef LCS_LIBRW	// bank 14 (Perennial, Bobcat, Cabbie, Stretch ...): the samples next to these, those of the Blista were meant for bank 7 only
+#define ENGINE_SAMPLE(sample) (bank == 14 - 4 ? FixedSample(sample, sample + 1) : (sample))
+#else
+#define ENGINE_SAMPLE(sample) (sample)
+#endif
 extern const bool8 HornPattern[8][44] = {	// 0x3B3628
 	{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0 },
 	{ 0, 0, 1, 1, 1, 0, 0, 0, 0, 1, 1, 1, 1, 0, 0, 0, 0, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0 },
@@ -622,7 +629,8 @@ void cAudioManager::ProcessModelPlane(cVehicleParams &params)
 				m_sQueueSample.m_nFrequency = freq * 12000.0f;
 				m_sQueueSample.m_MaxDistance = 50.0f;
 				m_sQueueSample.m_nCounter = 40;
-				m_sQueueSample.m_nSampleIndex = 81;
+				m_sQueueSample.m_nSampleIndex = 81;	// the engine of a car
+				REPLAY(m_sQueueSample.m_nSampleIndex = FixedSample(81, 77);)	// the propeller
 				m_sQueueSample.m_nBankIndex = SFX_BANK_0;
 				m_sQueueSample.m_bIs2D = FALSE;
 				m_sQueueSample.m_nPriority = 3;
@@ -983,7 +991,7 @@ bool cAudioManager::ProcessVehicleEngine(cVehicleParams &params)
 					uint32 bank = SampleData(mi)->m_nBank - 4;
 					if(params.m_pVehicle->GetStatus() == STATUS_SIMPLE){
 						if(modificator < 0.02f){
-							m_sQueueSample.m_nSampleIndex = aEngineSamples[bank].m_nIdle;
+							m_sQueueSample.m_nSampleIndex = ENGINE_SAMPLE(aEngineSamples[bank].m_nIdle);
 							freq = (uint32)(modificator * 10000.0f) + 22050;
 							m_sQueueSample.m_nCounter = 52;
 						} else {
@@ -992,7 +1000,7 @@ bool cAudioManager::ProcessVehicleEngine(cVehicleParams &params)
 						}
 					} else {
 						if(params.m_pVehicle->m_fGasPedal < 0.02f){
-							m_sQueueSample.m_nSampleIndex = aEngineSamples[bank].m_nIdle;
+							m_sQueueSample.m_nSampleIndex = ENGINE_SAMPLE(aEngineSamples[bank].m_nIdle);
 							freq = (uint32)(modificator * 10000.0f) + 22050;
 							m_sQueueSample.m_nCounter = 52;
 						} else {
@@ -1260,7 +1268,7 @@ PlayCruising:
 					bAccelSampleStopped = TRUE;
 				}
 				if(params.m_pVehicle->bIsDrowning) vol /= 4;
-				AddPlayerCarSample(vol, freq, aEngineSamples[bank].m_nRev, SFX_BANK_0, 2, TRUE, params);
+				AddPlayerCarSample(vol, freq, ENGINE_SAMPLE(aEngineSamples[bank].m_nRev), SFX_BANK_0, 2, TRUE, params);
 			} else {
 				TranslateEntity(&m_sQueueSample.m_vecPos, &pos);
 				int32 pan = ComputePan(37.0f, &pos);
@@ -1340,7 +1348,7 @@ PlayCruising:
 		}
 		if(engineSoundType == SFX_BANK_TRUCK) freq >>= 1;
 		if(params.m_pVehicle->bIsDrowning) vol >>= 2;
-		AddPlayerCarSample(vol, freq, aEngineSamples[bank].m_nIdle, SFX_BANK_0, 52, TRUE, params);
+		AddPlayerCarSample(vol, freq, ENGINE_SAMPLE(aEngineSamples[bank].m_nIdle), SFX_BANK_0, 52, TRUE, params);
 		CurrentPretendGear = MaxRef<uint8>(currentGear, 1);
 	}
 	LastAccel = accelerateState;
@@ -1479,7 +1487,7 @@ bool cAudioManager::ProcessVehicleHorn(cVehicleParams &params)
 		if(params.m_pVehicle->m_bSirenOrAlarm && UsesSirenSwitching(params)) return true;
 		if(params.m_pVehicle->m_modelIndex == 244) return true;
 		if(params.m_pVehicle->IsAlarmOn()) return true;
-		if(params.m_VehicleType == VEHICLE_TYPE_BICYCLE) return true;
+		if(params.m_VehicleType == VEHICLE_TYPE_BICYCLE REPLAY(&& !(CutContent() && HasPspSound()))) return true;	// so that the code for its bell below is never reached, on the PSP neither
 		if(params.m_pVehicle->m_nCarHornTimer > 0){
 			if(params.m_pVehicle->GetStatus() != STATUS_PLAYER){
 				if(params.m_pVehicle->m_nCarHornTimer > 44) params.m_pVehicle->m_nCarHornTimer = 44;
@@ -1492,7 +1500,7 @@ bool cAudioManager::ProcessVehicleHorn(cVehicleParams &params)
 			if(m_sQueueSample.m_nVolume > 0){
 				m_sQueueSample.m_nCounter = 4;
 				if(params.m_VehicleType == VEHICLE_TYPE_BICYCLE){
-					m_sQueueSample.m_nSampleIndex = 65;
+					m_sQueueSample.m_nSampleIndex = 65; REPLAY(m_sQueueSample.m_nSampleIndex = PspSound(65, PSP_BICYCLE_BELL);)
 					m_sQueueSample.m_nFrequency = 22000;
 					m_sQueueSample.m_nLoopCount = 1;
 					m_sQueueSample.m_nFramesToPlay = 0;

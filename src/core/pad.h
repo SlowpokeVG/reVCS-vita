@@ -142,6 +142,7 @@ class CPad { public:	// 0xBC
 	bool GuiBack();
 	bool GetSkipCutscene();
 	bool GetOddJobTrigger();
+	bool GetBehindBeforeTarget(); bool GetTurnsBehind(); bool GearJustDown(); bool GetHop(); bool HopJustDown();	// of the PC: Pad.cpp
 	bool EnterFreeAim();
 	void ResetAverageWeapon();
 	int32 GetAverageWeapon();

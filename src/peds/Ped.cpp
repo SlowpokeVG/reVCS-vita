@@ -1,5 +1,6 @@
 // Ped.cpp. Follows Vice City, adapted to the LCS code; state of every function: notes/progress.md
 #include "ped.h"
+#include "../skel/phase.h"
 #include "../core/fps_experiments.h"
 #include "pedfight.h"
 #include "animation.h"
@@ -44,6 +45,9 @@ extern "C" void FlushCache(int32 mode);
 #include "particleobject.h"
 #include "glass.h"
 #include "carai.h"
+#ifdef LCS_LIBRW
+#include "../extras/modernaim.h"
+#endif
 #include "collision.h"
 #include "coronas.h"
 #include "shadows.h"
@@ -519,6 +523,7 @@ CPed::DeleteRslObject()
 void
 CPed::BuildPedLists()
 {
+	REVCS_PHASE(PedLists);
 	float distSq = nThreatReactionRangeMultiplier * 30.0f;
 	float range = nThreatReactionRangeMultiplier * 20.0f;
 	distSq *= distSq;
@@ -914,6 +919,7 @@ CPed::RestorePreviousState()
 uint32
 CPed::ScanForThreats()
 {
+	REVCS_PHASE(Threats);
 	uint32 fearFlags = m_fearFlags;
 	float closestPedDist = 60.0f;
 	CVector2D explosionPos = GetPosition();
@@ -1509,6 +1515,7 @@ CPed::CalculateNewVelocity()
 		GetFight(this)->LimitSpeed(this, m_vecAnimMoveDelta);
 	m_moved.x = -Sin(m_fRotationCur) * m_vecAnimMoveDelta.y + Cos(m_fRotationCur) * m_vecAnimMoveDelta.x;
 	m_moved.y = Cos(m_fRotationCur) * m_vecAnimMoveDelta.y + Sin(m_fRotationCur) * m_vecAnimMoveDelta.x;
+	REPLAY(ModernAimMoved(this, &m_moved);)
 	if(bUnk1D0_62){	// stays in the area of the script
 		const CVector &pos = GetPosition();
 		bool outside = pos.x > m_areaMax.x || pos.x < m_areaMin.x || pos.y > m_areaMax.y || pos.y < m_areaMin.y;
@@ -2109,7 +2116,11 @@ static __attribute__((noipa)) void RestoreLaunchContact(CPed *ped)
 	// This fallback only restores the takeoff brake, never the later push.
 	if(ped->m_nWaitTimer <= 2000 && ped->m_nWaitTimer + CTimer::GetTimeStepInMilliseconds() >= 300) return;
 	ApplySlopeReaction(ped, CVector(c->x, c->y, 0.0f));
-
+#ifdef REVCS_VITA
+	printf("jump: restored ramp at frame %u ped %d vehicle %d velocity %.4f %.4f %.4f\n",
+	       CTimer::GetFrameCounter(), handle, c->vehicle, ped->GetMoveSpeed().x,
+	       ped->GetMoveSpeed().y, ped->GetMoveSpeed().z);
+#endif
 }
 #endif
 
@@ -2953,6 +2964,7 @@ CPed::ProcessControl()
 		case PED_UNK_50:
 			if (m_pPointGunAt && m_pPointGunAt->IsPed() && ((CPed*)m_pPointGunAt)->CanSeeEntity(this, DEGTORAD(120.0f)))
 				((CPed*)m_pPointGunAt)->ReactToPointGun(this);
+			REPLAY(if(ModernAiming(this)) if(CEntity *seen = ModernAimTarget(this)) if(seen->IsPed() && ((CPed*)seen)->CanSeeEntity(this, DEGTORAD(120.0f))) ((CPed*)seen)->ReactToPointGun(this);)
 			PointGunAt();
 			break;
 		case PED_CHAT:
@@ -4899,6 +4911,7 @@ CPed::ReplaceWeaponWhenExitingVehicle()
 void
 CPed::PreRender()
 {
+	REVCS_PHASE(PedPrep);
 	if(bUnk48_52 || this == FindPlayerPed() && bUnk48_51)
 		return;
 	CShadows::StoreShadowForPed(this,
@@ -5050,6 +5063,7 @@ CPed::PreRender()
 void
 CPed::Render()
 {
+	REVCS_PHASE(PedDraw);
 	if(InVehicle() && m_pMyVehicle && GetPedState() != PED_EXIT_CAR && GetPedState() != PED_DRAG_FROM_CAR && m_pMyVehicle->m_vehType != VEHICLE_TYPE_BIKE && m_pMyVehicle->m_vehType != VEHICLE_TYPE_QUAD && !IsPlayer()){
 		if(!bRenderPedInCar)
 			return;
