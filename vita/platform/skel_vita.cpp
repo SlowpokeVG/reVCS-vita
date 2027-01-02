@@ -28,7 +28,9 @@
 #include "trace_vita.h"
 #include "draw_thread.h"
 #include "render_threads.h"
+#ifndef REVCS_RELEASE
 #include "hud_input.h"
+#endif
 #include "../../src/extras/cheatpresses.h"
 #ifndef REVCS_VITA_VERSION
 #define REVCS_VITA_VERSION "?"
@@ -72,7 +74,12 @@ FirstOfAll()
 	fprintf(stderr, "reVCS for the Vita " REVCS_VITA_VERSION ", built " __DATE__ " " __TIME__ "\n");
 	static const char *const settings[][2] = {
 		{ "VCS_DATA", REVCS_ROOT "/disc" }, { "VCS_SAVE", REVCS_ROOT "/saves" }, { "VCS_CARDNAMES", "1" },
-		{ "VCS_SIMPLE", "1" }, { "VCS_SOFTEDGES", "0" }, { "VCS_RATE", "1" }, { "VCS_STATE", "300" },
+		{ "VCS_SIMPLE", "1" }, { "VCS_SOFTEDGES", "0" },
+#ifdef REVCS_RELEASE
+		{ "VCS_MOVIES", "1" }, { "VCS_STATE", "100000000" },	// no line about the machine every few seconds
+#else
+		{ "VCS_RATE", "1" }, { "VCS_STATE", "300" },
+#endif
 	};
 	for(auto &s : settings) setenv(s[0], s[1], 0);
 	ReadEnvironment();
@@ -89,7 +96,9 @@ main(int argc, char **argv)
 {
 	SetFloatMode(FLOATS_NORMAL);
 	revcs::trace::Options options;
+#ifndef REVCS_RELEASE
 	revcs::trace::launchMenu(options);
+#endif
 	revcs::trace::start(options);
 	revcs::render::start();
 	revcs::background::start();
@@ -112,7 +121,9 @@ WindowInit()
 {
 	gOpen = true;
 	sceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG_WIDE);
+#ifndef REVCS_RELEASE
 	sceTouchSetSamplingState(SCE_TOUCH_PORT_FRONT, SCE_TOUCH_SAMPLING_STATE_START);
+#endif
 	gPad.leftX = gPad.leftY = gPad.rightX = gPad.rightY = 128;
 }
 
@@ -140,6 +151,9 @@ PeekPad()
 	return pad;
 }
 
+#ifdef REVCS_RELEASE
+static void ReadPad(unsigned) { gPad = PeekPad(); }
+#else
 // Once for each refresh of the screen: what the trace UI wants to see of it
 static void
 ReadPad(unsigned vblank)
@@ -162,6 +176,7 @@ ReadPad(unsigned vblank)
 	gPadTaken = pad.buttons != buttons;
 	gPad = pad;
 }
+#endif
 
 void
 WindowPicture()
@@ -199,8 +214,10 @@ WindowPad(int port, sPadState *state)	// not gPad: that is as old as the last pi
 {
 	if(!gOpen || port != 0) return false;
 	*state = PeekPad();
+#ifndef REVCS_RELEASE
 	const unsigned short taken = SKELPAD_SELECT | (gPadTaken || (state->buttons & SKELPAD_SELECT) ? SKELPAD_R1 : 0);
 	state->buttons = (state->buttons & ~taken) | (gPad.buttons & taken);
+#endif
 	return true;
 }
 bool

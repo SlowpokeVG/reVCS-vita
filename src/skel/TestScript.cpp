@@ -15,7 +15,7 @@
 //   N garages         log: list of the garages
 //   N forklift        log: height of the fork, crates near it
 //   N god 1           health of the player and his vehicle full at every picture, the police leave him alone (0: off)
-//   N panel 1         the menu's resolution on the Vita: 1: 960 x 544, 0: 640 x 448
+//   N panel 1         the menu's resolution on the Vita: 1: 960 x 544, 0: 640 x 448, 2: 480 x 272
 //   N camera 1        the menu's camera: 0: that of the PS2, 1: new, 2: new, fast
 //   N language 2      the menu's choice: 0 American, 1 French, 2 German, 3 Italian, 4 Spanish
 //   N god 2           and all persons and vehicles of the mission that have no red marker (Lance, the girls, the car to protect)

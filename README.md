@@ -1,27 +1,22 @@
-# reVCS-vita TRACE
+# reVCS-vita
 
-This branch builds a separate diagnostic app, `REVCS0002`. Use
-[the capture guide](vita/TRACE.md) for the startup menu, HUD pages, SELECT + R marks,
-test routes and the PC report. The regular port stays on [main](https://github.com/SlowpokeVG/reVCS-vita/tree/main).
+GTA: Vice City Stories on the PlayStation Vita, native, 960 x 544, up to 60 pictures a second. A port of
+[Polarrrris/reVCS](https://github.com/Polarrrris/reVCS), the decompilation of the PS2 version.
 
-Experimental PlayStation Vita port of [Polarrrris/reVCS](https://github.com/Polarrrris/reVCS),
-using the PS2 game data (SLUS-21590). Vita port changes are in `src/` and `vita/`.
-FPS is enabled by default.
+- **[What it does, how fast it is and how to install it](vita/release/NOTES.md)** ([по-русски](vita/release/NOTES.ru.md))
+- [Downloads](https://github.com/SlowpokeVG/reVCS-vita/releases)
 
-- [Vita setup and trace build instructions](vita/README.md)
-- [VPK releases](https://github.com/SlowpokeVG/reVCS-vita/releases)
-- [Vita VPK workflow](https://github.com/SlowpokeVG/reVCS-vita/actions/workflows/vita.yml)
-- [0.13 frame timing, jumps and PSP reference measurements](vita/FPS_FIXES.md)
-- [0.10 development build, PSP optimization coverage and A/B checks](vita/OPTIMIZATION.md)
-- [Renderer investigation and test evidence](vita/RENDERER_DEBUG.md)
+You need the files of your own disc, SLUS-21590, and `libshacccg.suprx` on the console. No files of the game are here.
 
-Bring your own extracted game files to `ux0:data/reVCS/disc/` and install
-`libshacccg.suprx` on the console. No game assets are distributed here. The port
-is experimental; ARM tests do not replace console gameplay verification.
+For those who build or measure:
 
-The Vita implementation and fixes through 0.9 were transferred from
-[SlowpokeVG/LanceVanceDance](https://github.com/SlowpokeVG/LanceVanceDance/tree/efff00fdc0e09a5f6b410f99737e29a0e74417e3/revcs-vita).
-The original reVCS description, PC build instructions and credits follow.
+- [The port, its two builds and the setup of the tools](vita/README.md)
+- [The trace build: launcher, HUD, tests and reports](vita/TRACE.md) (Russian)
+- [What depended on the frame rate, and the measurements of the PSP](vita/FPS_FIXES.md)
+- [Every optimisation and how it was checked](vita/OPTIMIZATION.md)
+- [Builds of each push](https://github.com/SlowpokeVG/reVCS-vita/actions/workflows/vita.yml)
+
+The original description of reVCS, its PC build and its credits follow.
 
 ## Upstream reVCS
 
@@ -98,7 +93,8 @@ The pause menu has two pages for the picture, both in Display. GRAPHICS: the sha
 | `subtitles` | `VCS_SUBTITLES` | |
 | `layout` | `VCS_LAYOUT` | 1, 2, 3: setups A, B, C for a pad without triggers and stick buttons; 0: the setups of the PS2 |
 | `invertlook` | `VCS_INVERTLOOK` | the stick up looks down |
-| `panel` | `VCS_PANEL` | PS Vita: drawn with the 960 x 544 pixels of the screen; off: 640 x 448 |
+| `panel` | `VCS_PANEL` | PS Vita: 1: drawn with the 960 x 544 pixels of the screen, 0: 640 x 448 as on the PS2, 2: 480 x 272 as on the PSP |
+| `fpscounter` | `VCS_FPSCOUNTER` | PS Vita, the build for playing: the number of pictures a second in the corner |
 | `simpleshaders` | `VCS_SIMPLE` | the short way of drawing, for handhelds; from the next start |
 
 ## Folders

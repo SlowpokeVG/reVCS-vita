@@ -178,9 +178,10 @@ static void
 OwnSize(gfx::Word *width, gfx::Word *height)
 {
 #ifdef __vita__
-	const bool panel = GetSetting(SETTING_PANEL) != 0;
-	*width = panel ? 960 : FAKERSL_PICTURE_WIDTH;
-	*height = panel ? 544 : FAKERSL_PICTURE_HEIGHT;
+	static const gfx::Word sizes[3][2] = { { FAKERSL_PICTURE_WIDTH, FAKERSL_PICTURE_HEIGHT }, { 960, 544 }, { 480, 272 } };
+	const gfx::Word *size = sizes[GetSetting(SETTING_PANEL)];
+	*width = size[0];
+	*height = size[1];
 #endif
 }
 

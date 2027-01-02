@@ -1,4 +1,4 @@
-# reVCS on the PS Vita (0.48-trace)
+# reVCS on the PS Vita (0.49-trace, 1.0)
 
 Vita port of [Polarrrris/reVCS](https://github.com/Polarrrris/reVCS), based on the
 American PS2 release SLUS-21590. The Vita changes are applied directly to this
@@ -16,10 +16,33 @@ Original author credits and licensing notices remain in the [root README](../REA
 | `toolchain/` | Pinned SDK, vitaGL and zlib setup |
 | `build.py` | ARM compilation, PS2 float transformations and VPK packaging |
 | `tests/` | Host checks and executable ARM regressions |
-| `VERSION`, `APP_VERSION` | Release version and Vita package upgrade version |
+| `VERSION`, `APP_VERSION` | Version of the trace build and its package upgrade version |
+| `RELEASE_VERSION`, `RELEASE_APP_VERSION` | The same for the build for playing |
+| `release/` | Text and pictures of the release |
 | `trace_report.py` | Offline analysis and comparisons of trace runs |
 
-## Diagnostic build 0.48-trace
+## The build for playing and the one for measuring
+
+The same source gives two apps, which can be installed side by side and share `ux0:data/reVCS` (disc, saves, settings):
+
+| | `bash vita/build.sh release` | `bash vita/build.sh` |
+|---|---|---|
+| Version from | `RELEASE_VERSION`, `RELEASE_APP_VERSION` | `VERSION`, `APP_VERSION`; ends in `-trace` |
+| App | reVCS, `REVCS0001` | reVCS TRACE, `REVCS0002` |
+| Defined | `REVCS_TRACE` (everything made for speed) and `REVCS_RELEASE` | `REVCS_TRACE` |
+| Starts with | the game | the launcher |
+| Switches of the launcher | compiled in with the launcher's defaults, `platform/release_vita.cpp` compares the two lists | can be changed |
+| Recorder, HUD, tests, counters | not in it | in it |
+| Writes | `log.txt` of the last start, `errors.txt` of all of them (up to 256 KB) | a folder for each run in `logs/` |
+| Counter of pictures | DISPLAY → FPS COUNTER, off by default | the HUD |
+
+`python3 vita/package.py release` collects the first in `dist/release`, `python3 vita/package.py` the second in `dist/trace`.
+The text of the release is [release/NOTES.md](release/NOTES.md).
+
+Defaults since 0.49 and 1.0, for an install without a `settings.txt`: 960 x 544, unlocked, SETUP C, the camera NEW, FAST,
+AIMING ORIGINAL, auto save, colours of the PS2. An existing `settings.txt` is never changed.
+
+## Diagnostic build 0.49-trace
 
 The launcher opens on RUN. Playing and measuring need nothing but this page:
 

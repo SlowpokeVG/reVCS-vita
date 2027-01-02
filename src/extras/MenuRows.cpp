@@ -246,7 +246,11 @@ void
 AddOwnRows(cMenuPage *page)
 {
 #ifdef VITA_ROWS
-	static const char *const rows[] = { "Brightness_MI", "Subtitles_MI", "RADAR_MODE_MI", "HUD_MODE_MI", "own_display_0", "own_display_1", "own_display_2", "own_display_3", "own_display_4", "own_display_5", RowOfPage(PAGE_PS2GRAPHICS), LAST };
+	static const char *const rows[] = { "Brightness_MI", "Subtitles_MI", "RADAR_MODE_MI", "HUD_MODE_MI", "own_display_0", "own_display_1", "own_display_2", "own_display_3", "own_display_4", "own_display_5",
+#ifndef TRACE_LAUNCHER
+		"own_display_6",
+#endif
+		RowOfPage(PAGE_PS2GRAPHICS), LAST };
 	enum { FIRST_PAGE = PAGE_PS2GRAPHICS };
 #else
 	static const char *const rows[] = { "Brightness_MI", "Subtitles_MI", "RADAR_MODE_MI", "HUD_MODE_MI", RowOfPage(PAGE_GRAPHICS), RowOfPage(PAGE_PS2GRAPHICS), LAST };

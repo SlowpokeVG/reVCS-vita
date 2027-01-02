@@ -50,15 +50,37 @@ namespace revcs { namespace trace {
 #define REVCS_OPTION(id, field) id,
 enum Experiment { REVCS_EXPERIMENTS(REVCS_OPTION) REVCS_STATISTICS(REVCS_OPTION) ExperimentCount };
 #undef REVCS_OPTION
-extern bool experiments[ExperimentCount];
 enum { Sides = 2 };	// the game thread, the drawing thread
+#ifdef REVCS_RELEASE
+// The build for playing (build.py with a version without "-trace"): the fastest known set for good, and nothing is counted
+// or timed. These stand for what release_vita.cpp compares with the defaults of the launcher.
+#if __cplusplus >= 201103L
+constexpr
+#endif
+inline bool enabled(Experiment id)
+{
+	return id != SoftAlpha && id != Scale75 && id != DrawTimers && id != AudioFlex && id != TraceFlex && id != SyncDisc &&
+		id != AudioOne && id != CityMerge && id != SoftenPicture && id != GpuTimers;
+}
+inline void hit(Experiment, unsigned = 1) {}
+#else
+extern bool experiments[ExperimentCount];
 extern unsigned hits[Sides][ExperimentCount];
 inline bool enabled(Experiment id) { return experiments[id]; }
 inline void hit(Experiment id, unsigned times = 1) { hits[draw::here()][id] += times; }
+#endif
 #define REVCS_ENUM(name) name,
 enum Phase { REVCS_PHASES(REVCS_ENUM) PhaseCount };
 #undef REVCS_ENUM
+#ifdef REVCS_RELEASE
+inline unsigned phase() { return 0; }
+struct Scope { explicit Scope(Phase) {} };
+inline void tick() {}
+inline void nextTick() {}
+inline void shows(unsigned, unsigned, unsigned = 0) {}
+#else
 extern unsigned current[Sides];
+void nextTick(); // everything of the last tick is shown, nothing of the next is drawn
 inline unsigned phase() { return __atomic_load_n(&current[draw::here()], __ATOMIC_RELAXED); }
 inline void setPhase(unsigned id) { __atomic_store_n(&current[draw::here()], id, __ATOMIC_RELAXED); }
 struct Scope {
@@ -74,19 +96,25 @@ struct StageTimer {
 	~StageTimer();
 };
 void tick();
-void nextTick(); // everything of the last tick is shown, nothing of the next is drawn
 // More pictures than ticks: which moment of the game the next picture shows, and
 // when the pad was read for it. Both in microseconds, only differences count.
 // lead: it was begun so long before the refresh that it is meant for
 void shows(unsigned game, unsigned pad, unsigned lead = 0);
+#endif
 struct Stops {
 	unsigned reads, disc, sound, models, textures;
 };
 Stops readStops();
 } }
 
+#ifdef REVCS_RELEASE
+#define REVCS_PHASE(name) ((void)0)
+#define REVCS_PHASE_SET(name) ((void)0)
+#define REVCS_TIME(name) ((void)0)
+#else
 #define REVCS_JOIN_I(x,y) x##y
 #define REVCS_JOIN(x,y) REVCS_JOIN_I(x,y)
 #define REVCS_PHASE(name) ::revcs::trace::Scope REVCS_JOIN(tracePhase_,__LINE__)(::revcs::trace::name)
 #define REVCS_PHASE_SET(name) ::revcs::trace::setPhase(::revcs::trace::name)
 #define REVCS_TIME(name) ::revcs::trace::StageTimer REVCS_JOIN(traceTime_,__LINE__)(::revcs::trace::Time##name)
+#endif

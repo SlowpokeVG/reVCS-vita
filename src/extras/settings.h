@@ -15,7 +15,7 @@ enum eSetting {
 	SETTING_COLOURS16BIT,	// (PS2) dithered
 	SETTING_PS2RESOLUTION,	// (PS2) drawn with 640 x 448 pixels, whatever SETTING_SCALE says
 	SETTING_NEWCAMERA,	// the right stick turns the camera from picture to picture instead of from tick to tick (fakersl/latecamera.h). 0: as on the PS2, 1: new, 2: new, and it follows the stick in half the time
-	SETTING_PANEL,		// Vita: drawn with the 960 x 544 pixels of its screen; otherwise 640 x 448
+	SETTING_PANEL,		// Vita: how many pixels are drawn. 1: the 960 x 544 of its screen, 0: 640 x 448, 2: the 480 x 272 of the PSP
 	SETTING_SUBTITLES,	// these two are in the menu of the game. They belong to the machine and not to a save game
 	SETTING_INVERTLOOK,	// stick down: look up. The PS2 begins like that
 	SETTING_PSPTITLES,	// the opening titles of the PSP version, if its file is there (film/Film.cpp)
@@ -27,6 +27,7 @@ enum eSetting {
 	SETTING_ENGINEFIXES,	// small mistakes in the code of the game itself (GameFixes.cpp)
 	SETTING_LESSRAIN,	// about as often as in the PSP version
 	SETTING_CUTCONTENT,	// lines and a car that are on the disc and never used (CutContent.cpp)
+	SETTING_FPSCOUNTER,	// Vita: pictures a second in the corner (platform/release_vita.cpp)
 	NUM_SETTINGS
 };
 enum { SCALE_HALF, SCALE_THREE_QUARTERS, SCALE_FULL, NUM_SCALES };	// full: as many pixels as are shown

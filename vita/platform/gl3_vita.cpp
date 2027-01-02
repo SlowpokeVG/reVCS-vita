@@ -328,7 +328,9 @@ GxpWord(GLuint shader, unsigned word)
 	return gxp && gxp[0] == 0x00505847 ? gxp[word] : 0;	// "GXP"
 }
 
-#ifdef REVCS_TRACE
+#ifdef REVCS_RELEASE
+static void PrintSteps(GLuint) {}
+#elif defined(REVCS_TRACE)
 // What the compiler made of a short program, 8 bytes an instruction: to be read at home, there is no compiler for the card outside of the console
 static void
 PrintSteps(GLuint shader)

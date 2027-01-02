@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Builds reVCS for the Vita: build.py <repository root> <work directory> <version> [-DNAME ...]
+A version that ends in -trace has the launcher, the recorder and the tests in it, any other one is the build for playing.
 Paths of the toolchain come from the environment: VITASDK, REVCS_VITAGL (directory with libvitaGL.a, and its vitaGL.h under source/), REVCS_ZLIB (sources of zlib 1.3.1)."""
 import glob, os, re, subprocess, sys, json
 import struct, zipfile, zlib
@@ -7,7 +8,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 R, W, VERSION = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2]), sys.argv[3]
-EXTRA = sys.argv[4:] + ['-DREVCS_TRACE', '-iquote', HERE + '/platform']
+TRACE = VERSION.endswith('-trace')
+EXTRA = sys.argv[4:] + ['-DREVCS_TRACE'] + ([] if TRACE else ['-DREVCS_RELEASE']) + [ '-iquote', HERE + '/platform']
 SDK = os.environ['VITASDK']
 GL, ZLIB = os.environ['REVCS_VITAGL'], os.environ['REVCS_ZLIB']
 BIN = SDK + '/bin/arm-vita-eabi-'
@@ -67,7 +69,7 @@ for f in sorted(glob.glob(R + '/src/skel/audio/*.cpp')): add(f, sound)
 for f in sorted(glob.glob(R + '/src/skel/film/*.cpp')): add(f, sound + ['-ftree-vectorize', '-ftree-slp-vectorize'])
 V = HERE + '/platform/'
 revision = subprocess.check_output(['git', 'rev-parse', '--short=12', 'HEAD'], cwd=R, text=True).strip()
-for f in ('skel_vita', 'trace_menu', 'trace_series', 'trace_vita', 'program_log'):
+for f in ('skel_vita', 'program_log') + (('trace_menu', 'trace_series', 'trace_vita') if TRACE else ('release_vita',)):
 	add(V + f + '.cpp', new + abi + ['-DREVCS_VITA_VERSION="%s"' % VERSION, '-DREVCS_REVISION="%s"' % revision] + sound[len(abi):] + librw + vita + ['-iquote', R + '/src/rw'], 'vita_' + f)
 for f in ('gl3_vita', 'shaders_vita', 'render_threads', 'pass_timers'): add(V + f + '.cpp', new + abi + ['-O2'] + librw + vita + ['-iquote', R + '/src/rw', '-iquote', R + '/src/fakersl', '-iquote', R + '/src/skel', '-DGAME_ENV="VCS_"'], 'vita_' + f)
 add(V + 'fast_mem.cpp', new + abi + ['-fno-builtin'], 'vita_fast_mem')
@@ -168,10 +170,11 @@ subprocess.check_call([BIN + 'size', elf])
 def run(tool, *a): subprocess.check_call([SDK + '/bin/' + tool, *a])
 run('vita-elf-create', elf, W + '/reVCS.velf')
 run('vita-make-fself', '-c', W + '/reVCS.velf', W + '/eboot.bin')
-app_version = open(HERE + '/APP_VERSION').read().strip()
+app_version = open(HERE + ('/APP_VERSION' if TRACE else '/RELEASE_APP_VERSION')).read().strip()
 if not re.fullmatch(r'[0-9]{2}\.[0-9]{2}', app_version):
-	sys.exit('vita/APP_VERSION must have the Vita package format NN.NN')
-run('vita-mksfoex', '-s', 'TITLE_ID=REVCS0002', '-s', 'APP_VER=' + app_version, '-d', 'ATTRIBUTE2=12', 'reVCS TRACE ' + VERSION, W + '/param.sfo')
+	sys.exit('The version of the package must have the Vita package format NN.NN')
+title, name = ('REVCS0002', 'reVCS TRACE ' + VERSION) if TRACE else ('REVCS0001', 'reVCS')
+run('vita-mksfoex', '-s', 'TITLE_ID=' + title, '-s', 'APP_VER=' + app_version, '-d', 'ATTRIBUTE2=12', name, W + '/param.sfo')
 art = HERE + '/sce_sys/'
 vpk = W + '/reVCS-vita-%s.vpk' % VERSION
 if os.path.exists(vpk): os.remove(vpk)

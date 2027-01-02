@@ -109,11 +109,12 @@ void open(const char *out, const char *errors, const char *all, const char *run)
 	if(FILE *every = all ? fopen(all, "a") : nullptr){
 		fprintf(every, "\n==== %s\n", run ? run : "");
 		fflush(every);
-		texts[1].all = fileno(every); // stays open to the end
+		if(errors) texts[1].all = fileno(every); // stays open to the end
+		else fclose(every);
 	}
 	if(freopen(out, "w", stdout)) take(stdout, texts[0]);
 	setvbuf(stdout, nullptr, _IOFBF, 16384);
-	if(freopen(errors, "w", stderr)) take(stderr, texts[1]);
+	if(errors ? freopen(errors, "w", stderr) : freopen(all, "a", stderr)) take(stderr, texts[1]);
 	setvbuf(stderr, nullptr, _IOLBF, 1024);
 }
 

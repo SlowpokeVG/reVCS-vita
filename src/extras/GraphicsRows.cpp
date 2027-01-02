@@ -40,12 +40,15 @@ const sGraphicsPage gGraphicsPages[NUM_GRAPHICS_PAGES] = {
 
 #ifdef VITA_ROWS
 const sGraphicsRow gDisplayRows[NUM_DISPLAY_ROWS] = {
-	{ OWN_PANEL, "OWN_RES", { "OWN_448", "OWN_544" }, SETTING_PANEL, false },
+	{ OWN_PANEL, "OWN_RES", { "OWN_272", "OWN_448", "OWN_544" }, NUM_SETTINGS, false },
 	{ OWN_FRAMERATE, "OWN_FPS", { "OWN_30", "OWN_40", "OWN_60", "OWN_90", "OWN_120", "OWN_SCR" }, NUM_SETTINGS, false },
 	{ OWN_CAMERA, "OWN_CAM", { "OWN_CM0", "OWN_CM1", "OWN_CM2" }, SETTING_NEWCAMERA, false },
 	{ OWN_LOOK, "OWN_LOO", { "OWN_SP2", "OWN_SPP" }, SETTING_PSPLOOK, false },
 	{ OWN_TITLES, "OWN_FIL", { "OWN_V2", "OWN_VP" }, SETTING_PSPTITLES, false },
 	{ OWN_WEATHER, "OWN_WEA", { "OWN_CM0", "OWN_WE1" }, SETTING_LESSRAIN, false },
+#ifndef TRACE_LAUNCHER	// that one has a panel of its own
+	{ OWN_COUNTER, "OWN_CNT", { "FEM_OFF", "FEM_ON" }, SETTING_FPSCOUNTER, false },
+#endif
 };
 const sGraphicsRow gAimingRow = { OWN_AIMING, "OWN_AIM", { "OWN_CM0", "OWN_AI1", "OWN_AI2" }, SETTING_AIMING, false };
 #endif
@@ -91,6 +94,7 @@ GetOwnPreference(int32 id)
 	switch(id){
 	case OWN_FRAMERATE: return FrameRateIndex();
 	case OWN_SHAPE: return !IsWideWanted();
+	case OWN_PANEL: return (GetSetting(SETTING_PANEL) + 1) % 3;	// from the small one to the large one
 	case OWN_LAYOUT: return GetSetting(SETTING_LAYOUT) ? GetSetting(SETTING_LAYOUT) - 1 : 0;
 #ifdef HAS_TRAILS
 	case OWN_TRAILS: return AreTrailsWanted();
@@ -106,6 +110,7 @@ SetOwnPreference(int32 id, int32 value)
 	switch(id){
 	case OWN_FRAMERATE: SetFrameRateIndex(value); return;
 	case OWN_SHAPE: SetWideWanted(!value); return;
+	case OWN_PANEL: SetSetting(SETTING_PANEL, (value + 2) % 3); return;
 	case OWN_LAYOUT: SetSetting(SETTING_LAYOUT, value + 1); return;
 #ifdef HAS_TRAILS
 	case OWN_TRAILS: SetTrailsWanted(value != 0); return;
@@ -163,6 +168,7 @@ FindOwnText(const char *key)
 		{ "OWN_FIL", "OPENING TITLES", "GENERIQUE", "VORSPANN", "TITOLI DI TESTA", "T\315TULOS INICIALES" }, { "OWN_V2", "PS2 VERSION", "VERSION PS2", "PS2-FASSUNG", "VERSIONE PS2", "VERSI\323N PS2" },
 		{ "OWN_LOO", "COLOURS", "COULEURS", "FARBEN", "COLORI", "COLORES" }, { "OWN_SP2", "PS2" }, { "OWN_SPP", "PSP" },
 		{ "OWN_VP", "PSP VERSION", "VERSION PSP", "PSP-FASSUNG", "VERSIONE PSP", "VERSI\323N PSP" },
+		{ "OWN_CNT", "FPS COUNTER", "COMPTEUR IPS", "BILDZ\304HLER", "CONTATORE FPS", "CONTADOR FPS" },
 		{ "OWN_WEA", "WEATHER", "METEO", "WETTER", "METEO", "CLIMA" }, { "OWN_WE1", "LESS RAIN", "MOINS DE PLUIE", "WENIGER REGEN", "MENO PIOGGIA", "MENOS LLUVIA" },
 		{ "OWN_SND", "ENGINES, GUNS", "MOTEURS, ARMES", "MOTOREN, WAFFEN", "MOTORI, ARMI", "MOTORES, ARMAS" }, { "OWN_SN0", "AS ON PS2", "COMME SUR PS2", "WIE AUF PS2", "COME SU PS2", "COMO EN PS2" },
 		{ "OWN_SN1", "CORRECTED", "CORRIGES", "KORRIGIERT", "CORRETTI", "CORREGIDOS" },
@@ -180,7 +186,7 @@ FindOwnText(const char *key)
 		{ "OWN_AS1", "AUTO SAVE: ON", "SAUVEGARDE AUTO : OUI", "AUTOM. SPEICHERN: EIN", "SALVATAGGIO AUTOM.: S\314", "AUTOGUARDADO: S\315" },
 		{ "OWN_ASN", "Auto Save Not Present", "Sauvegarde auto vide", "Autom. Spielstand leer", "Salvataggio autom. vuoto", "Autoguardado vac\355o" },
 		{ "OWN_ASF", "Auto save has failed", "Sauvegarde auto : \351chec", "Autom. Speichern: Fehler", "Salvataggio: errore", "Autoguardado: error" },
-		{ "OWN_544", "960 X 544" }, { "OWN_43", "4:3" }, { "OWN_448", "640 X 448" }, { "OWN_R0", "" }, { "OWN_R1", "" }, { "OWN_R2", "" },	// R0 to R2: worked out for this window
+		{ "OWN_544", "960 X 544" }, { "OWN_272", "480 X 272" }, { "OWN_43", "4:3" }, { "OWN_448", "640 X 448" }, { "OWN_R0", "" }, { "OWN_R1", "" }, { "OWN_R2", "" },	// R0 to R2: worked out for this window
 		{ "OWN_30", "30" }, { "OWN_40", "40" }, { "OWN_60", "60" }, { "OWN_90", "90" }, { "OWN_120", "120" },
 	};
 	enum { LONGEST = 32 };

@@ -486,4 +486,5 @@ if __name__ == '__main__':
     packets(sys.argv[1])
     bone_uploads(sys.argv[1])
     texture_units(sys.argv[1])
-    immediate(sys.argv[1])
+    if '_ZN5revcs5trace11experimentsE' in Machine(sys.argv[1]).symbols:
+        immediate(sys.argv[1])  # the way without streamDraws: the build for playing has no switch to turn that off

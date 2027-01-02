@@ -1,6 +1,6 @@
 // Fixed, opt-in test jobs for the Vita trace launcher. Run on simulation
 // updates after the mission scripts, never on replay/interpolated pictures.
-#ifdef REVCS_TRACE
+#if defined(REVCS_TRACE) && !defined(REVCS_RELEASE)
 #include "skel.h"
 #include "commands.h"
 #include "phase.h"

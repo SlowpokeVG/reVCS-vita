@@ -1,9 +1,15 @@
-Diagnostic build 0.48-trace of the reVCS port for PlayStation Vita, based on
+Diagnostic build 0.49-trace of the reVCS port for PlayStation Vita, based on
 the American PS2 release (SLUS-21590). Requires your own extracted game files
 in `ux0:data/reVCS/disc/` and an installed `libshacccg.suprx`. It installs
 beside the ordinary build as `REVCS0002`.
 
 New in this build:
+
+* *RESOLUTION* on the page DISPLAY has the 480 x 272 of the PSP as well.
+* Defaults for a new install: SETUP C and the camera *NEW, FAST*. An existing `settings.txt` is never changed.
+* The same source gives the build for playing, reVCS 1.0 (`vita/release/NOTES.md`): no launcher and no recorder, and a plain counter of pictures on the page DISPLAY for those who want it.
+
+From 0.48:
 
 * *COLOURS* on the page DISPLAY: *PS2* or *PSP*. Sky, light and fog of every hour as in the PSP version, without the glow of the PS2. Needs the files of the PSP game, costs the same.
 * *OPENING TITLES* on the same page: the film of the PSP or of the PS2, if both are there.
