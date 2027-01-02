@@ -55,7 +55,7 @@ New in 0.30, on by default:
 
 New in 0.46: sounds from the files of the PSP game, and what was cut (`src/skel/PspFiles.cpp`, `src/extras/CutContent.cpp`).
 
-* **Files of the PSP game are optional.** Who owns the UMD (ULUS-10160) copies its `PSP_GAME` folder to `ux0:data/reVCS/`; a copy in `ux0:data/VCS/` from the other port is found too. Only eleven files of it are read, and they may also lie flat in
+* **Files of the PSP game are optional.** Who owns the UMD (ULUS-10160) copies its `PSP_GAME` folder to `ux0:data/reVCS/`; a copy in `ux0:data/VCS/` from the other port is found too. Only twelve files of it are read, and they may also lie flat in
   `ux0:data/reVCS/PSP/`: `GAME.DTZ`, `SFX0_PSP.RAW`, the same with 13, 14, 16, 17, 20, 25, 30, 35 and 67, and `TITLES.PMF`. A line `PSP:` in `log.txt` says what was found. With them:
   * the engines of the eight groups that the PS2 disc holds with fewer values a second sound in full;
   * 35 lines of missions are heard to the end. The PS2 cut every line at 6.2 seconds, up to 0.9 seconds too early;
