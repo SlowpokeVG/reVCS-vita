@@ -36,6 +36,7 @@
 //   N hover M L        the helicopter of the player follows the vehicle of model M (0: the first object with a marker) for L pictures, with its speed and always lower, until the hook on its rope holds it
 //   N speed V         gives the player's vehicle the speed V (m/s) forward
 //   N page NAME         the open menu goes to that page (CONTROLS_PAGE)
+//   N say KEY           a text of the game as a subtitle, `help KEY`: in the box for help
 //   N person R F H      somebody from the street stands R m to the right of the player and F m before him, with health H
 //   N cash M          M dollars lie at the feet of the player
 //   N passenger S M   somebody from the street (M: with this model) sits in the vehicle of the player, seat S
@@ -91,6 +92,7 @@
 #include "world.h"
 #include "worldstream.h"
 #include "messages.h"
+#include "hud.h"
 #include "ropes.h"
 #include "menu.h"
 #include "menuitem.h"
@@ -118,7 +120,7 @@ TestScriptInit()
 		t.a[0] = t.a[1] = t.a[2] = 0.0f;
 		if(sscanf(line, "%u %11s %f %f %f %f %f %f %f", &t.picture, t.name, &t.a[0], &t.a[1], &t.a[2], &t.a[3], &t.a[4], &t.a[5], &t.a[6]) < 2) continue;
 		t.text[0] = 0;
-		if(strcmp(t.name, "text") == 0 || strcmp(t.name, "page") == 0) sscanf(line, "%*u %*s %47[^\n]", t.text);
+		if(strcmp(t.name, "text") == 0 || strcmp(t.name, "page") == 0 || strcmp(t.name, "say") == 0 || strcmp(t.name, "help") == 0) sscanf(line, "%*u %*s %47[^\n]", t.text);
 		if(strcmp(t.name, "pad") == 0) sscanf(line, "%*u %*s %f %47s %f %f %f %f", &t.a[0], t.text, &t.a[1], &t.a[2], &t.a[3], &t.a[4]);
 		if(strcmp(t.name, "cutscene") == 0){
 			t.swap = 0; t.a[4] = 0.0f;
@@ -854,6 +856,8 @@ Run(const sTest &t)
 	else if(Is(t, "hover")){ gHoverModel = (int32)t.a[0]; gHoverFor = gHoverLeft = (int32)t.a[1]; }
 	else if(Is(t, "speed")){ CPhysical *e = player->InVehicle() ? (CPhysical*)player->m_pMyVehicle : (CPhysical*)player; e->SetMoveSpeed(e->GetForward() * (t.a[0] / 50.0f)); }
 	else if(Is(t, "page")) cMenuAction(ACTION_SET_ACTIVE_PAGE, t.text, "").Execute();
+	else if(Is(t, "say")) CMessages::AddMessageJumpQ(TheText.Get(t.text), 20000, 0, false, false);
+	else if(Is(t, "help")) CHud::Instance()->SetHelpMessage(TheText.Get(t.text), false, false, false);
 	else if(Is(t, "tap")){ TouchState(1, t.a[0], t.a[1]); TouchState(0, 0.0f, 0.0f); }	// `tap X Y`: 0 to 1 of the screen
 	else if(Is(t, "setting")) SetSettingForNow((eSetting)(int32)t.a[0], (int32)t.a[1]);	// `setting N VALUE`: see eSetting
 	else if(Is(t, "person")){
