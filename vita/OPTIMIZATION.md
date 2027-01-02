@@ -1855,5 +1855,5 @@ A fault of the work on passes of 0.26, no change of speed meant.
   that found the depth of an older picture. Only in the first of the two pictures of a tick, so at 60 it was there and gone 30 times a second.
 * The reflection itself is kept in the same way now when the card leaves it in the middle (128 x 128, only then).
 * Found with the PC build: it exchanges the depth buffers of a surface when the console would not write one (`ConsoleDepth`). With the old rule 299 scenes of a run beside a boat read a depth that nobody had kept, with the new one none, and the pictures are
-  those of a card that loses nothing: equal, or 50 pixels of 522240 by one step of 255. None in Haiti, on a ride and at the pier at night either.
+  those of a card that loses nothing: equal, or 50 pixels of 286720 by one step of 255. None in Haiti, on a ride and at the pier at night either.
 * The cost: the first picture of a tick writes its depth like the second when a boat is near, and only then.
