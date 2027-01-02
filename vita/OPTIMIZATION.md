@@ -1825,3 +1825,8 @@ No change of speed meant: content that was cut, and the sounds of the PSP versio
 * Looked for and not found in either version: models of weapons, vehicles or people that only the PSP has. The disc of the PS2 has all 110 vehicles. Model 268 is a finished car without anybody who makes it, 260 (news helicopter), 279 and 242 are in the
   same place; 242 has no collision data and cannot be driven.
 * Not heard on a console yet.
+
+## 0.47
+
+One fix and no change of speed: `CVehicleModelInfo::SetVehicleColour` puts the paint on once after each load of a model, also if the colour is the one it had last. Found with a picture of FBI Ranchers that were white although all of them had the colour
+0 0 0 in the pool: the materials still had the 255 255 255 of the file.

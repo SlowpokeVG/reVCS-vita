@@ -616,7 +616,7 @@ void CCarCtrl::GenerateOneRandomCar(uint32 tick)
 		return;
 	}
 	if(speedDifferenceWithTarget.x * distanceToTarget.x + speedDifferenceWithTarget.y * distanceToTarget.y < 0.0f){
-		REPLAY(if(!(EngineFixes() && carClass == COPS && (carModel == VCS_MI_FBICAR || carModel == MODEL_FBI_RANCHER))))	// they are all black, and every second one got another colour here
+		REPLAY(if(carModel != MODEL_FBI_RANCHER))	// black since above. The model has eight colours of ordinary people and would get one of them here; the car of the FBI has only one
 		((CVehicleModelInfo*)CModelInfo::GetModelInfo(pVehicle->GetModelIndex()))->AvoidSameVehicleColour(&pVehicle->m_currentColour1, &pVehicle->m_currentColour2);
 		CWorld::Add(pVehicle);
 		if(carClass == COPS || carClass == COPS_BIKE || carClass == COPS_BOAT)

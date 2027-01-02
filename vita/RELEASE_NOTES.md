@@ -1,4 +1,4 @@
-Diagnostic build 0.46-trace of the reVCS port for PlayStation Vita, based on
+Diagnostic build 0.47-trace of the reVCS port for PlayStation Vita, based on
 the American PS2 release (SLUS-21590). Requires your own extracted game files
 in `ux0:data/reVCS/disc/` and an installed `libshacccg.suprx`. It installs
 beside the ordinary build as `REVCS0002`.
@@ -8,8 +8,8 @@ New in this build:
 * Files of the PSP game are used if they are there: copy its `PSP_GAME` folder to `ux0:data/reVCS/` (or leave it in `ux0:data/VCS/`). Engines sound in full, 35 lines of missions are heard to the end, and a few small sounds are back. Without
   them nothing changes. The list of the files is in `vita/README.md`.
 * *CUT CONTENT* on the page AUDIO, off by default: Vic talks about money he finds, passengers about jumps, the FBI comes in its Rancher, the third weapons code gives tear gas, and bicycles have a bell (with the files of the PSP).
+* The cars of the FBI are black. They were white by mistake, as in the original.
 * Skaters skate on the beach. The original made them and took them away at once.
-* All cars of the FBI are black. Every second one had some other colour.
 
 From 0.45:
 

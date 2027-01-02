@@ -1,4 +1,4 @@
-# reVCS on the PS Vita (0.46-trace)
+# reVCS on the PS Vita (0.47-trace)
 
 Vita port of [Polarrrris/reVCS](https://github.com/Polarrrris/reVCS), based on the
 American PS2 release SLUS-21590. The Vita changes are applied directly to this
@@ -19,7 +19,7 @@ Original author credits and licensing notices remain in the [root README](../REA
 | `VERSION`, `APP_VERSION` | Release version and Vita package upgrade version |
 | `trace_report.py` | Offline analysis and comparisons of trace runs |
 
-## Diagnostic build 0.46-trace
+## Diagnostic build 0.47-trace
 
 The launcher opens on RUN. Playing and measuring need nothing but this page:
 
@@ -68,7 +68,8 @@ New in 0.46: sounds from the files of the PSP game, and what was cut (`src/skel/
   * the third code for weapons gives tear gas in place of grenades;
   * bicycles have a bell, if the files of the PSP are there.
 * Restored without a switch beside *ENGINES, GUNS*: the command of the mission *Caught as an Act* that lets a person talk about the money, which is empty in the code of the PS2.
-* The cars of the FBI are black, all of them: every second one was painted over by the rule that no two cars in a row look the same.
+* The cars of the FBI are black. The game paints them black, but the paint was compared with that of the last car of the model and not put on if they were equal, and "the last one" of a model that has just been loaded counts as black: they
+  stayed as white as the materials are in the file. Any other car had the same chance to be white by mistake. The same on the PSP.
 * Skaters skate. The game made them on the beach and took them away at once, because it looked for the ground in the wrong place.
 
 New in 0.45: what the PS2 version got wrong, compared with the PSP version (`src/extras/GameFixes.cpp`).
