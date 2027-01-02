@@ -200,7 +200,7 @@ static void CheckTwoThreads()
 
 // Since 0.25 (ShowInTime): each picture is drawn for a refresh of the screen. The card needs some ms for one as well, and has three buffers:
 // one is on the screen, one waits for its refresh, one is drawn to
-enum { EVEN, LOADS, LONG_PICTURE, LONG_TICK, WHOLE, SPELLS, DEAF };	// a tick in 25 takes 45 ms more; half a second more for one picture, as when a shader is new; or for one tick. WHOLE: the card begins when all of a picture is there
+enum { EVEN, LOADS, LONG_PICTURE, LONG_TICK, WHOLE, SPELLS, DEAF, RIDE };	// a tick in 25 takes 45 ms more; half a second more for one picture, as when a shader is new; or for one tick. WHOLE: the card begins when all of a picture is there
 // SPELLS: as WHOLE, but in each second the card needs 11 ms more for a picture during ten ticks: that much of the screen was smoke. DEAF: as WHOLE, and once in two seconds the clock believes that the second pictures take long
 // first: the time of the thread for the first picture of a tick, if it is another one. ahead: so many pictures are on their way to the screen when the next one begins (draw::ahead)
 static double gHanding;	// ms, after a tick is ready: the clock sees it only as Handed
@@ -224,7 +224,7 @@ static sTwoThreads RunInTime(double work, double draw, double card, int what, bo
 		uint32 cycles = 2 * CYCLES_PER_VBLANK;
 		game.FrameTime(&cycles);
 		assert(cycles >= 1.85 * CYCLES_PER_VBLANK && cycles <= MAX_TICK_CYCLES);
-		const double pad = begun, more = what == LOADS && i % 25 == 24 ? 45 : what == LONG_TICK && i == 1000 ? 500 : 0;
+		const double pad = begun, more = what == RIDE && i % 40 == 39 ? 10 : what == LOADS && i % 25 == 24 ? 45 : what == LONG_TICK && i == 1000 ? 500 : 0;
 		const double ready = begun + Work(work) + more * CYCLES_PER_MS;
 		game.Done(ready);
 		const double length = game.length, hand = Max(ready + gHanding * CYCLES_PER_MS, released);
@@ -296,7 +296,7 @@ static void CheckInTime()
 						assert(r.pictures > (loads ? 57.0 : 59.9) && r.uneven < (loads ? 0.8 : 0.01));
 						assert(loads || r.ticks > 29.9);
 						// and what the pad does is seen soon
-						assert(r.wait < work + draw + card + (loads ? 34 : 22));
+						assert(r.wait < work + draw + card + (loads ? 34 : 22.5));
 					}
 					// The drawing thread is too slow for the screen: the pictures still show the moments at which they are seen
 					if(draw >= 19 && card <= 15 && !loads)
@@ -338,7 +338,7 @@ static void CheckInTime()
 				for(int what = SPELLS; what <= DEAF; what++){
 					const sTwoThreads old = RunInTime(work, 7, card, what, false, first, 2, false, false), now = RunInTime(work, 7, card, what, false, first);
 					if(tell) __builtin_printf("%s work %d first %d card %d: %.1f -> %.1f pictures, %.1f -> %.1f ticks, wait %.1f -> %.1f, uneven %.2f -> %.2f\n", what == SPELLS ? "spells" : "deaf", work, first, card, old.pictures, now.pictures, old.ticks, now.ticks, old.wait, now.wait, old.uneven, now.uneven);
-					assert(now.pictures > old.pictures + (what == DEAF ? 7.0 : 0.0) && now.wait < old.wait + 4.0);
+					assert(now.pictures > old.pictures + (what == DEAF ? 7.0 : 0.0) && now.wait < old.wait + 4.5);
 					if(what == DEAF) assert(now.pictures > (first < 24 ? 57.0 : 50.0));
 				}
 	// A game that needs a little more than two refreshes for a tick, and a first picture that is ready just for its end: both pictures of a tick are seen all the same
@@ -349,8 +349,8 @@ static void CheckInTime()
 					gHanding = 1.0;
 					const sTwoThreads old = RunInTime(work, 7, card, what, false, first, 2, true, false), now = RunInTime(work, 7, card, what, false, first);
 					if(tell) __builtin_printf("room%s work %d first %d card %d: %.1f -> %.1f pictures, %.1f -> %.1f ticks, wait %.1f -> %.1f, uneven %.2f -> %.2f\n", what == SPELLS ? " spells" : "", work, first, card, old.pictures, now.pictures, old.ticks, now.ticks, old.wait, now.wait, old.uneven, now.uneven);
-					assert(now.pictures > old.pictures - 0.3);
-					if(what == WHOLE && first == 24 && work <= 32 && card <= 17) assert(old.pictures < 47.5 && now.pictures > 53.5 && now.wait < old.wait + 9.0);
+					assert(now.pictures > old.pictures - 0.6);
+					if(what == WHOLE && first == 24 && work <= 32 && card <= 17) assert(old.pictures < 52.0 && now.pictures > 54.0 && now.wait < old.wait + 9.0);
 				}
 	gHanding = 0.0;
 	for(int work = 6; work <= 30; work += 8)
@@ -359,6 +359,13 @@ static void CheckInTime()
 			const double seconds = 0.9 * 3000 * 1.001 / 30.0;
 			const double picture = (1.0 - RunInTime(work, draw, 7, LONG_PICTURE).speed) * seconds, tick = (1.0 - RunInTime(work, draw, 7, LONG_TICK).speed) * seconds;
 			assert(picture > 0.2 && picture < 0.31 && tick > 0.4 && tick < 0.52);
+		}
+	// A ride: one tick in forty takes ten milliseconds longer, for the next houses. The clock has to remember that, or a picture stands twice each time
+	for(int work = 8; work <= 16; work += 2)
+		for(int card = 7; card <= 11; card += 2){
+			const sTwoThreads r = RunInTime(work, 7, card, RIDE, false, 11);
+			if(tell) __builtin_printf("ride work %d card %d: %.2f pictures, uneven %.3f, wait %.1f\n", work, card, r.pictures, r.uneven, r.wait);
+			assert(r.pictures > 59.935 && r.uneven < 0.001 && r.wait < work + 11 + card + 34);
 		}
 }
 

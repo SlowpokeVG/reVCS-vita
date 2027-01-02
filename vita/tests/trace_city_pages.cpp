@@ -50,12 +50,27 @@ bool GetLeafParts(int look, bool dense, bool *searched, LeafParts *out) // look 
     else out->fields = &holes, out->hash = 7 + look, out->numPasses = 2;
     return true;
 }
-Mesh *MakeCutLeaves(const LeafParts &parts, const float *scale, const PlainVertex *, const uint16_t *, Word num)
+// A plant is cut in pieces, one in a tick
+struct LeafCut { unsigned pieces; uint64_t hash; };
+int begun; // not finished and not forgotten
+unsigned pieces = 1;
+LeafCut *BeginCutLeaves(const float *scale)
 {
-    assert(parts.fields == &holes && num == 6 && std::fabs(scale[0] - 1.0f) < 0.01f);
-    ++cuts;
-    return &cut;
+    assert(std::fabs(scale[0] - 1.0f) < 0.01f);
+    ++begun;
+    return new LeafCut{};
 }
+bool CutMoreLeaves(LeafCut *one, Mesh **out, const LeafParts &parts, const PlainVertex *, const uint16_t *, Word num)
+{
+    assert(parts.fields == &holes && num == 6);
+    assert(one->pieces == 0 || one->hash == parts.hash); // never two textures in one cut
+    one->hash = parts.hash;
+    if (++one->pieces < pieces) return false;
+    ++cuts;
+    *out = &cut;
+    return true;
+}
+void ForgetCutLeaves(LeafCut *one) { --begun; delete one; }
 Mesh *MakeLeafCores(const LeafCores &, bool repeatU, bool repeatV, const PlainVertex *, const uint16_t *indices, Word num)
 {
     assert(repeatU && !repeatV && num >= 6 && indices[0] < 78);
@@ -239,12 +254,21 @@ int main()
     assert(!get(&plant, 72, 6, 1) && gfx::made == 4);
     gfx::wanted = true;
     assert(get(&plant, 72, 6, 1) == &gfx::cut && cut && gfx::cuts == 2);
+    assert(gfx::begun == 0);
+    gfx::pieces = 3; // a large one: the plant is drawn as it is until the last piece is there, and two textures do not get into one cut
+    assert(!get(&plant, 72, 6, 4) && searched && gfx::begun == 1);
+    assert(!CityLeaves(&plant, one, 72, 6, 4, 0.0f, &searched, &cut)); // the second time in this tick: no piece
+    assert(!get(&plant, 72, 6, 5) && searched && gfx::begun == 2);
+    assert(!get(&plant, 72, 6, 4) && gfx::cuts == 2);
+    assert(get(&plant, 72, 6, 4) == &gfx::cut && cut && gfx::cuts == 3 && gfx::begun == 1);
+    assert(get(&plant, 72, 6, 4) == &gfx::cut && !searched && gfx::cuts == 3);
     CityForgetModels(others, 2, destroy);
     assert(destroyed.empty());
     CityForgetModels(gone, 2, destroy);
     assert(destroyed.empty());
     gfx::Mesh *const plants[1] = {&plant};
     CityForgetModels(plants, 1, destroy);
-    assert(destroyed == (std::vector<gfx::Mesh*>{&gfx::middles[0], &gfx::middles[2], &gfx::cut, &gfx::cut}));
+    assert(destroyed == (std::vector<gfx::Mesh*>{&gfx::middles[0], &gfx::middles[2], &gfx::cut, &gfx::cut, &gfx::cut}));
+    assert(gfx::begun == 0); // the one that was not finished went with its model
     puts("Direct city pages: deferred uploads, transformed vertices, reuse, layers and retirement OK");
 }

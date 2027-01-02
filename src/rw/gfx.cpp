@@ -269,6 +269,7 @@ DestroyTexture(Texture *t)
 	if(t){
 		free(GetTextureInfo(t)->leaves);
 		free(GetTextureInfo(t)->fields);
+		delete GetTextureInfo(t)->search;
 		t->destroy();
 	}
 }
@@ -3646,13 +3647,19 @@ GetLeafParts(int look, bool dense, bool *searched, LeafParts *out)
 	if(!known){
 		if(*searched || info->leaves == nil) return false;
 		*searched = true;
-		if(info->fields == nil){	// both in one tick at most
-			LeafFields *fields = (LeafFields*)malloc(sizeof(LeafFields));
-			if(fields) FindLeafFields(fields, info->leaves, 1 << info->logWidth, 1 << info->logHeight);
-			info->fields = fields;
+		const Word width = 1 << info->logWidth, height = 1 << info->logHeight;
+		if(info->fields == nil){
+			if(info->search == nil) (info->search = new LeafFieldSearch)->Begin(info->leaves, width, height);
+			if(!info->search->Step(info->leaves, width, height, 96)) return false;
+			info->fields = (LeafFields*)malloc(sizeof(LeafFields));
+			if(info->fields == nil) return false;
+			info->search->End(info->fields);
+			delete info->search;
+			info->search = nil;
+			if(dense) return false;	// the rest in the next tick
 		}
 		if(dense){	// it needs the memory for the smaller levels
-			FindLeafCores(&info->cores, info->leaves, 1 << info->logWidth, 1 << info->logHeight, LEAF_LEAST);
+			FindLeafCores(&info->cores, info->leaves, width, height, LEAF_LEAST);
 			free(info->leaves);
 			info->leaves = nil;
 		}
@@ -3680,26 +3687,49 @@ MakeLeafCores(const LeafCores &cores, bool repeatU, bool repeatV, const PlainVer
 	return CreateMesh(&vertices[0], vertices.size(), &indices[0], indices.size(), &all, 1);
 }
 
-Mesh *
-MakeCutLeaves(const LeafParts &p, const float *scale, const PlainVertex *from, const Half *triangles, Word num)
+struct LeafCut {
+	std::vector<PlainVertex> vertices;
+	std::vector<Half> indices;
+	std::vector<int> places;
+	Part parts[2];
+	float scale[3], left[2];	// left: of what the card has to look at, for all passes: now and before
+	Word pass, done;
+};
+
+LeafCut *
+BeginCutLeaves(const float *scale)
 {
-	static std::vector<PlainVertex> vertices;	// of the game's thread
-	static std::vector<Half> indices;
-	static std::vector<int> places;
-	vertices.clear(); indices.clear();
-	Word most = 0;
-	for(Word i = 0; i < num; i++) if(triangles[i] > most) most = triangles[i];
-	places.assign(most + 1, -1);
-	Part parts[2] = {};
-	float left[2] = {};	// of what the card has to look at, for all passes: now and before
-	for(Word i = 0; i < p.numPasses; i++){
-		parts[i].firstIndex = indices.size();
-		if(!CutToLeaves(&vertices, &indices, &places, left, from, triangles, num, scale, p.fields->rows[p.test[i]], p.repeatU, p.repeatV)) return nil;
-		parts[i].numIndices = indices.size() - parts[i].firstIndex;
-		if(parts[i].numIndices == 0) return nil;
+	LeafCut *c = new LeafCut();
+	memcpy(c->scale, scale, 12);
+	return c;
+}
+
+void ForgetCutLeaves(LeafCut *cut) { delete cut; }
+
+bool
+CutMoreLeaves(LeafCut *c, Mesh **out, const LeafParts &p, const PlainVertex *from, const Half *triangles, Word num)
+{
+	enum { INDICES = 3 * 48 };
+	*out = nil;
+	if(c->places.empty()){
+		Word most = 0;
+		for(Word i = 0; i < num; i++) if(triangles[i] > most) most = triangles[i];
+		c->places.assign(most + 1, -1);
 	}
-	if(left[0] > left[1] * 0.85f) return nil;
-	return CreateMesh(&vertices[0], vertices.size(), &indices[0], indices.size(), parts, p.numPasses);
+	for(Word left = INDICES; c->pass < p.numPasses; c->pass++, c->done = 0){
+		Part &part = c->parts[c->pass];
+		if(c->done == 0) part.firstIndex = c->indices.size();
+		const Word now = num - c->done < left ? num - c->done : left;
+		if(!CutToLeaves(&c->vertices, &c->indices, &c->places, c->left, from, triangles + c->done, now, c->scale, p.fields->rows[p.test[c->pass]], p.repeatU, p.repeatV)) return true;
+		c->done += now;
+		left -= now;
+		if(c->done < num) return false;
+		part.numIndices = c->indices.size() - part.firstIndex;
+		if(part.numIndices == 0) return true;
+	}
+	if(c->left[0] > c->left[1] * 0.85f) return true;
+	*out = CreateMesh(&c->vertices[0], c->vertices.size(), &c->indices[0], c->indices.size(), c->parts, p.numPasses);
+	return true;
 }
 
 // By 1/2048 of the distance: a few millimetres. The corners of the middles do not lie on those of the leaves, so their depths differ a little where a leaf is seen from the side

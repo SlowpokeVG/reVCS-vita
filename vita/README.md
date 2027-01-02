@@ -1,4 +1,4 @@
-# reVCS on the PS Vita (0.53-trace, 1.0.2)
+# reVCS on the PS Vita (0.54-trace, 1.0.3)
 
 Vita port of [Polarrrris/reVCS](https://github.com/Polarrrris/reVCS), based on the
 American PS2 release SLUS-21590. The Vita changes are applied directly to this
@@ -46,9 +46,16 @@ Defaults for an install without a `settings.txt`: 960 x 544, 60 pictures, SETUP 
 CUT CONTENT and PSP SOUNDS. An existing `settings.txt` stays as it is, with one exception since 0.52 and 1.0.1: a file without the line `version 2` gets `framerate 60` and
 `cutcontent 1` once, because the first versions wrote 30 and 0 into it by themselves.
 
-## Diagnostic build 0.53-trace
+## Diagnostic build 0.54-trace
 
-New in 0.53 and 1.0.2:
+New in 0.54 and 1.0.3:
+
+* A ride is smoother. Every six seconds one picture stood for two refreshes of the screen and the next one made up for it. The game begins a tick as late as it can, so that the pad is fresh, and one tick of thirty to forty is ten milliseconds longer than the
+  others: new houses, models, plants. The clock (`sTickClock` in `replayclock.h`) forgot such a tick after a second, now it remembers five. In the recorded ride 73 of 4157 ticks were late by this rule, 17 with the new one. The game reacts to the pad five
+  milliseconds later for that while there is something to load; the camera on the stick does not, it is turned for each picture.
+* The search for what is empty in a large plant (`CityLeaves`) is done in pieces of about two milliseconds a tick. It was a whole texture and a whole plant at once, 11 to 19 ms.
+
+New in 0.53 and 1.0.2 (not released):
 
 * The sea no longer breaks and flickers as soon as a boat is near, and neither do the people and models in front of it (first mission, the yacht). To draw no water inside of a boat the card marks those pixels, and for that it leaves the large
   picture in the middle and comes back. Its depth has to be written to memory on the way out. At 960 x 544 the picture that also draws the reflection of the cars did not do that (`StoresDepth` in `gfx.cpp`), so the rest was tested against the

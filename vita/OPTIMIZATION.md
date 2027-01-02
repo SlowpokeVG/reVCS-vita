@@ -1857,3 +1857,14 @@ A fault of the work on passes of 0.26, no change of speed meant.
 * Found with the PC build: it exchanges the depth buffers of a surface when the console would not write one (`ConsoleDepth`). With the old rule 299 scenes of a run beside a boat read a depth that nobody had kept, with the new one none, and the pictures are
   those of a card that loses nothing: equal, or 50 pixels of 286720 by one step of 255. None in Haiti, on a ride and at the pier at night either.
 * The cost: the first picture of a tick writes its depth like the second when a boat is near, and only then.
+
+## 0.54
+
+The camera in a ride, from run 0024 (0.52, 76 to 256 s, 59.8 FPS): 31 pictures of 10747 stood for two refreshes, one in six seconds, and two refreshes later the game made up for it with a step twice as long. Nothing else was uneven: between the others the
+way of the camera changes by 0.03 percent in the median.
+
+* Each time the thread that draws had waited for the tick, 18 to 28 ms and not 10, and the game had slept 20 ms before it began that tick. `BeginLate` leaves room for the longest tick lately, but that room went away by 0.4 ms a tick. Now it is the longest of the
+  last 128 to 160 ticks, still at most 12 ms more than usual. Replayed over the recorded ticks: 73 late before (31 by more than 4 ms), 17 now (3), begun 5 ms earlier on average. In `timing.cpp` a ride has a test of its own.
+* Some of the long ticks were `CityLeaves`: 11.3, 11.4, 14, 14, 18 and 19.2 ms. Both halves of it, `FindLeafFields` and `CutToLeaves`, go on in the next tick now after 96 lines or 48 triangles, and only one of them in a tick. The result is the same to the bit
+  (`leaf_cores.cpp`), up to 0.4 s later for a large plant.
+* On the PC, three places: 17 plants cut in pieces and at once by the old way, all 17 the same, two of them worth a mesh. The console has not run any of this yet.

@@ -1,9 +1,13 @@
-Diagnostic build 0.53-trace of the reVCS port for PlayStation Vita, based on
+Diagnostic build 0.54-trace of the reVCS port for PlayStation Vita, based on
 the American PS2 release (SLUS-21590). Requires your own extracted game files
 in `ux0:data/reVCS/disc/` and an installed `libshacccg.suprx`. It installs
 beside the ordinary build as `REVCS0002`.
 
 New in this build:
+
+* Driving is smoother: one picture in every six seconds stood for two refreshes while houses and plants were loaded. By the recorded ride that happens about a quarter as often now; not measured on the console yet.
+
+From 0.53:
 
 * The sea near the camera no longer falls apart and flickers when a boat is close, and people and models in front of it do not either. It hit the first mission, at 960 x 544 with cars in view.
 

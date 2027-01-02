@@ -63,6 +63,34 @@ TestCut(int rounds)
 		LeafFields f;
 		memset(&f, 0xAA, sizeof(f));
 		FindLeafFields(&f, &alpha[0], w, h);
+		{	// in pieces it is the same
+			LeafFieldSearch search;
+			LeafFields g;
+			search.Begin(&alpha[0], w, h);
+			int steps = 1;
+			while(!search.Step(&alpha[0], w, h, Whole(1, 200))) steps++;
+			search.End(&g);
+			assert(!memcmp(&f, &g, sizeof(f)) && steps <= 3 * h + 3);
+			std::vector<PlainVertex> many(Whole(3, 60)), whole, pieces;
+			for(PlainVertex &p : many){
+				for(int k = 0; k < 4; k++) p.v.position[k] = Whole(-32767, 32767), p.v.colour[k] = Whole(0, 255);
+				p.uv[0] = Any(-1, 2); p.uv[1] = Any(-1, 2);
+			}
+			std::vector<unsigned short> all(3 * Whole(1, 150)), a, b;
+			for(unsigned short &i : all) i = Whole(0, many.size() - 1);
+			std::vector<int> p(many.size(), -1), q = p;
+			const float size[3] = { 1.0f, 4.0f, 9.0f };
+			float left[2] = {}, right[2] = {};
+			const bool fits = CutToLeaves(&whole, &a, &p, left, &many[0], &all[0], all.size(), size, f.rows[HALF_LEAF], true, true);
+			bool fit = true;
+			for(size_t i = 0; i < all.size() && fit; ){
+				const size_t n = std::min(all.size() - i, size_t(3 * Whole(1, 60)));
+				fit = CutToLeaves(&pieces, &b, &q, right, &many[0], &all[i], n, size, f.rows[HALF_LEAF], true, true);
+				i += n;
+			}
+			assert(fits == fit && (!fits || (a == b && p == q && whole.size() == pieces.size() && left[0] == right[0] && left[1] == right[1])));
+			if(fits) for(size_t i = 0; i < whole.size(); i++) assert(!memcmp(&whole[i], &pieces[i], sizeof(PlainVertex)));
+		}
 		Level levels[2] = { Level(alpha.begin(), alpha.end()), Level(w * h / 4) };
 		for(int j = 0; j < h / 2; j++) for(int i = 0; i < w / 2; i++)
 			levels[1][j * (w / 2) + i] = (levels[0][2 * j * w + 2 * i] + levels[0][2 * j * w + 2 * i + 1] + levels[0][(2 * j + 1) * w + 2 * i] + levels[0][(2 * j + 1) * w + 2 * i + 1]) / 4;
