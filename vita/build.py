@@ -178,7 +178,7 @@ run('vita-mksfoex', '-s', 'TITLE_ID=' + title, '-s', 'APP_VER=' + app_version, '
 art = HERE + '/sce_sys/'
 vpk = W + '/reVCS-vita-%s.vpk' % VERSION
 if os.path.exists(vpk): os.remove(vpk)
-pictures = ['icon0.png'] + ['livearea/contents/' + n for n in ('bg.png', 'startup.png', 'template.xml')]
+pictures = ['icon0.png', 'pic0.png'] + ['livearea/contents/' + n for n in ('bg.png', 'startup.png', 'template.xml')]
 run('vita-pack-vpk', '-s', W + '/param.sfo', '-b', W + '/eboot.bin', *sum((['-a', art + n + '=sce_sys/' + n] for n in pictures), []),
 	*sum((['-a', f + '=loading/' + os.path.basename(f)] for f in sorted(glob.glob(HERE + '/loading/*.png'))), []), vpk)	# loading_edges.py
 

@@ -51,7 +51,9 @@ What did depend on the speed of the console is fixed:
 * **Aiming over the shoulder**, if you like it modern: CONTROLS → AIMING. The sight goes to whoever you look at and then it is yours. The classic lock-on is the default.
 * **Auto save.** After each mission passed, in a slot of its own. A floppy disk in the corner tells you. Your eight slots stay yours.
 * **Three resolutions**: 960 × 544, the 640 × 448 of the PS2 and the 480 × 272 of the PSP. Switched on the spot.
-* **The opening film in wide screen**, and pictures of loading that are not pulled wide.
+* **The opening film in wide screen**. The **pictures of loading** fill the screen too: all twelve are drawn on at the sides, not pulled wide.
+
+![A picture of loading, drawn on to the sides](https://raw.githubusercontent.com/SlowpokeVG/reVCS-vita/trace/vita/release/loading.jpg)
 
 ## Better than it was
 

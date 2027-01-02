@@ -1,4 +1,4 @@
-# reVCS on the PS Vita (0.49-trace, 1.0)
+# reVCS on the PS Vita (0.50-trace, 1.0)
 
 Vita port of [Polarrrris/reVCS](https://github.com/Polarrrris/reVCS), based on the
 American PS2 release SLUS-21590. The Vita changes are applied directly to this
@@ -12,7 +12,8 @@ Original author credits and licensing notices remain in the [root README](../REA
 | Path | Purpose |
 |---|---|
 | `platform/` | Vita backend, shaders, input, audio, disc cache and FPS overlay |
-| `sce_sys/` | VPK icon and LiveArea resources |
+| `sce_sys/` | VPK icon, picture of the start and LiveArea resources |
+| `loading/` | The sides of the twelve pictures of loading, drawn on to 16:9 (`loading_edges.py`) |
 | `toolchain/` | Pinned SDK, vitaGL and zlib setup |
 | `build.py` | ARM compilation, PS2 float transformations and VPK packaging |
 | `tests/` | Host checks and executable ARM regressions |
@@ -42,7 +43,7 @@ The text of the release is [release/NOTES.md](release/NOTES.md).
 Defaults since 0.49 and 1.0, for an install without a `settings.txt`: 960 x 544, unlocked, SETUP C, the camera NEW, FAST,
 AIMING ORIGINAL, auto save, colours of the PS2. An existing `settings.txt` is never changed.
 
-## Diagnostic build 0.49-trace
+## Diagnostic build 0.50-trace
 
 The launcher opens on RUN. Playing and measuring need nothing but this page:
 
@@ -155,7 +156,7 @@ New in 0.40:
   they are drawings on black, so each of their scenes gets its own 16:9 window around what it shows. Who owns the PSP game as well can put its `TITLES.PMF` beside `INTRO.PSS`, into `ux0:data/reVCS/`, or leave it at
   `ux0:data/VCS/PSP_GAME/USRDIR/RUNDATA/PSP/MOVIES/`: it was drawn for 16:9 and is taken then, with the sound of the PS2. X skips a film, the row Intro Movies leaves both out.
 * **Pictures of loading keep their shape.** They are 4:3 and were pulled to the whole width. Now they stand in the middle of a wide screen, and what is beside them can be drawn by anyone: `ux0:data/reVCS/loading/loadsc0.png`
-  to `loadsc11.png`, whole 16:9 pictures of any size of which only the sides are taken. Without them the sides are black.
+  to `loadsc11.png`, whole 16:9 pictures of any size of which only the sides are taken. Since 0.50 and 1.0 the sides of all twelve are drawn on and lie in the package; a picture on the card goes before them.
 * The logo of vitaGL is gone.
 
 New in 0.39:
