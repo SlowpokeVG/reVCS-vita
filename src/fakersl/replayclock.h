@@ -123,9 +123,12 @@ struct sTickClock {	// of the game thread
 	double begun, work, spread;	// when the work on it began; how long that usually takes, and how far off that is
 	double ready, longest, needed, stood;	// with sShowClock: when the tick was ready, the longest work lately, when the other thread wants the tick, how
 						// long the game had stood still
+	enum { LATELY = 5, EACH = 32 };
+	double lately[LATELY];	// the longest work of every EACH ticks: five seconds are remembered. In a ride one tick of thirty is ten milliseconds longer than the others (houses, models). Until
+	uint32 numTicks;	// 0.53 that was forgotten after a second, and the next one came too late
 	double handing;		// what comes after Done and before Next, without waiting. Until 0.36 nobody knew of it
 
-	sTickClock() : running(false), haveLength(false), anew(false), ready(0.0), handing(0.0) {}
+	sTickClock() : running(false), haveLength(false), anew(false), ready(0.0), numTicks(0), handing(0.0) {}
 	void Stop() { running = haveLength = false; }
 	// A tick is ready. When and how long is it shown?
 	void Ready(double now, double *start, double *time)
@@ -178,12 +181,18 @@ struct sTickClock {	// of the game thread
 			length = step = 2.0 * sScreenClock::Period();
 			work = longest = 0.5 * length;
 			spread = 0.0;
+			for(int32 i = 0; i < LATELY; i++) lately[i] = 0.0;
 			return;
 		}
 		const double took = Min(now - begun, 6.0 * sScreenClock::Period()), off = took - work;
+		numTicks++;
+		double &these = lately[numTicks / EACH % LATELY];
+		if(numTicks % EACH == 0) these = 0.0;
+		these = Max(these, took);
 		work += off / 8.0;
 		spread += ((off < 0.0 ? -off : off) - spread) / 4.0;
-		longest = Max(took, longest - 0.4 * CYCLES_PER_MS);
+		longest = 0.0;
+		for(int32 i = 0; i < LATELY; i++) longest = Max(longest, lately[i]);
 	}
 	void Give(double now, const struct sShowClock &shown);	// to the other thread, which waits for it
 	void Handed(double time) { handing += (time - handing) / 8.0; }

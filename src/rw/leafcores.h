@@ -183,23 +183,37 @@ FindLeafCores(LeafCores *out, const unsigned *pixels, unsigned width, unsigned h
 static const float LEAF_FIELD_ALPHA[LEAF_FIELDS] = { 1.0f, 62.0f, 118.0f };
 
 // alpha: of LeafAlpha, it stays. In the largest level as in the next one: the smaller ones are only seen when a field is less than a pixel
-inline void
-FindLeafFields(LeafFields *out, const unsigned char *alpha, unsigned width, unsigned height)
-{
+// In pieces: a texture of 128 x 128 takes the game's thread of the console up to ten milliseconds
+struct LeafFieldSearch {
 	enum { G = CORE_GRID };
-	memset(out, 0, sizeof(*out));
-	std::vector<unsigned char> half((width / 2) * (height / 2));
-	for(unsigned y = 0; y < height / 2; y++) for(unsigned x = 0; x < width / 2; x++){
-		const unsigned char *p = &alpha[(2 * y * width + 2 * x)];
-		half[y * (width / 2) + x] = (p[0] + p[1] + p[width] + p[width + 1] + 3) >> 2;
+	std::vector<unsigned char> half;
+	std::vector<unsigned short> line, rows;	// 4 is 1
+	int k, y;
+
+	void Begin(const unsigned char *alpha, unsigned width, unsigned height)
+	{
+		half.resize((width / 2) * (height / 2));
+		for(unsigned y = 0; y < height / 2; y++) for(unsigned x = 0; x < width / 2; x++){
+			const unsigned char *p = &alpha[(2 * y * width + 2 * x)];
+			half[y * (width / 2) + x] = (p[0] + p[1] + p[width] + p[width + 1] + 3) >> 2;
+		}
+		rows.assign(G * G, 0);
+		k = y = 0;
 	}
-	std::vector<unsigned short> line, before, rows(G * G);	// 4 is 1
-	for(int k = 0; k < 2; k++){
+	bool Step(const unsigned char *alpha, unsigned width, unsigned height, int lines);	// true: that was all
+	void End(LeafFields *out) const;
+};
+
+inline bool
+LeafFieldSearch::Step(const unsigned char *alpha, unsigned width, unsigned height, int lines)
+{
+	for(; k < 2; k++, y = 0){
 		const unsigned char *level = k ? &half[0] : alpha;
 		const int w = width >> k, h = height >> k;
 		// Between four middles the card mixes in both directions: the largest value of a field lies in a middle or on a border. Looked at are the middles and half of the way between them
 		line.assign(w, 0);
-		for(int y = 0; y <= 2 * h; y++){
+		for(; y <= 2 * h; y++){
+			if(lines-- <= 0) return false;
 			const unsigned char *p = &level[((y >> 1) & (h - 1)) * w], *q = y & 1 ? p : &level[(((y >> 1) + h - 1) & (h - 1)) * w];
 			for(int x = 0; x < w; x++) line[x] = p[x] + q[x];
 			// The rows of fields that touch this point. A pixel of several fields: all rows as far as the next point
@@ -224,6 +238,13 @@ FindLeafFields(LeafFields *out, const unsigned char *alpha, unsigned width, unsi
 			for(int i = y0 < 0 ? 0 : y0; i <= y1 && i < G; i++) for(int x = 0; x < G; x++) if(most[x] > rows[i * G + x]) rows[i * G + x] = most[x];
 		}
 	}
+	return true;
+}
+
+inline void
+LeafFieldSearch::End(LeafFields *out) const
+{
+	memset(out, 0, sizeof(*out));
 	out->hash = 2166136261u;
 	for(int f = 0; f < LEAF_FIELDS; f++) for(int y = 0; y < G; y++){
 		unsigned long long bits = 0;
@@ -231,6 +252,15 @@ FindLeafFields(LeafFields *out, const unsigned char *alpha, unsigned width, unsi
 		out->rows[f][y] = bits;
 		out->hash = ((out->hash ^ (unsigned)bits) * 16777619u ^ (unsigned)(bits >> 32)) * 16777619u;
 	}
+}
+
+inline void
+FindLeafFields(LeafFields *out, const unsigned char *alpha, unsigned width, unsigned height)
+{
+	LeafFieldSearch search;
+	search.Begin(alpha, width, height);
+	while(!search.Step(alpha, width, height, 1 << 20)) {}
+	search.End(out);
 }
 
 inline int LeafFloor(float x) { const int i = (int)x; return i - ((float)i > x); }	// without a call
@@ -331,7 +361,7 @@ MeasureLeaves(const Vertex *from, const unsigned short *triangles, unsigned num,
 }
 
 // The same triangles without what is empty in them: each keeps its corners or becomes a polygon with up to eleven. rows: of LeafFields, those that count for the test. Adds to the vertices
-// and indices. places: for each vertex of the model where it lies in `vertices`, -1: not yet. left: adds the area that stays and the one of before. false: too many
+// and indices. Several calls with a part of the triangles each give the same. places: for each vertex of the model where it lies in `vertices`, -1: not yet. left: adds the area that stays and the one of before. false: too many
 template<typename Vertex> bool
 CutToLeaves(std::vector<Vertex> *vertices, std::vector<unsigned short> *indices, std::vector<int> *places, float *left, const Vertex *from, const unsigned short *triangles, unsigned num, const float *scale,
 	const unsigned long long *rows, bool repeatU, bool repeatV)

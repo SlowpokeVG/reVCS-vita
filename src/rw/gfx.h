@@ -38,10 +38,12 @@ enum { MAX_CORES = 24, CORE_GRID = 64 };
 struct LeafCores { unsigned hash; unsigned char num, rects[MAX_CORES][4]; };	// left, top, right, bottom in 64ths of the texture, right and bottom not included. hash: of all of them	// leafcores.h
 enum { SOME_LEAF, HALF_LEAF, SOLID_LEAF, LEAF_FIELDS };
 struct LeafFields { unsigned hash; unsigned long long rows[LEAF_FIELDS][CORE_GRID]; };	// a bit for each field of the grid: there is at least so much alpha somewhere in it, see LEAF_FIELD_ALPHA
+struct LeafFieldSearch;
 struct TextureInfo {
 	Byte logWidth, logHeight, depth, numLevels, wrapU, wrapV, minAlpha, soft;
 	LeafCores cores;	// of leaves: what hides those behind them
 	LeafFields *fields;	// of plants: where there is something. malloc, nil: nobody has looked yet
+	struct LeafFieldSearch *search;	// new, for the fields: it is done in pieces
 	Byte *leaves;		// malloc, the alpha: nobody has looked for the cores yet, see GetLeafCores. nil: that is done, or these are no leaves
 #ifdef REVCS_VITA
 	SpriteShape seen[SHAPES], bright[SHAPES];	// around the texels with an alpha, with a colour of at least 1, 2, 3, 4, 6, 8, 12, 16
@@ -167,9 +169,12 @@ Range GetRange(State *state, Word stages, const Constants &constants, Mesh *mesh
 struct LeafParts { Word hash; const LeafCores *cores; const LeafFields *fields; Word numPasses; Byte test[2]; bool repeatU, repeatV; };	// cores of a dense one, fields of the others; test: which of the fields
 bool HasLeafParts(int look);	// it may, whether they are wanted now or not
 bool CutLeavesWanted();
-bool GetLeafParts(int look, bool dense, bool *searched, LeafParts *out);	// false: nothing, or not now. The search may take two milliseconds: only if nobody has *searched, and sets it
+bool GetLeafParts(int look, bool dense, bool *searched, LeafParts *out);	// false: nothing, or not now. The search takes some ticks. Two milliseconds of it in each, only if nobody has *searched, and sets it
 Mesh *MakeLeafCores(const LeafCores &cores, bool repeatU, bool repeatV, const PlainVertex *vertices, const Half *triangles, Word num);	// nil: nothing
-Mesh *MakeCutLeaves(const LeafParts &parts, const float *scale, const PlainVertex *vertices, const Half *triangles, Word num);	// a part for each pass. scale: squares for the axes. nil: not worth it
+struct LeafCut;	// one that is not finished
+LeafCut *BeginCutLeaves(const float *scale);	// squares for the axes
+bool CutMoreLeaves(LeafCut *cut, Mesh **out, const LeafParts &parts, const PlainVertex *vertices, const Half *triangles, Word num);	// true: done, with a part for each pass. nil: not worth it. Two milliseconds
+void ForgetCutLeaves(LeafCut *cut);
 bool JoinRange(Range *range, const Range &next);	// false: not possible
 // The state of a draw of the city, worked out once and kept until its texture goes. -1: not possible, DrawMesh has to do it. The colour of the fog is not part of it
 int MakeLook(const State &state, Word stages, const Constants &constants, const Mesh *mesh, bool full);

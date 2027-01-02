@@ -18,7 +18,7 @@ int32 CitySector();	// WorldModels.cpp
 
 enum { PAGE_VERTICES = 0xFFFF, MAX_PAGES = 6, VERTICES_PER_TICK = 6000, WAIT = 8, UNUSED = 15 };	// WAIT: ticks until the card has drawn the last picture with them
 
-struct sLeaves { uint32 first, num, texture; gfx::Mesh *mesh; float area; bool known, dense, bushy, cut; };	// texture: hash of what is known of it. known: with this texture the mesh was made, or there is none
+struct sLeaves { uint32 first, num, texture; gfx::Mesh *mesh; float area; bool known, dense, bushy, cut; gfx::LeafCut *making; };	// texture: hash of what is known of it. known: with this texture the mesh was made, or there is none
 struct sCityModel { std::vector<gfx::PlainVertex> vertices; std::vector<uint16> indices; bool layersKnown, hasLayers; std::vector<sLeaves> leaves; };
 struct sHole { uint32 first, num, tick; };	// free from this tick on
 struct sPage { gfx::Mesh *mesh; float origin[3]; std::vector<sHole> holes; };
@@ -91,8 +91,10 @@ CityForgetModels(gfx::Mesh *const *meshes, uint32 num, void (*destroy)(gfx::Mesh
 			continue;
 		gGoneIndices[0].push_back(std::vector<uint16>());
 		gGoneIndices[0].back().swap(model->second.indices);
-		for(uint32 k = 0; k < model->second.leaves.size(); k++)
+		for(uint32 k = 0; k < model->second.leaves.size(); k++){
 			if(model->second.leaves[k].mesh) destroy(model->second.leaves[k].mesh);
+			if(model->second.leaves[k].making) gfx::ForgetCutLeaves(model->second.leaves[k].making);
+		}
 		gModels.erase(model);
 		gone.push_back(meshes[i]);
 	}
@@ -128,7 +130,7 @@ CityLeaves(gfx::Mesh *mesh, const cVuMatrix &world, uint32 first, uint32 num, in
 		if(m.leaves.size() >= 16 || first + num > m.indices.size())	// more: its parts are joined in another way each time
 			return nil;
 		const gfx::LeafShape shape = gfx::MeasureLeaves(&m.vertices[0], &m.indices[first], num, scale);
-		const sLeaves one = { first, num, 0, nil, shape.area, false, shape.layers >= DENSE, shape.flat < FLAT, false };
+		const sLeaves one = { first, num, 0, nil, shape.area, false, shape.layers >= DENSE, shape.flat < FLAT, false, nil };
 		m.leaves.push_back(one);
 		l = &m.leaves.back();
 	}
@@ -137,30 +139,41 @@ CityLeaves(gfx::Mesh *mesh, const cVuMatrix &world, uint32 first, uint32 num, in
 	const bool dense = l->dense || !gfx::CutLeavesWanted();
 	if(!dense && !l->bushy)
 		return nil;
-	const bool enough = *searched;
 	gfx::LeafParts parts;
 	if(!gfx::GetLeafParts(look, dense, searched, &parts))
 		return nil;
+	sLeaves *begun = nil;
 	for(uint32 i = 0; i < m.leaves.size(); i++){	// the same with another texture
-		const sLeaves &k = m.leaves[i];
-		if(k.first == first && k.num == num && k.known && k.texture == parts.hash && k.cut == !dense){
+		sLeaves &k = m.leaves[i];
+		if(k.first != first || k.num != num || k.texture != parts.hash || k.cut != !dense) continue;
+		if(k.known){
 			*cut = k.cut;
 			return k.mesh;
 		}
+		if(k.making) begun = &k;
 	}
-	if(enough)	// some milliseconds of this thread for a whole street of palms
+	if(*searched)	// for a whole street of palms there are two milliseconds of this thread in a tick. It was all of a plant and its texture at once until 0.53, up to 19: the tick was late, and a picture stood twice
 		return nil;
-	if(l->known){
+	if(begun) l = begun;
+	else if(l->known || l->making){
 		if(m.leaves.size() >= 16)
 			return nil;
-		const sLeaves other = *l;
+		sLeaves other = *l;
+		other.known = false; other.making = nil; other.mesh = nil;
 		m.leaves.push_back(other);
 		l = &m.leaves.back();
 	}
 	*searched = true;
-	l->known = true; l->texture = parts.hash; l->cut = !dense;
-	l->mesh = dense ? gfx::MakeLeafCores(*parts.cores, parts.repeatU, parts.repeatV, &m.vertices[0], &m.indices[first], num) :
-		gfx::MakeCutLeaves(parts, scale, &m.vertices[0], &m.indices[first], num);
+	l->texture = parts.hash; l->cut = !dense;
+	if(dense) l->mesh = gfx::MakeLeafCores(*parts.cores, parts.repeatU, parts.repeatV, &m.vertices[0], &m.indices[first], num);
+	else{
+		if(l->making == nil) l->making = gfx::BeginCutLeaves(scale);
+		if(!gfx::CutMoreLeaves(l->making, &l->mesh, parts, &m.vertices[0], &m.indices[first], num))
+			return nil;
+		gfx::ForgetCutLeaves(l->making);
+		l->making = nil;
+	}
+	l->known = true;
 	*cut = l->cut;
 	return l->mesh;
 }
