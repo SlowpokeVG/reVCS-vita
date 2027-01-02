@@ -1,0 +1,49 @@
+name: Draft release
+
+# The button: Actions, "Draft release", Run workflow. Nothing is built here: it takes the build for playing of the last green
+# run of "Vita VPK" and makes a draft of its version, with the text of that commit. Publishing stays by hand.
+on:
+  workflow_dispatch:
+    inputs:
+      run:
+        description: 'Number of a run of "Vita VPK" (empty: the last green one)'
+        required: false
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency: draft-release
+
+jobs:
+  draft:
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RUN: ${{ inputs.run }}
+      API: repos/${{ github.repository }}
+    steps:
+      - name: Draft with text and VPK
+        run: |
+          set -euo pipefail
+          run=${RUN:-$(gh api "$API/actions/workflows/vita.yml/runs?status=success&per_page=1" --jq '.workflow_runs[0].id')}
+          read -r sha result path < <(gh api "$API/actions/runs/$run" --jq '"\(.head_sha) \(.conclusion) \(.path)"')
+          [[ $result = success && $path = .github/workflows/vita.yml* ]] || { echo "Run $run is no green run of Vita VPK"; exit 1; }
+          get() { gh api -H 'Accept: application/vnd.github.raw' "$API/contents/$1?ref=$sha"; }
+          version=$(get vita/RELEASE_VERSION | tr -d '[:space:]'); tag=v$version
+          gh api "$API/actions/runs/$run/artifacts" --jq ".artifacts[]|select(.name==\"reVCS-vita-$version\")|.id" > id
+          gh api "$API/actions/artifacts/$(cat id)/zip" > build.zip
+          vpk=reVCS-vita-$version.vpk; unzip -q build.zip "$vpk" SHA256SUMS; sha256sum -c --ignore-missing SHA256SUMS
+          get vita/release/NOTES.md > notes.md
+          title=$(head -1 notes.md | sed 's/^# *//')
+          # the title is the release's own; pictures from this commit, so that they stay as they are
+          tail -n +2 notes.md | sed "s#\(raw.githubusercontent.com/[^/]*/[^/]*\)/[^/]*/#\1/$sha/#g" > body.md
+          echo "$tag: $title, commit $sha, $(stat -c %s "$vpk") bytes"
+          if [ -n "${DRY:-}" ]; then exit 0; fi
+          state=$(gh api "$API/releases?per_page=100" --jq ".[]|select(.tag_name==\"$tag\")|\"\(.id) \(.draft)\"" | head -1)
+          case $state in
+            *false) echo "$tag is published already: raise vita/RELEASE_VERSION"; exit 1;;
+            *true) gh api -X DELETE "$API/releases/${state% *}";;  # an older draft of the same version
+          esac
+          gh release create "$tag" "$vpk" -R "$GITHUB_REPOSITORY" --draft --target "$sha" --title "$title" --notes-file body.md
+          echo "Draft of $tag is ready: https://github.com/$GITHUB_REPOSITORY/releases" >> "$GITHUB_STEP_SUMMARY"
