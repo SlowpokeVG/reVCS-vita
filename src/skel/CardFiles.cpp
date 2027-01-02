@@ -210,6 +210,9 @@ Date(sceMcStDateTime *out, time_t t)
 }
 
 // The card lists its files in the order in which they were made. The game writes ".", "..", its first file, icon.sys and the icon before the saves, whose names begin with a digit, and looks for saves from the 6th entry on
+#ifndef ReadDirectory	// auto_save.cpp looks at it as the Vita does
+#define ReadDirectory readdir
+#endif
 static int32 ListGroup(const char *name) { return name[0] == '.' ? 0 : name[0] >= '0' && name[0] <= '9' ? 2 : 1; }
 static bool IsListedBefore(const char *a, const char *b) { int32 x = ListGroup(a), y = ListGroup(b); return x != y ? x < y : strcmp(a, b) < 0; }
 
@@ -438,8 +441,8 @@ sceMcGetDir(int port, int slot, const char *name, unsigned int mode, int maxent,
 	enum { MAX_FILES = 256 };
 	char *names[MAX_FILES];
 	int32 numNames = 0, n = 0;
-	while(struct dirent *e = readdir(d))
-		if(numNames < MAX_FILES && !EndsWith(e->d_name, OLD) && !EndsWith(e->d_name, NEW)){
+	while(struct dirent *e = ReadDirectory(d))
+		if(numNames < MAX_FILES && e->d_name[0] != '.' && !EndsWith(e->d_name, OLD) && !EndsWith(e->d_name, NEW)){
 			Unescape(e->d_name);
 			int32 i = numNames++;
 			for(; i > 0 && IsListedBefore(e->d_name, names[i - 1]); i--) names[i] = names[i - 1];
@@ -447,15 +450,36 @@ sceMcGetDir(int port, int slot, const char *name, unsigned int mode, int maxent,
 		}
 	closedir(d);
 	bool root = strcmp(path, gRoot) == 0;
+	// Every directory of a card begins with these two, and the game counts on it: it looks for saves from the 6th entry on. Not every system names them (the Vita does not: the first two saves of a card were
+	// not to be seen)
+	static const char *const dots[] = { ".", ".." };
+	for(int32 i = 0; i < 2 && !root && n < maxent; i++)
+		if(Matches(pattern, dots[i])){
+			struct stat st;
+			memset(&table[n], 0, sizeof(table[n]));
+			if(stat(path, &st) == 0) Date(&table[n]._Create, st.st_mtime);
+			table[n]._Modify = table[n]._Create;
+			table[n].FileSizeByte = 2;
+			table[n].AttrFile = 0x8427 | sceMcFileAttrClosed;
+			strcpy((char*)table[n++].EntryName, dots[i]);
+		}
+	time_t shown = 0;	// of the save that the last entry is
 	for(int32 i = 0; i < numNames; free(names[i++])){
-		if(n >= maxent || !Matches(pattern, names[i]) || (root && names[i][0] == '.'))
+		if(n >= maxent || !Matches(pattern, names[i]))
 			continue;
 		char file[2100], onDisk[1000];
 		struct stat st;
 		Escape(onDisk, sizeof(onDisk), names[i]);
-		snprintf(file, sizeof(file), "%s/%s", path, names[i][0] == '.' ? names[i] : onDisk);
+		snprintf(file, sizeof(file), "%s/%s", path, onDisk);
 		if(stat(file, &st) < 0)
 			continue;
+		if(!root && ListGroup(names[i]) == 2){	// two in one slot, left by the time when the game did not see what it had to replace: the newer one
+			if(n && table[n - 1].EntryName[0] == names[i][0]){
+				if(st.st_mtime < shown) continue;
+				n--;
+			}
+			shown = st.st_mtime;
+		}
 		memset(&table[n], 0, sizeof(table[n]));
 		Date(&table[n]._Create, st.st_mtime);
 		Date(&table[n]._Modify, st.st_mtime);
@@ -465,6 +489,27 @@ sceMcGetDir(int port, int slot, const char *name, unsigned int mode, int maxent,
 		n++;
 	}
 	return Done(sceMcFuncNoGetDir, n);
+}
+static void
+DeleteSameSlot(const char *path)	// older ones, which sceMcGetDir does not show
+{
+	char dir[1024], from[1400], to[1410];
+	snprintf(dir, sizeof(dir), "%s", path);
+	char *name = strrchr(dir, '/');
+	*name++ = 0;
+	DIR *d = opendir(dir);
+	if(d == nil)
+		return;
+	char others[8][256];
+	int32 num = 0;
+	while(struct dirent *e = ReadDirectory(d))
+		if(e->d_name[0] == name[0] && !EndsWith(e->d_name, OLD) && !EndsWith(e->d_name, NEW) && num < 8) snprintf(others[num++], sizeof(others[0]), "%s", e->d_name);
+	closedir(d);
+	for(int32 i = 0; i < num; i++){
+		snprintf(from, sizeof(from), "%s/%s", dir, others[i]);
+		snprintf(to, sizeof(to), "%s%s", from, OLD);
+		RenameOver(from, to);
+	}
 }
 int
 sceMcDelete(int port, int slot, const char *name)
@@ -483,6 +528,8 @@ sceMcDelete(int port, int slot, const char *name)
 			snprintf(old, sizeof(old), "%s%s", path, OLD);
 			gOldFiles = true;
 			ok = RenameOver(path, old) == 0;
+			const char *file = strrchr(path, '/') + 1;
+			if(ok && ListGroup(file) == 2) DeleteSameSlot(path);
 		}
 	}
 	return Done(sceMcFuncNoDelete, ok ? sceMcResSucceed : sceMcResNoEntry);

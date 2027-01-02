@@ -41,8 +41,8 @@ enum {
 	VAR_CURRENT_WEAPON = 164,
 	VAR_ARMOUR,
 	VAR_MONEY,
-	VAR_INTERIOR_OF_CONTACT = 171,	// -1: outside. Both, and the next: where the player is put instead of his position
-	VAR_INTERIOR,
+	VAR_SAFEHOUSE = 171,	// -1, or in which one he is: the script loads it, then puts him to his position
+	VAR_BUSINESS,		// the same for the buildings of his empire
 	VAR_POSITION = 174,	// x, y, z
 	VAR_HEADING = 177,	// degrees
 	VAR_BUSY = 684,		// a mission or the like
@@ -78,7 +78,7 @@ IsPlayerFree(CPlayerInfo *info)
 {
 	CPlayerPed *player = info->m_pPed;
 	if(player == nil || player->DyingOrDead() || info->m_WBState != WBSTATE_PLAYING || TheCamera.GetFading() || TheCamera.m_WideScreenOn ||
-	   CPad::GetPad(0)->ArePlayerControlsDisabled() || CCutsceneMgr::Instance()->IsRunning() || cMenu::Instance()->IsActive() || CGame::currArea != AREA_MAIN_MAP)
+	   CPad::GetPad(0)->ArePlayerControlsDisabled() || CCutsceneMgr::Instance()->IsRunning() || cMenu::Instance()->IsActive())
 		return false;
 	if(player->InVehicle()){	// after loading he stands there on his feet: not in the sea and not in the air
 		CVehicle *v = player->m_pMyVehicle;
@@ -87,11 +87,19 @@ IsPlayerFree(CPlayerInfo *info)
 	return !player->bIsInTheAir && !player->GetIsInWater();
 }
 
+// Outside, or in a house where the game itself can be saved: the script finds the way back into these after loading. Not in a shop or in a place of a mission
+static bool
+IsPlaceKnown()
+{
+	const bool inside = Vars()[VAR_SAFEHOUSE] != -1 || Vars()[VAR_BUSINESS] != -1;
+	return inside == (CGame::currArea != AREA_MAIN_MAP);
+}
+
 static bool
 MayBeSaved(CPlayerInfo *info)
 {
 	return IsPlayerFree(info) && !CTheScripts::IsPlayerOnAMission() && !CTheScripts::bAlreadyRunningAMissionScript && Vars()[VAR_BUSY] == 0 &&
-		Vars()[VAR_INTERIOR_OF_CONTACT] == -1 && Vars()[VAR_INTERIOR] == -1 && IsStoryWaiting();
+		IsPlaceKnown() && IsStoryWaiting();
 }
 
 static bool
