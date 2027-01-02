@@ -1739,7 +1739,12 @@ KeepDepth(Gl3Raster *n)
 	QueueGL<vglSetFramebufferStoreLoadMode>(GLuint(n->fbo), GLboolean(write), GLboolean(read));
 }
 void VitaKeepDepth(bool needed, bool again) { gReadDepth = needed; gWriteDepth = again; }
-void VitaNoDepth(Raster *r) { GETGL3RASTEREXT(r)->maxAnisotropy |= DEPTH_UNUSED; }
+void
+VitaNoDepth(Raster *r, bool unused)
+{
+	Gl3Raster *n = GETGL3RASTEREXT(r);
+	n->maxAnisotropy = unused ? n->maxAnisotropy | DEPTH_UNUSED : n->maxAnisotropy & ~DEPTH_UNUSED;
+}
 
 // ----- the buffers of the display as pictures. They are used in turn, so the number of swaps tells which one comes next, though the owner of vitaGL may be behind
 enum { SCREENS = 3 };

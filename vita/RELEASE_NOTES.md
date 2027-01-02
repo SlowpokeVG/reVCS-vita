@@ -1,9 +1,13 @@
-Diagnostic build 0.52-trace of the reVCS port for PlayStation Vita, based on
+Diagnostic build 0.53-trace of the reVCS port for PlayStation Vita, based on
 the American PS2 release (SLUS-21590). Requires your own extracted game files
 in `ux0:data/reVCS/disc/` and an installed `libshacccg.suprx`. It installs
 beside the ordinary build as `REVCS0002`.
 
 New in this build:
+
+* The sea near the camera no longer falls apart and flickers when a boat is close, and people and models in front of it do not either. It hit the first mission, at 960 x 544 with cars in view.
+
+From 0.52:
 
 * *FRAME RATE* on the page DISPLAY: 30, 40 or 60, and 60 at first. A `settings.txt` of an older version gets 60 and *CUT CONTENT* once.
 * *CUT CONTENT* is on at first. *PSP SOUNDS* is a row of its own, for what the files of the PSP version give. From the next start on.

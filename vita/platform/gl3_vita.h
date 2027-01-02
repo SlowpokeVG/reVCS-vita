@@ -67,7 +67,7 @@ bool VitaTakesSoft(bool mixed);	// can other sprites go there too? mixed: also t
 enum { ALPHA_AS_IT_IS, ALPHA_STAYS, ALPHA_SHOWS };	// SHOWS: times 1 - that of the source
 void VitaSmallAlpha(int way);	// what the blending does with the alpha of the target
 void VitaAddPicture(Raster *picture);	// over the whole target, with the blending that is set
-void VitaNoDepth(Raster *picture);	// what lies in its depth buffer is not used once another picture was drawn to
+void VitaNoDepth(Raster *picture, bool unused = true);	// what lies in its depth buffer is not used once another picture was drawn to
 void VitaKeepDepth(bool needed, bool again);	// for the next target alone: is what lies in its depth buffer used, and will it be when another picture was drawn to?
 void VitaPass(unsigned pass);	// what the next change of the target is for, see pass_timers.h. Without it: what the size tells
 void VitaGivePixels(Raster *raster, unsigned char *pixels);	// of a new texture; memory of malloc that the upload frees

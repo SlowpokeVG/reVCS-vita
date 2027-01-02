@@ -1,4 +1,4 @@
-# reVCS on the PS Vita (0.52-trace, 1.0.1)
+# reVCS on the PS Vita (0.53-trace, 1.0.2)
 
 Vita port of [Polarrrris/reVCS](https://github.com/Polarrrris/reVCS), based on the
 American PS2 release SLUS-21590. The Vita changes are applied directly to this
@@ -46,7 +46,14 @@ Defaults for an install without a `settings.txt`: 960 x 544, 60 pictures, SETUP 
 CUT CONTENT and PSP SOUNDS. An existing `settings.txt` stays as it is, with one exception since 0.52 and 1.0.1: a file without the line `version 2` gets `framerate 60` and
 `cutcontent 1` once, because the first versions wrote 30 and 0 into it by themselves.
 
-## Diagnostic build 0.52-trace
+## Diagnostic build 0.53-trace
+
+New in 0.53 and 1.0.2:
+
+* The sea no longer breaks and flickers as soon as a boat is near, and neither do the people and models in front of it (first mission, the yacht). To draw no water inside of a boat the card marks those pixels, and for that it leaves the large
+  picture in the middle and comes back. Its depth has to be written to memory on the way out. At 960 x 544 the picture that also draws the reflection of the cars did not do that (`StoresDepth` in `gfx.cpp`), so the rest was tested against the
+  depth of an older picture: every other picture at 60. In the code since 0.26. `vita/tests/depth_scenes.py` goes through 20000 random ticks with a model of the card, and `VCS_LEANDEPTH=1` lets the PC build lose depth as the console does.
+* `VCS_FRAMERATE` and `VCS_HIFPS` in `env.txt` are for the trace build. The build for playing has the same folder and began with 30 at every start if such a line was left there; now it says in `log.txt` that it does not use it.
 
 New in 0.52 and 1.0.1:
 

@@ -284,7 +284,15 @@ static bool IsOfScreen(Raster *r);
 static void ForgetAlpha(Surface *s);
 
 static const Surface *gComeTo;	// where the card was sent last
+#ifndef __vita__
+static bool gClearsDepth;	// the scene begins with that
+#endif
 static bool gReflected;		// the reflection was made in this picture
+static const Raster *gAsideDepth;	// the small picture, while it is drawn apart and its depth is looked at after the card was somewhere else
+
+// A scene of the card begins: does one after it need the depth that it leaves? again is what TickNeeds knows of pictures that go away to make the reflection and come back. Those that make it
+// before everything else (DrawsReflectionAside) have drawn nothing of the large one yet
+static inline bool StoresDepth(bool keep, bool again) { return keep && (again || !gReflected || gWay == TickNeeds::LATER); }
 
 #ifdef __vita__
 // The sheets of the rain (PRIM_SHEETS) lie over the whole picture several times. They wait until the scene is done and go to a small picture then, which the programs for the
@@ -317,6 +325,32 @@ static void ForgetSoft() { gSoft.states.clear(); gSoft.sprites.clear(); gSoft.ve
 static void DrawSoftNow() { if(gSheets.now == SHEETS_WAIT && gSoft.sprites.size()) DrawSheetsHere(); }	// one of their textures goes
 #endif
 
+#ifndef __vita__
+// VCS_LEANDEPTH=1: the PC has the depth and the stencil as the card of the Vita has them. That one works in scenes: a scene takes them from the memory or begins without, and leaves them
+// in the memory or not (KeepDepth in gl3_vita.cpp). What was not kept is not simply gone: a later scene finds what an older one has left there
+static void
+ConsoleDepth(Surface *s, bool read, bool store)
+{
+	read &= !gClearsDepth;
+	if(s->raster->width < 512 && s->raster != gAsideDepth) read = store = false;	// VitaNoDepth
+	struct Scene { Camera *camera; Raster *memory, *other; bool stored; };
+	static std::vector<Scene> scenes;
+	Scene *now = nil;
+	for(Scene &old : scenes) if(old.camera == s->camera) now = &old;
+	if(now == nil){
+		scenes.push_back({ s->camera, s->camera->zBuffer, nil, true });
+		now = &scenes.back();
+	}
+	if(read && !now->stored) printf("LEANDEPTH picture %u: a scene of %d x %d reads a depth that the one before did not keep\n", gPicture, s->raster->width, s->raster->height);
+	if(read && !store) store = true;	// it would have to be copied
+	if(!store && now->other == nil) now->other = Raster::create(now->memory->width, now->memory->height, 0, Raster::ZBUFFER);
+	s->camera->zBuffer = store ? now->memory : now->other;
+	now->stored = store;
+	RGBA c = makeRGBA(0, 0, 0, 0);
+	if(!read) s->camera->clear(&c, Camera::CLEARZ | Camera::CLEARSTENCIL);
+}
+#endif
+
 static void
 ComeTo(Surface *s)	// before that
 {
@@ -324,10 +358,19 @@ ComeTo(Surface *s)	// before that
 	bool again = true;
 	const bool keep = gNeeds == nil || gNeeds->HasDepth(s, gWay, &again);
 	if(!keep && s != gComeTo && revcs::trace::enabled(revcs::trace::LeanDepth)) s->stencilVersion = 0;	// a part of the depth
-	const bool sheets = gNeeds && (gNeeds->sheets || gSoft.expected) && !gSheets.over && s->width >= 512 && TakesSheets(), store = sheets || (keep && (again || !gReflected));
+	const bool sheets = gNeeds && (gNeeds->sheets || gSoft.expected) && !gSheets.over && s->width >= 512 && TakesSheets(), store = sheets || StoresDepth(keep, again);
 	gl3::VitaKeepDepth(keep, store);
 	if(s->width >= 512) gSheets.stored = store;
 	gReflected |= s->width == 128;
+#else
+	static const bool lean = getenv(GAME_ENV "LEANDEPTH") != nil;
+	if(lean && s != gComeTo){
+		bool again = true;
+		const bool keep = gNeeds == nil || gNeeds->HasDepth(s, gWay, &again);
+		if(!keep) s->stencilVersion = 0;
+		ConsoleDepth(s, keep, StoresDepth(keep, again));
+		gReflected |= s->width == 128;
+	}
 #endif
 	gComeTo = s;
 }
@@ -338,7 +381,13 @@ Clear(Surface *s, RGBA *colour, uint32 mode)
 #ifdef __vita__
 	if(gSheets.now == SHEETS_WAIT && s == gSheets.scene && mode & Camera::CLEARZ) DrawSheetsHere();
 #endif
+#ifndef __vita__
+	gClearsDepth = mode & Camera::CLEARZ;
 	ComeTo(s);
+	gClearsDepth = false;
+#else
+	ComeTo(s);
+#endif
 	s->camera->clear(colour, mode);
 }
 
@@ -3299,6 +3348,8 @@ StartPicture(bool first, const TickNeeds *needs)
 	const bool canLeaveOut = gSimple && gReflection && gReflection == needs->reflection && revcs::trace::enabled(revcs::trace::TickMirror);
 	if(canLeaveOut && !needs->reflects && !gReadsOldReflection && revcs::trace::enabled(revcs::trace::LeanEffects)) gFirstPicture = false;	// no car to be seen
 	gWay = (canLeaveOut && !gFirstPicture) || DrawsReflectionAside() ? TickNeeds::LATER : TickNeeds::FIRST;
+#else
+	gWay = DrawsReflectionAside() ? TickNeeds::LATER : TickNeeds::FIRST;
 #endif
 }
 
@@ -3328,6 +3379,13 @@ BeginReflection()
 	s->scaleX = (float)s->rasterWidth / s->width; s->scaleY = (float)s->rasterHeight / s->height;
 	gStale = nil;
 	gLastLook = -1; gComeTo = nil;
+	bool again;
+	if(gNeeds->HasDepth(s, TickNeeds::LATER, &again)){
+		gAsideDepth = to->raster;
+#ifdef __vita__
+		gl3::VitaNoDepth(to->raster, false);
+#endif
+	}
 	NAME_PASS(Mirror);
 }
 
@@ -3338,6 +3396,10 @@ EndReflection()
 	DrawWaiting();
 	SetTarget(nil);
 	ForgetAlpha(s);
+#ifdef __vita__
+	if(gAsideDepth) gl3::VitaNoDepth(to->raster);
+#endif
+	gAsideDepth = nil;
 	to->copy = s->copy;
 	s->raster = gAside.raster; s->camera = gAside.camera; s->copy = gAside.copy;
 	s->rasterWidth = gAside.rasterWidth; s->rasterHeight = gAside.rasterHeight;

@@ -1845,3 +1845,15 @@ No change of speed meant, except for tear gas.
 * **A line through a house** (`CCollision::TestLineOfSight`): of a model whose triangles come in several runs only the first run whose box the line meets was looked at. The glare of the sun came through walls, and so did the eyes of people. The PSP version goes on with the other runs. Part of `enginefixes`.
 * **Tear gas**: three puffs a tick, 270 at a time, are one in every other tick now, 58 at a time and denser.
 * The second rain of 0.27 is gone.
+
+## 0.53
+
+A fault of the work on passes of 0.26, no change of speed meant.
+
+* `LeanDepth` lets the card write the depth of a picture only if it comes back to it and looks at it. With `OwnMirror` the reflection of the cars is drawn before everything else, so the large picture is not left for it. But `gReflected` was true from the
+  start then, and the rule took that for "the card is back from the reflection already, nothing follows". With a boat in view something does follow: `MarkAlpha` copies the picture and makes a stencil of its alpha before the water is drawn. What came after
+  that found the depth of an older picture. Only in the first of the two pictures of a tick, so at 60 it was there and gone 30 times a second.
+* The reflection itself is kept in the same way now when the card leaves it in the middle (128 x 128, only then).
+* Found with the PC build: it exchanges the depth buffers of a surface when the console would not write one (`ConsoleDepth`). With the old rule 299 scenes of a run beside a boat read a depth that nobody had kept, with the new one none, and the pictures are
+  those of a card that loses nothing: equal, or 50 pixels of 522240 by one step of 255. None in Haiti, on a ride and at the pier at night either.
+* The cost: the first picture of a tick writes its depth like the second when a boat is near, and only then.
