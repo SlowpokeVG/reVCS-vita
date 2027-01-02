@@ -298,7 +298,7 @@ bool
 SkelAudioInit(const tSkelAudio *config)
 {
 	gSpuLimiter = config->device;
-	tSoundHost host = { config->data, config->wav, config->calls, config->path };
+	tSoundHost host = { config->data, config->wav, config->calls, config->path, config->pspSamples };
 	if(!SoundHostInit(&host)) return false;
 	if(const char *volume = getenv(GAME_ENV "VOLUME")) SkelAudioSetVolume(atoi(volume));
 	if(!config->device) return true;

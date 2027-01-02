@@ -1,5 +1,6 @@
 // Collision sounds: queue, one shot and looping sounds. cAudioCollision::Reset and cAudioCollisionManager::Reset are in the headers' users
 #include "audiomanager.h"
+#include "../extras/cutcontent.h"
 #include "sampman.h"
 #include "entity.h"
 #include "ped.h"
@@ -137,7 +138,9 @@ void cAudioManager::SetUpOneShotCollisionSound(const cAudioCollision &col)
 			if(m_sQueueSample.m_nVolume > 0){
 				m_sQueueSample.m_nSampleIndex = gOneShotCol[s1];
 				switch(m_sQueueSample.m_nSampleIndex){
-				case 99: m_sQueueSample.m_nSampleIndex += (m_anRandomTable[0] + i) % 4; break;
+				case 99:
+					REPLAY(if(HasPspSound()){ const uint32 n = (m_anRandomTable[0] + i) % 6; m_sQueueSample.m_nSampleIndex = n < 4 ? 99 + n : PSP_CAR_PANEL_5 + n - 4; break; })	// six of them
+					m_sQueueSample.m_nSampleIndex += (m_anRandomTable[0] + i) % 4; break;
 				case 95: m_sQueueSample.m_nSampleIndex += (m_anRandomTable[1] + i) % 4; break;
 				case 65: break;
 				case 117: m_sQueueSample.m_nSampleIndex += (m_anRandomTable[3] + i) % 3; break;

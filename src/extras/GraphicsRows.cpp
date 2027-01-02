@@ -49,6 +49,7 @@ const sGraphicsRow gAimingRow = { OWN_AIMING, "OWN_AIM", { "OWN_CM0", "OWN_AI1",
 
 const sGraphicsRow gAutoSaveRow = { OWN_AUTOSAVE, nil, { "OWN_AS0", "OWN_AS1" }, SETTING_AUTOSAVE, false };
 const sGraphicsRow gSoundsRow = { OWN_SOUNDS, "OWN_SND", { "OWN_SN0", "OWN_SN1" }, SETTING_SOUNDFIXES, false };
+const sGraphicsRow gCutContentRow = { OWN_CUTCONTENT, "OWN_CUT", { "FEM_OFF", "FEM_ON" }, SETTING_CUTCONTENT, false };
 
 const sGraphicsRow *
 FindGraphicsRow(int32 id)
@@ -57,6 +58,8 @@ FindGraphicsRow(int32 id)
 		return &gAutoSaveRow;
 	if(id == OWN_SOUNDS)
 		return &gSoundsRow;
+	if(id == OWN_CUTCONTENT)
+		return &gCutContentRow;
 #ifdef VITA_ROWS
 	for(const sGraphicsRow &r : gDisplayRows)
 		if(r.option == id)
@@ -156,6 +159,7 @@ FindOwnText(const char *key)
 		{ "OWN_WEA", "WEATHER", "METEO", "WETTER", "METEO", "CLIMA" }, { "OWN_WE1", "LESS RAIN", "MOINS DE PLUIE", "WENIGER REGEN", "MENO PIOGGIA", "MENOS LLUVIA" },
 		{ "OWN_SND", "ENGINES, GUNS", "MOTEURS, ARMES", "MOTOREN, WAFFEN", "MOTORI, ARMI", "MOTORES, ARMAS" }, { "OWN_SN0", "AS ON PS2", "COMME SUR PS2", "WIE AUF PS2", "COME SU PS2", "COMO EN PS2" },
 		{ "OWN_SN1", "CORRECTED", "CORRIGES", "KORRIGIERT", "CORRETTI", "CORREGIDOS" },
+		{ "OWN_CUT", "CUT CONTENT", "CONTENU COUPE", "ENTFERNTES", "CONTENUTI TAGLIATI", "CONTENIDO CORTADO" },
 		{ "OWN_AIM", "AIMING", "VISEE", "ZIELEN", "MIRA", "PUNTER\315A" }, { "OWN_AI1", "FREE, ASSISTED", "LIBRE, ASSISTEE", "FREI, MIT HILFE", "LIBERA, ASSISTITA", "LIBRE, CON AYUDA" }, { "OWN_AI2", "FREE", "LIBRE", "FREI", "LIBERA", "LIBRE" },
 		{ "OWN_LA", "SETUP A", "CONFIG. A", "KONFIG. A", "CONFIGURAZIONE A", "CONFIGURACI\323N A" }, { "OWN_LB", "SETUP B", "CONFIG. B", "KONFIG. B", "CONFIGURAZIONE B", "CONFIGURACI\323N B" },
 		{ "OWN_LC", "SETUP C", "CONFIG. C", "KONFIG. C", "CONFIGURAZIONE C", "CONFIGURACI\323N C" },

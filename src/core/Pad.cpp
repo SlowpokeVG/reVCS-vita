@@ -36,6 +36,7 @@
 #include "../extras/padlayouts.h"
 #include "../extras/modernaim.h"
 #include "../extras/cheatpresses.h"
+#include "../extras/cutcontent.h"
 int32 ReadPadPresses(cPadPresses *presses, char *codes, int32 max);	// Input.cpp. -1: the system does not keep what the pad did
 #endif
 
@@ -146,6 +147,7 @@ void WeaponCheat3()
 	CHud::Instance()->SetHelpMessage(TheText.Get("CHEAT2"), true, false, true);
 	CStreaming::RequestModel(MI_CHAINSAW, STREAMFLAGS_DONT_REMOVE);
 	CStreaming::RequestModel(MI_GRENADE, STREAMFLAGS_DONT_REMOVE);
+	REPLAY(if(CutContent()) CStreaming::RequestModel(MODEL_TEARGAS, STREAMFLAGS_DONT_REMOVE);)
 	CStreaming::RequestModel(MI_PYTHON, STREAMFLAGS_DONT_REMOVE);
 	CStreaming::RequestModel(MI_SPAS12_SHOTGUN, STREAMFLAGS_DONT_REMOVE);
 	CStreaming::RequestModel(MI_MP5, STREAMFLAGS_DONT_REMOVE);
@@ -155,7 +157,7 @@ void WeaponCheat3()
 	CStreaming::RequestModel(MI_MINIGUN2, STREAMFLAGS_DONT_REMOVE);
 	CStreaming::LoadAllRequestedModels(false);
 	FindPlayerPed()->GiveWeapon(WEAPONTYPE_CHAINSAW, 0, true);
-	FindPlayerPed()->GiveWeapon(WEAPONTYPE_GRENADE, 10, true);
+	FindPlayerPed()->GiveWeapon(REPLAY(CutContent() ? WEAPONTYPE_TEARGAS :) WEAPONTYPE_GRENADE, 10, true);	// (cutcontent.h) the tear gas is finished, but nothing in the game gives it
 	FindPlayerPed()->GiveWeapon(WEAPONTYPE_PYTHON, 40, true);
 	FindPlayerPed()->GiveWeapon(WEAPONTYPE_SPAS12_SHOTGUN, 30, true);
 	FindPlayerPed()->GiveWeapon(WEAPONTYPE_MP5, 100, true);
@@ -164,6 +166,7 @@ void WeaponCheat3()
 	FindPlayerPed()->GiveWeapon(WEAPONTYPE_MINIGUN, 500, true);
 	CStreaming::SetModelIsDeletable(MI_CHAINSAW);
 	CStreaming::SetModelIsDeletable(MI_GRENADE);
+	REPLAY(if(CutContent()) CStreaming::SetModelIsDeletable(MODEL_TEARGAS);)
 	CStreaming::SetModelIsDeletable(MI_PYTHON);
 	CStreaming::SetModelIsDeletable(MI_SPAS12_SHOTGUN);
 	CStreaming::SetModelIsDeletable(MI_MP5);

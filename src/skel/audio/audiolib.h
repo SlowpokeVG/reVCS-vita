@@ -6,6 +6,14 @@
 enum { AUDIO_RATE = 48000 };
 enum { AUDIO_SERVER_MUSIC = 0x65686578, AUDIO_SERVER_SAMPLES = 0x65686579 };	// numbers of the RPC servers, as in sceSifBindRpc
 
+// The PSP version has the same samples in the same order with 57 more in the first bank; its files stand in for those that were made smaller for the PS2 and give some that were left out
+enum {	// numbers behind all those of the PS2
+	FIRST_PSP_SOUND = 8000,
+	PSP_BICYCLE_BELL = FIRST_PSP_SOUND, PSP_CAR_PANEL_5, PSP_CAR_PANEL_6, PSP_HIT_BALL,
+	END_OF_PSP_SOUNDS
+};
+struct tPspSample { uint32 offset, length, frequency; };
+
 struct tAudioConfig {
 	int32 (*open)(const char *name, uint32 *size);	// "\\AUDIO\\MUSIC\\HEAD.VB;1" -> any number >= 0, or -1
 	int32 (*read)(int32 file, uint32 offset, void *buffer, uint32 bytes);	// -> bytes read
@@ -13,6 +21,7 @@ struct tAudioConfig {
 	int32 seekFrames;	// model of the drive, in frames of 48 kHz: before a read that does not follow the last one ..
 	int32 sectorsPerSecond;	// .. and its speed. 0 and 0: AUDIO_SEEK, AUDIO_SPEED. Both are assumptions, not measured
 	void (*willRead)(int32 file, uint32 offset, uint32 bytes);	// may be nil. Comes when the drive begins, "read" when it has finished
+	const tPspSample *pspSamples;	// the table of the PSP (7779 entries); nil: none. The files are then opened as "\\PSP\\SFX13.RAW;1"
 };
 enum { AUDIO_SEEK = AUDIO_RATE / 10, AUDIO_SPEED = 2500 };
 
@@ -26,3 +35,5 @@ void AudioMix(int16 *out, int32 frames);	// left, right, ..; out may be nil: tim
 struct tAudioVoice { bool on, keyedOff; uint16 volumeLeft, volumeRight, pitch; uint32 start, position; int32 envelope; };
 void AudioGetVoice(int32 voice, tAudioVoice *info);	// 0-43 the channels of the game, 46 and 47 the music
 uint32 AudioTime();	// frames since AudioInit
+enum { PSP_ENGINES = 1, PSP_SPEECH = 2, PSP_SOUNDS = 4 };
+uint32 AudioPspParts();	// what comes from the files of the PSP, once the game has begun with the samples

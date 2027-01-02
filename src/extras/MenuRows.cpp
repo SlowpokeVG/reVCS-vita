@@ -153,27 +153,29 @@ AddControlRows(cMenuPage *page)
 }
 #endif
 
-// The page for the sound: the row above the name of the station, and the three rows of the game move up to make room
+// The page for the sound: two rows above the name of the station, and the three rows of the game move up to make room
 static void
 AddSoundsRow(cMenuPage *page)
 {
-	enum { NUM = 5 };
-	static const char *const rows[NUM] = { "RADIO_STATION_MI", "Music_Volume_MI", "Sfx_Volume_MI", "MONO_STEREO", "own_sounds" };
-	cMultiStateMenuItem *last = FindRow(page, rows[NUM - 2]);
-	for(int32 i = 0; i < NUM - 1; i++)
+	enum { NUM = 6, OWN = 4 };
+	static const char *const rows[NUM] = { "RADIO_STATION_MI", "Music_Volume_MI", "Sfx_Volume_MI", "MONO_STEREO", "own_sounds", "own_cut" };
+	cMultiStateMenuItem *last = FindRow(page, rows[OWN - 1]);
+	for(int32 i = 0; i < OWN; i++)
 		if(page->FindItem(_STL::string(rows[i])) == nil)
 			return;
 	if(last == nil)
 		return;
 	cMenuItem *first = MenuCast<cMenuItem>(page->FindItem(_STL::string(rows[1])));
 	const int32 bottom = last->m_y, top = first->m_y - (bottom - first->m_y) * 3 / 8;
-	cOwnMenuItem *row = MakeRow(gSoundsRow, rows[NUM - 1], last);
-	row->m_width = last->m_width;
-	row->m_y = bottom;
-	for(int32 i = 1; i < NUM - 1; i++)
-		MenuCast<cMenuItem>(page->FindItem(_STL::string(rows[i])))->m_y = top + (bottom - top) * (i - 1) / 3;
-	Go(row, TRIGGER_CANCEL_PRESSED, ACTION_FOCUS_TO_MASTER_PAGE, "");
-	page->AddItem(row);
+	for(int32 i = OWN; i < NUM; i++){
+		cOwnMenuItem *row = MakeRow(i == OWN ? gSoundsRow : gCutContentRow, rows[i], last);
+		row->m_width = last->m_width;
+		row->m_y = top + (bottom - top) * (i - 1) / (NUM - 2);
+		Go(row, TRIGGER_CANCEL_PRESSED, ACTION_FOCUS_TO_MASTER_PAGE, "");
+		page->AddItem(row);
+	}
+	for(int32 i = 1; i < OWN; i++)
+		MenuCast<cMenuItem>(page->FindItem(_STL::string(rows[i])))->m_y = top + (bottom - top) * (i - 1) / (NUM - 2);
 	for(int32 i = 0; i < NUM; i++)
 		GoUpAndDown(MenuCast<cMenuItem>(page->FindItem(_STL::string(rows[i]))), rows[(i + NUM - 1) % NUM], rows[(i + 1) % NUM]);
 }

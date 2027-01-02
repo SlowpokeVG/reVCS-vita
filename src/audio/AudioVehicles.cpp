@@ -18,6 +18,7 @@
 #include "world.h"
 #include "ZoneCull.h"
 #include "../extras/gamefixes.h"
+#include "../extras/cutcontent.h"
 class CGame { public: static int32 currArea; };	// see MusicManager.cpp
 extern "C" float sinf(float x);
 #define Clamp2(v, center, radius) ((v) > (center) ? Min(v, (center) + (radius)) : Max(v, (center) - (radius)))
@@ -1486,7 +1487,7 @@ bool cAudioManager::ProcessVehicleHorn(cVehicleParams &params)
 		if(params.m_pVehicle->m_bSirenOrAlarm && UsesSirenSwitching(params)) return true;
 		if(params.m_pVehicle->m_modelIndex == 244) return true;
 		if(params.m_pVehicle->IsAlarmOn()) return true;
-		if(params.m_VehicleType == VEHICLE_TYPE_BICYCLE) return true;
+		if(params.m_VehicleType == VEHICLE_TYPE_BICYCLE REPLAY(&& !(CutContent() && HasPspSound()))) return true;	// so that the code for its bell below is never reached, on the PSP neither
 		if(params.m_pVehicle->m_nCarHornTimer > 0){
 			if(params.m_pVehicle->GetStatus() != STATUS_PLAYER){
 				if(params.m_pVehicle->m_nCarHornTimer > 44) params.m_pVehicle->m_nCarHornTimer = 44;
@@ -1499,7 +1500,7 @@ bool cAudioManager::ProcessVehicleHorn(cVehicleParams &params)
 			if(m_sQueueSample.m_nVolume > 0){
 				m_sQueueSample.m_nCounter = 4;
 				if(params.m_VehicleType == VEHICLE_TYPE_BICYCLE){
-					m_sQueueSample.m_nSampleIndex = 65;
+					m_sQueueSample.m_nSampleIndex = 65; REPLAY(m_sQueueSample.m_nSampleIndex = PspSound(65, PSP_BICYCLE_BELL);)
 					m_sQueueSample.m_nFrequency = 22000;
 					m_sQueueSample.m_nLoopCount = 1;
 					m_sQueueSample.m_nFramesToPlay = 0;

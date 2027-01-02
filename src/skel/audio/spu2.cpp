@@ -57,15 +57,21 @@ AdpcmDecode(const uint8 *block, tAdpcmState &state, int16 *out)
 }
 
 void
-SpuInit()
+SpuInit(uint32 more)
 {
 	uint8 *memory = gSpu.memory;
-	if(memory == nil)
-		memory = (uint8*)malloc(SPU_MEMORY);
-	memset(memory, 0, SPU_MEMORY);
+	const uint32 size = SPU_MEMORY + more;
+	if(memory && gSpu.size != size){
+		free(memory);
+		memory = nil;
+	}
+	if(memory == nil && (memory = (uint8*)malloc(size)) == nil)
+		return;
+	memset(memory, 0, size);
 	memset(&gSpu, 0, sizeof(gSpu));
 	gActive[0] = gActive[1] = 0;
 	gSpu.memory = memory;
+	gSpu.size = size;
 	// The hardware has a table of 512 numbers that follows a bell curve: a sample next to the wanted place weighs about a fifth of it
 	// The result does not depend on the rounding mode, in which the game differs from the system. Do not change the mode here: fegetround sees only the x87 unit
 	for(int32 i = 0; i < 256; i++){
@@ -94,7 +100,7 @@ NextBlock(int32 number, tSpuVoice &v)
 	memcpy(v.line, v.line + ADPCM_SAMPLES, 4 * sizeof(int16));
 	AdpcmDecode(block, v.state, v.line + 4);
 	v.index = 0;
-	v.next = (v.current + ADPCM_BLOCK) & (SPU_MEMORY - 1);
+	v.next = SpuPlace(v.current + ADPCM_BLOCK);
 }
 
 static void
@@ -246,7 +252,7 @@ SpuUntilIrq(int32 frames)
 			current = next;
 			if(gSpu.memory[current + 1] & ADPCM_LOOP_START)
 				loop = current;
-			next = (current + ADPCM_BLOCK) & (SPU_MEMORY - 1);
+			next = SpuPlace(current + ADPCM_BLOCK);
 			if(current == gSpu.irqAddress){
 				frames = (end - at + step - 1) / step;
 				break;

@@ -24,6 +24,7 @@
 #include "pickups.h"
 #endif /* GTA_VCS */
 #include "../extras/settings.h"
+#include "pspfiles.h"
 extern "C" { typedef __builtin_va_list va_list_; int vfprintf(struct _IO_FILE *, const char *, va_list_); void _exit(int) __attribute__((noreturn)); }
 int32 GTAGameInit(int32 argc, char **argv);
 extern uint32 gNumDiscReads, gNumTurns;
@@ -238,6 +239,7 @@ main(int argc, char **argv)
 	gStateEvery = Max<int32>(Number(GAME_ENV "STATE", 100), 1);
 	gFrameMs = Number(GAME_ENV "FRAME_MS", 20);
 	DiscInit(data, getenv(GAME_ENV "DATA2"));
+	PspFilesInit();
 	SoundInit(data);
 	PadScriptInit(getenv(GAME_ENV "PAD"));
 	TraceInit();

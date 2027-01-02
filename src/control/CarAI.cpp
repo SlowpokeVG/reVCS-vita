@@ -583,6 +583,7 @@ void CCarAI::AddPoliceCarOccupants(CVehicle *pVehicle)
 			pVehicle->SetupPassenger(0);
 		return;
 	case MI_FBICAR:
+	REPLAY(case MI_CAR_268:)
 	case MI_ENFORCER:
 		pVehicle->SetUpDriver();
 		pVehicle->SetupPassenger(0);

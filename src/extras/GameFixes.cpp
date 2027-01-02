@@ -1,5 +1,6 @@
 // What the PS2 version gets wrong, compared with the PSP version and with what its code means
 #include "gamefixes.h"
+#include "cutcontent.h"
 #include "camera.h"
 #include "carctrl.h"
 #include "heap.h"
@@ -23,7 +24,7 @@ static const struct { uint16 sample, ps2, psp; } gRates[] = {
 uint32
 FixedRate(uint32 sample, uint32 frequency)
 {
-	if(sample < gRates[0].sample || sample > gRates[ARRAY_SIZE(gRates) - 1].sample || !GetSetting(SETTING_SOUNDFIXES))
+	if(sample < gRates[0].sample || sample > gRates[ARRAY_SIZE(gRates) - 1].sample || !GetSetting(SETTING_SOUNDFIXES) || HasPspEngines())	// the files of the PSP have all values
 		return frequency;
 	for(const auto &r : gRates)
 		if(r.sample == sample)

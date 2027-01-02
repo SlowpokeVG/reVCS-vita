@@ -1009,6 +1009,7 @@ CPed *CPopulation::AddPedInCar(CVehicle *car, bool isDriver)
 		model = COP_SWAT;
 		break;
 	case MI_FBICAR:
+	REPLAY(case MI_CAR_268:)
 		pedType = PEDTYPE_COP;
 		model = COP_FBI;
 		break;

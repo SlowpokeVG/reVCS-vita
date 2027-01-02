@@ -51,6 +51,7 @@ extern char gString[];
 extern char gPlayerModelName[];	// 0x487408 "plr", name ours: the clothes of the player
 extern int32 gNumBlocksMoved;	// name ours: set by cMemoryManager::Defragment
 extern bool gbLoadingSplash;	// 0x486de4, Main.cpp: cleared by CCamera::Fade
+#include "../extras/cutcontent.h"
 #ifdef LCS_64
 #include "../rw/DiscObjects.h"
 #define CHUNK_ADDRESS(p) cDiscObjects::Address(p)	// a pointer as it stands in a chunk
@@ -1146,7 +1147,9 @@ void CStreamingData::StreamVehiclesAndPeds()
 	if(FindPlayerPed() && FindPlayerPed()->m_Wanted.AreFbiRequired()){
 		RequestModel(VCS_MI_FBICAR, STREAMFLAGS_DONT_REMOVE, "FbiCar");
 		RequestModel(VCS_MI_FBI, STREAMFLAGS_DONT_REMOVE, "FbiPed");
+		REPLAY(if(CutContent()) RequestModel(MODEL_FBI_RANCHER, STREAMFLAGS_DONT_REMOVE, "FbiRancher");)
 	}else{
+		REPLAY(if(CutContent()) SetModelIsDeletable(MODEL_FBI_RANCHER);)
 		SetModelIsDeletable(VCS_MI_FBICAR);
 		if(!HasModelLoaded(VCS_MI_FBICAR))
 			SetModelIsDeletable(VCS_MI_FBI);

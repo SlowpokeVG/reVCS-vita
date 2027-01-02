@@ -32,6 +32,7 @@
 #include "newvehicles.h"
 #include "heap.h"
 #include "../extras/gamefixes.h"
+#include "../extras/cutcontent.h"
 
 #define DISTANCE_TO_SPAWN_ROADBLOCK_PEDS (51.0f)
 #define DISTANCE_TO_SCAN_FOR_DANGER (16.0f)
@@ -399,7 +400,7 @@ void CCarCtrl::GenerateOneRandomCar(uint32 tick)
 			pVehicle->GetAutoPilot()->m_nCarMission = CCarAI::FindPoliceCarMissionForWantedLevel(pVehicle);
 			pVehicle->GetAutoPilot()->m_nDrivingStyle = DRIVINGSTYLE_AVOID_CARS;
 		}
-		if(carModel == VCS_MI_FBICAR){
+		if(carModel == VCS_MI_FBICAR REPLAY(|| carModel == MODEL_FBI_RANCHER)){
 			pVehicle->m_currentColour1.r = pVehicle->m_currentColour1.g = pVehicle->m_currentColour1.b = 0;
 			pVehicle->m_currentColour2.r = pVehicle->m_currentColour2.g = pVehicle->m_currentColour2.b = 0;
 		}
@@ -615,6 +616,7 @@ void CCarCtrl::GenerateOneRandomCar(uint32 tick)
 		return;
 	}
 	if(speedDifferenceWithTarget.x * distanceToTarget.x + speedDifferenceWithTarget.y * distanceToTarget.y < 0.0f){
+		REPLAY(if(!(EngineFixes() && carClass == COPS && (carModel == VCS_MI_FBICAR || carModel == MODEL_FBI_RANCHER))))	// they are all black, and every second one got another colour here
 		((CVehicleModelInfo*)CModelInfo::GetModelInfo(pVehicle->GetModelIndex()))->AvoidSameVehicleColour(&pVehicle->m_currentColour1, &pVehicle->m_currentColour2);
 		CWorld::Add(pVehicle);
 		if(carClass == COPS || carClass == COPS_BIKE || carClass == COPS_BOAT)
@@ -806,7 +808,7 @@ int32 CCarCtrl::ChoosePoliceCarModel()
 	if(FindPlayerPed()->m_Wanted.AreSwatRequired() && CStreaming::HasModelLoaded(VCS_MI_ENFORCER) && CStreaming::HasModelLoaded(VCS_MI_SWAT))
 		return CGeneral::GetRandomNumberInRange(0, 3) != 2 ? VCS_MI_POLICE : VCS_MI_ENFORCER;
 	if(FindPlayerPed()->m_Wanted.AreFbiRequired() && CStreaming::HasModelLoaded(VCS_MI_FBICAR) && CStreaming::HasModelLoaded(VCS_MI_FBI))
-		return VCS_MI_FBICAR;
+		return REPLAY(CutContent() && CStreaming::HasModelLoaded(MODEL_FBI_RANCHER) && (CGeneral::GetRandomNumber() & 1) ? (int32)MODEL_FBI_RANCHER :) VCS_MI_FBICAR;
 	if(FindPlayerPed()->m_Wanted.AreArmyRequired() && CStreaming::HasModelLoaded(VCS_MI_RHINO) && CStreaming::HasModelLoaded(VCS_MI_BARRACKS) &&
 		CStreaming::HasModelLoaded(VCS_MI_ARMY))
 		return CGeneral::GetRandomNumberInRange(0, 2) ? VCS_MI_RHINO : VCS_MI_BARRACKS;

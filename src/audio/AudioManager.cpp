@@ -11,6 +11,7 @@
 #include "general.h"
 #include "frontend.h"
 #include "menu.h"
+#include "../extras/cutcontent.h"	// FIRST_PSP_SOUND
 
 extern "C" void *memmove(void *, const void *, size_t);
 extern bool4 gMemoryStickLoadOK;	// 0x486DF0, name from the tables
@@ -490,7 +491,7 @@ void cAudioManager::AddSampleToRequestedQueue(uint8 unk)
 	uint32 finalPriority;
 	uint8 sampleIndex;
 	bool8 bReflections;
-	if(m_sQueueSample.m_nSampleIndex >= SAMPLEBANK_END)
+	if(m_sQueueSample.m_nSampleIndex >= SAMPLEBANK_END REPLAY(&& m_sQueueSample.m_nSampleIndex < FIRST_PSP_SOUND))
 		return;
 	finalPriority = (MAX_VOLUME - m_sQueueSample.m_nVolume) * m_sQueueSample.m_nPriority;
 	if(m_nRequestedCount[m_nActiveQueue] < m_nActiveSamples){
@@ -798,7 +799,7 @@ void cAudioManager::ProcessActiveQueues()
 	}
 	for(i = 0; i < m_nRequestedCount[m_nActiveQueue]; i++){
 		tSound &sample = m_aRequestedQueue[m_nActiveQueue][m_aRequestedOrderList[m_nActiveQueue][i]];
-		if(!sample.m_bIsBeingPlayed && !sample.m_bIsPlayingFinished && m_asAudioEntities[sample.m_nEntityIndex].m_bIsUsed && sample.m_nSampleIndex < NO_SAMPLE){
+		if(!sample.m_bIsBeingPlayed && !sample.m_bIsPlayingFinished && m_asAudioEntities[sample.m_nEntityIndex].m_bIsUsed && (sample.m_nSampleIndex < NO_SAMPLE REPLAY(|| sample.m_nSampleIndex >= FIRST_PSP_SOUND))){
 			if(sample.m_nCounter > 255 && sample.m_nLoopCount != 0 && sample.m_nReflectionDelay != 0){	// reflection
 				sample.m_nFramesToPlay = 1;
 				sample.m_nReflectionDelay = AudioCountdown(sample.m_nReflectionDelay);

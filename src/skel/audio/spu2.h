@@ -2,7 +2,7 @@
 #pragma once
 #include "audiotypes.h"
 
-enum { SPU_VOICES = 48, SPU_CORE_VOICES = 24, SPU_MEMORY = 0x200000, ADPCM_BLOCK = 16, ADPCM_SAMPLES = 28 };
+enum { SPU_VOICES = 48, SPU_CORE_VOICES = 24, SPU_MEMORY = 0x200000, SPU_MORE_MEMORY = 0x80000, ADPCM_BLOCK = 16, ADPCM_SAMPLES = 28 };
 enum { ADPCM_END = 1, ADPCM_REPEAT = 2, ADPCM_LOOP_START = 4 };	// second byte of a block
 
 struct tAdpcmState { int32 last, last2; };
@@ -28,9 +28,11 @@ struct tSpu {
 	uint16 masterLeft[2], masterRight[2];
 	uint32 irqAddress;		// of the second core, the only one used
 	bool irqOn, irqHappened;
+	uint32 size;			// of the memory. At the end: tests/audio_arm.py knows the places of the others
 };
 extern tSpu gSpu;
-void SpuInit();
+inline uint32 SpuPlace(uint32 address) { return address >= gSpu.size ? address - gSpu.size : address; }	// behind the end it begins again
+void SpuInit(uint32 more);	// more: bytes behind the 2 MB of the chip, for what the PS2 does not have
 void SpuKeyOn(int32 core, uint32 voices);
 void SpuKeyOff(int32 core, uint32 voices);
 extern bool gSpuLimiter;	// for ears: what is too loud becomes quieter for a moment, as with OpenAL Soft in reVC; the chip cuts it off at 16 bits, which crackles

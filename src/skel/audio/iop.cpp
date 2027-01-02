@@ -614,13 +614,13 @@ enum {	// one of each group at a time; 0 and 1 stay; from the banks of comments 
 };
 enum { FIRST_COMMENT = 293, NUM_COMMENTS = 5526, FIRST_MISSION_SAMPLE = 5969, FIRST_SINGLE = 99998, NUM_SINGLES = 2 };	// "single": two numbers that no table has, for the place SPU_SINGLE
 enum { NUM_KEPT_COMMENTS = 5, SLOT_ANY = 0xFF, NUM_MISSION_SLOTS = 5, NUM_SLOTS = 8, CHANNEL_MISSION = 38 };	// slots 5 to 7 share one place
-static const uint32 gMissionPlaces[NUM_MISSION_SLOTS] = { SPU_MISSION_0, SPU_MISSION_1, SPU_MISSION_2, SPU_MISSION_3, SPU_MISSION_4 };	// 0x7C68, 0x7CFC
+static uint32 gMissionPlaces[NUM_MISSION_SLOTS] = { SPU_MISSION_0, SPU_MISSION_1, SPU_MISSION_2, SPU_MISSION_3, SPU_MISSION_4 };	// 0x7C68, 0x7CFC
 static bool IsCommentBank(int32 bank) { return bank == BANK_COMMENTS || bank == BANK_MISSION; }
 static struct {
 	bool ready;
 	int32 masterVolume;	// 0x7FF8, 127
 	tSample samples[NUM_SAMPLES];	// 0x81A4
-	tFile files[NUM_BANKS];		// 0xA140
+	tFile files[NUM_BANKS + 1];	// 0xA140. The last one is ours: the speech of the missions of the PSP
 	uint32 addresses[NUM_BANKS];	// 0x8000
 	uint8 loaded[NUM_BANKS];	// 0xA0D0
 	tChannels channels;		// 0x8360
@@ -646,6 +646,86 @@ FirstSample(int32 bank)	// 0x9FC0
 	};
 	return first[bank];
 }
+// What the files of the PSP give, in memory that the PS2 does not have: the engines with all their values a second (the largest bank of the PS2 has 84 KB, of the PSP 104), the
+// speech that the PS2 cuts off after 42.6 KB, and some samples of the first bank. Each part only if all of it is there
+enum { SPU_PSP_VEHICLES = SPU_MEMORY + 0x10, SPU_PSP_VEHICLE_SIZE = 0x1A000, SPU_PSP_MISSION = SPU_PSP_VEHICLES + SPU_PSP_VEHICLE_SIZE, SPU_PSP_MISSION_SIZE = 0xC000,
+	SPU_PSP_SOUNDS = SPU_PSP_MISSION + NUM_MISSION_SLOTS * SPU_PSP_MISSION_SIZE, SPU_MISSION_SIZE = SPU_MISSION_1 - SPU_MISSION_0 };
+enum { PSP_SHIFT = 57, PSP_MISSION_SHIFT = PSP_SHIFT + 1 };	// its first bank has 57 samples more, and the missions begin with an empty one
+static struct { uint32 parts; tSample sounds[END_OF_PSP_SOUNDS - FIRST_PSP_SOUND]; uint8 mission[NUM_SAMPLES - FIRST_MISSION_SAMPLE]; } gPsp;	// offset: in the memory of the chip
+uint32 AudioPspParts() { return gPsp.parts; }
+static bool
+OpenPspFile(tFile &f, int32 bank)
+{
+	char path[32];
+	snprintf(path, sizeof(path), "\\PSP\\SFX%d.RAW;1", bank);
+	f.size = 0;
+	f.handle = gConfig.open(path, &f.size);
+	return f.handle >= 0;
+}
+static void
+UsePspFiles(int32 numMissionSamples)
+{
+	memset(&gPsp, 0, sizeof(gPsp));
+	for(int32 i = 0; i < NUM_MISSION_SLOTS; i++)
+		gMissionPlaces[i] = SPU_MISSION_0 + i * SPU_MISSION_SIZE;
+	const tPspSample *table = gConfig.pspSamples;
+	if(table == nil)
+		return;
+	static const uint8 banks[] = { 13, 14, 16, 17, 20, 25, 30, 35 };
+	tFile files[ARRAY_SIZE(banks)];
+	bool all = true;
+	for(uint32 i = 0; i < ARRAY_SIZE(banks) && all; i++){
+		const tPspSample &last = table[FirstSample(banks[i] + 1) - 1 + PSP_SHIFT];
+		all = OpenPspFile(files[i], banks[i]) && files[i].size <= SPU_PSP_VEHICLE_SIZE && last.offset + last.length <= files[i].size;
+	}
+	if(all){
+		for(uint32 i = 0; i < ARRAY_SIZE(banks); i++){
+			gSamples.files[banks[i]] = files[i];
+			for(int32 s = FirstSample(banks[i]); s < FirstSample(banks[i] + 1); s++)
+				memcpy(&gSamples.samples[s], &table[s + PSP_SHIFT], sizeof(tSample));
+		}
+		for(int32 i = BANK_FIRST_VEHICLE; i < BANK_FIRST_BUILDING; i++)
+			gSamples.addresses[i] = SPU_PSP_VEHICLES;
+		gPsp.parts |= PSP_ENGINES;
+	}
+	if(OpenPspFile(gSamples.files[NUM_BANKS], BANK_MISSION)){
+		for(int32 i = 0; i < numMissionSamples; i++){
+			tSample &s = gSamples.samples[FIRST_MISSION_SAMPLE + i];
+			const tPspSample &p = table[FIRST_MISSION_SAMPLE + i + PSP_MISSION_SHIFT];
+			if(p.length > s.length && p.length <= SPU_PSP_MISSION_SIZE && p.frequency == s.frequency && p.offset + p.length <= gSamples.files[NUM_BANKS].size){
+				memcpy(&s, &p, sizeof(s));
+				gPsp.mission[i] = 1;
+				gPsp.parts |= PSP_SPEECH;
+			}
+		}
+		if(gPsp.parts & PSP_SPEECH)
+			for(int32 i = 0; i < NUM_MISSION_SLOTS; i++)
+				gMissionPlaces[i] = SPU_PSP_MISSION + i * SPU_PSP_MISSION_SIZE;
+	}
+	static const uint16 numbers[] = { 17, 123, 124, 217 };	// in the order of PSP_BICYCLE_BELL ...
+	static_assert(ARRAY_SIZE(numbers) == END_OF_PSP_SOUNDS - FIRST_PSP_SOUND, "one for each");
+	tFile first;
+	uint32 to = SPU_PSP_SOUNDS;
+	if(OpenPspFile(first, 0)){
+		for(uint32 i = 0; i < ARRAY_SIZE(numbers); i++){
+			const tPspSample &p = table[numbers[i]];
+			if(to + p.length > gSpu.size || gConfig.read(first.handle, p.offset, gSpu.memory + to, p.length) != (int32)p.length)
+				return;
+			gPsp.sounds[i].offset = to;
+			gPsp.sounds[i].length = p.length;
+			gPsp.sounds[i].frequency = p.frequency;
+			to += (p.length + 15) & ~15;
+		}
+		gPsp.parts |= PSP_SOUNDS;
+	}
+}
+static const tSample*
+FindSample(uint32 number)	// nil: none has this number
+{
+	if(number - FIRST_PSP_SOUND < ARRAY_SIZE(gPsp.sounds))
+		return gPsp.parts & PSP_SOUNDS ? &gPsp.sounds[number - FIRST_PSP_SOUND] : nil;
+	return number < NUM_SAMPLES ? &gSamples.samples[number] : nil;
+}
 static int32
 InitSamples(int32 numMissionSamples)	// 0x3B10
 {
@@ -667,6 +747,7 @@ InitSamples(int32 numMissionSamples)	// 0x3B10
 			return 0;
 		gSamples.addresses[i] = i < BANK_COMMENTS ? SPU_MAIN_BANK : i == BANK_COMMENTS ? SPU_COMMENTS : i < BANK_FIRST_BUILDING ? SPU_VEHICLE_BANK : i < BANK_FIRST_PED ? SPU_COMMENTS : i < BANK_MISSION ? SPU_PED_BANK : 0;
 	}
+	UsePspFiles(numMissionSamples);
 	for(int32 i = 0; i < 2; i++){
 		gSpu.masterLeft[i] = gSpu.masterRight[i] = 0x3FFF;
 		gSamples.buildings[i] = NO_BANK;
@@ -833,6 +914,8 @@ LoaderThread()	// 0x50DC
 			gSamples.bytes = 0;	// "load bank 2" without a comment: the module takes what lies before its table (the end of its buffer); the game never does it
 			if(gSamples.comment >= 0){
 				offset = gSamples.samples[gSamples.comment].offset;
+				if(bank == BANK_MISSION && gPsp.mission[gSamples.comment - FIRST_MISSION_SAMPLE])
+					gSamples.file = NUM_BANKS;
 				gSamples.bytes = gSamples.samples[gSamples.comment].length;
 			}
 		}else if(bank >= BANK_FIRST_BUILDING && bank < BANK_FIRST_PED)
@@ -864,7 +947,7 @@ LoaderThread()	// 0x50DC
 		if(gSamples.wait > 0)
 			return;
 		uint32 to = gSamples.addresses[bank] + gSamples.done;
-		memcpy(gSpu.memory + to, gLoadBuffer, Min<uint32>((gSamples.chunk + 63) & ~63, SPU_MEMORY - to));
+		memcpy(gSpu.memory + to, gLoadBuffer, Min<uint32>((gSamples.chunk + 63) & ~63, gSpu.size - to));
 		gSamples.done += LOAD_BYTES;
 		gSamples.bytes -= gSamples.chunk;
 		gSamples.sectors -= gSamples.chunkSectors;
@@ -890,7 +973,7 @@ UpdateChannels()	// 0x4B8C
 		const int32 sample = t.sample[i];
 		const int32 bank = t.bank[i];
 		if(sample != -1 && bank != -1){
-			const bool ours = (uint32)bank < NUM_BANKS && sample >= 0 && (sample < NUM_SAMPLES || IsCommentBank(bank));	// the module does not look
+			const bool ours = (uint32)bank < NUM_BANKS && sample >= 0 && (sample < NUM_SAMPLES || IsCommentBank(bank) || FindSample(sample));	// the module does not look
 			if(!ours || gSamples.loaded[bank] != 1){
 				notLoaded[i / SPU_CORE_VOICES] |= 1 << i % SPU_CORE_VOICES;
 				continue;
@@ -898,7 +981,7 @@ UpdateChannels()	// 0x4B8C
 			uint32 address;
 			int32 index;
 			if(!IsCommentBank(bank))
-				address = gSamples.samples[sample].offset + gSamples.addresses[bank];
+				address = FindSample(sample)->offset + (sample < NUM_SAMPLES ? gSamples.addresses[bank] : 0);
 			else if((uint32)(i - CHANNEL_MISSION) < NUM_MISSION_SLOTS)
 				address = gMissionPlaces[i - CHANNEL_MISSION];
 			else if((uint32)(sample - FIRST_SINGLE) < NUM_SINGLES)
@@ -907,7 +990,7 @@ UpdateChannels()	// 0x4B8C
 				address = gSamples.keptAddresses[index];
 			else
 				continue;	// but the channel is started all the same, with what it played before
-			v.start = (address + VAG_HEADER) & (SPU_MEMORY - 1) & ~(ADPCM_BLOCK - 1);
+			v.start = SpuPlace(address + VAG_HEADER) & ~(ADPCM_BLOCK - 1);
 		}
 		if(t.frequency[i] != -1)
 			v.pitch = (int32)((uint32)t.frequency[i] << 12) / AUDIO_RATE;
@@ -1064,8 +1147,8 @@ SampleCommand(uint32 command, const void *send, int32 *out)	// 0x57C0
 		i = command & 0xFF;
 		gSamples.result = i < NUM_GAME_CHANNELS && (gSpu.voices[i].envelope != 0 || gSpu.voices[i].phase == ENV_ATTACK);
 		break;
-	case 0xA0B00: gSamples.result = gSamples.ready && (uint32)arg < NUM_SAMPLES ? (int32)(gSamples.samples[arg].length * 7 / 4) : -1; break;
-	case 0xA0C00: gSamples.result = gSamples.ready && (uint32)arg < NUM_SAMPLES ? (int32)gSamples.samples[arg].frequency : -1; break;
+	case 0xA0B00: gSamples.result = gSamples.ready && FindSample(arg) ? (int32)(FindSample(arg)->length * 7 / 4) : -1; break;
+	case 0xA0C00: gSamples.result = gSamples.ready && FindSample(arg) ? (int32)FindSample(arg)->frequency : -1; break;
 	case 0xA0D00: gSamples.result = LoadBank(what, slot); break;
 	case 0xA0F00: if(gSamples.ready) gSamples.masterVolume = (int8)arg; break;
 	case 0xB0000:
@@ -1086,7 +1169,7 @@ bool
 AudioInit(const tAudioConfig *config)
 {
 	gConfig = *config;
-	SpuInit();
+	SpuInit(config->pspSamples ? SPU_MORE_MEMORY : 0);
 	uint8 *memory = gStreamMemory;
 	memset(&gMusic, 0, sizeof(gMusic));
 	memset(&gSamples, 0, sizeof(gSamples));

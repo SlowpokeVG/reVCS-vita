@@ -10,7 +10,7 @@
 //   N fail            the running mission fails, if its script is at the first level just then (FailCurrentMission)
 //   N explode T X Y   an explosion of type T, X to the right and Y ahead of the player
 //   N health H
-//   N wanted L
+//   N wanted L [1]    1: also where the story does not allow so many stars yet
 //   N money M
 //   N garages         log: list of the garages
 //   N forklift        log: height of the fork, crates near it
@@ -37,6 +37,9 @@
 //   N speed V         gives the player's vehicle the speed V (m/s) forward
 //   N page NAME         the open menu goes to that page (CONTROLS_PAGE)
 //   N person R F H      somebody from the street stands R m to the right of the player and F m before him, with health H
+//   N cash M          M dollars lie at the feet of the player
+//   N passenger S M   somebody from the street (M: with this model) sits in the vehicle of the player, seat S
+//   N beside M DX DY  beside the nearest person with model M, whoever made them
 //   N face X Y        turns the player (with the car) to that point
 //   N mission M       starts mission script M as the command of the scripts does (tmp/missions.py lists them)
 //   N auto S          plays the running mission without art: every S pictures one step towards the target on the radar (placed there, enemies killed); cutscenes are skipped; 0: off; auto S 1: from the first mission on
@@ -70,6 +73,7 @@
 #include "ped.h"
 #include "pools.h"
 #include "population.h"
+#include "pickups.h"
 #include "radar.h"
 #include "script.h"
 #include "timer.h"
@@ -782,6 +786,24 @@ Run(const sTest &t)
 	else if(Is(t, "arrest")) CWorld::Players[0].ArrestPlayer();
 	else if(Is(t, "newgame")) cMenuAction(0, "", "").NewGame();
 	else if(Is(t, "load")) cMenu::Instance()->LoadGame((uint8)t.a[0]);
+	else if(Is(t, "cash")) CPickups::GenerateNewOne(player->GetPosition(), gpModelIndices->MI_MONEY, PICKUP_MONEY, (uint32)t.a[0], 0, false, nil);
+	else if(Is(t, "passenger")){
+		CPed *p = player->InVehicle() ? player->m_pMyVehicle->SetupPassenger((int32)t.a[0]) : nil;
+		if(p && t.a[1] > 0.0f){ CStreaming::RequestModel((int32)t.a[1], 0); CStreaming::LoadAllRequestedModels(false); p->DeleteRslObject(); p->SetModelIndex((int32)t.a[1]); }
+		if(p){ p->CharCreatedBy = MISSION_CHAR; printf("test: picture %u model %d rides along\n", gNumPictures, p->GetModelIndex()); }
+		else printf("test: picture %u no passenger\n", gNumPictures);
+	}
+	else if(Is(t, "beside")){
+		CPed *best = nil; float bestDistance = 0.0f;
+		for(int32 i = CPools::GetPedPool()->GetSize() - 1; i >= 0; i--){
+			CPed *p = CPools::GetPedPool()->GetSlot(i);
+			if(p == nil || p == player || p->DyingOrDead() || p->GetModelIndex() != (int32)t.a[0]) continue;
+			float distance = (p->GetPosition() - player->GetPosition()).Magnitude();
+			if(best == nil || distance < bestDistance){ best = p; bestDistance = distance; }
+		}
+		if(best){ CVector to = best->GetPosition() + CVector(t.a[1], t.a[2], 0.5f); Place(player, to); printf("test: picture %u beside person %d state %d at %.1f %.1f %.1f\n", gNumPictures, (int32)t.a[0], (int32)best->m_nPedState, to.x, to.y, to.z); }
+		else printf("test: picture %u no person %d\n", gNumPictures, (int32)t.a[0]);
+	}
 	else if(Is(t, "near") || Is(t, "kill")){
 		CPed *best = nil; float bestDistance = 0.0f; bool kill = Is(t, "kill");
 		for(int32 i = CPools::GetPedPool()->GetSize() - 1; i >= 0; i--){
@@ -871,7 +893,7 @@ Run(const sTest &t)
 	else if(Is(t, "weapon")){ player->GiveWeapon((eWeaponType)(int32)t.a[0], t.a[1] > 0.0f ? (uint32)t.a[1] : 500, true); player->SetCurrentWeapon((eWeaponType)(int32)t.a[0]); }
 	else if(Is(t, "health")) player->m_fHealth = t.a[0];
 	else if(Is(t, "money")) CWorld::Players[CWorld::PlayerInFocus].m_nMoney = (int32)t.a[0];
-	else if(Is(t, "wanted")) player->SetWantedLevel((int32)t.a[0]);
+	else if(Is(t, "wanted")){ if(t.a[1] > 0.0f) CWanted::SetMaximumWantedLevel((int32)t.a[0]); player->SetWantedLevel((int32)t.a[0]); }
 	else printf("test: unknown command %s\n", t.name);
 }
 

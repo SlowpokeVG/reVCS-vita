@@ -609,6 +609,13 @@ void cAudioManager::SetPedVoice(int32 pedHandle, int32 voice)
 
 int32 cAudioManager::unk_1C20D8() { return 0; }
 void cAudioManager::unk_1C20E0() {}
+#ifdef LCS_LIBRW	// what the empty function does in the PSP version: in the mission LAN_B4 somebody gets to the money first and says so. The lines are on the disc of the PS2, too
+void SayPickupCash(int32 pedHandle)
+{
+	CPed *ped = CPools::GetPedPool()->GetAt(pedHandle);
+	if(ped && GetSetting(SETTING_SOUNDFIXES)) ped->Say(SOUND_PED_158);
+}
+#endif
 
 void cAudioManager::SetPlayersMood(uint8 mood, uint32 time)
 {

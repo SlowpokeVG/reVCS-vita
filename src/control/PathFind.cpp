@@ -511,7 +511,8 @@ int32 CPathFind::FindNodeClosestToCoors(CVector coors, uint8 type, float distLim
 				m_pathNodes[node].GetPosition(diff);
 				diff -= coors;
 				float dist = Abs(diff.x) + Abs(diff.y) + 3.0f * Abs(diff.z);
-				if(skateable && !CPopulation::IsSkateable(diff))	// a mistake of the original: not the position but the distance
+				// A mistake of the original: not the position but the distance, so nobody on skates ever had a way and each was removed again
+				if(skateable && !CPopulation::IsSkateable(REPLAY(EngineFixes() ? diff + coors :) diff))
 					continue;
 				if(dist < closestDist){
 					if(dist < SQR(0.1f))

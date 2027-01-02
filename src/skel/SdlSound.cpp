@@ -185,7 +185,7 @@ SkelAudioInit(const tSkelAudio *config)
 	gDeviceTime = 0;
 	gPaused = false;
 	gSpuLimiter = config->device && !getenv(GAME_ENV "NOLIMITER");
-	tSoundHost host = { config->data, config->wav, config->calls, config->path };
+	tSoundHost host = { config->data, config->wav, config->calls, config->path, config->pspSamples };
 	if(!SoundHostInit(&host))
 		return false;
 	if(!config->device)

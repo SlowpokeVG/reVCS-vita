@@ -9,6 +9,7 @@
 #include "menu.h"
 #include "cdfile.h"
 #include "../extras/gamefixes.h"
+#include "../extras/cutcontent.h"
 
 extern "C" {	// Sony's SIF RPC library
 	void sceSifInitRpc(uint32 mode);
@@ -273,6 +274,7 @@ int32 cSampleManager::LoadPedComment(uint32 nComment)
 int32 cSampleManager::IsPedCommentLoaded(uint32 nComment) { return (int8)SampManCommand(0xB0200, nComment << 8 | 0xFF); }
 uint32 cSampleManager::GetSampleBaseFrequency(uint32 nSample)
 {
+	REPLAY(if(nSample >= FIRST_PSP_SOUND) return SampManCommand(0xA0C00, nSample);)
 	if(m_aSamples == nil)
 		return 0;
 	else

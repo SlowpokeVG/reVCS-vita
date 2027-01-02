@@ -25,6 +25,7 @@ enum eSetting {
 	SETTING_SOUNDFIXES,	// the samples and the speeds that the PS2 version got wrong (GameFixes.cpp)
 	SETTING_ENGINEFIXES,	// small mistakes in the code of the game itself (GameFixes.cpp)
 	SETTING_LESSRAIN,	// about as often as in the PSP version
+	SETTING_CUTCONTENT,	// lines and a car that are on the disc and never used (CutContent.cpp)
 	NUM_SETTINGS
 };
 enum { SCALE_HALF, SCALE_THREE_QUARTERS, SCALE_FULL, NUM_SCALES };	// full: as many pixels as are shown

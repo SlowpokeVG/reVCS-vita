@@ -149,7 +149,8 @@ void cDMAudio::KeepMissionAudio(int32 slot) { AudioManager.KeepMissionAudio(slot
 uint32 cDMAudio::GetRadioPosition() { return AudioManager.GetRadioPosition(); }
 void cDMAudio::SetPedVoice(int32 pedHandle, int32 voice) { AudioManager.SetPedVoice(pedHandle, voice); }
 int32 cDMAudio::unk_2FADD0(int32 id) { return AudioManager.unk_1C20D8(); }
-void cDMAudio::unk_2FADF0(int32 id) { AudioManager.unk_1C20E0(); }
+void SayPickupCash(int32 pedHandle);	// AudioPeds.cpp
+void cDMAudio::unk_2FADF0(int32 id) { AudioManager.unk_1C20E0(); REPLAY(SayPickupCash(id);) }
 void cDMAudio::unk_2FAE10(int32 id, int32 time) { MusicManager.SetTrackPosition(id, time); }
 // The scripts count the positions of the tracks in units of the PSP version: 308 of them are 256 milliseconds
 int32 cDMAudio::unk_2FAE30(int32 time) { int64 units = time; return units * 256 / 308; }

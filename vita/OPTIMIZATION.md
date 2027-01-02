@@ -1812,3 +1812,16 @@ Both versions were laid side by side: the tables of the resource image of both d
 * *LESS RAIN* turns 13 hours of rain and 23 of clouds into 2 and 9, the numbers of the list of the PSP. The list itself stays the one of the disc.
 * Four runs with all corrections, two fights in a street and two rides, 2500 to 4300 pictures each: no difference between the counters and the cars, 21 MB of the game's memory free all the time.
 * Not heard on a console yet.
+
+## 0.46
+
+No change of speed meant: content that was cut, and the sounds of the PSP version if its files are there.
+
+* The chip of the PS2 has 2 MB for samples and the sound library fills them. With the files of the PSP the memory of our chip is 512 KB larger and holds the larger engine bank, the longer lines of the missions and four small sounds. Without them it is
+  2 MB as before and no file is opened.
+* `GAME.DTZ` is unpacked once at the start, in pieces of a few KB, only to find the table of 7779 samples in it: it begins with the entries of the first bank of the PS2's list. Nothing of it stays but 91 KB.
+* Of 1752 lines of missions 35 are longer on the PSP, by 0.56 s on average and 0.89 s at most. All of them end at 6.2 s on the PS2, two thirds of a slot of its memory.
+* Samples with numbers of 8000 and more are ours. The sound manager threw them away in two places because they lie behind its table; that was found only by playing them in the game.
+* Looked for and not found in either version: models of weapons, vehicles or people that only the PSP has. The disc of the PS2 has all 110 vehicles. Model 268 is a finished car without anybody who makes it, 260 (news helicopter), 279 and 242 are in the
+  same place; 242 has no collision data and cannot be driven.
+* Not heard on a console yet.

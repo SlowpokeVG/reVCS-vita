@@ -28,6 +28,7 @@
 #include "pools.h"
 #include "preferences.h"
 #include "../extras/gamefixes.h"
+#include "../extras/cutcontent.h"
 class CGame { public: static int32 currArea; };	// see MusicManager.cpp
 
 void cAudioManager::PostInitialiseGameSpecificSetup()
@@ -572,8 +573,8 @@ void cAudioManager::ProcessOneShotScriptObject(uint8 sound)
 		m_sQueueSample.m_nPriority = 3; m_sQueueSample.m_fSpeedMultiplier = 0.0f; vol = m_anRandomTable[2] % 30 + 60; m_sQueueSample.m_bReflections = TRUE; m_sQueueSample.m_bIs2D = FALSE;
 		break;
 	case 85:
-		m_sQueueSample.m_MaxDistance = 60.0f; maxDistSquared = 60.0f * 60.0f; m_sQueueSample.m_nSampleIndex = 65; m_sQueueSample.m_nBankIndex = SFX_BANK_0;
-		m_sQueueSample.m_nFrequency = SampleManager.GetSampleBaseFrequency(65); m_sQueueSample.m_nFrequency += RandomDisplacement(m_sQueueSample.m_nFrequency >> 4);
+		m_sQueueSample.m_MaxDistance = 60.0f; maxDistSquared = 60.0f * 60.0f; m_sQueueSample.m_nSampleIndex = 65; REPLAY(m_sQueueSample.m_nSampleIndex = PspSound(65, PSP_HIT_BALL);) m_sQueueSample.m_nBankIndex = SFX_BANK_0;
+		m_sQueueSample.m_nFrequency = SampleManager.GetSampleBaseFrequency(m_sQueueSample.m_nSampleIndex); m_sQueueSample.m_nFrequency += RandomDisplacement(m_sQueueSample.m_nFrequency >> 4);
 		m_sQueueSample.m_nPriority = 5; m_sQueueSample.m_fSpeedMultiplier = 0.0f; vol = m_anRandomTable[2] % 30 + 60; m_sQueueSample.m_bReflections = TRUE; m_sQueueSample.m_bIs2D = FALSE;
 		break;
 	case 86:

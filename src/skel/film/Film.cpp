@@ -277,7 +277,7 @@ PspTitles(const char *file, int directory)
 	snprintf(beside, sizeof(beside), "%.*sTITLES.PMF", directory, file);
 	const char *places[] = { getenv(GAME_ENV "TITLES"), beside,
 #ifdef __vita__
-		"ux0:data/reVCS/TITLES.PMF", "ux0:data/reVCS/MOVIES/TITLES.PMF", "ux0:data/reVCS/PSP/MOVIES/TITLES.PMF",
+		"ux0:data/reVCS/TITLES.PMF", "ux0:data/reVCS/MOVIES/TITLES.PMF", "ux0:data/reVCS/PSP/TITLES.PMF", "ux0:data/reVCS/PSP/MOVIES/TITLES.PMF",
 		"ux0:data/reVCS/PSP_GAME/USRDIR/RUNDATA/PSP/MOVIES/TITLES.PMF", "ux0:data/VCS/PSP_GAME/USRDIR/RUNDATA/PSP/MOVIES/TITLES.PMF",
 #endif
 	};

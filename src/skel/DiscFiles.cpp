@@ -118,6 +118,24 @@ AddDirectory(const char *first, const char *second, const char *name)	// one of 
 
 void DiscInit(const char *directory, const char *second) { AddDirectory(directory, second, ""); PlatformLog("disc: %d files, %u sectors\n", gNumFiles, gNextLsn); }
 
+// A file from elsewhere, behind those of the disc
+bool
+DiscAdd(const char *name, const char *path)
+{
+	struct stat st;
+	if(gNumFiles == MAX_FILES || stat(path, &st) < 0 || !S_ISREG(st.st_mode))
+		return false;
+	sFile &f = gFiles[gNumFiles++];
+	snprintf(f.name, sizeof(f.name), "%s", name);
+	snprintf(f.path, sizeof(f.path), "%s", path);
+	f.directory = false;
+	f.fd = -1;
+	f.size = st.st_size;
+	f.lsn = gNextLsn;
+	gNextLsn += (f.size + SECTOR - 1) / SECTOR + 1;
+	return true;
+}
+
 static int32
 DiscIndex(const char *name)
 {

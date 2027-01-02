@@ -39,6 +39,8 @@ class Mixer:
         self.end = self.ram + 0x210000
         cpu.mem_map(self.ram, self.end - self.ram)
         cpu.mem_write(self.spu, struct.pack('<I', self.ram))
+        if not reference:  # tSpu::size, behind the others; the reference has none
+            cpu.mem_write(self.spu + 4 + 48*120 + 16, struct.pack('<I', 0x200000))
         # Same weights for the two ELFs, including the quantization in SpuInit.
         for i in range(256):
             w = [math.exp(-1.56 * (k - 1 - i / 256)**2) for k in range(4)]

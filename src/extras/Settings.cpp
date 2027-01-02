@@ -49,6 +49,7 @@ static struct sSetting {
 	{ "soundfixes", GAME_ENV "SOUNDFIXES", 1, 0, 1 },
 	{ "enginefixes", GAME_ENV "ENGINEFIXES", 1, 0, 1 },
 	{ "lessrain", GAME_ENV "LESSRAIN", 0, 0, 1 },
+	{ "cutcontent", GAME_ENV "CUTCONTENT", 0, 0, 1 },
 };
 static char gPath[600];
 static bool gRealTime;

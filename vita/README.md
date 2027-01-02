@@ -1,4 +1,4 @@
-# reVCS on the PS Vita (0.45-trace)
+# reVCS on the PS Vita (0.46-trace)
 
 Vita port of [Polarrrris/reVCS](https://github.com/Polarrrris/reVCS), based on the
 American PS2 release SLUS-21590. The Vita changes are applied directly to this
@@ -19,7 +19,7 @@ Original author credits and licensing notices remain in the [root README](../REA
 | `VERSION`, `APP_VERSION` | Release version and Vita package upgrade version |
 | `trace_report.py` | Offline analysis and comparisons of trace runs |
 
-## Diagnostic build 0.45-trace
+## Diagnostic build 0.46-trace
 
 The launcher opens on RUN. Playing and measuring need nothing but this page:
 
@@ -52,6 +52,24 @@ New in 0.30, on by default:
   look back, or free aim while he aims. X runs, Square jumps, Triangle gets in and out. Helicopters and planes: X and Square for more and
   less, L and R turn. A and B follow [RemasteredControls](https://github.com/TheOfficialFloW/RemasteredControls) by TheFloW
   for the PSP game: B its first layout, A its second. The four setups of the PS2 are still there with `VCS_LAYOUT=0`.
+
+New in 0.46: sounds from the files of the PSP game, and what was cut (`src/skel/PspFiles.cpp`, `src/extras/CutContent.cpp`).
+
+* **Files of the PSP game are optional.** Who owns the UMD (ULUS-10160) copies its `PSP_GAME` folder to `ux0:data/reVCS/`; a copy in `ux0:data/VCS/` from the other port is found too. Only eleven files of it are read, and they may also lie flat in
+  `ux0:data/reVCS/PSP/`: `GAME.DTZ`, `SFX0_PSP.RAW`, the same with 13, 14, 16, 17, 20, 25, 30, 35 and 67, and `TITLES.PMF`. A line `PSP:` in `log.txt` says what was found. With them:
+  * the engines of the eight groups that the PS2 disc holds with fewer values a second sound in full;
+  * 35 lines of missions are heard to the end. The PS2 cut every line at 6.2 seconds, up to 0.9 seconds too early;
+  * sheet metal has six sounds again and not four, and the beach ball is not silent.
+  * Not worth a line of code: the two sounds of a small plane, a thrown pizza and three lines of a gun seller are in those files, but nothing in the PSP version asks for them either.
+* **CUT CONTENT**, a row on the page AUDIO, off by default. What lies on the PS2 disc and is never used:
+  * Vic says something when he picks up money or robs somebody, 128 lines by mood and chapter of the story;
+  * passengers react to a jump, 132 lines of 48 voices;
+  * the FBI Rancher comes at five stars, half of the FBI's cars, with agents in it;
+  * the third code for weapons gives tear gas in place of grenades;
+  * bicycles have a bell, if the files of the PSP are there.
+* Restored without a switch beside *ENGINES, GUNS*: the command of the mission *Caught as an Act* that lets a person talk about the money, which is empty in the code of the PS2.
+* The cars of the FBI are black, all of them: every second one was painted over by the rule that no two cars in a row look the same.
+* Skaters skate. The game made them on the beach and took them away at once, because it looked for the ground in the wrong place.
 
 New in 0.45: what the PS2 version got wrong, compared with the PSP version (`src/extras/GameFixes.cpp`).
 
