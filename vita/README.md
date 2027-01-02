@@ -1,4 +1,4 @@
-# reVCS on the PS Vita (0.51-trace, 1.0)
+# reVCS on the PS Vita (0.52-trace, 1.0.1)
 
 Vita port of [Polarrrris/reVCS](https://github.com/Polarrrris/reVCS), based on the
 American PS2 release SLUS-21590. The Vita changes are applied directly to this
@@ -42,10 +42,24 @@ The text of the release is [release/NOTES.md](release/NOTES.md).
 
 A new release: raise `RELEASE_VERSION` and `RELEASE_APP_VERSION`, change the text, push to `trace`. The branch `main` has the build for playing alone, without the recorder, the launcher and the tests: `vita/make_main.py FOLDER` makes its tree out of this one, that is committed there. After the green run of `main`, Actions → *Draft release* → *Run workflow* makes the draft of it, and *Publish release* on its page publishes it.
 
-Defaults since 0.49 and 1.0, for an install without a `settings.txt`: 960 x 544, unlocked, SETUP C, the camera NEW, FAST,
-AIMING ORIGINAL, auto save, colours of the PS2. An existing `settings.txt` is never changed.
+Defaults for an install without a `settings.txt`: 960 x 544, 60 pictures, SETUP C, the camera NEW, FAST, AIMING ORIGINAL, auto save, colours of the PS2,
+CUT CONTENT and PSP SOUNDS. An existing `settings.txt` stays as it is, with one exception since 0.52 and 1.0.1: a file without the line `version 2` gets `framerate 60` and
+`cutcontent 1` once, because the first versions wrote 30 and 0 into it by themselves.
 
-## Diagnostic build 0.51-trace
+## Diagnostic build 0.52-trace
+
+New in 0.52 and 1.0.1:
+
+* FRAME RATE on the page DISPLAY has 30, 40 and 60. 90, 120 and SAME AS SCREEN came from the PC build and did nothing more on a screen with 60. What the launcher calls Unlocked is shown as 60.
+* CUT CONTENT is on at first. PSP SOUNDS below it is new: engines, lines of missions and small sounds from the files of the PSP, on at first, dark without the files, from the next start on (`pspsounds`, `VCS_PSPSOUNDS`).
+* SCREEN POSITION is gone from the page DISPLAY.
+* A small lamp (glare under half a unit) no longer shines through a wall that stands in front of it. The game draws each glare 1.5 units nearer to the camera than its lamp, so the test of depth did not see the wall of the shed in the intro. Now it
+  comes only as far as the first wall on that way (`Coronas.cpp`, part of `enginefixes`). Large ones stay as on the PS2: many stand in the shape of their own mast or behind a garden fence.
+* Models no longer jump by (3.25, 1.6) pixels against the city while a car with reflections is in view (the palms in the first shot of the intro). At 960 x 544 the small reflection of 128 x 128 is drawn with the draws of the scene while the
+  large surface has the size of the small one for a moment (`BeginReflection`). Both short ways of `FindMeshPass` compared the surface and the picture, but not that size, so the scene got the passes of the reflection, and with them its half
+  pixel: 2.5 x 1.75 in place of 0.333 x 0.412. `vita/tests/mesh_pass_arm.py` draws both in turn in one picture now.
+* Each picture has a record of its camera and of the player in `trace.bin`. The report says how evenly the camera went (`camera:`) and lists the worst jerks, `--camera` prints every step.
+
 
 The launcher opens on RUN. Playing and measuring need nothing but this page:
 
@@ -97,7 +111,7 @@ New in 0.46: sounds from the files of the PSP game, and what was cut (`src/skel/
   * 35 lines of missions are heard to the end. The PS2 cut every line at 6.2 seconds, up to 0.9 seconds too early;
   * sheet metal has six sounds again and not four, and the beach ball is not silent.
   * Not worth a line of code: the two sounds of a small plane, a thrown pizza and three lines of a gun seller are in those files, but nothing in the PSP version asks for them either.
-* **CUT CONTENT**, a row on the page AUDIO, off by default. What lies on the PS2 disc and is never used:
+* **CUT CONTENT**, a row on the page AUDIO, off by default until 0.51. What lies on the PS2 disc and is never used:
   * Vic says something when he picks up money or robs somebody, 128 lines by mood and chapter of the story;
   * passengers react to a jump, 132 lines of 48 voices;
   * the FBI Rancher comes at five stars, half of the FBI's cars, with agents in it;

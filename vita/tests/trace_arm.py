@@ -127,6 +127,10 @@ def check(elf):
         m.put(gl + 44, 'I', 72*picture)  # sVitaCounters.direct
         busy[42] = 5000 + 1700 * picture
         busy[43] = 9000 + 600 * picture
+        if drawing:
+            look = args + 0x3000
+            m.put(look, 'I10f', picture, 0.5, 1, 2, 3, 0, 1, 0, 4, 5, 6)
+            call('5looksERKNS0_4LookE', look)
         call('9presentedEyjjjj', now & 0xffffffff, now >> 32, 2500, 32 + picture, *((31 + picture, 30 + picture) if drawing else (0, 0)))
 
     now += 20000
@@ -275,6 +279,7 @@ def check(elf):
         dict(drawTimers=1, glSetupUs=35, glIssueUs=77, hudUs=83, hudPage=2, series=1, gameCpuUs=1700),
         dict(series=1, gameCpuUs=1700, flip=34, meant=33),
         dict(series=1, gameCpuUs=1700, drawCpuUs=600, shownUs=123456, padUs=31000, flip=35, meant=34, leadUs=27000)]
+    assert [tuple(v)[1:] for v in run.views] == [(n, 0.5, 1, 2, 3, 0, 1, 0, 4, 5, 6) for n in (3, 4)], run.views
     assert run.system == [(1083600, 1000000, 4200, 1700, 1800, 2200, 1000, 2000, 3000, 0, 0, 0, 8152)]
     print('ARM trace to desktop reader: 4 presents, both threads, 2 ticks, button and test marks, stages, metrics, a series, overlay and CPU snapshot OK')
 

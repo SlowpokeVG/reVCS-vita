@@ -170,6 +170,9 @@ struct sTick {
 	bool single;				// it has only one, of its end
 	uint32 numPictures;			// what became of it
 	double drawing, showing;
+#ifndef REVCS_RELEASE
+	float player[3];			// where the player was at its end
+#endif
 #endif
 	void Clear() { commands.clear(); meshes.clear(); meshPlaces.clear(); constants.clear(); city.clear(); kept.clear(); keptLeaves.clear(); leaves.clear(); movers.clear(); places.clear(); cityConstants.clear(); screens.clear(); worlds.clear(); clears.clear(); views.clear(); bones.clear(); vertices.clear(); indices.clear(); points.clear(); sprites.clear(); tiles.clear(); radar.there = radarMoves = false; lastBones = lastBoneSerial = numOthers = viewSerial = 0; camera = lastView = -1; }
 };
@@ -2703,6 +2706,16 @@ Replay(sTick &t, float a, int32 which = ALONE)
 		gHorizonMoves = -HorizonY(toScreen, pose);
 	}
 	MixViews(&views, t, a, &turn);
+#if defined(REVCS_TRACE) && !defined(REVCS_RELEASE)
+	if(t.camera >= 0){
+		sPose pose;
+		GetPose(&pose, views.views[t.camera]);
+		revcs::trace::Look look = { t.surfaces.number, a, { pose.position[0], pose.position[1], pose.position[2] }, { pose.axes.at.x, pose.axes.at.y, pose.axes.at.z }, {} };
+		for(int32 i = 0; i < 3; i++)
+			look.player[i] = t.cut ? t.player[i] : Mix(t.before->player[i], t.player[i], a);
+		revcs::trace::looks(look);
+	}
+#endif
 	if(t.camera >= 0)
 		GetPointMatrix(&toScreen, &limit, &factor, views.views[t.camera], t.pointViewport);
 	if(gHorizonMoves != 0.0f){
@@ -3414,6 +3427,10 @@ HandOver()
 		revcs::draw::hand(DrawTick, &t);
 		return;
 	}
+#if defined(REVCS_TRACE) && !defined(REVCS_RELEASE)
+	int hour, weather;
+	GamePlace(t.player, &hour, &weather);
+#endif
 	static double begun;
 	static sShowClock shown;
 	static bool timed;	// the last one was

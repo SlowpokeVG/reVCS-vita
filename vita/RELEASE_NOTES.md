@@ -1,9 +1,18 @@
-Diagnostic build 0.51-trace of the reVCS port for PlayStation Vita, based on
+Diagnostic build 0.52-trace of the reVCS port for PlayStation Vita, based on
 the American PS2 release (SLUS-21590). Requires your own extracted game files
 in `ux0:data/reVCS/disc/` and an installed `libshacccg.suprx`. It installs
 beside the ordinary build as `REVCS0002`.
 
 New in this build:
+
+* *FRAME RATE* on the page DISPLAY: 30, 40 or 60, and 60 at first. A `settings.txt` of an older version gets 60 and *CUT CONTENT* once.
+* *CUT CONTENT* is on at first. *PSP SOUNDS* is a row of its own, for what the files of the PSP version give. From the next start on.
+* *SCREEN POSITION* is gone.
+* Palms, cars and other models no longer jump by 3 pixels to the side and back while a car with reflections is in view (960 x 544 only).
+* The lamp in the shed no longer shines through the wall in the intro.
+* The recording has the camera of every picture, to find out why it feels uneven: see `vita/TRACE.md`.
+
+From 0.51:
 
 * The twelve pictures of loading fill the wide screen: what the 4:3 pictures of the disc leave free at the sides is guessed and drawn on with Claude and PhotoCraft. Only the sides are in the package, 1.7 MB, the middle still comes from your disc.
 * New icon, LiveArea and picture of the start, generated with ChatGPT, the same in reVCS 1.0.

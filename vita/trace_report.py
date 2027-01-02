@@ -24,10 +24,10 @@ SECOND = 1_000_000
 NA = 0xffffffff
 PREFIX = struct.Struct('<IQ')
 BLANK = 1001 / 60  # ms between two pictures of the screen
-FRAME, SAMPLE, SYSTEM, MARK, COUNTERS, DRAW_SAMPLE, PASS = 1, 2, 3, 4, 5, 6, 7
+FRAME, SAMPLE, SYSTEM, MARK, COUNTERS, DRAW_SAMPLE, PASS, VIEW = 1, 2, 3, 4, 5, 6, 7, 8
 PAYLOAD = {FRAME: struct.Struct('<22I'), SAMPLE: struct.Struct('<I'),
            SYSTEM: struct.Struct('<12I'), MARK: struct.Struct('<II'),
-           DRAW_SAMPLE: struct.Struct('<I'), PASS: struct.Struct('<10I')}
+           DRAW_SAMPLE: struct.Struct('<I'), PASS: struct.Struct('<10I'), VIEW: struct.Struct('<I10f')}
 Frame = namedtuple('Frame', 'us picture tick frame replay swap sleep draws direct indices '
                             'targets shaders reads disc sound models textures mark vblank game scene effects link')
 System = namedtuple('System', 'us period main reader audio trace idle0 idle1 idle2 '
@@ -36,6 +36,8 @@ Mark = namedtuple('Mark', 'us number picture')
 # One GXM scene. us: its pixels were done. began, submitted (both by the thread
 # that owns GL) and vertices: so many microseconds before that.
 Pass = namedtuple('Pass', 'us kind picture size draws number began submitted vertices verticesGap pixelsGap')
+# Since 0.52: from where the picture of the next Frame is drawn. part: of the way from the tick before
+View = namedtuple('View', 'us tick part x y z ax ay az px py pz')
 # Same Mark payload as v1 touch records. The high bit reserves an independent
 # sequence, so M1/M2 remain comparable to runs without a test preset.
 ARRIVAL, BEGIN, BLAST1, BLAST2, BLAST3, END, CANCEL = range(0x80000001, 0x80000008)
@@ -71,6 +73,7 @@ class Capture:
         self.frames, self.samples, self.system, self.marks = [], array('I'), [], []
         self.draw_samples = array('I')  # the thread that draws the ticks, since 0.23
         self.passes = []  # what the card worked on, since 0.24
+        self.views = []
         with self.path.open('rb') as f:
             self.header = read_header(f)
             self.phases = self.header['phases'].split(',')
@@ -104,6 +107,8 @@ class Capture:
                     self.draw_samples.append(fields[0])
                 elif kind == PASS:
                     self.passes.append(Pass(us, *fields))
+                elif kind == VIEW:
+                    self.views.append(View(us, *fields))
                 elif kind == SYSTEM:
                     self.system.append(System(us, *fields))
                 elif kind == COUNTERS:
@@ -277,6 +282,47 @@ def even_steps(pictures):
         return []
     speed = sum(m for m, _ in steps) / sum(n * BLANK for _, n in steps)
     return [(n, abs(m - n * BLANK * speed)) for m, n in steps]
+
+
+def camera_moves(run, first, last):
+    """For each picture that follows another one: for how many refreshes that was seen, and how far the camera went from it to this one in one refresh:
+    along the way, in degrees, and how much farther from the player. None of them: a cut"""
+    seen = {p.picture: p.blank for p in seen_pictures(run, first, last)}
+    drawn, v = [], 0
+    for frame in run.frames[first:last]:
+        while v < len(run.views) and run.views[v].us <= frame.us:
+            v += 1
+        if v and frame.picture in seen and (not drawn or drawn[-1][1] is not run.views[v - 1]):
+            drawn.append((frame, run.views[v - 1], seen[frame.picture]))
+    moves = []
+    for (f, a, shown), (g, b, then) in zip(drawn, drawn[1:]):
+        if (g.picture - f.picture) & NA != 1 or then <= shown:
+            continue
+        way = math.dist((a.x, a.y, a.z), (b.x, b.y, b.z))
+        turn = math.degrees(math.acos(max(-1.0, min(1.0, a.ax * b.ax + a.ay * b.ay + a.az * b.az))))
+        off = math.dist((b.x, b.y, b.z), (b.px, b.py, b.pz)) - math.dist((a.x, a.y, a.z), (a.px, a.py, a.pz))
+        if way < 5 and turn < 20:
+            n = then - shown
+            moves.append((g, b, n, way / n, turn / n, off / n))
+    return moves
+
+
+def camera_report(run, first, last, full):
+    """Where the camera does not move as it did in the refreshes before: a jerk that the times of the pictures do not show"""
+    moves = camera_moves(run, first, last)
+    if len(moves) < 3:
+        return
+    jerks = []
+    for (_, _, _, way, turn, off), (g, b, n, way2, turn2, off2) in zip(moves, moves[1:]):
+        jerks.append((abs(way2 - way), abs(turn2 - turn), abs(off2 - off), g, b, n, way2, turn2))
+    half = sorted(j[0] for j in jerks), sorted(j[1] for j in jerks), sorted(j[2] for j in jerks)
+    at = lambda values, part: values[min(len(values) - 1, int(len(values) * part))]
+    print(f'  camera: {len(moves)} steps   change from one refresh to the next, median / p99 / most:   way {at(half[0], .5):.4f} / {at(half[0], .99):.3f} / {half[0][-1]:.3f} units   '
+          f'turn {at(half[1], .5):.3f} / {at(half[1], .99):.2f} / {half[1][-1]:.2f} degrees   distance to the player {at(half[2], .5):.4f} / {at(half[2], .99):.3f} / {half[2][-1]:.3f}')
+    worst = jerks if full else sorted(sorted(jerks, key=lambda j: -(j[0] / max(at(half[0], .99), .01) + j[1] / max(at(half[1], .99), .05)))[:12], key=lambda j: j[3].us)
+    print('    sec      picture  tick  part  refreshes    way  (change)   turn  (change)  distance (change)')
+    for way, turn, off, g, b, n, now, turned in worst:
+        print(f'    {g.us / SECOND:8.3f} {g.picture:8d} {b.tick:5d}  {b.part:.2f}  {n:5d}   {now:8.4f} ({way:.4f})  {turned:6.3f} ({turn:.3f})  ({off:.4f})')
 
 
 def smooth_report(run, first, last, stats):
@@ -525,11 +571,12 @@ def phase_report(run, kind, samples, start, stop, title):
         print(f'    {100*count/(j-i-overhead):6.2f}%  {count:7d}  {name}')
 
 
-def report(run, label, start, stop, verbose):
+def report(run, label, start, stop, verbose, camera=False):
     print(f'\n{label}  [{start/SECOND:.6f}, {stop/SECOND:.6f}) s')
     first, last = run.bounds(FRAME, start, stop)
     stats = frame_report(run, first, last, verbose)
     smooth_report(run, first, last, stats)
+    camera_report(run, first, last, camera)
     card_report(run, start, stop, stats)
     series_report(run, start, stop)
     scene_report(run, start, stop)
@@ -650,6 +697,7 @@ def main():
     parser.add_argument('--test', action='store_true', help='select the automatic test interval in each run')
     parser.add_argument('--scene', metavar='NAME', help='only this cutscene or place of the stress test, by the name in the table of them')
     parser.add_argument('--window', type=seconds, metavar='S', help='report every S seconds')
+    parser.add_argument('--camera', action='store_true', help='print how the camera went to every picture, not only the worst jerks')
     parser.add_argument('--frames', action='store_true', help='print every present instead of the slowest five')
     args = parser.parse_args()
     if args.scene and (args.test or args.between or args.start is not None or args.stop is not None):
@@ -669,7 +717,7 @@ def main():
         for label, run in runs.items():
             run.describe(label)
         for index in sorted(set().union(*windows.values())):
-            results = [report(run, label, *windows[label][index], args.frames)
+            results = [report(run, label, *windows[label][index], args.frames, args.camera)
                        for label, run in runs.items() if index in windows[label]]
             if len(results) == 2:
                 a, b = results

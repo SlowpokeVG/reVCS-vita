@@ -128,6 +128,20 @@ with tempfile.TemporaryDirectory() as tmp:
     assert 'barrier 1.25 ms/present (7 waits)   full queue 0.75 ms/present' in out, out
     assert 'packets 25.00   full waits 3.00   barriers 1.75' in out, out
     assert 'Immediate draws   queued 28   synchronous 3' in out and 'renderImmediateQueued' not in out, out
+    # The camera: a picture for each refresh, a tenth of a unit from one to the next, and once three tenths
+    looks, x = b'', 0.0
+    for n in range(1, 41):
+        us = 90000 + n * 16683
+        x += 0.3 if n == 20 else 0.1
+        looks += struct.pack('<IQI10f', 8, us - 9000, n // 2, 0.5 + n % 2 / 2, x, 0, 10, 0, 1, 0, x, 5, 10)
+        looks += frame(us, n, n // 2, 16683, n + 100) + struct.pack('<IQ3I', 5, us, n * 16683, us - 30000, n + 98)
+    camera = folder / 'camera.bin'
+    camera.write_bytes(header.replace(b'lazyBones,drawTimers,glIssueUs', b'shownUs,padUs,flip') + struct.pack('<IQI', 2, 5000, 0) + looks)
+    out = invoke(camera)
+    assert 'camera: 36 steps' in out and 'median / p99 / most:   way 0.0000 / 0.200 / 0.200 units   turn 0.000' in out, out
+    assert any(line.split()[1:6] == ['20', '10', '0.50', '1', '0.3000'] for line in out.splitlines()), out
+    assert sum(line.count('0.1000 (') for line in invoke(camera, '--camera').splitlines()) == 34
+
     # A series: ten ticks a window, the change costs 3 ms a tick (two pictures
     # a tick for the unlock), on a street that gets 0.1 ms slower every window.
     # The first two ticks of a window and the ones with a disc read don't count.

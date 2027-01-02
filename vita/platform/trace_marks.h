@@ -100,6 +100,9 @@ void tick();
 // when the pad was read for it. Both in microseconds, only differences count.
 // lead: it was begun so long before the refresh that it is meant for
 void shows(unsigned game, unsigned pad, unsigned lead = 0);
+// From where a picture is drawn: to see whether the camera itself moves evenly, whatever the times of the pictures say
+struct Look { unsigned tick; float part, camera[3], ahead[3], player[3]; };	// part: of the way from the tick before to this one
+void looks(const Look &look);
 #endif
 struct Stops {
 	unsigned reads, disc, sound, models, textures;

@@ -2,6 +2,7 @@
 #include "graphicsrows.h"
 #include "../fakersl/gameside.h"
 #include "psplook.h"
+#include "../skel/pspfiles.h"
 
 namespace film { bool HasPspTitles(); }	// skel/film/Film.cpp
 void GetPictureSize(int32 scale, uint32 *width, uint32 *height);	// PictureManager.cpp
@@ -41,7 +42,7 @@ const sGraphicsPage gGraphicsPages[NUM_GRAPHICS_PAGES] = {
 #ifdef VITA_ROWS
 const sGraphicsRow gDisplayRows[NUM_DISPLAY_ROWS] = {
 	{ OWN_PANEL, "OWN_RES", { "OWN_272", "OWN_448", "OWN_544" }, NUM_SETTINGS, false },
-	{ OWN_FRAMERATE, "OWN_FPS", { "OWN_30", "OWN_40", "OWN_60", "OWN_90", "OWN_120", "OWN_SCR" }, NUM_SETTINGS, false },
+	{ OWN_FRAMERATE, "OWN_FPS", { "OWN_30", "OWN_40", "OWN_60" }, NUM_SETTINGS, false },
 	{ OWN_CAMERA, "OWN_CAM", { "OWN_CM0", "OWN_CM1", "OWN_CM2" }, SETTING_NEWCAMERA, false },
 	{ OWN_LOOK, "OWN_LOO", { "OWN_SP2", "OWN_SPP" }, SETTING_PSPLOOK, false },
 	{ OWN_TITLES, "OWN_FIL", { "OWN_V2", "OWN_VP" }, SETTING_PSPTITLES, false },
@@ -56,6 +57,7 @@ const sGraphicsRow gAimingRow = { OWN_AIMING, "OWN_AIM", { "OWN_CM0", "OWN_AI1",
 const sGraphicsRow gAutoSaveRow = { OWN_AUTOSAVE, nil, { "OWN_AS0", "OWN_AS1" }, SETTING_AUTOSAVE, false };
 const sGraphicsRow gSoundsRow = { OWN_SOUNDS, "OWN_SND", { "OWN_SN0", "OWN_SN1" }, SETTING_SOUNDFIXES, false };
 const sGraphicsRow gCutContentRow = { OWN_CUTCONTENT, "OWN_CUT", { "FEM_OFF", "FEM_ON" }, SETTING_CUTCONTENT, false };
+const sGraphicsRow gPspSoundsRow = { OWN_PSPSOUNDS, "OWN_PSN", { "FEM_OFF", "FEM_ON" }, SETTING_PSPSOUNDS, false };
 
 const sGraphicsRow *
 FindGraphicsRow(int32 id)
@@ -66,6 +68,8 @@ FindGraphicsRow(int32 id)
 		return &gSoundsRow;
 	if(id == OWN_CUTCONTENT)
 		return &gCutContentRow;
+	if(id == OWN_PSPSOUNDS)
+		return &gPspSoundsRow;
 #ifdef VITA_ROWS
 	for(const sGraphicsRow &r : gDisplayRows)
 		if(r.option == id)
@@ -84,7 +88,7 @@ bool
 IsRowDark(const sGraphicsRow &row)
 {
 	return row.needsPs2 && !GetSetting(SETTING_PS2GRAPHICS) || row.option == OWN_RESOLUTION && SettingPs2(SETTING_PS2RESOLUTION) ||
-		row.option == OWN_TITLES && !film::HasPspTitles() || row.option == OWN_LOOK && !HasPspLook() ||
+		row.option == OWN_TITLES && !film::HasPspTitles() || row.option == OWN_LOOK && !HasPspLook() || row.option == OWN_PSPSOUNDS && PspSampleTable() == nil ||
 		row.option == OWN_CAMERA && !SettingHighRate() && !ReplaySingle();	// a picture for every tick, drawn with it
 }
 
@@ -173,6 +177,7 @@ FindOwnText(const char *key)
 		{ "OWN_SND", "ENGINES, GUNS", "MOTEURS, ARMES", "MOTOREN, WAFFEN", "MOTORI, ARMI", "MOTORES, ARMAS" }, { "OWN_SN0", "AS ON PS2", "COMME SUR PS2", "WIE AUF PS2", "COME SU PS2", "COMO EN PS2" },
 		{ "OWN_SN1", "CORRECTED", "CORRIGES", "KORRIGIERT", "CORRETTI", "CORREGIDOS" },
 		{ "OWN_CUT", "CUT CONTENT", "CONTENU COUPE", "ENTFERNTES", "CONTENUTI TAGLIATI", "CONTENIDO CORTADO" },
+		{ "OWN_PSN", "PSP SOUNDS (NEXT START)", "SONS PSP (AU REDEMARRAGE)", "PSP-T\326NE (NACH NEUSTART)", "SUONI PSP (AL RIAVVIO)", "SONIDOS PSP (AL REINICIAR)" },
 		{ "OWN_AIM", "AIMING", "VISEE", "ZIELEN", "MIRA", "PUNTER\315A" }, { "OWN_AI1", "FREE, ASSISTED", "LIBRE, ASSISTEE", "FREI, MIT HILFE", "LIBERA, ASSISTITA", "LIBRE, CON AYUDA" }, { "OWN_AI2", "FREE", "LIBRE", "FREI", "LIBERA", "LIBRE" },
 		{ "OWN_LA", "SETUP A", "CONFIG. A", "KONFIG. A", "CONFIGURAZIONE A", "CONFIGURACI\323N A" }, { "OWN_LB", "SETUP B", "CONFIG. B", "KONFIG. B", "CONFIGURAZIONE B", "CONFIGURACI\323N B" },
 		{ "OWN_LC", "SETUP C", "CONFIG. C", "KONFIG. C", "CONFIGURAZIONE C", "CONFIGURACI\323N C" },

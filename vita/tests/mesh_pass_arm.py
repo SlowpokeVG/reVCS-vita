@@ -83,7 +83,7 @@ def renderer(elf, cache, reuse=False, city=None):
     waiting = 0x10020000 + 4096*7
 
     def render(test=0x50000, alpha=0x44, z=0, mask=0, clamp=0, blend=False, fog=0x121415,
-               size=6, texture=0, filter_mode=0x120, mode=1, crop=0):
+               size=6, texture=0, filter_mode=0x120, mode=1, crop=0, known=0):
         raster = tex + texture*256
         m.put(raster + 20, '2I', 1 << size, 1 << size)
         m.put(raster + 128 + 3, 'B', 3)
@@ -94,7 +94,7 @@ def renderer(elf, cache, reuse=False, city=None):
         m.put(c, 'f', len(draws) * 0.25)
         m.put(c + 38*4, 'f', 0.4 + texture)
         if city is None:
-            m.put(waiting, '7I', state, c, c, 0, 1, mesh, 0)  # gfx.cpp: struct MeshDraw, no number for the matrix, does not stay
+            m.put(waiting, '7I', state, c, c, 0, 1, mesh, known)  # gfx.cpp: struct MeshDraw, no number for the matrix. known 0: does not stay
             assert m.call(submit, waiting, part, 0) == 1
         else:
             m.call(draw_mesh, state, 1, c, mesh, 0)
@@ -151,6 +151,20 @@ def renderer(elf, cache, reuse=False, city=None):
         for fpscr in (0, 0x01c00000, 0x01c00000, 0):
             cpu.reg_write(UC_ARM_REG_FPSCR, fpscr)
             render(fog=0x313b65)
+    # The mirror of the cars: for a part of the picture the surface has the size of the small one, and
+    # the draws that stay are the same ones. Each must get the half pixel of what it is drawn into.
+    kept = 0x10020000 + 4096*9
+    full, small = (960, 544), (128, 128)
+    for tick in range(3):
+        cpu.mem_write(kept, bytes(12*8))
+        m.put(picture, 'I', m.read(picture) + 1)
+        for width, height in (small, full, full, small, full):
+            m.put(target, '4I2f', 640, 448, width, height, width/640, height/448)
+            for i in range(8):
+                render((0x50000, 0x50c0b)[i % 2], texture=i//4, known=0 if i % 4 == 3 else kept + 12*i)
+                place = struct.unpack('<4f', draws[-1][1][0])
+                assert abs(place[2] - 320/width) < 1e-4 and abs(place[3] - 224/height) < 1e-4, (width, height, i, place)
+    m.put(target, '4I2f', 640, 448, 640, 448, 1, 1)
     # A weather transition must update both alpha passes without evicting
     # the draw template. Other draws may overwrite u_place and u_simple.
     for test in (0x5180d, 0x50000):

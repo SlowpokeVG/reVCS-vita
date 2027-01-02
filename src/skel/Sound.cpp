@@ -5,6 +5,9 @@
 #include "audio/audiolib.h"
 #include "audio/host.h"
 #include "pspfiles.h"
+#ifdef LCS_LIBRW
+#include "../extras/settings.h"
+#endif
 #ifdef LCS_SDL
 #include "sdlsound.h"
 static void SoundLog(const char *text) { PlatformLog("%s\n", text); }
@@ -16,11 +19,16 @@ void
 SoundInit(const char *directory)
 {
 	sNormalFloats normal;	// also for the thread of the device
+#ifdef LCS_LIBRW
+	const tPspSample *samples = GetSetting(SETTING_PSPSOUNDS) ? PspSampleTable() : nil;
+#else
+	const tPspSample *samples = PspSampleTable();
+#endif
 #ifdef LCS_SDL
-	const tSkelAudio config = { directory, gRealTime, getenv(GAME_ENV "AUDIO_DEVICE"), getenv(GAME_ENV "WAV"), getenv(GAME_ENV "CALLS"), SoundLog, DiscPath, PspSampleTable() };
+	const tSkelAudio config = { directory, gRealTime, getenv(GAME_ENV "AUDIO_DEVICE"), getenv(GAME_ENV "WAV"), getenv(GAME_ENV "CALLS"), SoundLog, DiscPath, samples };
 	const bool ok = SkelAudioInit(&config);
 #else
-	const tSoundHost config = { directory, getenv(GAME_ENV "WAV"), getenv(GAME_ENV "CALLS"), DiscPath, PspSampleTable() };
+	const tSoundHost config = { directory, getenv(GAME_ENV "WAV"), getenv(GAME_ENV "CALLS"), DiscPath, samples };
 	const bool ok = SoundHostInit(&config);
 #endif
 	if(!ok)

@@ -1,6 +1,6 @@
 # GTA: Vice City Stories on the PS Vita, at 60
 
-**reVCS-vita 1.0** is a native port. No PSP emulator and no PS2 emulator: the game's own code, taken apart into C++ by [Polarrrris/reVCS](https://github.com/Polarrrris/reVCS),
+**reVCS-vita 1.0.1** is a native port. No PSP emulator and no PS2 emulator: the game's own code, taken apart into C++ by [Polarrrris/reVCS](https://github.com/Polarrrris/reVCS),
 compiled for the Vita's processor and drawing through its own graphics chip. All of Vice City, 960 × 544, a pixel for each pixel of the screen, with the lighting, the glow and the rain of the PS2 version.
 
 *[По-русски](https://github.com/SlowpokeVG/reVCS-vita/blob/trace/vita/release/NOTES.ru.md)*
@@ -10,6 +10,14 @@ compiled for the Vita's processor and drawing through its own graphics chip. All
 | ![Explosions at night](https://raw.githubusercontent.com/SlowpokeVG/reVCS-vita/trace/vita/release/night.jpg) | ![Night and rain](https://raw.githubusercontent.com/SlowpokeVG/reVCS-vita/trace/vita/release/rain.jpg) |
 
 *960 × 544, taken with the PC build of the same source and the settings of the Vita.*
+
+## New in 1.0.1
+
+* **60 from the start.** FRAME RATE on the page DISPLAY has 30, 40 and 60. A `settings.txt` of 1.0 is taken over, and gets 60 once.
+* **CUT CONTENT is on from the start**, it needs nothing but your PS2 disc. What comes from the files of the PSP version has a row of its own now, PSP SOUNDS on the page AUDIO. It counts from the next start of the game.
+* **Palms no longer twitch sideways.** Whenever a car with reflections was in view, palms, cars and other models could jump by three pixels against the city and back. It shows best in the very first shot of the intro.
+* The lamp in the shed no longer shines through its wall in the first minute of the game.
+* The row SCREEN POSITION is gone, the Vita always shows the whole picture.
 
 ## How fast is it
 
@@ -64,7 +72,7 @@ Some things were wrong since 2007, and we could not leave them alone:
 * The cars of the FBI are black, skaters skate, fog comes and goes slowly.
 * Two places where the original wrote over its own memory, with more than 40 fires and with a rocket that had already gone off, are safe.
 
-And for the curious, **CUT CONTENT** on the page AUDIO brings back lines, a car and a weapon code that lie on the disc and were never used.
+And **CUT CONTENT** brings back lines, a car and a weapon code that lie on the disc and were never used. The row on the page AUDIO switches it off.
 
 ### Own the PSP version as well?
 
@@ -75,12 +83,12 @@ Copy its `PSP_GAME` folder beside the game and you get more: engines in full qua
 You need a Vita with HENkaku/Ensō, 2.2 GB on the card, and **your own disc of the American PS2 version (SLUS-21590)**. Other versions will not work. There are no game files in the download.
 
 1. Get `libshacccg.suprx` onto the console, if you don't have it from another port. [ShaRKF00D](https://github.com/Rinnegatamante/ShaRKF00D) does it for you.
-2. Install `reVCS-vita-1.0.vpk` with VitaShell.
+2. Install `reVCS-vita-1.0.1.vpk` with VitaShell.
 3. Copy **all files of the disc** to `ux0:data/reVCS/disc/`. Right is: `ux0:data/reVCS/disc/SYSTEM.CNF` and `ux0:data/reVCS/disc/MAIN.SCM` are there.
 4. If you have it: copy `PSP_GAME` of the PSP version (ULUS-10160) to `ux0:data/reVCS/PSP_GAME/`.
 5. Start it. The first start takes longer, the console compiles its shaders.
 
-Saves are in `ux0:data/reVCS/saves/`. Anyone who comes from 0.9, 0.13 or a trace build keeps them, and keeps the old settings too: delete `settings.txt` there to get the new defaults. SELECT + START for two seconds ends the game.
+Saves are in `ux0:data/reVCS/saves/`. Anyone who comes from an older version or a trace build keeps them, and keeps the old settings too, but for FRAME RATE and CUT CONTENT: delete `settings.txt` there to get all the new defaults. SELECT + START for two seconds ends the game.
 
 ## Controls
 

@@ -4,7 +4,11 @@
 #include "settings.h"
 
 static const int gFrameRates[] = { 30, 40, 60, 90, 120, 0 };	// 0: that of the screen
-enum { NUM_RATES = sizeof(gFrameRates) / sizeof(gFrameRates[0]) };
+#ifdef VITA_ROWS
+enum { NUM_RATES = 3, RATE_AT_FIRST = 60 };	// its screen shows 60
+#else
+enum { NUM_RATES = sizeof(gFrameRates) / sizeof(gFrameRates[0]), RATE_AT_FIRST = 0 };
+#endif
 
 #ifdef __aarch64__
 enum { SIMPLE_AT_FIRST = 1 };	// the handhelds
@@ -27,7 +31,7 @@ static struct sSetting {
 	bool chosen;		// in the menu
 } gSettings[NUM_SETTINGS] = {	// order of eSetting
 	{ "widescreen", GAME_ENV "WIDE", 1, 0, 1 },
-	{ "framerate", GAME_ENV "FRAMERATE", 0, 30, -1 },
+	{ "framerate", GAME_ENV "FRAMERATE", RATE_AT_FIRST, 30, -1 },
 	{ "fullscreen", GAME_ENV "FULLSCREEN", 0, 0, 1 },
 	{ "simpleshaders", GAME_ENV "SIMPLE", SIMPLE_AT_FIRST, 0, 1 },
 	{ "ps2graphics", GAME_ENV "PS2GRAPHICS", 1, 1, 1 },
@@ -49,9 +53,10 @@ static struct sSetting {
 	{ "soundfixes", GAME_ENV "SOUNDFIXES", 1, 0, 1 },
 	{ "enginefixes", GAME_ENV "ENGINEFIXES", 1, 0, 1 },
 	{ "lessrain", GAME_ENV "LESSRAIN", 0, 0, 1 },
-	{ "cutcontent", GAME_ENV "CUTCONTENT", 0, 0, 1 },
+	{ "cutcontent", GAME_ENV "CUTCONTENT", 1, 0, 1 }, { "pspsounds", GAME_ENV "PSPSOUNDS", 1, 1, 1 },
 	{ "fpscounter", GAME_ENV "FPSCOUNTER", 0, 0, 1 },
 };
+enum { VERSION = 2 };	// of the file. Without that line: up to 1.0
 static char gPath[600];
 static bool gRealTime;
 
@@ -73,7 +78,7 @@ Write()
 	snprintf(temporary, sizeof(temporary), "%s.new", gPath);
 	FILE *f = fopen(temporary, "w");
 	if(f == nullptr) return;
-	bool good = true;
+	bool good = fprintf(f, "version %d\n", VERSION) > 0;
 	for(const sSetting &s : gSettings) good &= fprintf(f, "%s %d%s\n", s.name, s.fixed ? s.file : s.value, s.chosen ? " chosen" : "") > 0;
 	good &= fclose(f) == 0;
 #if defined(_WIN32) || defined(__vita__)
@@ -93,10 +98,12 @@ SettingsInit(const char *directory, bool realTime)
 		snprintf(gPath, sizeof(gPath), "%s/settings.txt", directory);
 		if(FILE *f = fopen(gPath, "r")){
 			char line[200], name[100], more[100];
-			int value;
+			int value, version = 1;
 			while(fgets(line, sizeof(line), f)){
 				const int words = sscanf(line, "%99s %d %99s", name, &value, more);
 				if(words >= 2){
+					if(strcmp(name, "version") == 0)
+						version = value;
 					if(strcmp(name, "highrate") == 0)	// up to version 1.1: 0 for 30 pictures, 1 for as many as the screen shows
 						gSettings[SETTING_FRAMERATE].value = value ? 0 : 30;
 					if(strcmp(name, "resolution") == 0)	// up to version 1.1: 0: 640 x 448, 1: 1280 x 896, 2: that of the screen
@@ -109,6 +116,13 @@ SettingsInit(const char *directory, bool realTime)
 				}
 			}
 			fclose(f);
+			if(version < VERSION)	// it was off at first, and the file has kept that
+				gSettings[SETTING_CUTCONTENT].value = 1;
+#ifdef VITA_ROWS
+			int &rate = gSettings[SETTING_FRAMERATE].value;
+			if(version < VERSION || rate <= 0 || rate > 60)	// the files of the first versions have 30. And its menu had 90, 120 and "same as screen"
+				rate = 60;
+#endif
 		}
 		Write();	// so that there is something to edit, also what is new since then
 	}
@@ -147,9 +161,10 @@ SetSettingForNow(eSetting which, int value)
 int
 FrameRateIndex()
 {
-	int i = 0;
-	while(i < NUM_RATES - 1 && gFrameRates[i] != gSettings[SETTING_FRAMERATE].value) i++;
-	return i;
+	for(int i = 0; i < NUM_RATES; i++)
+		if(gFrameRates[i] == gSettings[SETTING_FRAMERATE].value)
+			return i;
+	return NUM_RATES - 1;	// what the launcher calls "unlocked"
 }
 
 void SetFrameRateIndex(int index) { if(index >= 0 && index < NUM_RATES) SetSetting(SETTING_FRAMERATE, gFrameRates[index]); }

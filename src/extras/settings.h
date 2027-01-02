@@ -1,6 +1,9 @@
 // What only the PC program lets the player choose: kept in settings.txt beside the save games. No header of the game or the system in it.
 // Each has a variable of the environment that comes before the file: Settings.cpp. The pages "GRAPHICS" and "PS2 GRAPHICS" of the menu (GraphicsRows.cpp) have most of them
 #pragma once
+#if defined(__vita__) && !defined(VITA_ROWS)
+#define VITA_ROWS	// the menu is that of the Vita. By hand: to look at it on a PC
+#endif
 enum eSetting {
 	SETTING_WIDE,		// the picture fills the window, whatever its shape; otherwise 4:3 in the middle. Instead of the entry "wide screen" of the game's menu
 	SETTING_FRAMERATE,	// pictures a second: 30 as on the PS2; others are made between the ticks of the game (fakersl/Replay.cpp); 0: that of the screen
@@ -27,6 +30,7 @@ enum eSetting {
 	SETTING_ENGINEFIXES,	// small mistakes in the code of the game itself (GameFixes.cpp)
 	SETTING_LESSRAIN,	// about as often as in the PSP version
 	SETTING_CUTCONTENT,	// lines and a car that are on the disc and never used (CutContent.cpp)
+	SETTING_PSPSOUNDS,	// what the files of the PSP give the sound, if they are there. At the next start (skel/Sound.cpp)
 	SETTING_FPSCOUNTER,	// Vita: pictures a second in the corner (platform/release_vita.cpp)
 	NUM_SETTINGS
 };
@@ -35,7 +39,7 @@ void SettingsInit(const char *directory, bool realTime);	// with the virtual clo
 int GetSetting(eSetting which);
 void SetSetting(eSetting which, int value);	// writes the file
 void SetSettingForNow(eSetting which, int value);	// as the environment does: the file keeps its value
-int FrameRateIndex();	// for the menu: 30, 40, 60, 90, 120, screen
+int FrameRateIndex();	// for the menu: 30, 40, 60, and where the screen may be faster than that of the Vita 90, 120, screen
 void SetFrameRateIndex(int index);
 inline bool SettingWide() { return GetSetting(SETTING_WIDE) != 0; }
 inline bool SettingHighRate() { return GetSetting(SETTING_FRAMERATE) != 30; }

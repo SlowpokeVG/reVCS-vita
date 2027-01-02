@@ -97,7 +97,7 @@ bool newFolder()
 
 // All fields on disk are LE words. Encode the 64-bit clock as two words to
 // avoid padding between the record tag and the timestamp on ARM.
-enum Kind : unsigned { Frame = 1, Sample, System, Mark, Counters, DrawSample, Pass };
+enum Kind : unsigned { Frame = 1, Sample, System, Mark, Counters, DrawSample, Pass, View };
 static_assert(sizeof(render::Stats) == 14 * sizeof(unsigned));
 constexpr unsigned renderAt = ExperimentCount + 6, seriesAt = renderAt + sizeof(render::Stats) / sizeof(unsigned);
 constexpr unsigned maxPayloadWords = seriesAt + 9;
@@ -456,6 +456,13 @@ void audioBlock(bool overdue)
 
 void tick() { ++ticks; }
 void shows(unsigned game, unsigned pad, unsigned lead) { shownUs = game; padUs = pad; leadUs = lead; replayed = true; }
+void looks(const Look &look)	// before presented(), by the same thread
+{
+	unsigned values[sizeof(Look) / sizeof(unsigned)];
+	static_assert(sizeof(values) == sizeof(look) && sizeof(values) == 11 * sizeof(unsigned));
+	memcpy(values, &look, sizeof(values));
+	if(worker >= 0 && !failed.load(std::memory_order_relaxed)) frames.publish(View, sceKernelGetProcessTimeWide(), values);
+}
 void slept(unsigned us) { sleepUs[draw::here()] += us; }
 StageTimer::StageTimer(Stage which) : stage(which), start(sceKernelGetProcessTimeWide()) {}
 StageTimer::~StageTimer() { stageUs[draw::here()][stage] += sceKernelGetProcessTimeWide() - start; }

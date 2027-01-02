@@ -82,7 +82,7 @@ The pause menu has two pages for the picture, both in Display. GRAPHICS: the sha
 | Entry | Variable | |
 |---|---|---|
 | `widescreen` | `VCS_WIDE` | the picture fills the window; off: 4:3 |
-| `framerate` | `VCS_FRAMERATE` | pictures a second: 30 (as on the PS2), 40, 60, 90, 120, or 0: as many as the screen shows. `highrate` of older versions is taken over |
+| `framerate` | `VCS_FRAMERATE` | pictures a second: 30 (as on the PS2), 40, 60, 90, 120, or 0: as many as the screen shows. The Vita build has 30, 40 and 60. `highrate` of older versions is taken over |
 | `scale` | `VCS_SCALE` | the size at which the picture is drawn: 0: half, 1: three quarters, 2: all pixels that are shown |
 | `ps2graphics` | `VCS_PS2GRAPHICS` | off: none of the five below, and no trails |
 | `ps2resolution` | `VCS_PS2RESOLUTION` | drawn with 640 x 448 pixels |

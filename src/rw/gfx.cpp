@@ -2684,13 +2684,16 @@ FindMeshPassByKey(const State &st, const Constants &c, bool reuse)
 	return &entry;
 }
 
+// The large surface has the size of the small one while the reflection is drawn aside (BeginReflection): the same target, the same picture and the same draws, but half a pixel is 3 pixels there
+static bool HasSizeOf(const MeshPassCacheEntry &entry, const Surface *t) { return entry.key.rasterWidth == t->rasterWidth && entry.key.rasterHeight == t->rasterHeight; }
+
 // known: of a draw that comes again in the next picture of the tick, with the same state. And most draws have the state of one shortly before, but for the texture.
 // Both only where nothing else decides: neither the alpha of the picture nor another picture as the texture
 static MeshPassCacheEntry *
 FindMeshPass(const State &st, const Constants &c, bool reuse, MeshKnown *known)
 {
 	if(!revcs::trace::enabled(revcs::trace::MeshPassCache) || !st.target) return nil;
-	if(known && known->pass && reuse && gMeshPasses[known->pass - 1].version == known->version)
+	if(known && known->pass && reuse && gMeshPasses[known->pass - 1].version == known->version && HasSizeOf(gMeshPasses[known->pass - 1], st.target))
 		return UsePass(gMeshPasses[known->pass - 1], BITS(st.fogColour, 0, 24));
 	const bool alone = !BITS(st.test, 14, 1) && st.textureSurface == nil;
 	static struct sBefore { Word parts[4], picture, floats; const Surface *target; MeshPassCacheEntry *entry; Word version; } last[8];
@@ -2698,7 +2701,7 @@ FindMeshPass(const State &st, const Constants &c, bool reuse, MeshKnown *known)
 		(st.prim & 0x70) | ((Word)st.clamp & 0xF) | ((Word)st.tex1 & 0x1E0) << 4 | ((Word)(st.zbuf >> 32) & 1) << 13 | ((Word)(st.tex0 >> 34) & 7) << 14 | (Word)(st.texture != nil) << 17 };
 	const Word floats = FloatMode() & (FLOATS_NORMAL ^ FLOATS_PS2);
 	sBefore &before = last[((parts[0] ^ parts[1] * 31 ^ parts[3] * 17) * 2654435761u) >> 29];
-	if(alone && reuse && before.entry && before.picture == gPicture && before.floats == floats && before.target == st.target && before.version == before.entry->version && before.parts[0] == parts[0] &&
+	if(alone && reuse && before.entry && before.picture == gPicture && before.floats == floats && before.target == st.target && before.version == before.entry->version && HasSizeOf(*before.entry, st.target) && before.parts[0] == parts[0] &&
 	   before.parts[1] == parts[1] && before.parts[2] == parts[2] && before.parts[3] == parts[3] && (!(st.prim & 0x10) || !st.texture || FitsRegisters(st.texture, st.tex0))){
 		if(known){ known->pass = before.entry - gMeshPasses + 1; known->version = before.version; }
 		return UsePass(*before.entry, BITS(st.fogColour, 0, 24));
