@@ -121,7 +121,10 @@ bool ReplayLookMoves();		// the stick turns it or did a moment ago
 void ReplayLookEnd(const float *target, float alpha, const float *reach);	// the camera of the tick is complete and turns around target. reach: how much of the distance is free at its four sides, for LOOK_SIDE. nil: this one is not turned by the stick
 static const float LOOK_SIDE = 0.06f;
 void HudLayout(bool on);	// 2D drawing keeps its shape in windows for which the game has no layout
-void HudPlace(int32 x, int32 y);	// the next group of it stays at this side of the picture: -1 left or top, 0 centre, 1 right or bottom
+void HudPlace(int32 x, int32 y);	// the next group of it stays at this side of the picture: -1 left or top, 0 centre, 1 right or bottom. All but the one at 0, 0 have the size that the player wants
+void HudCentre();		// texts in the middle that have it too
+float HudMiddle(float x);
+void HudToPicture(int32 placeX, int32 placeY, float *x, float *y);
 bool WideLayoutFits();
 #define WIDE_LAYOUT(wanted) ((wanted) && WideLayoutFits())	// which of the two layouts of the game; not for the camera, that knows every shape
 void HudClip(float *left, float *top, float *width, float *height);	// the same for a clipping rectangle

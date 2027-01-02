@@ -32,6 +32,7 @@
 #include "hud_input.h"
 #endif
 #include "../../src/extras/cheatpresses.h"
+#include "../../src/extras/touchtaps.h"
 #ifndef REVCS_VITA_VERSION
 #define REVCS_VITA_VERSION "?"
 #endif
@@ -127,9 +128,7 @@ WindowInit()
 {
 	gOpen = true;
 	sceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG_WIDE);
-#ifndef REVCS_RELEASE
 	sceTouchSetSamplingState(SCE_TOUCH_PORT_FRONT, SCE_TOUCH_SAMPLING_STATE_START);
-#endif
 	gPad.leftX = gPad.leftY = gPad.rightX = gPad.rightY = 128;
 }
 
@@ -157,8 +156,24 @@ PeekPad()
 	return pad;
 }
 
+// The glass has 1920 x 1088 points. Taps on the radar and on the weapon are for the game (extras/TouchTaps.cpp), which are at the left and at the right
+static SceTouchData
+ReadTouch()
+{
+	SceTouchData touch;
+	memset(&touch, 0, sizeof(touch));
+	if(sceTouchPeek(SCE_TOUCH_PORT_FRONT, &touch, 1) <= 0) touch.reportNum = 0;
+	TouchState(touch.reportNum, touch.report[0].x / 1920.0f, touch.report[0].y / 1088.0f);
+	return touch;
+}
+
 #ifdef REVCS_RELEASE
-static void ReadPad(unsigned) { gPad = PeekPad(); }
+static void
+ReadPad(unsigned)
+{
+	gPad = PeekPad();
+	ReadTouch();
+}
 #else
 // Once for each refresh of the screen: what the trace UI wants to see of it
 static void
@@ -167,17 +182,14 @@ ReadPad(unsigned vblank)
 	static revcs::trace::HudInput hud;
 	sPadState pad = PeekPad();
 	const unsigned short buttons = pad.buttons;
-	// Front touch is reserved for the trace UI. Only the physical pad feeds the game.
-	SceTouchData touch;
-	memset(&touch, 0, sizeof(touch));
 	if(hud.buttons(pad.buttons, vblank)) revcs::trace::mark();
-	if(sceTouchPeek(SCE_TOUCH_PORT_FRONT, &touch, 1) > 0){
-		using Input = revcs::trace::HudInput;
-		switch(hud.touch(touch.reportNum, touch.report[0].x, touch.report[0].y)){
-		case Input::NextPage: revcs::trace::tap(); break;
-		case Input::TogglePage: revcs::trace::toggleHud(); break;
-		case Input::NoTap: break;
-		}
+	// The third in the middle is for the trace UI
+	const SceTouchData touch = ReadTouch();
+	using Input = revcs::trace::HudInput;
+	switch(hud.touch(touch.reportNum, touch.report[0].x, touch.report[0].y)){
+	case Input::NextPage: revcs::trace::tap(); break;
+	case Input::TogglePage: revcs::trace::toggleHud(); break;
+	case Input::NoTap: break;
 	}
 	gPadTaken = pad.buttons != buttons;
 	gPad = pad;

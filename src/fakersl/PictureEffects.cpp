@@ -12,6 +12,7 @@
 #include "fakersl.h"
 #include "draw.h"
 #include "replay.h"
+#include "../extras/settings.h"
 #ifdef REVCS_TRACE
 #include "trace_marks.h"
 #endif
@@ -310,7 +311,7 @@ unk_32D880(int32 intensity, int32 limit)	// 0x32D880: a small copy of the pictur
 	uint32 format = GetPictureFormat();
 	uint32 depth = GetScreenX() << 11;
 	uint32 depthFormat = GetDepthFormat();
-	intensity = Clamp(intensity * 4, 0, 255);
+	intensity = Clamp((intensity * 4 * GlowPercent() + 50) / 100, 1, 255);	// not 0: the card takes the rain and the smoke along with it
 	limit = Clamp(limit / 4, 0, 128);
 	while((1 << logWidth) < width)
 		logWidth++;

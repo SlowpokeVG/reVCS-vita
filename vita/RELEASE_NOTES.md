@@ -1,9 +1,16 @@
-Diagnostic build 0.55-trace of the reVCS port for PlayStation Vita, based on
+Diagnostic build 0.56-trace of the reVCS port for PlayStation Vita, based on
 the American PS2 release (SLUS-21590). Requires your own extracted game files
 in `ux0:data/reVCS/disc/` and an installed `libshacccg.suprx`. It installs
 beside the ordinary build as `REVCS0002`.
 
 New in this build:
+
+* PS2 GRAPHICS in the menu no longer crashes (since 0.52). Each page of ours was opened on the PC with the rows of the Vita.
+* Taps: the radar opens the map, the weapon changes to the next one. The middle third of the screen stays with the HUD of the trace.
+* HUD SIZE, steps for GLOW, STREET LITTER (PS2, PSP, off). COLOURS moved to the page PS2 GRAPHICS.
+* Texts of saving, loading and deleting without the PlayStation 2 and its memory card.
+
+From 0.55:
 
 * Saves: the first two files of a card did not show in the lists on the Vita, among them the auto save. All of them show now, also those made with older versions.
 * The auto save is made inside of a safehouse too, about three seconds after the mission and its messages.

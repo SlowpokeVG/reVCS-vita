@@ -43,6 +43,11 @@ extern uint16 gUString[];
 #define PLAYERINFO CWorld::Players[CWorld::PlayerInFocus]
 #define WIDESCREEN WIDE_LAYOUT(cPreferences::Instance()->GetWidescreen())
 #define SHOWHUD (cPreferences::Instance()->GetShowHud())
+#ifdef LCS_LIBRW
+#define MIDDLE(x) HudMiddle(x)	// a larger HUD: the same width on the screen
+#else
+#define MIDDLE(x) (x)
+#endif
 
 // Pager and odd-job messages use exponential motion with a speed limit.
 // Only the portion at the limit moves a constant distance per tick.
@@ -402,7 +407,7 @@ CHud::Draw()
 			REPLAY(HudPlace(-1, -1);)
 			DrawHelpText();
 			REPLAY(HudPlace(1, 1); DrawAutoSaveDisk();)
-			REPLAY(HudPlace(0, 0);)
+			REPLAY(HudCentre();)
 			DrawMissionPassed();
 			DrawBigMessage7();
 			DrawWasted();
@@ -483,7 +488,7 @@ CHud::DrawAfterFade()
 		if(TheCamera.m_WideScreenOn){
 			onceItWasWidescreen = true;
 			if(cPreferences::Instance()->GetSubtitles() && CCutsceneMgr::Instance()->IsRunning()){
-				CFont::SetRect(cTextRect(24.0f, 0.0f, 456.0f, 272.0f));
+				CFont::SetRect(cTextRect(MIDDLE(24.0f), 0.0f, MIDDLE(456.0f), 272.0f));
 				CFont::PrintString(m_Message, 0, 217);
 			}
 		}else{
@@ -494,11 +499,11 @@ CHud::DrawAfterFade()
 			int32 width = CFont::GetLineWidth(m_Message, nil, 0, cTextRect(0.0f, 0.0f, 478.0f, 270.0f), true);
 			if(RADAR_IS_ON && width > 292.0f){
 				float left = GetRadarPosX() + 24.0f + GetRadarSizeX();
-				int32 margin = (480.0f - (456.0f - left)) * 0.5f;
+				int32 margin = MIDDLE((480.0f - (456.0f - left)) * 0.5f);
 				CFont::SetRect(cTextRect(margin, 0.0f, 480 - margin, 272.0f));
 				CFont::PrintString(m_Message, 0, 221);
 			}else{
-				CFont::SetRect(cTextRect(24.0f, 0.0f, 456.0f, 272.0f));
+				CFont::SetRect(cTextRect(MIDDLE(24.0f), 0.0f, MIDDLE(456.0f), 272.0f));
 				CFont::PrintString(m_Message, 0, 221);
 			}
 			CRadar::Instance()->unk_1AD4 = 1;
@@ -553,9 +558,9 @@ CHud::DrawAfterFade()
 		int32 width = CFont::GetLineWidth(m_BigMessage[3], nil, 0, cTextRect(0.0f, 0.0f, 478.0f, 270.0f), true);
 		if(RADAR_IS_ON && m_Wants_To_Draw_Hud == 1 && width > 292.0f){
 			float left = GetRadarPosX() + 24.0f + GetRadarSizeX();
-			CFont::SetRect(cTextRect(left, 196.0f, 480.0f, 272.0f));
+			CFont::SetRect(cTextRect(MIDDLE(left), 196.0f, MIDDLE(480.0f), 272.0f));
 		}else
-			CFont::SetRect(cTextRect(0.0f, 196.0f, 480.0f, 272.0f));
+			CFont::SetRect(cTextRect(MIDDLE(0.0f), 196.0f, MIDDLE(480.0f), 272.0f));
 		CFont::PrintString(m_BigMessage[3], 0, 0);
 	}
 	if(!m_BigMessage[1][0] && !m_BigMessage[6][0] && m_BigMessage[4][0]){
@@ -1549,7 +1554,7 @@ CHud::DrawSubtitles()
 		if(TheCamera.m_WideScreenOn){
 			onceItWasWidescreen = true;
 			if(cPreferences::Instance()->GetSubtitles() || !CCutsceneMgr::Instance()->IsRunning()){
-				CFont::SetRect(cTextRect(24.0f, 217.0f, 456.0f, 272.0f));
+				CFont::SetRect(cTextRect(MIDDLE(24.0f), 217.0f, MIDDLE(456.0f), 272.0f));
 				CFont::PrintString(m_Message, 0, 0);
 			}
 		}else{
@@ -1560,9 +1565,9 @@ CHud::DrawSubtitles()
 			int32 width = CFont::GetLineWidth(m_Message, nil, 0, cTextRect(0.0f, 0.0f, 478.0f, 270.0f), true);
 			if(RADAR_IS_ON && width > 292.0f){
 				float left = GetRadarPosX() + 24.0f + GetRadarSizeX();
-				CFont::SetRect(cTextRect(left, 221.0f, 456.0f, 267.0f));
+				CFont::SetRect(cTextRect(MIDDLE(left), 221.0f, MIDDLE(456.0f), 267.0f));
 			}else
-				CFont::SetRect(cTextRect(24.0f, 221.0f, 456.0f, 267.0f));
+				CFont::SetRect(cTextRect(MIDDLE(24.0f), 221.0f, MIDDLE(456.0f), 267.0f));
 			CFont::PrintString(m_Message, 0, 0);
 			CRadar::Instance()->unk_1AD4 = 1;
 		}

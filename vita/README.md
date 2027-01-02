@@ -1,4 +1,4 @@
-# reVCS on the PS Vita (0.55-trace, 1.0.4)
+# reVCS on the PS Vita (0.56-trace, 1.0.5)
 
 Vita port of [Polarrrris/reVCS](https://github.com/Polarrrris/reVCS), based on the
 American PS2 release SLUS-21590. The Vita changes are applied directly to this
@@ -46,7 +46,14 @@ Defaults for an install without a `settings.txt`: 960 x 544, 60 pictures, SETUP 
 CUT CONTENT and PSP SOUNDS. An existing `settings.txt` stays as it is, with one exception since 0.52 and 1.0.1: a file without the line `version 2` gets `framerate 60` and
 `cutcontent 1` once, because the first versions wrote 30 and 0 into it by themselves.
 
-## Diagnostic build 0.55-trace
+## Diagnostic build 0.56-trace
+
+New in 0.56 and 1.0.5:
+
+* PS2 GRAPHICS in the menu crashed in every build since 0.52 and 1.0.1.
+* Taps: the radar opens the map, the weapon changes to the next one (CONTROLS, TOUCH: MAP, WEAPON).
+* HUD SIZE on the page DISPLAY, 60 to 120 %. On the page PS2 GRAPHICS: steps for GLOW, 25 to 150 %, and STREET LITTER: PS2, PSP or off. COLOURS moved there.
+* The texts of saving, loading and deleting no longer speak of the PlayStation 2 and its memory card.
 
 New in 0.55 and 1.0.4:
 
@@ -115,10 +122,10 @@ New in 0.30, on by default:
 
 New in 0.48:
 
-* **COLOURS**, a row on the page DISPLAY, with the files of the PSP game: *PS2* or *PSP*. The second one takes the table of the sky, the light and the fog of each hour and weather out of `GAME.DTZ`, lights the city as the PSP
+* **COLOURS**, a row on the page PS2 GRAPHICS, with the files of the PSP game: *PS2* or *PSP*. The second one takes the table of the sky, the light and the fog of each hour and weather out of `GAME.DTZ`, lights the city as the PSP
   does and leaves out the glow of the PS2. The same street photographed in both, from the same place at the same minute, differs by a few steps of 255. Models and textures stay those of the PS2 disc: they are the same ones, and
   where they differ the PS2 mostly has the larger one. The wet streets and the mirrors in them stay those of the PS2 too. It costs the same.
-* **OPENING TITLES**, a row on the same page, with `TITLES.PMF`: the film of the PSP version, as before, or that of the PS2 disc.
+* **OPENING TITLES**, a row on the page DISPLAY, with `TITLES.PMF`: the film of the PSP version, as before, or that of the PS2 disc.
 * The sun and the eyes of people no longer go through houses. A mistake of the PS2 version that the PSP does not have; `enginefixes 0` brings it back.
 * The row *RAIN* is gone with the second rain. What falls is the rain of the PS2.
 * Tear gas (*CUT CONTENT*, the third code for weapons) no longer stops the game: a grenade kept 270 puffs in the air, now 58 that are denser.
@@ -398,7 +405,8 @@ port, the timing model, reproducible tests and console comparison procedure.
 See [TRACE.md](TRACE.md) for the launcher, experimental paths, log folders and
 report. Saved menu choices take precedence over env.txt for the core options
 and the frame rate.
-Touch is reserved for trace diagnostics. Tap the center to cycle seven HUD pages.
+A tap on the radar opens the map, a tap on the weapon takes the next one (CONTROLS, TOUCH: MAP, WEAPON).
+The third in the middle of the screen belongs to the trace build: tap the center to cycle seven HUD pages.
 Tap the lower center to hide or restore the current page. SELECT + R adds a trace mark and saves an outdoor
 position for Tests → Start At → Last Mark. The reporter separates the
 diagnostic HUD from sampled game phases. Frame times include its real cost.

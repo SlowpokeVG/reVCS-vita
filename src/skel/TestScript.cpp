@@ -95,6 +95,7 @@
 #include "menu.h"
 #include "menuitem.h"
 #include "settings.h"
+#include "touchtaps.h"
 typedef struct _IO_FILE FILE;
 extern "C" { FILE *fopen(const char *, const char *); char *fgets(char *, int, FILE *); int fclose(FILE *); int sscanf(const char *, const char *, ...); }
 
@@ -853,6 +854,8 @@ Run(const sTest &t)
 	else if(Is(t, "hover")){ gHoverModel = (int32)t.a[0]; gHoverFor = gHoverLeft = (int32)t.a[1]; }
 	else if(Is(t, "speed")){ CPhysical *e = player->InVehicle() ? (CPhysical*)player->m_pMyVehicle : (CPhysical*)player; e->SetMoveSpeed(e->GetForward() * (t.a[0] / 50.0f)); }
 	else if(Is(t, "page")) cMenuAction(ACTION_SET_ACTIVE_PAGE, t.text, "").Execute();
+	else if(Is(t, "tap")){ TouchState(1, t.a[0], t.a[1]); TouchState(0, 0.0f, 0.0f); }	// `tap X Y`: 0 to 1 of the screen
+	else if(Is(t, "setting")) SetSettingForNow((eSetting)(int32)t.a[0], (int32)t.a[1]);	// `setting N VALUE`: see eSetting
 	else if(Is(t, "person")){
 		CPed *p = nil;
 		for(int32 model = 0; model < 200 && p == nil; model++) if(CModelInfo::GetModelInfo(model) && CModelInfo::GetModelInfo(model)->GetModelType() == MITYPE_PED && CStreaming::HasModelLoaded(model) && ((CPedModelInfo*)CModelInfo::GetModelInfo(model))->m_pedType == PEDTYPE_CIVMALE)

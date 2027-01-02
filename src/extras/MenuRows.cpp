@@ -129,8 +129,8 @@ MakeRow(const sGraphicsRow &r, const char *name, const cMultiStateMenuItem *like
 static void
 AddControlRows(cMenuPage *page)
 {
-	enum { ROW = 13, NUM = 5 };
-	static const char *const rows[NUM] = { "Config_MI", "own_aiming", "Controller_Display_MI", "Invert_MI", "VibrationMode" };
+	enum { ROW = 13, NUM = 6, OWN = 2 };
+	static const char *const rows[NUM] = { "Config_MI", "own_aiming", "own_touch", "Controller_Display_MI", "Invert_MI", "VibrationMode" };
 	cMultiStateMenuItem *setup = FindRow(page, rows[0]);
 	if(setup == nil)
 		return;
@@ -140,14 +140,18 @@ AddControlRows(cMenuPage *page)
 	setup->m_choices.push_back(_STL::string("OWN_LB"));
 	setup->m_choices.push_back(_STL::string("OWN_LC"));
 	setup->m_numChoices = 3;
-	for(int32 i = 2; i < NUM; i++)
+	for(int32 i = 1 + OWN; i < NUM; i++)
 		if(page->FindItem(_STL::string(rows[i])) == nil)
 			return;
-	cOwnMenuItem *aiming = MakeRow(gAimingRow, rows[1], setup);
-	aiming->m_width = setup->m_width;
-	Go(aiming, TRIGGER_CANCEL_PRESSED, ACTION_FOCUS_TO_MASTER_PAGE, "");
-	page->AddItem(aiming);
-	setup->m_y -= ROW;	// the title stands beside
+	static const sGraphicsRow *const own[OWN] = { &gAimingRow, &gTouchRow };
+	for(int32 i = 0; i < OWN; i++){
+		cOwnMenuItem *row = MakeRow(*own[i], rows[1 + i], setup);
+		row->m_width = setup->m_width;
+		row->m_y = setup->m_y - ROW * (OWN - 1 - i);
+		Go(row, TRIGGER_CANCEL_PRESSED, ACTION_FOCUS_TO_MASTER_PAGE, "");
+		page->AddItem(row);
+	}
+	setup->m_y -= ROW * OWN;	// the title stands beside
 	for(int32 i = 0; i < NUM; i++)
 		GoUpAndDown(MenuCast<cMenuItem>(page->FindItem(_STL::string(rows[i]))), rows[(i + NUM - 1) % NUM], rows[(i + 1) % NUM]);
 }
@@ -326,7 +330,8 @@ MakeOwnPage(int32 which)
 	enum { TOP = 44, BOTTOM = 192 };
 	const sGraphicsPage &g = gGraphicsPages[which];
 	cMenuPage *page = new cMenuPage("DspPg_US");
-	cMultiStateMenuItem *normal = FindRow(page, "Subtitles_MI"), *centred = FindRow(page, LAST), *title = FindRow(page, "UnNamed Asset4");
+	// one word in the middle: the row that leads here. Not LAST, which the Vita does not have
+	cMultiStateMenuItem *normal = FindRow(page, "Subtitles_MI"), *centred = FindRow(page, RowOfPage(which)), *title = FindRow(page, "UnNamed Asset4");
 	if(normal == nil || centred == nil || title == nil){
 		delete page;
 		return nil;

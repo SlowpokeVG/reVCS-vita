@@ -10,7 +10,7 @@ enum eSetting {
 	SETTING_FULLSCREEN,	// changed with Alt + Enter
 	SETTING_SIMPLE,		// short shaders for slow graphics chips, not the last bit of the PS2 (rw/gfx.cpp). At the next start. The environment only says what it is until the player chooses in the menu
 	SETTING_PS2GRAPHICS,	// what the PS2 does to the whole picture, all of it drawn by librw. Off: none of the ones below that say (PS2), and no trails
-	SETTING_GLOW,		// (PS2) bright parts shine
+	SETTING_GLOW,		// (PS2) bright parts shine. 0: not, 1: as on the PS2, 2 and more: GlowPercent()
 	SETTING_COLOURFILTER,	// (PS2) the picture over itself, softer and in the colour of the hour
 	SETTING_SCALE,		// the size at which the picture is drawn, as a part of the one that is shown: PictureSize
 	SETTING_SHARPSCALING,	// 1: pixels with hard edges
@@ -32,8 +32,12 @@ enum eSetting {
 	SETTING_CUTCONTENT,	// lines and a car that are on the disc and never used (CutContent.cpp)
 	SETTING_PSPSOUNDS,	// what the files of the PSP give the sound, if they are there. At the next start (skel/Sound.cpp)
 	SETTING_FPSCOUNTER,	// Vita: pictures a second in the corner (platform/release_vita.cpp)
+	SETTING_HUDSIZE,	// what is drawn over the game while it runs: HudScale() (fakersl/DrawImmediate.cpp)
+	SETTING_LITTER,		// leaves and newspapers on the streets. 0: none, 1: as on the PS2, 2: as on the PSP (renderer/Rubbish.cpp)
+	SETTING_TOUCH,		// Vita: taps on the radar and on the weapon (TouchTaps.cpp)
 	NUM_SETTINGS
 };
+enum { HUDSIZE_AS_IT_IS = 4 };	// of 7: 60 % to 120 %
 enum { SCALE_HALF, SCALE_THREE_QUARTERS, SCALE_FULL, NUM_SCALES };	// full: as many pixels as are shown
 void SettingsInit(const char *directory, bool realTime);	// with the virtual clock (tests) everything is as on the PS2 unless the environment says otherwise
 int GetSetting(eSetting which);
@@ -41,6 +45,8 @@ void SetSetting(eSetting which, int value);	// writes the file
 void SetSettingForNow(eSetting which, int value);	// as the environment does: the file keeps its value
 int FrameRateIndex();	// for the menu: 30, 40, 60, and where the screen may be faster than that of the Vita 90, 120, screen
 void SetFrameRateIndex(int index);
+int GlowPercent();
+float HudScale();
 inline bool SettingWide() { return GetSetting(SETTING_WIDE) != 0; }
 inline bool SettingHighRate() { return GetSetting(SETTING_FRAMERATE) != 30; }
 inline bool SettingSimple() { return GetSetting(SETTING_SIMPLE) != 0; }
