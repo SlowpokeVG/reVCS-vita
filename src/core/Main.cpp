@@ -80,7 +80,7 @@ void DoRslStuffEndFrame(bool flip);
 void DoRslRenderHorizon();
 void SetLightsWithTimeOfDayColour();
 void DoFade();
-REPLAY(static void DrawSplash(CSprite2d *splash, const CRGBA &colour); RslRaster *GetLoadingEdges(const char *name, float parts[2][5]);)
+REPLAY(static void DrawSplash(CSprite2d *splash, const CRGBA &colour); RslRaster *GetLoadingEdges(const char *name, float parts[2][5], bool *reach = nil);)
 void DrawLoadingText();
 void gpuFlush();
 void CameraSize(RslCamera *camera, void *rect, float viewWindow, float aspectRatio);
@@ -680,20 +680,22 @@ static float SplashX(float x) { return x * (484.0f / 640.0f) + 58.5f + 0.02f; }	
 static void DrawSplash(CSprite2d *splash, const CRGBA &colour)
 {
 	float parts[2][5];
-	RslRaster *edges = GetLoadingEdges(splash->m_pTexture ? splash->m_pTexture->name : "", parts);
+	bool reach = false;
+	RslRaster *edges = GetLoadingEdges(splash->m_pTexture ? splash->m_pTexture->name : "", parts, &reach);
 	for(int32 i = 0; i < 2; i++)
 		CSprite2d::DrawRect(CRect(i ? SplashX(480.0f) : 0.0f, 0.0f, i ? 480.0f : SplashX(0.0f), 272.0f), CRGBA(0, 0, 0, colour.a), true);
 	RslRenderStateSet(rslRENDERSTATEZWRITEENABLE, (void*)false);
 	RslRenderStateSet(rslRENDERSTATEZTESTENABLE, (void*)false);
 	RslRenderStateSet(rslRENDERSTATEVERTEXALPHAENABLE, (void*)true);
 	const float in = 0.5f / 512.0f, out = 1.0f - in;	// the filter would take the other border of the picture at its own. The original hides that outside of the screen
-	splash->Draw(CRect(SplashX(0.0f), 0.0f, SplashX(480.0f), 272.0f), colour, in, in, out, in, in, out, out, out);
+	if(reach) splash->Draw(CRect(SplashX(0.0f), 0.0f, SplashX(480.0f), 272.0f), colour, in, in, out, in, in, out, out, out);
 	for(int32 i = 0; i < 2 && edges; i++){
 		const float *p = parts[i];
 		CSprite2d::SetVertices(CRect(p[0] * 480.0f + 0.02f, 0.0f, p[1] * 480.0f + 0.02f, 272.0f), colour, colour, colour, colour, p[2], 0.0f, p[3], 0.0f, p[2], p[4], p[3], p[4]);
 		RslRenderStateSet(rslRENDERSTATETEXTURERASTER, edges);
 		Draw2DPrimitive(rslPRIMTYPETRIFAN, CSprite2d::maVertices, 4);
 	}
+	if(!reach) splash->Draw(CRect(SplashX(0.0f), 0.0f, SplashX(480.0f), 272.0f), colour, in, in, out, in, in, out, out, out);	// over the one pixel more that the edges have for the filter
 	RslRenderStateSet(rslRENDERSTATEZWRITEENABLE, (void*)true);
 	RslRenderStateSet(rslRENDERSTATEZTESTENABLE, (void*)true);
 }

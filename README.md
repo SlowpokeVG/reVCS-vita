@@ -6,7 +6,10 @@ GTA: Vice City Stories on the PlayStation Vita, native, 960 x 544, up to 60 pict
 - **[What it does, how fast it is and how to install it](vita/release/NOTES.md)** ([по-русски](vita/release/NOTES.ru.md))
 - [Downloads](https://github.com/SlowpokeVG/reVCS-vita/releases)
 
-You need the files of your own disc, SLUS-21590, and `libshacccg.suprx` on the console. No files of the game are here.
+You need the files of your own disc, SLUS-21590, and `libshacccg.suprx` on the console. **The build contains no art and no assets of the game**, all of that is read from your disc.
+
+The new art is made with AI: icon, LiveArea and the picture of the start with **ChatGPT**; the sides that make the 4:3 loading
+pictures 16:9 are guessed and drawn on with **Claude** and **PhotoCraft**, to look as much like the original as possible.
 
 For those who build or measure:
 

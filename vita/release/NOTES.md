@@ -51,7 +51,7 @@ What did depend on the speed of the console is fixed:
 * **Aiming over the shoulder**, if you like it modern: CONTROLS → AIMING. The sight goes to whoever you look at and then it is yours. The classic lock-on is the default.
 * **Auto save.** After each mission passed, in a slot of its own. A floppy disk in the corner tells you. Your eight slots stay yours.
 * **Three resolutions**: 960 × 544, the 640 × 448 of the PS2 and the 480 × 272 of the PSP. Switched on the spot.
-* **The opening film in wide screen**. The **pictures of loading** fill the screen too: all twelve are drawn on at the sides, not pulled wide.
+* **The opening film in wide screen**. The **pictures of loading** fill the screen too: all twelve are drawn on at the sides with Claude and PhotoCraft, not pulled wide.
 
 ![A picture of loading, drawn on to the sides](https://raw.githubusercontent.com/SlowpokeVG/reVCS-vita/trace/vita/release/loading.jpg)
 
@@ -103,6 +103,13 @@ Helicopters and planes: X and Square for more and less, L and R turn.
 * The whole story has been played by an automatic test, all 58 missions from start to end, but not yet by many people on a console. Keep a save in a slot of your own now and then.
 * There is no multiplayer. It was never in the PS2 version.
 * Something broke? Send `ux0:data/reVCS/errors.txt` and `log.txt` along with what you did, and the `.psp2dmp` of `ux0:data` if the console wrote one.
+
+## Where the art comes from
+
+**The build contains no art and no assets of the game.** Textures, models, sounds and films are read from your own disc. What is packed is new and made with AI:
+
+* **Icon, LiveArea and the picture of the start**: generated with ChatGPT.
+* **The sides of the loading pictures**: the originals are 4:3, and what they leave free on a 16:9 screen never existed. It was guessed and drawn on with Claude and PhotoCraft, to look as much like the original as possible. Only these sides are in the package. The middle comes from your disc.
 
 ## Thanks
 

@@ -1,12 +1,13 @@
-Diagnostic build 0.50-trace of the reVCS port for PlayStation Vita, based on
+Diagnostic build 0.51-trace of the reVCS port for PlayStation Vita, based on
 the American PS2 release (SLUS-21590). Requires your own extracted game files
 in `ux0:data/reVCS/disc/` and an installed `libshacccg.suprx`. It installs
 beside the ordinary build as `REVCS0002`.
 
 New in this build:
 
-* The twelve pictures of loading fill the wide screen: what the 4:3 pictures of the disc leave free at the sides is drawn on by hand. Only the sides are in the package, 1.7 MB, the middle still comes from your disc.
-* New icon, LiveArea and picture of the start, the same in reVCS 1.0.
+* The twelve pictures of loading fill the wide screen: what the 4:3 pictures of the disc leave free at the sides is guessed and drawn on with Claude and PhotoCraft. Only the sides are in the package, 1.7 MB, the middle still comes from your disc.
+* New icon, LiveArea and picture of the start, generated with ChatGPT, the same in reVCS 1.0.
+* From 0.50: the sides end where the picture of the disc begins. Nothing of the game's art is in the package, and the border is as clean as before.
 
 From 0.49:
 

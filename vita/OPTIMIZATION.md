@@ -1678,7 +1678,7 @@ pictures. The one of the PSP needs no such help, so it is taken when it is there
 
 ### The pictures of loading
 
-They are 4:3. 117 of 960 points are free on either side now, for edges that anyone may draw (`src/fakersl/LoadingEdges.cpp`). Since 0.50 all twelve are drawn and packed: 127 points each, 10 of them over the picture. The bar stays where it was in the picture.
+They are 4:3. 117 of 960 points are free on either side now, for edges that anyone may draw (`src/fakersl/LoadingEdges.cpp`). Since 0.50 all twelve are drawn and packed: 117 points each, up to the border of the picture, which is drawn over their one pixel more for the filter. The bar stays where it was in the picture.
 
 ### Checks
 

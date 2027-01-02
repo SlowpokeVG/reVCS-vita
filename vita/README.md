@@ -1,4 +1,4 @@
-# reVCS on the PS Vita (0.50-trace, 1.0)
+# reVCS on the PS Vita (0.51-trace, 1.0)
 
 Vita port of [Polarrrris/reVCS](https://github.com/Polarrrris/reVCS), based on the
 American PS2 release SLUS-21590. The Vita changes are applied directly to this
@@ -12,8 +12,8 @@ Original author credits and licensing notices remain in the [root README](../REA
 | Path | Purpose |
 |---|---|
 | `platform/` | Vita backend, shaders, input, audio, disc cache and FPS overlay |
-| `sce_sys/` | VPK icon, picture of the start and LiveArea resources |
-| `loading/` | The sides of the twelve pictures of loading, drawn on to 16:9 (`loading_edges.py`) |
+| `sce_sys/` | VPK icon, picture of the start and LiveArea resources, generated with ChatGPT |
+| `loading/` | The sides of the twelve pictures of loading, guessed and drawn on to 16:9 with Claude and PhotoCraft (`loading_edges.py --sides`). Nothing of the original is in them |
 | `toolchain/` | Pinned SDK, vitaGL and zlib setup |
 | `build.py` | ARM compilation, PS2 float transformations and VPK packaging |
 | `tests/` | Host checks and executable ARM regressions |
@@ -43,7 +43,7 @@ The text of the release is [release/NOTES.md](release/NOTES.md).
 Defaults since 0.49 and 1.0, for an install without a `settings.txt`: 960 x 544, unlocked, SETUP C, the camera NEW, FAST,
 AIMING ORIGINAL, auto save, colours of the PS2. An existing `settings.txt` is never changed.
 
-## Diagnostic build 0.50-trace
+## Diagnostic build 0.51-trace
 
 The launcher opens on RUN. Playing and measuring need nothing but this page:
 

@@ -1,4 +1,4 @@
-// LoadingEdges.cpp : what stands beside the 4:3 pictures of loading on a wide screen. Nothing of it is the game's: a PNG per picture, drawn by hand.
+// LoadingEdges.cpp : what stands beside the 4:3 pictures of loading on a wide screen. Nothing of it is the game's: a PNG per picture, drawn on.
 // Looked for in VCS_EDGES, then beside the game (the Vita: ux0:data/reVCS/loading, then the package), as loadsc0.png. Two kinds:
 //	EDGES_WIDTH x EDGES_HEIGHT: the left edge and the right one side by side, as vita/loading_edges.py makes them
 //	the whole wide picture in any size of 16:9: its sides are taken. With alpha in the middle also what reaches over the 4:3 picture
@@ -13,7 +13,7 @@
 enum { WIDE = 960, EDGES_HEIGHT = 544, SIDE = 117, OVER = 30, EDGE = SIDE + OVER, EDGES_WIDTH = 2 * EDGE, HALF = 256, LINES = 1024 };	// HALF, LINES: textures are powers of two
 
 static bool
-ReadEdges(const std::string &file, std::vector<uint32> *out)	// 2 * HALF x LINES, each edge at the beginning of its half
+ReadEdges(const std::string &file, std::vector<uint32> *out, bool *reach)	// 2 * HALF x LINES, each edge at the beginning of its half
 {
 	unsigned char *data = nil, *pixels = nil;
 	size_t size = 0;
@@ -31,6 +31,7 @@ ReadEdges(const std::string &file, std::vector<uint32> *out)	// 2 * HALF x LINES
 	const bool over = !whole || from[h / 2 * w + w / 2] >> 24 < 128;
 	const float stepX = whole ? w / float(WIDE) : 1.0f, stepY = h / float(EDGES_HEIGHT);
 	out->assign(2 * HALF * LINES, 0);
+	*reach = false;
 	for(int y = 0; y < EDGES_HEIGHT; y++) for(int x = 0; x < EDGES_WIDTH; x++){
 		const int wide = whole && x >= EDGE ? x + WIDE - EDGES_WIDTH : x;
 		const int into = x < EDGE ? x - SIDE : EDGE + OVER - 1 - x;	// >= 0: over the 4:3 picture
@@ -47,6 +48,7 @@ ReadEdges(const std::string &file, std::vector<uint32> *out)	// 2 * HALF x LINES
 		uint8 *to = (uint8*)&(*out)[y * 2 * HALF + (x < EDGE ? x : x - EDGE + HALF)];
 		for(int i = 0; i < 3; i++) to[i] = (sum[i] + sum[3] / 2) / sum[3];
 		to[3] = (sum[3] * 128 / 255 + n / 2) / n;	// 128 is 1.0
+		if(into >= 0 && to[3]) *reach = true;
 	}
 	// For the filter: one more pixel where the screen ends and where the picture begins (that is at 117.3), and behind it a colour without alpha
 	for(int y = 0; y < EDGES_HEIGHT; y++){
@@ -63,12 +65,13 @@ ReadEdges(const std::string &file, std::vector<uint32> *out)	// 2 * HALF x LINES
 	return true;
 }
 
-// The raster that holds them, nil: there are none, as of "". parts: left, right as they lie on the screen, then left, right, bottom in the raster; from 0 to 1
+// The raster that holds them, nil: there are none, as of "". parts: left, right as they lie on the screen, then left, right, bottom in the raster; from 0 to 1. reach: something of them lies over the 4:3 picture
 RslRaster *
-GetLoadingEdges(const char *name, float parts[2][5])
+GetLoadingEdges(const char *name, float parts[2][5], bool *reach)
 {
 	static std::string now;
 	static gfx::Texture *raster;
+	static bool over;
 	if(now != name){
 		now = name;
 		if(raster) LaterDestroyTexture(raster);
@@ -83,12 +86,13 @@ GetLoadingEdges(const char *name, float parts[2][5])
 #endif
 		std::vector<uint32> pixels;
 		if(!now.empty()) for(const std::string &place : places){
-			if(!ReadEdges(place + "/" + name + ".png", &pixels)) continue;
+			if(!ReadEdges(place + "/" + name + ".png", &pixels, &over)) continue;
 			const uint32 *level = pixels.data();
 			raster = gfx::CreateTexture(2 * HALF, LINES, 1, &level);
 			break;
 		}
 	}
+	if(reach) *reach = over;
 	for(int i = 0; i < 2; i++){
 		parts[i][0] = i ? 1.0f - EDGE / float(WIDE) : 0.0f;
 		parts[i][1] = i ? 1.0f : EDGE / float(WIDE);
