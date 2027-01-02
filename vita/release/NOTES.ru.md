@@ -1,6 +1,6 @@
 # GTA: Vice City Stories на PS Vita в 60 кадрах
 
-**reVCS-vita 1.0.5** — нативный порт. Ни эмулятора PSP, ни эмулятора PS2: это код самой игры, который [Polarrrris/reVCS](https://github.com/Polarrrris/reVCS) разобрал в C++,
+**reVCS-vita 1.0.6** — нативный порт. Ни эмулятора PSP, ни эмулятора PS2: это код самой игры, который [Polarrrris/reVCS](https://github.com/Polarrrris/reVCS) разобрал в C++,
 собранный под процессор Виты и рисующий её собственной видеокартой. Весь Вайс-Сити в 960 × 544, пиксель в пиксель с экраном, со светом, свечением и дождём из версии для PS2.
 
 *[In English](https://github.com/SlowpokeVG/reVCS-vita/blob/main/vita/release/NOTES.md)*
@@ -10,6 +10,10 @@
 | ![Взрывы ночью](https://raw.githubusercontent.com/SlowpokeVG/reVCS-vita/main/vita/release/night.jpg) | ![Ночь и дождь](https://raw.githubusercontent.com/SlowpokeVG/reVCS-vita/main/vita/release/rain.jpg) |
 
 *960 × 544, снято в сборке для ПК из того же кода и с настройками Виты.*
+
+## Новое в 1.0.6
+
+* **Лодки стали намного дешевле для видеокарты.** Рядом с ними игра проседала примерно до 55 кадров: чтобы море не заливало корпус, вся картинка копировалась и рисовалась в два захода. Теперь заход один, а выглядит всё так же.
 
 ## Новое в 1.0.5
 
@@ -104,7 +108,7 @@
 Нужна Vita с HENkaku/Ensō, 2,2 ГБ на карте и **свой диск американской версии для PS2 (SLUS-21590)**. Другие версии не подойдут. Файлов игры в скачанном нет.
 
 1. Поставь на консоль `libshacccg.suprx`, если его ещё нет от другого порта. Это сделает [ShaRKF00D](https://github.com/Rinnegatamante/ShaRKF00D).
-2. Установи `reVCS-vita-1.0.5.vpk` через VitaShell.
+2. Установи `reVCS-vita-1.0.6.vpk` через VitaShell.
 3. Скопируй **все файлы диска** в `ux0:data/reVCS/disc/`. Правильно — это когда есть `ux0:data/reVCS/disc/SYSTEM.CNF` и `ux0:data/reVCS/disc/MAIN.SCM`.
 4. Если есть, скопируй `PSP_GAME` от версии для PSP (ULUS-10160) в `ux0:data/reVCS/PSP_GAME/`.
 5. Запускай. Первый запуск дольше: консоль собирает шейдеры.
