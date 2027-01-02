@@ -35,7 +35,7 @@ static struct sSetting {
 	{ "fullscreen", GAME_ENV "FULLSCREEN", 0, 0, 1 },
 	{ "simpleshaders", GAME_ENV "SIMPLE", SIMPLE_AT_FIRST, 0, 1 },
 	{ "ps2graphics", GAME_ENV "PS2GRAPHICS", 1, 1, 1 },
-	{ "glow", GAME_ENV "GLOW", 1, 1, 1 },
+	{ "glow", GAME_ENV "GLOW", 1, 1, 5 },
 	{ "colourfilter", GAME_ENV "COLOURFILTER", 1, 1, 1 },
 	{ "scale", GAME_ENV "SCALE", SCALE_FULL, SCALE_FULL, SCALE_FULL },
 	{ "sharpscaling", GAME_ENV "SHARPSCALING", 0, 0, 1 },
@@ -55,6 +55,9 @@ static struct sSetting {
 	{ "lessrain", GAME_ENV "LESSRAIN", 0, 0, 1 },
 	{ "cutcontent", GAME_ENV "CUTCONTENT", 1, 0, 1 }, { "pspsounds", GAME_ENV "PSPSOUNDS", 1, 1, 1 },
 	{ "fpscounter", GAME_ENV "FPSCOUNTER", 0, 0, 1 },
+	{ "hudsize", GAME_ENV "HUDSIZE", HUDSIZE_AS_IT_IS, HUDSIZE_AS_IT_IS, 6 },
+	{ "litter", GAME_ENV "LITTER", 1, 1, 2 },
+	{ "touch", GAME_ENV "TOUCH", 1, 0, 1 },
 };
 enum { VERSION = 2 };	// of the file. Without that line: up to 1.0
 static char gPath[600];
@@ -136,6 +139,15 @@ SettingsInit(const char *directory, bool realTime)
 }
 
 int GetSetting(eSetting which) { return gSettings[which].value; }
+
+int
+GlowPercent()
+{
+	static const int percent[] = { 0, 100, 25, 50, 75, 150 };	// 1 was all there was up to 1.0.4
+	return percent[gSettings[SETTING_GLOW].value];
+}
+
+float HudScale() { return 1.0f + 0.1f * (gSettings[SETTING_HUDSIZE].value - HUDSIZE_AS_IT_IS); }
 
 void
 SetSetting(eSetting which, int value)

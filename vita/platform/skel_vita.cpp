@@ -28,6 +28,7 @@
 #include "draw_thread.h"
 #include "render_threads.h"
 #include "../../src/extras/cheatpresses.h"
+#include "../../src/extras/touchtaps.h"
 #ifndef REVCS_VITA_VERSION
 #define REVCS_VITA_VERSION "?"
 #endif
@@ -113,6 +114,7 @@ WindowInit()
 {
 	gOpen = true;
 	sceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG_WIDE);
+	sceTouchSetSamplingState(SCE_TOUCH_PORT_FRONT, SCE_TOUCH_SAMPLING_STATE_START);
 	gPad.leftX = gPad.leftY = gPad.rightX = gPad.rightY = 128;
 }
 
@@ -140,7 +142,23 @@ PeekPad()
 	return pad;
 }
 
-static void ReadPad(unsigned) { gPad = PeekPad(); }
+// The glass has 1920 x 1088 points. Taps on the radar and on the weapon are for the game (extras/TouchTaps.cpp), which are at the left and at the right
+static SceTouchData
+ReadTouch()
+{
+	SceTouchData touch;
+	memset(&touch, 0, sizeof(touch));
+	if(sceTouchPeek(SCE_TOUCH_PORT_FRONT, &touch, 1) <= 0) touch.reportNum = 0;
+	TouchState(touch.reportNum, touch.report[0].x / 1920.0f, touch.report[0].y / 1088.0f);
+	return touch;
+}
+
+static void
+ReadPad(unsigned)
+{
+	gPad = PeekPad();
+	ReadTouch();
+}
 
 void
 WindowPicture()

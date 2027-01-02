@@ -34,6 +34,7 @@
 #include "damagemanager.h"
 #ifdef LCS_LIBRW
 #include "../extras/padlayouts.h"
+#include "../extras/touchtaps.h"
 #include "../extras/modernaim.h"
 #include "../extras/cheatpresses.h"
 #include "../extras/cutcontent.h"
@@ -716,6 +717,7 @@ void CPad::AddToCheatString(char c)
 }
 void CPad::UpdatePads()
 {
+	REPLAY(TouchTick();)
 	GetPad(0)->Update(0);
 	GetPad(1)->NewState.Clear();
 	GetPad(1)->OldState.Clear();
@@ -1609,6 +1611,7 @@ bool CPad::CycleWeaponRightJustDown()
 {
 	if(ArePlayerControlsDisabled())
 		return false;
+	REPLAY(if(IsTapped(TAP_WEAPON)) return true;)
 	REPLAY(if(PadLayout()) return ActionJustDown(this, ACTION_NEXTWEAPON);)
 	switch(Mode){
 	case 0:

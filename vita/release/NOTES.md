@@ -1,6 +1,6 @@
 # GTA: Vice City Stories on the PS Vita, at 60
 
-**reVCS-vita 1.0.4** is a native port. No PSP emulator and no PS2 emulator: the game's own code, taken apart into C++ by [Polarrrris/reVCS](https://github.com/Polarrrris/reVCS),
+**reVCS-vita 1.0.5** is a native port. No PSP emulator and no PS2 emulator: the game's own code, taken apart into C++ by [Polarrrris/reVCS](https://github.com/Polarrrris/reVCS),
 compiled for the Vita's processor and drawing through its own graphics chip. All of Vice City, 960 × 544, a pixel for each pixel of the screen, with the lighting, the glow and the rain of the PS2 version.
 
 *[По-русски](https://github.com/SlowpokeVG/reVCS-vita/blob/main/vita/release/NOTES.ru.md)*
@@ -10,6 +10,15 @@ compiled for the Vita's processor and drawing through its own graphics chip. All
 | ![Explosions at night](https://raw.githubusercontent.com/SlowpokeVG/reVCS-vita/main/vita/release/night.jpg) | ![Night and rain](https://raw.githubusercontent.com/SlowpokeVG/reVCS-vita/main/vita/release/rain.jpg) |
 
 *960 × 544, taken with the PC build of the same source and the settings of the Vita.*
+
+## New in 1.0.5
+
+* **No more crash at PS2 GRAPHICS.** Every version since 1.0.1 closed as soon as you chose that line on the DISPLAY page.
+* **The touch screen does something.** Tap the radar for the map, tap the weapon for the next one. Off: CONTROLS, TOUCH: MAP, WEAPON.
+* **HUD SIZE** on the DISPLAY page: radar, weapon, money and texts from 60 % to 120 %.
+* **GLOW has steps now**: off, 25, 50, 75, 100 and 150 %, on the PS2 GRAPHICS page. 100 % is the PS2.
+* **STREET LITTER**, on the same page: the paper and the leaves on the streets as on the PS2, as on the PSP (paler, more transparent) or none at all. The line COLOURS is there too now.
+* Saving, loading and deleting speak of saved games, no longer of a PlayStation 2, its memory card and its controller.
 
 ## New in 1.0.4
 
@@ -95,7 +104,7 @@ Copy its `PSP_GAME` folder beside the game and you get more: engines in full qua
 You need a Vita with HENkaku/Ensō, 2.2 GB on the card, and **your own disc of the American PS2 version (SLUS-21590)**. Other versions will not work. There are no game files in the download.
 
 1. Get `libshacccg.suprx` onto the console, if you don't have it from another port. [ShaRKF00D](https://github.com/Rinnegatamante/ShaRKF00D) does it for you.
-2. Install `reVCS-vita-1.0.4.vpk` with VitaShell.
+2. Install `reVCS-vita-1.0.5.vpk` with VitaShell.
 3. Copy **all files of the disc** to `ux0:data/reVCS/disc/`. Right is: `ux0:data/reVCS/disc/SYSTEM.CNF` and `ux0:data/reVCS/disc/MAIN.SCM` are there.
 4. If you have it: copy `PSP_GAME` of the PSP version (ULUS-10160) to `ux0:data/reVCS/PSP_GAME/`.
 5. Start it. The first start takes longer, the console compiles its shaders.

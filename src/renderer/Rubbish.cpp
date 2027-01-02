@@ -14,6 +14,9 @@
 #include "world.h"
 #include "ZoneCull.h"
 #include "rubbish.h"
+#ifdef LCS_LIBRW
+#include "../extras/settings.h"
+#endif
 
 #define RUBBISH_MAX_DIST (23.0f)
 #define RUBBISH_FADE_DIST (20.0f)
@@ -98,7 +101,7 @@ CRubbish::Update()
 	int16 i;
 
 	const int32 fade = CTimer::GetTickAmount(5);
-	if(bRubbishInvisible)
+	if(bRubbishInvisible REPLAY(|| GetSetting(SETTING_LITTER) == 0))	// and no work for it at all, once it is gone
 		RubbishVisibility = Max(0, RubbishVisibility - fade);
 	else
 		RubbishVisibility = Min(255, RubbishVisibility + fade);
@@ -231,6 +234,13 @@ CRubbish::Render()
 		return;
 	if(pTimeCycle->m_ExtraColourInter > 0.0f)
 		return;
+#ifdef LCS_LIBRW
+	uint32 opacity = 100;
+	if(GetSetting(SETTING_LITTER) == 2){	// the PSP version (0x08A9100C): white, no light on it, and 100 of 255 for its graphics chip is 50 of 128 here
+		red = green = blue = 128;
+		opacity = 50;
+	}
+#endif
 
 	RslRenderStateSet(rslRENDERSTATEZWRITEENABLE, (void*)false);
 	RslRenderStateSet(rslRENDERSTATEVERTEXALPHAENABLE, (void*)true);
@@ -249,6 +259,7 @@ CRubbish::Render()
 				continue;
 
 			uint32 alpha = 100;
+			REPLAY(alpha = opacity;)
 			float posX, posY, posZ;
 			if(sheet->m_state == 1){
 				posX = sheet->m_basePos.x;

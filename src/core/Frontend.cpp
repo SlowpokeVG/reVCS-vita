@@ -3,6 +3,7 @@
 #include "menu.h"
 #ifdef LCS_LIBRW
 #include "../extras/menurows.h"
+#include "../extras/touchtaps.h"
 #endif
 #include "multiplayer.h"
 #include "camera.h"
@@ -223,11 +224,12 @@ cMenu::Process()
 {
 	ProcessRequests();
 	if((!TheCamera.m_WideScreenOn || gPlayerWasted) && !unk_68 && !gbControllerMessageShown &&
-	   ((!(CPad::GetPad(0)->DisablePlayerControls & 0x200) && CPad::GetPad(0)->GetStartJustDown()) ||
+	   ((!(CPad::GetPad(0)->DisablePlayerControls & 0x200) && (CPad::GetPad(0)->GetStartJustDown() REPLAY(|| IsTapped(TAP_RADAR)))) ||
 	    (CPad::GetPad(0)->GetTriangleJustUp() && m_bTabsHaveFocus && IsActive()) || gbOpenSaveMenu || m_bControllerMessage)){
 		if(!IsActive()){
 			m_bControllerMessage = false;
 			SwitchOn(true);
+			REPLAY(if(IsTapped(TAP_RADAR) && !gbOpenSaveMenu) FocusPage();)	// the map, which is the first page
 			if(gbOpenSaveMenu)
 				gbOpenSaveMenu = false;
 		}else if(!IsCardWorkWaiting())
@@ -440,8 +442,10 @@ cMenu::OpenPage(const char *name)
 				page->UpdateValues();
 				if(!m_bTabsHaveFocus)
 					cMenu::Instance()->unk_3B85A0();
-			}else
+			}else{
+				REPLAY(return;)	// stays where it was. The next picture of the menu would read the page before the first one
 				m_nPage = -1;
+			}
 		}
 	}else
 		m_nPage = -1;

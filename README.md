@@ -80,7 +80,9 @@ The pause menu has two pages for the picture, both in Display. GRAPHICS: the sha
 | `scale` | `VCS_SCALE` | the size at which the picture is drawn: 0: half, 1: three quarters, 2: all pixels that are shown |
 | `ps2graphics` | `VCS_PS2GRAPHICS` | off: none of the five below, and no trails |
 | `ps2resolution` | `VCS_PS2RESOLUTION` | drawn with 640 x 448 pixels |
-| `glow` | `VCS_GLOW` | bright parts shine; the most expensive effect on handhelds |
+| `glow` | `VCS_GLOW` | bright parts shine; the most expensive effect on handhelds. 1: as on the PS2, 2 to 5: 25, 50, 75 and 150 % of it |
+| `litter` | `VCS_LITTER` | sheets of paper and leaves on the streets. 0: none, 1: as on the PS2, 2: as on the PSP, paler and with no light on them |
+| `hudsize` | `VCS_HUDSIZE` | the size of radar, weapon, texts: 0 to 6 for 60 to 120 %, 4 is the size of the game |
 | `colourfilter` | `VCS_COLOURFILTER` | the colours of the hour over the picture |
 | `tvsoftening` | `VCS_TVSOFTENING` | neighbouring lines blended, as the PS2's video output did |
 | `colours16bit` | `VCS_COLOURS16BIT` | 16 bit colours with dithering |

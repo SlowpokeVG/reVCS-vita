@@ -7,6 +7,7 @@
 #include "lights.h"
 #include "fakersl.h"
 #include "gameside.h"
+#include "../extras/settings.h"
 #if defined(REVCS_VITA) && defined(__ARM_NEON)
 #include <arm_neon.h>
 #endif
@@ -71,41 +72,74 @@ GetScreenVertices(uint32 num)
 // of reVC does it. What reaches from edge to edge (fades, bars, the scope) stays
 static bool gHudLayout;
 static int32 gPlaceX, gPlaceY;	// -1, 0, 1: left, centre, right; top, centre, bottom
+static bool gHudScaled;		// the group has the size that the player wants, SETTING_HUDSIZE. What lies over the whole picture has not: sights, what scripts draw, marks at points of the world
 
 bool WideLayoutFits() { return PictureAspect() > 1.54f; }	// between 4:3 and 16:9
 
 static bool
 GetLayout(float *x, float *y)	// how much narrower and lower
 {
-	const float shape = PictureAspect() / (WideLayoutFits() ? 16.0f / 9.0f : 4.0f / 3.0f);
-	*x = shape > 1.0f ? 1.0f / shape : 1.0f;
-	*y = shape < 1.0f ? shape : 1.0f;
-	return gHudLayout && (*x < 0.995f || *y < 0.995f);
+	const float shape = !IsWideWanted() ? 1.0f : PictureAspect() / (WideLayoutFits() ? 16.0f / 9.0f : 4.0f / 3.0f);
+	const float scale = gHudScaled ? HudScale() : 1.0f;
+	*x = shape > 1.0f ? scale / shape : scale;
+	*y = shape < 1.0f ? scale * shape : scale;
+	return gHudLayout && (Abs(*x - 1.0f) > 0.005f || Abs(*y - 1.0f) > 0.005f);
+}
+
+static void
+SetPlace(int32 x, int32 y, bool scaled)
+{
+	if(x == gPlaceX && y == gPlaceY && scaled == gHudScaled)
+		return;
+	if(gHudLayout)
+		FlushTexts();	// those that wait belong to the group before
+	gPlaceX = x;
+	gPlaceY = y;
+	gHudScaled = scaled;
 }
 
 void
 HudPlace(int32 x, int32 y)	// where the next group belongs
 {
-	float narrower, lower;
-	if(x == gPlaceX && y == gPlaceY)
-		return;
-	if(GetLayout(&narrower, &lower))
-		FlushTexts();	// those that wait belong to the group before
-	gPlaceX = x;
-	gPlaceY = y;
+	SetPlace(x, y, x || y);
 }
+
+void HudCentre() { SetPlace(0, 0, true); }	// texts in the middle
 
 void
 HudLayout(bool on)
 {
 	HudPlace(0, 0);
-	on = on && IsWideWanted();
+	on = on && (IsWideWanted() || GetSetting(SETTING_HUDSIZE) != HUDSIZE_AS_IT_IS);
 	if(on != gHudLayout)
 		FlushTexts();
 	gHudLayout = on;
 }
 
 static float FromEdge(int32 place, float size) { return (place + 1) * 0.5f * size; }
+
+// Where a point of the HUD at that place (480 x 272) is in the picture, 0 to 1
+void
+HudToPicture(int32 placeX, int32 placeY, float *x, float *y)
+{
+	float narrower, lower;
+	const bool on = gHudLayout, scaled = gHudScaled;
+	gHudLayout = gHudScaled = true;
+	GetLayout(&narrower, &lower);
+	gHudLayout = on;
+	gHudScaled = scaled;
+	const float fixedX = FromEdge(placeX, 1.0f), fixedY = FromEdge(placeY, 1.0f);
+	*x = fixedX + (*x / 480.0f - fixedX) * narrower;
+	*y = fixedY + (*y / 272.0f - fixedY) * lower;
+}
+
+// Texts in the middle that become larger: the side of their rectangle that reaches x on the screen all the same
+float
+HudMiddle(float x)
+{
+	const float scale = HudScale();
+	return scale > 1.0f ? 240.0f + (x - 240.0f) / scale : x;
+}
 
 // The clipping of the texts and of the panels goes with them; a side that reaches from edge to edge clips nothing and stays
 void
@@ -115,12 +149,12 @@ HudClip(float *left, float *top, float *width, float *height)
 	if(!GetLayout(&x, &y))
 		return;
 	// to whole pixels inwards: the mask of the radar must cover all of its map
-	if(x < 1.0f && *width < FAKERSL_PICTURE_WIDTH - 2.0f){
+	if(x != 1.0f && *width < FAKERSL_PICTURE_WIDTH - 2.0f){
 		const float fixed = FromEdge(gPlaceX, FAKERSL_PICTURE_WIDTH), right = fixed + (*left + *width - fixed) * x;
 		*left = __builtin_ceilf(fixed + (*left - fixed) * x);
 		*width = right - *left;
 	}
-	if(y < 1.0f && *height < FAKERSL_PICTURE_HEIGHT - 2.0f){
+	if(y != 1.0f && *height < FAKERSL_PICTURE_HEIGHT - 2.0f){
 		const float fixed = FromEdge(gPlaceY, FAKERSL_PICTURE_HEIGHT), bottom = fixed + (*top + *height - fixed) * y;
 		*top = __builtin_ceilf(fixed + (*top - fixed) * y);
 		*height = bottom - *top;

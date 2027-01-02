@@ -413,6 +413,7 @@ uint16*
 CText::Get(const char *key)
 {
 	REPLAY(if(uint16 *own = FindOwnText(key)) return own;)
+	REPLAY(if(uint16 *own = FindVitaText(key)) return own;)
 	uint8 result = false;
 	uint16 *outstr = keyArray.Search(key, &result);
 	if(!result && bHasMissionTextOffsets && bIsMissionTextLoaded)
