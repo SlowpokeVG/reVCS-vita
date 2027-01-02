@@ -1,4 +1,4 @@
-# reVCS on the PS Vita (0.54-trace, 1.0.3)
+# reVCS on the PS Vita (0.55-trace, 1.0.4)
 
 Vita port of [Polarrrris/reVCS](https://github.com/Polarrrris/reVCS), based on the
 American PS2 release SLUS-21590. The Vita changes are applied directly to this
@@ -46,7 +46,13 @@ Defaults for an install without a `settings.txt`: 960 x 544, 60 pictures, SETUP 
 CUT CONTENT and PSP SOUNDS. An existing `settings.txt` stays as it is, with one exception since 0.52 and 1.0.1: a file without the line `version 2` gets `framerate 60` and
 `cutcontent 1` once, because the first versions wrote 30 and 0 into it by themselves.
 
-## Diagnostic build 0.54-trace
+## Diagnostic build 0.55-trace
+
+New in 0.55 and 1.0.4:
+
+* **The first two saves of a card were not to be seen on the Vita**, in the lists for loading, saving and deleting. The game looks for saves from the sixth entry of the directory on, behind `.`, `..` and its three files, and the Vita does not name `.` and `..`. They are added now
+  (`sceMcGetDir` in `CardFiles.cpp`), so all saves that are there can be loaded, also those of older versions. Two files in one slot, which could come from that, count as one, the newer.
+* The auto save no longer waits until the player is outside. It is made inside of the safehouses too, as with the disk there, and in the buildings of the empire. Not in shops and in places that belong to a mission.
 
 New in 0.54 and 1.0.3:
 

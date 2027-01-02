@@ -1,5 +1,16 @@
 // The file of a save that the game makes by itself (WriteOwnSave in CardFiles.cpp): always the ninth slot, what stays when the card is full or the battery is empty, and never a save of the player
+#include <dirent.h>
+static bool gNoDots;	// the Vita does not name "." and ".."
+static struct dirent *
+ReadAsVita(DIR *d)
+{
+	struct dirent *e;
+	do e = readdir(d); while(e && gNoDots && e->d_name[0] == '.' && (e->d_name[1] == 0 || (e->d_name[1] == '.' && e->d_name[2] == 0)));
+	return e;
+}
+#define ReadDirectory ReadAsVita
 #include "../../src/skel/CardFiles.cpp"
+#include <utime.h>
 #include <sys/resource.h>
 #include <signal.h>
 #undef assert
@@ -103,6 +114,45 @@ int main()
 		Fill(files);
 		CleanDirectory(dir.c_str(), true);
 		CHECK(Look() == wanted);
+	}
+
+	// the game looks for saves from the 6th entry on: each is there, whether the system names "." and ".." or not
+	const Files card{ { "GAME", "g" }, { "icon.sys", "x" }, { "vcsicon.ico", "y" } };
+	for(int32 k = 0; k < 1024; k++){
+		gNoDots = k & 1;
+		Files files = card;
+		for(int32 i = 1; i <= 9; i++)
+			if((k >> i) & 1) files[std::to_string(i) + " Mine"] = "m";
+		Fill(files);
+		sceMcTblGetDir table[15];
+		int result;
+		sceMcGetDir(0, 0, "/GAME/*", 0, 15, table);
+		sceMcSync(0, nil, &result);
+		CHECK(result == (int)files.size() + 2);
+		CHECK(strcmp((char*)table[0].EntryName, ".") == 0 && strcmp((char*)table[1].EntryName, "..") == 0);
+		for(int32 i = 0, n = 5; i < 9; i++)
+			if((k >> (i + 1)) & 1){
+				CHECK(table[n++].EntryName[0] == '1' + i);
+			}
+	}
+	// two saves in one slot, as such a card may have them: the newer one is shown, and both are replaced
+	for(int32 k = 0; k < 2; k++){
+		Files files = card;
+		files["1 First"] = files["1 Second"] = files["2 Mine"] = "m";
+		Fill(files);
+		const char *const names[] = { "1 First", "1 Second" };
+		const utimbuf old{ 1000, 1000 };
+		utime((dir + "/" + names[!k]).c_str(), &old);
+		sceMcTblGetDir table[15];
+		int result;
+		sceMcGetDir(0, 0, "/GAME/*", 0, 15, table);
+		sceMcSync(0, nil, &result);
+		CHECK(result == 7 && strcmp((char*)table[5].EntryName, names[k]) == 0 && table[6].EntryName[0] == '2');
+		sceMcDelete(0, 0, (std::string("/GAME/") + names[k]).c_str());
+		CardPicture();
+		files = card;
+		files["2 Mine"] = "m";
+		CHECK(Look() == files);
 	}
 
 	// what the game writes goes into memory, and not past its end

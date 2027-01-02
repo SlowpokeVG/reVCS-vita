@@ -1868,3 +1868,16 @@ way of the camera changes by 0.03 percent in the median.
 * Some of the long ticks were `CityLeaves`: 11.3, 11.4, 14, 14, 18 and 19.2 ms. Both halves of it, `FindLeafFields` and `CutToLeaves`, go on in the next tick now after 96 lines or 48 triangles, and only one of them in a tick. The result is the same to the bit
   (`leaf_cores.cpp`), up to 0.4 s later for a large plant.
 * On the PC, three places: 17 plants cut in pieces and at once by the old way, all 17 the same, two of them worth a mesh. The console has not run any of this yet.
+
+## 0.55
+
+Saves. The card of the player held `1 Soldier` and `9 AUTO Soldier`, both whole, and the list for loading was empty.
+
+* `PopulateSlotInfo` looks at the entries 5 to 14 of the directory. On the PS2 the first five are `.`, `..`, the file with the name of the game, `icon.sys` and the icon. `readdir` of the Vita has no `.` and `..`, so the saves began with the entry 3 and the first two were never looked at.
+  The time of `icon.sys` shows the same: the game makes it anew when no other slot is in use, and it did so at the second save.
+* That was worse than an empty list: saving again into a slot that is not seen leaves the old file beside the new one, and deleting the only slot that is seen deletes the whole directory. `sceMcGetDir` gives `.` and `..` by itself now, shows the newer one of two files in one slot, and both go when the slot is
+  written or deleted.
+* The start of the game loads the newest save, as on the PS2. With one or two saves that did not happen here either.
+* Auto save: variable 171 is the safehouse in which the player is, 172 the building of his empire, and the script finds the way back into both after loading. So they are allowed when the area fits; before, both had to be -1, which is outside.
+* **Checks.** `auto_save.cpp`: all 512 sets of slots, with and without the two names; two files in one slot. On the PC with the card of the player: both saves in the list; saved in the barracks, loaded from the slot 9: place, weapon, 99 rounds, money, the next contact, and out of the door. Not tried: a building
+  of the empire, and the console.

@@ -1,9 +1,14 @@
-Diagnostic build 0.54-trace of the reVCS port for PlayStation Vita, based on
+Diagnostic build 0.55-trace of the reVCS port for PlayStation Vita, based on
 the American PS2 release (SLUS-21590). Requires your own extracted game files
 in `ux0:data/reVCS/disc/` and an installed `libshacccg.suprx`. It installs
 beside the ordinary build as `REVCS0002`.
 
 New in this build:
+
+* Saves: the first two files of a card did not show in the lists on the Vita, among them the auto save. All of them show now, also those made with older versions.
+* The auto save is made inside of a safehouse too, about three seconds after the mission and its messages.
+
+From 0.54:
 
 * Driving is smoother: one picture in every six seconds stood for two refreshes while houses and plants were loaded. By the recorded ride that happens about a quarter as often now; not measured on the console yet.
 

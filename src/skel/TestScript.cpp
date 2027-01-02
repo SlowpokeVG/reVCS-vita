@@ -58,6 +58,7 @@
 //   N varpos V        global variables V, V+1, V+2 become the position of the player
 //   N cutscene NAME X Y Z AREA SWAP NEAR   the cutscene with this name in MOCAPPS2 at its place: area (0 outside, 2 most rooms), the swap that puts the
 //                     room into its building (as in the scripts: 482; 0: none) and the near clip (0: as it is). Ends by itself
+#include "../extras/autosave.h"
 #include "skel.h"
 #include "camera.h"
 #include "timecycle.h"
@@ -800,6 +801,7 @@ Run(const sTest &t)
 	else if(Is(t, "exit")) exit(1);
 	else if(Is(t, "arrest")) CWorld::Players[0].ArrestPlayer();
 	else if(Is(t, "newgame")) cMenuAction(0, "", "").NewGame();
+	else if(Is(t, "passed")) AutoSaveMissionPassed();	// as if a mission of the story had just been passed
 	else if(Is(t, "load")) cMenu::Instance()->LoadGame((uint8)t.a[0]);
 	else if(Is(t, "cash")) CPickups::GenerateNewOne(player->GetPosition(), gpModelIndices->MI_MONEY, PICKUP_MONEY, (uint32)t.a[0], 0, false, nil);
 	else if(Is(t, "passenger")){

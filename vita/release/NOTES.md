@@ -1,6 +1,6 @@
 # GTA: Vice City Stories on the PS Vita, at 60
 
-**reVCS-vita 1.0.3** is a native port. No PSP emulator and no PS2 emulator: the game's own code, taken apart into C++ by [Polarrrris/reVCS](https://github.com/Polarrrris/reVCS),
+**reVCS-vita 1.0.4** is a native port. No PSP emulator and no PS2 emulator: the game's own code, taken apart into C++ by [Polarrrris/reVCS](https://github.com/Polarrrris/reVCS),
 compiled for the Vita's processor and drawing through its own graphics chip. All of Vice City, 960 × 544, a pixel for each pixel of the screen, with the lighting, the glow and the rain of the PS2 version.
 
 *[По-русски](https://github.com/SlowpokeVG/reVCS-vita/blob/trace/vita/release/NOTES.ru.md)*
@@ -10,6 +10,12 @@ compiled for the Vita's processor and drawing through its own graphics chip. All
 | ![Explosions at night](https://raw.githubusercontent.com/SlowpokeVG/reVCS-vita/trace/vita/release/night.jpg) | ![Night and rain](https://raw.githubusercontent.com/SlowpokeVG/reVCS-vita/trace/vita/release/rain.jpg) |
 
 *960 × 544, taken with the PC build of the same source and the settings of the Vita.*
+
+## New in 1.0.4
+
+* **Saves show up again.** The first two saves were missing from the lists LOAD GAME, SAVE GAME and DELETE GAME, and the auto save was often one of them. The files were fine: everything you saved with an older version is there now.
+* **With a save on the card the game starts from the newest one**, as on the PS2. For a new game: NEW GAME on the page GAME of the pause menu.
+* **Auto save right where the mission ends**, inside of a safehouse too. You need not step outside any more.
 
 ## New in 1.0.3
 
@@ -89,7 +95,7 @@ Copy its `PSP_GAME` folder beside the game and you get more: engines in full qua
 You need a Vita with HENkaku/Ensō, 2.2 GB on the card, and **your own disc of the American PS2 version (SLUS-21590)**. Other versions will not work. There are no game files in the download.
 
 1. Get `libshacccg.suprx` onto the console, if you don't have it from another port. [ShaRKF00D](https://github.com/Rinnegatamante/ShaRKF00D) does it for you.
-2. Install `reVCS-vita-1.0.3.vpk` with VitaShell.
+2. Install `reVCS-vita-1.0.4.vpk` with VitaShell.
 3. Copy **all files of the disc** to `ux0:data/reVCS/disc/`. Right is: `ux0:data/reVCS/disc/SYSTEM.CNF` and `ux0:data/reVCS/disc/MAIN.SCM` are there.
 4. If you have it: copy `PSP_GAME` of the PSP version (ULUS-10160) to `ux0:data/reVCS/PSP_GAME/`.
 5. Start it. The first start takes longer, the console compiles its shaders.
