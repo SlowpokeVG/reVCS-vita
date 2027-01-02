@@ -40,7 +40,7 @@ The same source gives two apps, which can be installed side by side and share `u
 `python3 vita/package.py release` collects the first in `dist/release`, `python3 vita/package.py` the second in `dist/trace`.
 The text of the release is [release/NOTES.md](release/NOTES.md).
 
-A new release: raise `RELEASE_VERSION` and `RELEASE_APP_VERSION`, change the text, push to `trace` and wait for the green run. Then Actions → *Draft release* → *Run workflow* makes the draft of it, and *Publish release* on its page publishes it.
+A new release: raise `RELEASE_VERSION` and `RELEASE_APP_VERSION`, change the text, push to `trace`. The branch `main` has the build for playing alone, without the recorder, the launcher and the tests: `vita/make_main.py FOLDER` makes its tree out of this one, that is committed there. After the green run of `main`, Actions → *Draft release* → *Run workflow* makes the draft of it, and *Publish release* on its page publishes it.
 
 Defaults since 0.49 and 1.0, for an install without a `settings.txt`: 960 x 544, unlocked, SETUP C, the camera NEW, FAST,
 AIMING ORIGINAL, auto save, colours of the PS2. An existing `settings.txt` is never changed.
